@@ -1,6 +1,6 @@
 from unittest.mock import Mock
 
-import httpx
+import httpx2
 import pytest
 
 from firecrawl import AsyncFirecrawl, Firecrawl, collect_feedback_tokens
@@ -64,7 +64,7 @@ async def test_scrape_and_find_tools_surface_tokens(async_client, monkeypatch):
         client = AsyncFirecrawl(api_key="fc-test")
         try:
             async def post(url, **kwargs):
-                return httpx.Response(200, json=payload(kwargs["json"]))
+                return httpx2.Response(200, json=payload(kwargs["json"]))
 
             monkeypatch.setattr(client._v2_client.async_http_client._client, "post", post)
             scraped = await client.scrape(alexandria=calls)
@@ -147,7 +147,7 @@ async def test_alexandria_feedback_posts_tokens_and_call_ratings(async_client, m
         try:
             async def post(url, **kwargs):
                 sent.append((url, kwargs["json"]))
-                return httpx.Response(200, json=body)
+                return httpx2.Response(200, json=body)
 
             monkeypatch.setattr(client._v2_client.async_http_client._client, "post", post)
             result = await client.alexandria_feedback(request)
