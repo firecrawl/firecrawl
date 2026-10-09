@@ -1,7 +1,6 @@
 import express, { Request, Response } from 'express';
 import {
   chromium,
-  Browser,
   BrowserContext,
   Route,
   Request as PlaywrightRequest,
@@ -12,6 +11,7 @@ import UserAgent from 'user-agents';
 import { getError } from './helpers/get_error';
 import { Server } from 'proxy-chain';
 import { isInternalHost, ssrfPrepareRequest } from './helpers/ssrf';
+import { createBrowserManager } from './browser-manager';
 
 dotenv.config();
 
@@ -215,10 +215,8 @@ interface UrlModel {
   skip_tls_verification?: boolean;
 }
 
-let browser: Browser;
-
-const initializeBrowser = async () => {
-  browser = await chromium.launch({
+const browserManager = createBrowserManager(() =>
+  chromium.launch({
     headless: true,
     args: [
       '--no-sandbox',
@@ -229,8 +227,9 @@ const initializeBrowser = async () => {
       '--no-zygote',
       '--disable-gpu',
     ],
-  });
-};
+  }),
+);
+const initializeBrowser = () => browserManager.getBrowser();
 
 const createContext = async (
   skipTlsVerification: boolean = false,
@@ -256,6 +255,7 @@ const createContext = async (
     server: `http://127.0.0.1:${ssrfProxyPort}`,
   };
 
+  const browser = await initializeBrowser();
   const newContext = await browser.newContext(contextOptions);
 
   if (BLOCK_MEDIA) {
@@ -299,9 +299,7 @@ const createContext = async (
 };
 
 const shutdownBrowser = async () => {
-  if (browser) {
-    await browser.close();
-  }
+  await browserManager.closeBrowser();
 };
 
 // Close a page or context without ever propagating a failure or blocking
@@ -454,10 +452,6 @@ app.get('/health', async (req: Request, res: Response) => {
   let testPage: Page | null = null;
   let closed = false;
   try {
-    if (!browser) {
-      await initializeBrowser();
-    }
-
     try {
       ({ context: testContext } = await createContext());
       testPage = await testContext.newPage();
@@ -522,9 +516,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
     );
   }
 
-  if (!browser) {
-    await initializeBrowser();
-  }
+  await initializeBrowser();
 
   await pageSemaphore.acquire();
   const scrapeId = Symbol('scrape');
