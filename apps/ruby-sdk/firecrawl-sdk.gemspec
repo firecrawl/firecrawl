@@ -8,7 +8,7 @@ Gem::Specification.new do |spec|
   spec.authors = ["Firecrawl"]
   spec.email = ["hello@firecrawl.dev"]
 
-  spec.summary = "Ruby SDK for Firecrawl, the context API for AI agents"
+  spec.summary = "Ruby SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape and interact with the web from Ruby."
   spec.description = "A type-safe Ruby client for the Firecrawl v2 API: " \
                      "search, scrape, parse, crawl, map, and interact with the web, " \
                      "run batch scrapes, and run Agent and Monitor jobs."
