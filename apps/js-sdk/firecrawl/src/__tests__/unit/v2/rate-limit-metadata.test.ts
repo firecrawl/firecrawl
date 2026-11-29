@@ -1,5 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { SdkError } from "../../../v2/types";
+import { waitForBatchCompletion } from "../../../v2/methods/batch";
+import { waitForCrawlCompletion } from "../../../v2/methods/crawl";
 import { scrape } from "../../../v2/methods/scrape";
 import {
   normalizeAxiosError,
@@ -44,44 +46,78 @@ describe("v2 utils: rateLimitMetadata & SdkError exposure", () => {
     });
   });
 
-  test("supports RateLimit-Reset, AxiosHeaders .get(), and array header values", () => {
+  test("normalizes delta-seconds, epoch seconds, epoch ms, and ISO-date RateLimit-Reset to Unix epoch seconds", () => {
+    const nowMs = Date.UTC(2026, 10, 29, 12, 0, 0);
+    const nowSec = nowMs / 1000;
+
     const axiosLikeHeaders = {
       get: (name: string) =>
         name.toLowerCase() === "ratelimit-reset" ? "30" : undefined,
     };
 
-    expect(rateLimitMetadata(axiosLikeHeaders, {})).toEqual({
-      rateLimitReset: 30,
+    expect(rateLimitMetadata(axiosLikeHeaders, {}, nowMs)).toEqual({
+      rateLimitReset: nowSec + 30,
     });
 
     expect(
-      rateLimitMetadata({ "Retry-After": ["15"], "X-RateLimit-Reset": "2026-11-29T12:05:00Z" }, {}),
+      rateLimitMetadata(
+        {
+          "Retry-After": ["15"],
+          "X-RateLimit-Reset": "2026-11-29T12:05:00Z",
+        },
+        {},
+        nowMs,
+      ),
     ).toEqual({
       retryAfter: 15,
-      rateLimitReset: Math.floor(Date.parse("2026-11-29T12:05:00Z") / 1000),
+      rateLimitReset: Date.parse("2026-11-29T12:05:00Z") / 1000,
+    });
+
+    expect(
+      rateLimitMetadata({ "X-RateLimit-Reset": "1735689600000" }, {}, nowMs),
+    ).toEqual({
+      rateLimitReset: 1735689600,
+    });
+  });
+
+  test("falls back to X-RateLimit-Reset when RateLimit-Reset is malformed", () => {
+    const nowMs = Date.UTC(2026, 10, 29, 12, 0, 0);
+    expect(
+      rateLimitMetadata(
+        {
+          "RateLimit-Reset": "not-a-valid-reset",
+          "X-RateLimit-Reset": "1735689600",
+        },
+        {},
+        nowMs,
+      ),
+    ).toEqual({
+      rateLimitReset: 1735689600,
     });
   });
 
   test("falls back to body.retry_after_seconds when Retry-After header is absent or malformed", () => {
-    const err: any = {
-      isAxiosError: true,
-      response: {
-        status: 429,
-        headers: { "Retry-After": "not-a-number" },
-        data: { error: "Rate limit exceeded", retry_after_seconds: 18 },
-      },
-      message: "Request failed with status code 429",
-    };
+    for (const headers of [{}, { "Retry-After": "not-a-number" }]) {
+      const err: any = {
+        isAxiosError: true,
+        response: {
+          status: 429,
+          headers,
+          data: { error: "Rate limit exceeded", retry_after_seconds: 18 },
+        },
+        message: "Request failed with status code 429",
+      };
 
-    let caught: unknown;
-    try {
-      normalizeAxiosError(err, "scrape");
-    } catch (e) {
-      caught = e;
+      let caught: unknown;
+      try {
+        normalizeAxiosError(err, "scrape");
+      } catch (e) {
+        caught = e;
+      }
+
+      expect(caught).toBeInstanceOf(SdkError);
+      expect((caught as SdkError).retryAfter).toBe(18);
     }
-
-    expect(caught).toBeInstanceOf(SdkError);
-    expect((caught as SdkError).retryAfter).toBe(18);
   });
 
   test("ignores negative, non-finite, empty, and malformed header values without adding keys", () => {
@@ -92,17 +128,21 @@ describe("v2 utils: rateLimitMetadata & SdkError exposure", () => {
     }
   });
 
-  test("exposes rate-limit headers end-to-end when scrape() fails with 429", async () => {
-    const http = {
-      getOrigin: () => "js-sdk@test",
-      post: vi.fn<any>().mockResolvedValue({
+  test("exposes rate-limit headers end-to-end when scrape() rejects with an Axios 429 error", async () => {
+    const axiosErr = Object.assign(new Error("Request failed with status code 429"), {
+      isAxiosError: true,
+      response: {
         status: 429,
         headers: {
           "retry-after": "25",
-          "ratelimit-reset": "25",
+          "x-ratelimit-reset": "1735689600",
         },
         data: { success: false, error: "Too many requests" },
-      }),
+      },
+    });
+    const http = {
+      getOrigin: () => "js-sdk@test",
+      post: vi.fn<any>().mockRejectedValue(axiosErr),
     } as any;
 
     let caught: unknown;
@@ -115,6 +155,42 @@ describe("v2 utils: rateLimitMetadata & SdkError exposure", () => {
     expect(caught).toBeInstanceOf(SdkError);
     expect((caught as SdkError).status).toBe(429);
     expect((caught as SdkError).retryAfter).toBe(25);
-    expect((caught as SdkError).rateLimitReset).toBe(25);
+    expect((caught as SdkError).rateLimitReset).toBe(1735689600);
+  });
+
+  test("preserves retryAfter and rateLimitReset when batch and crawl waiters attach jobId", async () => {
+    const axiosErr = Object.assign(new Error("Request failed with status code 429"), {
+      isAxiosError: true,
+      response: {
+        status: 429,
+        headers: {
+          "Retry-After": "12",
+          "X-RateLimit-Reset": "1735689600",
+        },
+        data: { success: false, error: "Rate limit exceeded" },
+      },
+    });
+    const http = {
+      getOrigin: () => "js-sdk@test",
+      get: vi.fn<any>().mockRejectedValue(axiosErr),
+    } as any;
+
+    for (const run of [
+      () => waitForBatchCompletion(http, "batch-123", 1, 5),
+      () => waitForCrawlCompletion(http, "crawl-456", 1, 5),
+    ]) {
+      let caught: unknown;
+      try {
+        await run();
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(SdkError);
+      expect((caught as SdkError).status).toBe(429);
+      expect((caught as SdkError).retryAfter).toBe(12);
+      expect((caught as SdkError).rateLimitReset).toBe(1735689600);
+      expect((caught as SdkError).jobId).toMatch(/^(batch-123|crawl-456)$/);
+    }
   });
 });

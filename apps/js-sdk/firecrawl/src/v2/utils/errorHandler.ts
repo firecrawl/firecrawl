@@ -63,6 +63,25 @@ export function normalizeAxiosError(err: AxiosError, action: string): never {
   );
 }
 
+/** Clones an SdkError with jobId while preserving attached metadata fields. */
+export function withSdkErrorJobId(err: SdkError, jobId: string): SdkError {
+  return Object.assign(
+    new SdkError(
+      err.message,
+      err.status,
+      err.code,
+      err.details,
+      jobId,
+      err.chargeId,
+      err.requiresAction,
+    ),
+    ...(err.requestId !== undefined ? [{ requestId: err.requestId }] : []),
+    ...(err.agent_hints !== undefined ? [{ agent_hints: err.agent_hints }] : []),
+    ...(err.retryAfter !== undefined ? [{ retryAfter: err.retryAfter }] : []),
+    ...(err.rateLimitReset !== undefined ? [{ rateLimitReset: err.rateLimitReset }] : []),
+  );
+}
+
 export function isRetryableError(err: any): boolean {
   // JobTimeoutError should never be retried - it's the overall timeout
   if (err instanceof JobTimeoutError) {

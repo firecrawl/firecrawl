@@ -2211,7 +2211,7 @@ export class SdkError extends Error {
   requiresAction?: RequiresAction;
   /** Parsed Retry-After delay in seconds when returned on rate-limited or deferred responses. */
   retryAfter?: number;
-  /** Parsed RateLimit-Reset / X-RateLimit-Reset header value (numeric value or Unix epoch seconds). */
+  /** Parsed RateLimit-Reset / X-RateLimit-Reset header normalized to Unix epoch seconds. */
   rateLimitReset?: number;
   constructor(
     message: string,

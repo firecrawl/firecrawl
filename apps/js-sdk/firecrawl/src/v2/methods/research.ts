@@ -14,6 +14,7 @@ import type {
 import { SdkError } from "../types";
 import { HttpClient } from "../utils/httpClient";
 import { normalizeAxiosError, throwForBadResponse } from "../utils/errorHandler";
+import { rateLimitMetadata } from "../utils/rateLimitMetadata";
 
 const BASE = "/v2/search/research";
 
@@ -55,7 +56,10 @@ function normalizeResearchError(err: any, action: string): never {
     const body: any = err.response?.data;
     if (body && (body.detail || body.title)) {
       const message = body.detail || body.title;
-      throw new SdkError(message, status, body.code ?? body.type, body);
+      throw Object.assign(
+        new SdkError(message, status, body.code ?? body.type, body),
+        rateLimitMetadata(err.response?.headers, body),
+      );
     }
     return normalizeAxiosError(err, action);
   }

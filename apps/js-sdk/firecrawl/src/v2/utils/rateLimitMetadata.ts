@@ -1,4 +1,6 @@
 const NUMERIC_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const EPOCH_SECONDS_THRESHOLD = 1_000_000_000;
+const EPOCH_MS_THRESHOLD = 1_000_000_000_000;
 
 function readHeader(headers: unknown, targetName: string): string | undefined {
   if (!headers || typeof headers !== "object") return undefined;
@@ -46,14 +48,18 @@ function parseRetryAfterHeader(raw: string | undefined, nowMs: number): number |
   return Math.max(0, (timestampMs - nowMs) / 1000);
 }
 
-function parseRateLimitResetHeader(raw: string | undefined): number | undefined {
+function parseRateLimitResetHeader(raw: string | undefined, nowMs: number): number | undefined {
   if (!raw) return undefined;
   if (NUMERIC_RE.test(raw)) {
-    return parseNonNegativeNumber(raw);
+    const num = parseNonNegativeNumber(raw);
+    if (num === undefined) return undefined;
+    if (num >= EPOCH_MS_THRESHOLD) return num / 1000;
+    if (num >= EPOCH_SECONDS_THRESHOLD) return num;
+    return nowMs / 1000 + num;
   }
   const timestampMs = Date.parse(raw);
   if (!Number.isFinite(timestampMs) || timestampMs < 0) return undefined;
-  return Math.floor(timestampMs / 1000);
+  return timestampMs / 1000;
 }
 
 export interface RateLimitErrorMetadata {
@@ -63,8 +69,8 @@ export interface RateLimitErrorMetadata {
 
 /**
  * Extracts typed rate-limit backoff metadata (`retryAfter` in seconds,
- * `rateLimitReset` from `RateLimit-Reset` / `X-RateLimit-Reset`) from HTTP
- * response headers and optional `retry_after_seconds` body fallback.
+ * `rateLimitReset` normalized to Unix epoch seconds) from HTTP response
+ * headers and optional `retry_after_seconds` body fallback.
  */
 export function rateLimitMetadata(
   headers: unknown,
@@ -81,10 +87,9 @@ export function rateLimitMetadata(
     }
   }
 
-  const resetRaw =
-    readHeader(headers, "ratelimit-reset") ??
-    readHeader(headers, "x-ratelimit-reset");
-  const rateLimitReset = parseRateLimitResetHeader(resetRaw);
+  const rateLimitReset =
+    parseRateLimitResetHeader(readHeader(headers, "ratelimit-reset"), nowMs) ??
+    parseRateLimitResetHeader(readHeader(headers, "x-ratelimit-reset"), nowMs);
 
   const metadata: RateLimitErrorMetadata = {};
   if (retryAfter !== undefined) metadata.retryAfter = retryAfter;
