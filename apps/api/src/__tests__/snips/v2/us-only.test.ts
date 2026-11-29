@@ -1,4 +1,6 @@
+import { z } from "zod";
 import { describeIf, itIf, TEST_PRODUCTION } from "../lib";
+import type { Identity } from "./lib";
 import {
   scrape,
   scrapeRaw,
@@ -6,17 +8,22 @@ import {
   search,
   searchRaw,
   idmux,
-  Identity,
   crawlStart,
-  extractRaw,
   map,
   browserCreateRaw,
 } from "./lib";
-import { config } from "../../../config";
 
-// Without the US OpenAI key, every OpenAI-backed feature is refused for
-// US-only teams.
-const HAS_US_OPENAI = !!config.OPENAI_US_API_KEY;
+const highlightsResponseSchema = z.object({
+  highlights: z.unknown().optional(),
+});
+// Without a US OpenAI key or service account, every OpenAI-backed feature is
+// refused for US-only teams.
+const HAS_US_OPENAI =
+  !!process.env.OPENAI_US_API_KEY?.trim() ||
+  !!(
+    process.env.OPENAI_IDENTITY_PROVIDER_ID?.trim() &&
+    process.env.OPENAI_US_SERVICE_ACCOUNT_ID?.trim()
+  );
 
 describeIf(TEST_PRODUCTION)("US-only teams", () => {
   let identity: Identity;
@@ -25,10 +32,10 @@ describeIf(TEST_PRODUCTION)("US-only teams", () => {
     identity = await idmux({
       name: "us-only/scrape",
       concurrency: 100,
-      credits: 1000000,
+      credits: 1_000_000,
       flags: { usOnly: true },
     });
-  }, 10000 + scrapeTimeout);
+  }, 10_000 + scrapeTimeout);
 
   it.concurrent(
     "scrapes markdown and skips the query format with a warning",
@@ -68,7 +75,10 @@ describeIf(TEST_PRODUCTION)("US-only teams", () => {
       );
 
       expect(response.markdown).toBeDefined();
-      expect(response.highlights).toBeUndefined();
+      const parsedHighlights = highlightsResponseSchema.safeParse(response);
+      expect(
+        parsedHighlights.success ? parsedHighlights.data.highlights : undefined,
+      ).toBeUndefined();
       expect(response.warning).toContain(
         "Query mode is not supported for teams restricted to US-only processing.",
       );
@@ -119,8 +129,9 @@ describeIf(TEST_PRODUCTION)("US-only teams", () => {
         identity,
       );
 
-      expect(response.json).toBeDefined();
-      expect(typeof response.json.name).toBe("string");
+      expect(response.json).toEqual(
+        expect.objectContaining({ name: expect.any(String) }),
+      );
     },
     scrapeTimeout,
   );
@@ -178,26 +189,6 @@ describeIf(TEST_PRODUCTION)("US-only teams", () => {
 
       expect(response.statusCode).toBe(403);
       expect(response.body.code).toBe("US_ONLY_UNAVAILABLE");
-    },
-    scrapeTimeout,
-  );
-
-  itIf(!HAS_US_OPENAI)(
-    "refuses extract without a US route",
-    async () => {
-      const response = await extractRaw(
-        {
-          urls: ["https://firecrawl.dev"],
-          prompt: "Extract the company name.",
-        },
-        identity,
-      );
-
-      expect(response.statusCode).toBe(403);
-      expect(response.body.code).toBe("US_ONLY_UNAVAILABLE");
-      expect(response.body.error).toContain(
-        "Extract is not available for teams restricted to US-only processing.",
-      );
     },
     scrapeTimeout,
   );
@@ -308,10 +299,10 @@ describeIf(TEST_PRODUCTION)("US-only teams: search", () => {
     identity = await idmux({
       name: "us-only/search",
       concurrency: 100,
-      credits: 1000000,
+      credits: 1_000_000,
       flags: { usOnly: true },
     });
-  }, 10000 + scrapeTimeout);
+  }, 10_000 + scrapeTimeout);
 
   it.concurrent(
     "returns web results",

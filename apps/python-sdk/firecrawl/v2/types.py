@@ -298,11 +298,14 @@ class ProductPrice(BaseModel):
 
 
 class ProductAvailability(BaseModel):
-    """Availability information for a product or variant."""
+    """Availability information for a product or variant.
+
+    ``in_stock`` is None when the page doesn't state stock.
+    """
 
     model_config = {"extra": "allow", "populate_by_name": True}
 
-    in_stock: bool = Field(alias="inStock")
+    in_stock: Optional[bool] = Field(default=None, alias="inStock")
     text: Optional[str] = None
 
 
@@ -2545,6 +2548,8 @@ GovSearchCourtType = Literal[
     "state-attorney-general",
 ]
 
+GovSearchSource = Literal["web", "gov"]
+
 
 class GovSearchRequest(BaseModel):
     """Request for the Government Index search endpoint."""
@@ -2556,12 +2561,28 @@ class GovSearchRequest(BaseModel):
     jurisdiction: Optional[str] = None
     court: Optional[str] = None
     court_type: Optional[GovSearchCourtType] = Field(default=None, alias="courtType")
-    cites: Optional[str] = None
+    cites: Optional[Union[str, Annotated[List[str], Field(max_length=32)]]] = None
     domain: Optional[str] = None
+    sources: Optional[List[GovSearchSource]] = None
+
+
+class GovSearchResult(SearchResultWeb):
+    """A Government Index result with the index's labels; a label the index does not have is None."""
+
+    model_config = {"populate_by_name": True}
+
+    jurisdiction: Optional[str] = None
+    court: Optional[str] = None
+    court_type: Optional[str] = Field(default=None, alias="courtType")
+    cites: Optional[List[str]] = None
+    cited_as: Optional[List[str]] = Field(default=None, alias="citedAs")
+    lang: Optional[str] = None
+    updated_at: Optional[int] = Field(default=None, alias="updatedAt")
 
 
 class GovSearchData(BaseModel):
-    web: List[SearchResultWeb]
+    web: Optional[List[SearchResultWeb]] = None
+    gov: Optional[List[GovSearchResult]] = None
 
 
 class GovSearchResponse(BaseModel):

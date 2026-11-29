@@ -1,4 +1,5 @@
-import { idmux, Identity, parse, scrapeTimeout } from "./lib";
+import type { Identity } from "./lib";
+import { idmux, parse, scrapeTimeout } from "./lib";
 
 let identity: Identity;
 
@@ -6,9 +7,9 @@ beforeAll(async () => {
   identity = await idmux({
     name: "parse-markdown-links",
     concurrency: 100,
-    credits: 1000000,
+    credits: 1_000_000,
   });
-}, 10000 + scrapeTimeout);
+}, 10_000 + scrapeTimeout);
 
 async function parseHtml(html: string): Promise<string> {
   const result = await parse(

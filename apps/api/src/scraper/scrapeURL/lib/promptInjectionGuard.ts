@@ -1,19 +1,18 @@
-import crypto from "crypto";
-import { Logger } from "winston";
+import crypto from "node:crypto";
+import type { Logger } from "winston";
 import { z } from "zod";
 import { generateObject, NoObjectGeneratedError } from "ai";
 import { Semaphore } from "async-mutex";
 import { getModel } from "../../../lib/generic-ai";
-import {
-  CostLimitExceededError,
-  CostTracking,
-} from "../../../lib/cost-tracking";
+import type { CostTracking } from "../../../lib/cost-tracking";
+import { CostLimitExceededError } from "../../../lib/cost-tracking";
 import { calculateCost } from "../transformers/llmExtract";
 import { PromptInjectionDetectedError } from "../error";
 import type { TeamFlags } from "../../../controllers/v2/types";
+import { aiTelemetry } from "../../../lib/ai-telemetry";
 
 const GUARD_MODEL = "gpt-4o-mini";
-const GUARD_MAX_CHUNK_CHARS = 32000;
+const GUARD_MAX_CHUNK_CHARS = 32_000;
 const GUARD_CHUNK_OVERLAP_CHARS = 2000;
 const GUARD_CONCURRENCY_LIMIT = 5;
 
@@ -21,12 +20,14 @@ export function chunkByChars(
   text: string,
   maxCharsPerChunk: number,
   overlap: number = 0,
-): string[] {
-  const chunks: string[] = [];
+): Array<string> {
+  const chunks: Array<string> = [];
   const stride = maxCharsPerChunk - overlap;
   for (let i = 0; i < text.length; i += stride) {
     chunks.push(text.slice(i, i + maxCharsPerChunk));
-    if (i + maxCharsPerChunk >= text.length) break;
+    if (i + maxCharsPerChunk >= text.length) {
+      break;
+    }
   }
   return chunks;
 }
@@ -66,6 +67,12 @@ type GuardTelemetryMetadata = {
   extractId?: string;
 };
 
+type GuardSpanMetadata = {
+  teamId: string;
+  scrapeId?: string;
+  extractId?: string;
+};
+
 // "none" marks a chunk the guard failed open on. Billing reads it: the guard
 // fee is charged only when every chunk got a verdict (see scrape-billing.ts).
 type GuardVerdict = "clean" | "injection" | "none";
@@ -101,6 +108,16 @@ async function classifyChunk(
 ): Promise<boolean> {
   const tagName = `untrusted_page_content_${crypto.randomUUID()}`;
 
+  const telemetryMetadata: GuardSpanMetadata = {
+    teamId: metadata.teamId,
+  };
+  if (metadata.scrapeId) {
+    telemetryMetadata.scrapeId = metadata.scrapeId;
+  }
+  if (metadata.extractId) {
+    telemetryMetadata.extractId = metadata.extractId;
+  }
+
   try {
     const result = await generateObject({
       model,
@@ -113,7 +130,7 @@ async function classifyChunk(
           strictJsonSchema: true,
         },
       },
-      experimental_telemetry: {
+      telemetry: aiTelemetry({
         isEnabled: !zeroDataRetention,
         // The input carries the page screenshot / raw page content; too large
         // for span attributes. Outputs stay recorded.
@@ -121,12 +138,8 @@ async function classifyChunk(
         functionId: metadata.functionId
           ? metadata.functionId + "/promptInjectionGuard"
           : "promptInjectionGuard",
-        metadata: {
-          teamId: metadata.teamId,
-          ...(metadata.scrapeId ? { scrapeId: metadata.scrapeId } : {}),
-          ...(metadata.extractId ? { extractId: metadata.extractId } : {}),
-        },
-      },
+        metadata: telemetryMetadata,
+      }),
     });
 
     recordGuardCall(
@@ -147,7 +160,7 @@ async function classifyChunk(
       );
     }
     return true;
-  } catch (error) {
+  } catch (error: unknown) {
     if (
       error instanceof PromptInjectionDetectedError ||
       error instanceof CostLimitExceededError
@@ -238,7 +251,9 @@ export async function checkForPromptInjection({
         ),
       ),
     );
-    if (scanned.includes(false)) everyChunkScanned = false;
+    if (scanned.includes(false)) {
+      everyChunkScanned = false;
+    }
   }
   return everyChunkScanned;
 }
