@@ -1,6 +1,7 @@
 import { type AxiosError, type AxiosResponse } from "axios";
 import { SdkError, JobTimeoutError, parseRequiresAction } from "../types";
 import { agentHintMetadata } from "./agentHints";
+import { rateLimitMetadata } from "./rateLimitMetadata";
 
 /** Names the fields a validation error rejected, so a bare "Bad Request" says what to change. */
 function describeValidationIssues(details: unknown): string | undefined {
@@ -27,15 +28,19 @@ export function throwForBadResponse(resp: AxiosResponse, action: string): never 
   const status = resp.status;
   const body = resp.data || {};
   const msg = body?.error || body?.message || `Request failed (${status}) while trying to ${action}`;
-  throw Object.assign(new SdkError(
-    withIssues(msg, body?.details),
-    status,
-    body?.code,
-    body?.details,
-    typeof body?.jobId === "string" ? body.jobId : undefined,
-    body?.chargeId,
-    parseRequiresAction(body?.requiresAction),
-  ), agentHintMetadata(body));
+  throw Object.assign(
+    new SdkError(
+      withIssues(msg, body?.details),
+      status,
+      body?.code,
+      body?.details,
+      typeof body?.jobId === "string" ? body.jobId : undefined,
+      body?.chargeId,
+      parseRequiresAction(body?.requiresAction),
+    ),
+    agentHintMetadata(body),
+    rateLimitMetadata(resp.headers, body),
+  );
 }
 
 export function normalizeAxiosError(err: AxiosError, action: string): never {
@@ -43,15 +48,19 @@ export function normalizeAxiosError(err: AxiosError, action: string): never {
   const body: any = err.response?.data;
   const message = body?.error || err.message || `Request failed${status ? ` (${status})` : ""} while trying to ${action}`;
   const code = (body?.code as string) || err.code;
-  throw Object.assign(new SdkError(
-    withIssues(message, body?.details),
-    status,
-    code,
-    body?.details ?? body,
-    typeof body?.jobId === "string" ? body.jobId : undefined,
-    body?.chargeId,
-    parseRequiresAction(body?.requiresAction),
-  ), agentHintMetadata(body));
+  throw Object.assign(
+    new SdkError(
+      withIssues(message, body?.details),
+      status,
+      code,
+      body?.details ?? body,
+      typeof body?.jobId === "string" ? body.jobId : undefined,
+      body?.chargeId,
+      parseRequiresAction(body?.requiresAction),
+    ),
+    agentHintMetadata(body),
+    rateLimitMetadata(err.response?.headers, body),
+  );
 }
 
 export function isRetryableError(err: any): boolean {
