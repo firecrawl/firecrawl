@@ -45,7 +45,7 @@ mavenPublishing {
 
     pom {
         name.set("Firecrawl Java SDK")
-        description.set("Java SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape and interact with the web from Java.")
+        description.set("Java SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape and interact with the web, plus Firecrawl Alexandria, our library of everything else.")
         url.set("https://github.com/firecrawl/firecrawl")
 
         licenses {

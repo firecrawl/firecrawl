@@ -13,7 +13,7 @@ defmodule Firecrawl.MixProject do
       deps: deps(),
       package: package(),
       name: "Firecrawl",
-      description: "Elixir SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape and interact with the web from Elixir.",
+      description: "Elixir SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape and interact with the web, plus Firecrawl Alexandria, our library of everything else.",
       source_url: @source_url,
       docs: [
         main: "Firecrawl",

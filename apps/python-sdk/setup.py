@@ -22,7 +22,7 @@ setup(
     url="https://github.com/firecrawl/firecrawl",
     author="Firecrawl",
     author_email="nick@mendable.ai",
-    description="Python SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape and interact with the web from Python.",
+    description="Python SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape and interact with the web, plus Firecrawl Alexandria, our library of everything else.",
     long_description=long_description_content,
     long_description_content_type="text/markdown",
     packages=find_packages(include=["firecrawl*"], exclude=["tests*", "*.__tests__", "*.__tests__.*"]),
