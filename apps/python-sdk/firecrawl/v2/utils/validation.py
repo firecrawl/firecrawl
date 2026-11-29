@@ -540,8 +540,6 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
         "remove_base64_images": True,
         "fast_mode": False,
         "block_ads": True,
-        "max_age": 14400000,
-        "store_in_cache": True
     }
     
     # Convert to dict and handle manual snake_case to camelCase conversion
