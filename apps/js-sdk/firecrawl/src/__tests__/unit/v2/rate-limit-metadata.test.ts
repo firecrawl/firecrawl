@@ -175,10 +175,10 @@ describe("v2 utils: rateLimitMetadata & SdkError exposure", () => {
       get: vi.fn<any>().mockRejectedValue(axiosErr),
     } as any;
 
-    for (const run of [
-      () => waitForBatchCompletion(http, "batch-123", 1, 5),
-      () => waitForCrawlCompletion(http, "crawl-456", 1, 5),
-    ]) {
+    for (const [expectedJobId, run] of [
+      ["batch-123", () => waitForBatchCompletion(http, "batch-123", 1, 5)],
+      ["crawl-456", () => waitForCrawlCompletion(http, "crawl-456", 1, 5)],
+    ] as const) {
       let caught: unknown;
       try {
         await run();
@@ -190,7 +190,7 @@ describe("v2 utils: rateLimitMetadata & SdkError exposure", () => {
       expect((caught as SdkError).status).toBe(429);
       expect((caught as SdkError).retryAfter).toBe(12);
       expect((caught as SdkError).rateLimitReset).toBe(1735689600);
-      expect((caught as SdkError).jobId).toMatch(/^(batch-123|crawl-456)$/);
+      expect((caught as SdkError).jobId).toBe(expectedJobId);
     }
   });
 });
