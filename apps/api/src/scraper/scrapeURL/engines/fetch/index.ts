@@ -1,25 +1,171 @@
 import { fetch as undiciFetch } from "undici";
+import type { Response as UndiciResponse } from "undici";
 import { z } from "zod";
 import type { EngineScrapeResult } from "..";
 import type { Meta } from "../..";
 import { SSLError, UnsupportedFileError } from "../../error";
-import { TLS_CERT_ERROR_CODES } from "../utils/safeFetch";
+import {
+  getSecureDispatcher,
+  InsecureConnectionError,
+  TLS_CERT_ERROR_CODES,
+} from "../utils/safeFetch";
 import { specialtyScrapeCheck } from "../utils/specialtyHandler";
 import { fileSizeLimitReason } from "../utils/downloadFile";
-import { PDF_DOWNLOAD_MAX_FILE_SIZE } from "../pdf/types";
+import { MAX_GUNZIPPED_FILE_SIZE } from "../utils/gunzip";
 import { hasFormatOfType } from "../../../../lib/format-utils";
 import {
   isDirectMarkdownContentType,
   isRawBase64Only,
   withMarkdownNegotiationHeaders,
 } from "../../lib/markdownOptions";
-import {
-  getSecureDispatcher,
-  InsecureConnectionError,
-} from "../utils/safeFetch";
 import type { MockState } from "../../lib/mock";
 import { saveMock } from "../../lib/mock";
 import { TextDecoder } from "node:util";
+
+export const FETCH_MAX_RESPONSE_BYTES = MAX_GUNZIPPED_FILE_SIZE;
+const FETCH_SNIFF_PREFIX_BYTES = 512;
+
+interface StreamReadStep {
+  done: boolean;
+  value?: unknown;
+}
+
+function hasDeclaredOversizedIdentityBody(
+  headers: UndiciResponse["headers"],
+  maxBytes: number,
+): boolean {
+  const contentEncoding = headers.get("content-encoding")?.trim().toLowerCase();
+  if (contentEncoding && contentEncoding !== "identity") {
+    return false;
+  }
+  const contentLengthHeader = headers.get("content-length");
+  if (contentLengthHeader === null) {
+    return false;
+  }
+  const declared = Number(contentLengthHeader);
+  return Number.isFinite(declared) && declared > maxBytes;
+}
+
+async function readFetchResponseBounded(
+  x: UndiciResponse,
+  meta: Meta,
+  maxBytes: number = FETCH_MAX_RESPONSE_BYTES,
+  options?: { skipSpecialtyCheck?: boolean },
+): Promise<{ buf: Buffer; headers: Array<[string, string]> }> {
+  const headers: Array<[string, string]> = [...x.headers];
+  const headersRecord = Object.fromEntries(headers);
+  const skipSpecialtyCheck = options?.skipSpecialtyCheck ?? false;
+
+  if (
+    skipSpecialtyCheck &&
+    hasDeclaredOversizedIdentityBody(x.headers, maxBytes)
+  ) {
+    await x.body?.cancel().catch(() => {});
+    throw new UnsupportedFileError(fileSizeLimitReason(maxBytes));
+  }
+
+  if (x.body === null) {
+    if (!skipSpecialtyCheck) {
+      await specialtyScrapeCheck(
+        meta.logger.child({
+          method: "scrapeURLWithFetch/specialtyScrapeCheck",
+        }),
+        headersRecord,
+        {
+          url: x.url,
+          content: "",
+          pageStatusCode: x.status,
+          responseHeaders: headersRecord,
+        },
+        meta.abort.asSignal(),
+        undefined,
+        meta.imageOcrEnabled,
+      );
+    }
+    return { buf: Buffer.alloc(0), headers };
+  }
+
+  const reader = x.body.getReader();
+  const chunks: Array<Uint8Array> = [];
+  let bytesRead = 0;
+  let streamDone = false;
+
+  try {
+    if (!skipSpecialtyCheck) {
+      // Read only enough leading bytes to sniff magic signatures before buffering
+      // the full response, so binary downloads (installers, archives, PDFs, Office
+      // files) are rejected or handed off without loading hundreds of MB into RAM.
+      while (bytesRead < FETCH_SNIFF_PREFIX_BYTES) {
+        const next: StreamReadStep = await reader.read();
+        if (next.done) {
+          streamDone = true;
+          break;
+        }
+        const value = next.value;
+        if (value instanceof Uint8Array && value.byteLength > 0) {
+          bytesRead += value.byteLength;
+          if (bytesRead > maxBytes) {
+            throw new UnsupportedFileError(fileSizeLimitReason(maxBytes));
+          }
+          chunks.push(value);
+        }
+      }
+
+      const prefixLen = Math.min(bytesRead, FETCH_SNIFF_PREFIX_BYTES);
+      const prefixSlice =
+        prefixLen === 0
+          ? Buffer.alloc(0)
+          : chunks.length === 1
+            ? Buffer.from(chunks[0].buffer, chunks[0].byteOffset, prefixLen)
+            : Buffer.concat(chunks, prefixLen);
+
+      await specialtyScrapeCheck(
+        meta.logger.child({
+          method: "scrapeURLWithFetch/specialtyScrapeCheck",
+        }),
+        headersRecord,
+        {
+          url: x.url,
+          content: prefixSlice.toString("latin1"),
+          pageStatusCode: x.status,
+          responseHeaders: headersRecord,
+        },
+        meta.abort.asSignal(),
+        undefined,
+        meta.imageOcrEnabled,
+      );
+    }
+
+    if (hasDeclaredOversizedIdentityBody(x.headers, maxBytes)) {
+      throw new UnsupportedFileError(fileSizeLimitReason(maxBytes));
+    }
+
+    while (!streamDone) {
+      const next: StreamReadStep = await reader.read();
+      if (next.done) {
+        streamDone = true;
+        break;
+      }
+      const value = next.value;
+      if (value instanceof Uint8Array && value.byteLength > 0) {
+        bytesRead += value.byteLength;
+        if (bytesRead > maxBytes) {
+          throw new UnsupportedFileError(fileSizeLimitReason(maxBytes));
+        }
+        chunks.push(value);
+      }
+    }
+
+    return { buf: Buffer.concat(chunks, bytesRead), headers };
+  } catch (error: unknown) {
+    if (!streamDone) {
+      await reader.cancel().catch(() => {});
+    }
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 interface DecodedHtmlResult {
   text: string;
@@ -306,9 +452,19 @@ export async function scrapeURLWithFetch(
 
   let response: FetchResponseData;
   let rawBuffer: Buffer | undefined;
+  let checkedSpecialty = rawBase64Only;
+  let sniffContent = "";
 
   if (meta.fetchPrefetch !== undefined && meta.fetchPrefetch !== null) {
+    if (meta.fetchPrefetch.bodyBuffer.byteLength > FETCH_MAX_RESPONSE_BYTES) {
+      throw new UnsupportedFileError(
+        fileSizeLimitReason(FETCH_MAX_RESPONSE_BYTES),
+      );
+    }
     rawBuffer = meta.fetchPrefetch.bodyBuffer;
+    sniffContent = meta.fetchPrefetch.bodyBuffer
+      .subarray(0, FETCH_SNIFF_PREFIX_BYTES)
+      .toString("latin1");
     const { text, charset, charsetSource, decodeError } = decodeHtmlBuffer(
       meta.fetchPrefetch.bodyBuffer,
       meta.fetchPrefetch.contentType,
@@ -353,12 +509,30 @@ export async function scrapeURLWithFetch(
       ...matchingMocks[nextI].result,
       url: matchingMocks[nextI].result.url ?? meta.rewrittenUrl ?? meta.url,
     });
+    const decodedMockBase64 =
+      response.bodyBase64 !== undefined
+        ? Buffer.from(response.bodyBase64, "base64")
+        : undefined;
     if (wantsRawBase64) {
-      rawBuffer =
-        response.bodyBase64 !== undefined
-          ? Buffer.from(response.bodyBase64, "base64")
-          : Buffer.from(response.body, "utf8");
+      rawBuffer = decodedMockBase64 ?? Buffer.from(response.body, "utf8");
     }
+    const mockSizeBytes =
+      decodedMockBase64 !== undefined
+        ? decodedMockBase64.byteLength
+        : rawBuffer !== undefined
+          ? rawBuffer.byteLength
+          : Buffer.byteLength(response.body, "utf8");
+    if (mockSizeBytes > FETCH_MAX_RESPONSE_BYTES) {
+      throw new UnsupportedFileError(
+        fileSizeLimitReason(FETCH_MAX_RESPONSE_BYTES),
+      );
+    }
+    sniffContent =
+      decodedMockBase64 !== undefined
+        ? decodedMockBase64
+            .subarray(0, FETCH_SNIFF_PREFIX_BYTES)
+            .toString("latin1")
+        : response.body.slice(0, FETCH_SNIFF_PREFIX_BYTES);
   } else {
     try {
       const requestHeaders = withMarkdownNegotiationHeaders(
@@ -372,31 +546,13 @@ export async function scrapeURLWithFetch(
         signal: meta.abort.asSignal(),
       });
 
-      const declaredLengthHeader = x.headers.get("content-length");
-      const contentEncoding = x.headers
-        .get("content-encoding")
-        ?.trim()
-        .toLowerCase();
-      if (
-        wantsRawBase64 &&
-        declaredLengthHeader &&
-        (!contentEncoding || contentEncoding === "identity")
-      ) {
-        const declaredLength = Number(declaredLengthHeader);
-        if (
-          Number.isFinite(declaredLength) &&
-          declaredLength > PDF_DOWNLOAD_MAX_FILE_SIZE
-        ) {
-          await x.body?.cancel().catch(() => {});
-          throw new UnsupportedFileError(
-            fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
-          );
-        }
-      }
-
-      const buf = wantsRawBase64
-        ? await readResponseBufferBounded(x, PDF_DOWNLOAD_MAX_FILE_SIZE)
-        : Buffer.from(await x.arrayBuffer());
+      const { buf, headers } = await readFetchResponseBounded(
+        x,
+        meta,
+        FETCH_MAX_RESPONSE_BYTES,
+        { skipSpecialtyCheck: rawBase64Only },
+      );
+      checkedSpecialty = true;
       rawBuffer = buf;
       const contentType = x.headers.get("content-type") ?? undefined;
       const { text, charset, charsetSource, decodeError } = decodeHtmlBuffer(
@@ -424,7 +580,7 @@ export async function scrapeURLWithFetch(
         body: text,
         bodyBase64: wantsRawBase64 ? buf.toString("base64") : undefined,
         status: x.status,
-        headers: [...x.headers],
+        headers,
       };
 
       if (meta.mock === null) {
@@ -451,20 +607,20 @@ export async function scrapeURLWithFetch(
     }
   }
 
-  if (
-    wantsRawBase64 &&
-    rawBuffer !== undefined &&
-    rawBuffer.length > PDF_DOWNLOAD_MAX_FILE_SIZE
-  ) {
-    throw new UnsupportedFileError(
-      fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
-    );
-  }
-
-  if (!rawBase64Only) {
+  if (!checkedSpecialty) {
+    const headersRecord = Object.fromEntries(response.headers);
     await specialtyScrapeCheck(
       meta.logger.child({ method: "scrapeURLWithFetch/specialtyScrapeCheck" }),
-      Object.fromEntries(response.headers),
+      headersRecord,
+      {
+        url: response.url,
+        content: sniffContent,
+        pageStatusCode: response.status,
+        responseHeaders: headersRecord,
+      },
+      meta.abort.asSignal(),
+      undefined,
+      meta.imageOcrEnabled,
     );
   }
 
@@ -498,40 +654,4 @@ export async function scrapeURLWithFetch(
 
 export function fetchMaxReasonableTime(meta: Meta): number {
   return 15_000;
-}
-
-async function readResponseBufferBounded(
-  response: Awaited<ReturnType<typeof undiciFetch>>,
-  maxBytes: number,
-): Promise<Buffer> {
-  if (!response.body) {
-    const buf = Buffer.from(await response.arrayBuffer());
-    if (buf.length > maxBytes) {
-      throw new UnsupportedFileError(fileSizeLimitReason(maxBytes));
-    }
-    return buf;
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Array<Uint8Array> = [];
-  let totalBytes = 0;
-  try {
-    for (;;) {
-      const step: { done: boolean; value?: unknown } = await reader.read();
-      if (step.done) {
-        break;
-      }
-      if (step.value instanceof Uint8Array) {
-        totalBytes += step.value.byteLength;
-        if (totalBytes > maxBytes) {
-          await reader.cancel().catch(() => {});
-          throw new UnsupportedFileError(fileSizeLimitReason(maxBytes));
-        }
-        chunks.push(step.value);
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks, totalBytes);
 }
