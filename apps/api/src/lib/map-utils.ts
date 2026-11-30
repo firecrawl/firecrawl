@@ -1,4 +1,5 @@
 import { v7 as uuidv7 } from "uuid";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { z } from "zod";
 import type {
   TeamFlags,
@@ -8,24 +9,129 @@ import type {
 import { scrapeOptions, MAX_MAP_LIMIT } from "../controllers/v2/types";
 import type { StoredCrawl, StoredCrawlerOptions } from "./crawl-redis";
 import { crawlToCrawler } from "./crawl-redis";
-import {
-  checkAndUpdateURLForMap,
-  isSameDomain,
-  isSameSubdomain,
-  resolveRedirects,
-} from "./validateUrl";
+import { checkAndUpdateURLForMap, resolveRedirects } from "./validateUrl";
 import { performCosineSimilarityV2 } from "./map-cosine";
 import type { Logger } from "winston";
 import { requestContext } from "./request-context";
 import type { HookPoints, MapState } from "../service/hooks";
 import type { RequestContext } from "../service/request-context";
 import { installedService } from "../service/service";
+import { scrapeURL } from "../scraper/scrapeURL";
+import type { InternalOptions } from "../scraper/scrapeURL";
+import { CostTracking } from "./cost-tracking";
+import { config } from "../config";
+import { extractBaseDomain } from "./url-utils";
 
 const errorWithMessageSchema = z.object({
-  message: z.unknown(),
+  code: z.unknown().optional(),
+  message: z.unknown().optional(),
 });
 
 const MAX_SEARCH_RESULTS = 100;
+const MAX_SITEMAP_BUDGET_MS = 8000;
+const START_PAGE_BUDGET_MS = 10_000;
+const START_PAGE_BROWSER_WAIT_MS = 2000;
+const DEFAULT_MAP_USER_AGENT =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const MAX_MAP_BROWSER_SCRAPES = Math.max(
+  1,
+  Number.parseInt(process.env.MAP_MAX_BROWSER_SCRAPES ?? "2", 10) || 2,
+);
+const MAP_BROWSER_WAIT_MS = Math.max(
+  0,
+  Number.parseInt(process.env.MAP_BROWSER_WAIT_MS ?? "0", 10) || 0,
+);
+const MAX_MAP_ROBOTS_ORIGINS = 8;
+const MIN_VERIFIED_SINGLE_PAGE_CHARS = 120;
+const CHALLENGE_MARKERS = [
+  "just a moment",
+  "verify you are human",
+  "checking your browser",
+  "client challenge",
+  "access denied",
+  "attention required",
+  "enable javascript",
+  "please enable cookies",
+  "page not found",
+  "404 not found",
+  "application error: a client-side exception",
+  "application error: a server-side exception",
+  "this site can't be reached",
+  "a required part of this site couldn't load",
+  "a required part of this site couldn’t load",
+];
+let activeMapBrowserScrapes = 0;
+const mapBrowserWaitQueue: Array<() => void> = [];
+
+function acquireMapBrowserPermit(
+  signal: AbortSignal | undefined,
+  maxWaitMs: number,
+): Promise<(() => void) | null> {
+  if (signal?.aborted) {
+    return Promise.resolve(null);
+  }
+  const release = () => {
+    activeMapBrowserScrapes--;
+    while (
+      activeMapBrowserScrapes < MAX_MAP_BROWSER_SCRAPES &&
+      mapBrowserWaitQueue.length > 0
+    ) {
+      const wake = mapBrowserWaitQueue.shift();
+      if (wake) {
+        activeMapBrowserScrapes++;
+        wake();
+      }
+    }
+  };
+  if (activeMapBrowserScrapes < MAX_MAP_BROWSER_SCRAPES) {
+    activeMapBrowserScrapes++;
+    return Promise.resolve(release);
+  }
+  const waitMs = Math.min(MAP_BROWSER_WAIT_MS, maxWaitMs);
+  if (waitMs <= 0) {
+    return Promise.resolve(null);
+  }
+  return new Promise(resolve => {
+    const waitSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(waitMs)])
+      : AbortSignal.timeout(waitMs);
+    const grant = () => {
+      waitSignal.removeEventListener("abort", cancel);
+      resolve(release);
+    };
+    const cancel = () => {
+      const idx = mapBrowserWaitQueue.indexOf(grant);
+      if (idx !== -1) {
+        mapBrowserWaitQueue.splice(idx, 1);
+      }
+      resolve(null);
+    };
+    if (waitSignal.aborted) {
+      resolve(null);
+      return;
+    }
+    mapBrowserWaitQueue.push(grant);
+    waitSignal.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+export type MapDiscoveryOutcome =
+  | "links_found"
+  | "verified_single_page"
+  | "dns_error"
+  | "http_not_found"
+  | "ssl_error"
+  | "robots_disallowed"
+  | "blocked_or_challenge"
+  | "http_error"
+  | "unsupported_file"
+  | "timeout";
+
+export interface MapDiscoveryInfo {
+  outcome: MapDiscoveryOutcome;
+  statusCode?: number;
+  landedUrl?: string;
+}
 
 export interface MapResult {
   success: boolean;
@@ -33,6 +139,72 @@ export interface MapResult {
   time_taken: number;
   mapResults: Array<MapDocument>;
   state?: MapState;
+  discovery?: MapDiscoveryInfo;
+}
+
+function isSameMapSite(candidate: string, base: string): boolean {
+  const baseDomain = extractBaseDomain(base);
+  if (baseDomain) {
+    return extractBaseDomain(candidate) === baseDomain;
+  }
+  const baseParsed = URL.parse(base);
+  const candidateParsed = URL.parse(candidate);
+  return Boolean(
+    baseParsed &&
+    candidateParsed &&
+    candidateParsed.origin === baseParsed.origin,
+  );
+}
+
+function isSameMapSubdomain(candidate: string, base: string): boolean {
+  const cHost = URL.parse(candidate)
+    ?.hostname.replace(/^www\./i, "")
+    .toLowerCase();
+  const bHost = URL.parse(base)
+    ?.hostname.replace(/^www\./i, "")
+    .toLowerCase();
+  return Boolean(cHost && bHost && cHost === bHost);
+}
+
+function isMapUtilityPath(pathname: string): boolean {
+  const lower = pathname.toLowerCase();
+  return (
+    lower === "/cdn-cgi" ||
+    lower.startsWith("/cdn-cgi/") ||
+    lower === "/_next" ||
+    lower.startsWith("/_next/")
+  );
+}
+
+function withDefaultMapUserAgent(headers?: ScrapeOptions["headers"]) {
+  if (
+    headers &&
+    Object.keys(headers).some(key => key.toLowerCase() === "user-agent")
+  ) {
+    return headers;
+  }
+  return { "User-Agent": DEFAULT_MAP_USER_AGENT, ...headers };
+}
+
+function isVerifiedCleanSinglePage(rawHtml: string, title?: string): boolean {
+  const visible = rawHtml
+    .replaceAll(
+      /<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi,
+      " ",
+    )
+    .replaceAll(/<!--[\s\S]*?-->/g, " ")
+    .replaceAll(/<[^>]+>/g, " ")
+    .replaceAll(/&(nbsp|#160|#xA0);/gi, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  if (visible.length < MIN_VERIFIED_SINGLE_PAGE_CHARS) {
+    return false;
+  }
+  const lowerTitle = (title ?? "").toLowerCase();
+  const lowerHead = visible.slice(0, 2000).toLowerCase();
+  return !CHALLENGE_MARKERS.some(
+    marker => lowerTitle.includes(marker) || lowerHead.includes(marker),
+  );
 }
 
 function dedupeMapDocumentArray(
@@ -51,6 +223,235 @@ function dedupeMapDocumentArray(
   }
 
   return Array.from(urlMap.values());
+}
+
+function startPageLinkKey(url: string): string {
+  const { hostname, port, pathname, search } = new URL(url);
+  return `${hostname.replace(/^www\./, "")}:${port}${pathname.replace(/\/$/, "")}${search}`;
+}
+
+type StartPageAttempt =
+  | {
+      kind: "html";
+      url: string;
+      statusCode: number;
+      title?: string;
+      description?: string;
+      rawHtml: string;
+      links: Array<string>;
+    }
+  | {
+      kind: "failed";
+      reason:
+        | "dns_error"
+        | "http_not_found"
+        | "ssl_error"
+        | "unsupported_file"
+        | "blocked_status"
+        | "http_error"
+        | "timeout"
+        | "permit_busy"
+        | "transport_error";
+      statusCode?: number;
+      url?: string;
+    };
+
+async function isConfirmedNotFoundHost(
+  targetUrl: string,
+  deadline: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const remainingMs = Math.min(1500, Math.floor(deadline - Date.now()));
+  if (remainingMs < 200 || signal?.aborted) {
+    return false;
+  }
+  const timeoutSignal = signal
+    ? AbortSignal.any([signal, AbortSignal.timeout(remainingMs)])
+    : AbortSignal.timeout(remainingMs);
+  let onAbort: (() => void) | undefined;
+  try {
+    await Promise.race([
+      dnsLookup(new URL(targetUrl).hostname),
+      new Promise<never>((_resolve, reject) => {
+        onAbort = () =>
+          reject(timeoutSignal.reason ?? new Error("DNS check timed out"));
+        if (timeoutSignal.aborted) {
+          onAbort();
+          return;
+        }
+        timeoutSignal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+    return false;
+  } catch (dnsError: unknown) {
+    const parsedDns = errorWithMessageSchema.safeParse(dnsError);
+    return (
+      !timeoutSignal.aborted &&
+      parsedDns.success &&
+      parsedDns.data.code === "ENOTFOUND"
+    );
+  } finally {
+    if (onAbort) {
+      timeoutSignal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
+async function scrapeMapStartPage(
+  url: string,
+  options: ScrapeOptions,
+  internalOptions: InternalOptions,
+  deadline: number,
+  waitFor = 0,
+  isFilePath?: (pathname: string) => boolean,
+): Promise<StartPageAttempt> {
+  const initialRemaining = Math.floor(deadline - Date.now());
+  if (
+    initialRemaining < 1000 ||
+    internalOptions.externalAbort?.signal.aborted
+  ) {
+    return { kind: "failed", reason: "timeout" };
+  }
+  if (waitFor > 0 && !config.PLAYWRIGHT_MICROSERVICE_URL) {
+    return { kind: "failed", reason: "permit_busy" };
+  }
+
+  let releasePermit: (() => void) | null = null;
+  if (waitFor > 0) {
+    releasePermit = await acquireMapBrowserPermit(
+      internalOptions.externalAbort?.signal,
+      Math.max(0, initialRemaining - 2000),
+    );
+    if (!releasePermit) {
+      return {
+        kind: "failed",
+        reason: internalOptions.externalAbort?.signal.aborted
+          ? "timeout"
+          : "permit_busy",
+      };
+    }
+  }
+
+  try {
+    const timeout = Math.floor(deadline - Date.now());
+    if (timeout < 1000 || internalOptions.externalAbort?.signal.aborted) {
+      return { kind: "failed", reason: "timeout" };
+    }
+    const requestHeaders =
+      waitFor > 0 ? options.headers : withDefaultMapUserAgent(options.headers);
+    const result = await scrapeURL(
+      uuidv7(),
+      url,
+      scrapeOptions.parse({
+        ...options,
+        headers: requestHeaders,
+        formats: ["links", "rawHtml"],
+        onlyMainContent: false,
+        proxy: "basic",
+        timeout,
+        waitFor: Math.min(waitFor, Math.floor(timeout / 2)),
+      }),
+      { ...internalOptions, forceEngine: waitFor > 0 ? "playwright" : "fetch" },
+      new CostTracking(),
+    );
+    if (!result.success) {
+      const parsedErr = errorWithMessageSchema.safeParse(result.error);
+      const code = String(parsedErr.success ? (parsedErr.data.code ?? "") : "");
+      const message = String(
+        parsedErr.success
+          ? (parsedErr.data.message ?? result.error ?? "")
+          : (result.error ?? ""),
+      );
+      if (/\bENOTFOUND\b/i.test(message)) {
+        return { kind: "failed", reason: "dns_error" };
+      }
+      if (
+        code === "SCRAPE_DNS_RESOLUTION_ERROR" ||
+        (waitFor === 0 && code === "SCRAPE_ALL_ENGINES_FAILED")
+      ) {
+        if (
+          await isConfirmedNotFoundHost(
+            url,
+            deadline,
+            internalOptions.externalAbort?.signal,
+          )
+        ) {
+          return { kind: "failed", reason: "dns_error" };
+        }
+      }
+      if (code === "SCRAPE_SSL_ERROR") {
+        return { kind: "failed", reason: "ssl_error" };
+      }
+      if (code === "SCRAPE_UNSUPPORTED_FILE_ERROR") {
+        return { kind: "failed", reason: "unsupported_file" };
+      }
+      if (
+        code === "SCRAPE_TIMEOUT" ||
+        internalOptions.externalAbort?.signal.aborted
+      ) {
+        return { kind: "failed", reason: "timeout" };
+      }
+      return { kind: "failed", reason: "transport_error" };
+    }
+
+    const {
+      statusCode,
+      contentType,
+      url: landedUrl,
+      title,
+      description,
+    } = result.document.metadata;
+    const effectiveUrl = landedUrl ?? url;
+    if (statusCode === 404 || statusCode === 410) {
+      return {
+        kind: "failed",
+        reason: "http_not_found",
+        statusCode,
+        url: effectiveUrl,
+      };
+    }
+    if (statusCode === 401 || statusCode === 403 || statusCode === 429) {
+      return {
+        kind: "failed",
+        reason: "blocked_status",
+        statusCode,
+        url: effectiveUrl,
+      };
+    }
+    if (statusCode < 200 || statusCode >= 300) {
+      return {
+        kind: "failed",
+        reason: "http_error",
+        statusCode,
+        url: effectiveUrl,
+      };
+    }
+    const effectivePathname = URL.parse(effectiveUrl)?.pathname;
+    if (
+      (contentType &&
+        !/^(text\/html|application\/xhtml\+xml)\b/i.test(contentType)) ||
+      (!contentType &&
+        Boolean(effectivePathname && isFilePath?.(effectivePathname)))
+    ) {
+      return {
+        kind: "failed",
+        reason: "unsupported_file",
+        statusCode,
+        url: effectiveUrl,
+      };
+    }
+    return {
+      kind: "html",
+      url: effectiveUrl,
+      statusCode,
+      title: typeof title === "string" ? title : undefined,
+      description: typeof description === "string" ? description : undefined,
+      rawHtml: result.document.rawHtml ?? "",
+      links: result.document.links ?? [],
+    };
+  } finally {
+    releasePermit?.();
+  }
 }
 
 interface MapScopeOptions {
@@ -87,21 +488,24 @@ function applyMapScope(
     }
   }
 
-  scoped = scoped.filter(x => isSameDomain(x.url, baseUrl));
+  scoped = scoped.filter(x => isSameMapSite(x.url, baseUrl));
 
   if (!includeSubdomains) {
-    scoped = scoped.filter(x => isSameSubdomain(x.url, baseUrl));
+    scoped = scoped.filter(x => isSameMapSubdomain(x.url, baseUrl));
   }
 
   if (filterByPath && !allowExternalLinks) {
     try {
       const urlObj = new URL(baseUrl);
-      const urlPath = urlObj.pathname;
-      if (urlPath && urlPath !== "/" && urlPath.length > 1) {
+      const urlPath = urlObj.pathname.replace(/\/+$/, "");
+      if (urlPath && urlPath !== "/") {
         scoped = scoped.filter(x => {
           try {
             const linkObj = new URL(x.url);
-            return linkObj.pathname.startsWith(urlPath);
+            return (
+              linkObj.pathname === urlPath ||
+              linkObj.pathname.startsWith(urlPath + "/")
+            );
           } catch {
             return false;
           }
@@ -307,6 +711,7 @@ export async function getMapResults({
   id: providedId,
   zeroDataRetention: requestZeroDataRetention = false,
   ctx,
+  startPageDiscovery = false,
 }: {
   url: string;
   search?: string;
@@ -331,8 +736,11 @@ export async function getMapResults({
   /** The calling request's own zero data retention, on top of the team's. */
   zeroDataRetention?: boolean;
   ctx?: RequestContext;
+  startPageDiscovery?: boolean;
 }): Promise<MapResult> {
   const functionStartTime = Date.now();
+  const startUrl = url;
+  const discoverStartPage = Boolean(startPageDiscovery);
 
   const indexOnly = ctx?.lockdown === true;
 
@@ -340,8 +748,12 @@ export async function getMapResults({
     ? url
     : await resolveRedirects(url, abort, mock);
 
-  // If the resolved URL is on a different domain, replace the hostname
-  if (!isSameDomain(url, resolvedUrl)) {
+  // If the resolved URL is on a different registrable domain, replace the hostname
+  if (
+    !isSameMapSite(url, resolvedUrl) &&
+    extractBaseDomain(url) &&
+    extractBaseDomain(resolvedUrl)
+  ) {
     const urlObj = new URL(url);
     urlObj.hostname = new URL(resolvedUrl).hostname;
 
@@ -350,6 +762,7 @@ export async function getMapResults({
 
   const id = providedId ?? uuidv7();
   let mapResults: Array<MapDocument> = [];
+  let discovery: MapDiscoveryInfo | undefined;
   const zeroDataRetention =
     ctx?.zeroDataRetention === true || requestZeroDataRetention || indexOnly;
 
@@ -366,8 +779,11 @@ export async function getMapResults({
   if (location) {
     rawScrapeOptions.location = location;
   }
-  if (headers) {
-    rawScrapeOptions.headers = headers;
+  const effectiveHeaders = discoverStartPage
+    ? withDefaultMapUserAgent(headers)
+    : headers;
+  if (effectiveHeaders) {
+    rawScrapeOptions.headers = effectiveHeaders;
   }
 
   const sc: StoredCrawl = {
@@ -393,6 +809,13 @@ export async function getMapResults({
   } catch {
     // Robots.txt fetch failed, continue without it
   }
+
+  const scope: MapScopeOptions = {
+    ignoreQueryParameters: crawlerOptions.ignoreQueryParameters ?? true,
+    includeSubdomains,
+    filterByPath,
+    allowExternalLinks,
+  };
 
   // If sitemapOnly is true, only get links from sitemap
   if (crawlerOptions.sitemap === "only") {
@@ -427,41 +850,444 @@ export async function getMapResults({
       mapResults = normalizedResults;
     }
   } else if (crawlerOptions.sitemap === "include" && !indexOnly) {
+    const remainingBeforeSitemap =
+      (crawlerOptions.timeout ?? 30_000) - (Date.now() - functionStartTime);
+    const reserveForStartPage =
+      discoverStartPage && !search
+        ? Math.min(6500, Math.floor(Math.max(0, remainingBeforeSitemap) * 0.45))
+        : 0;
+    const sitemapTimeout =
+      discoverStartPage && !search
+        ? Math.max(
+            1000,
+            Math.min(
+              MAX_SITEMAP_BUDGET_MS,
+              remainingBeforeSitemap - reserveForStartPage,
+            ),
+          )
+        : Math.max(1000, remainingBeforeSitemap);
+    const sitemapCutoff = new AbortController();
+    const sitemapSignal = AbortSignal.any([abort, sitemapCutoff.signal]);
+    let acceptingSitemapUrls = true;
+    const scopedSitemapUrls = new Set<string>();
     try {
       await crawler.tryGetSitemap(
         urls => {
-          mapResults.push(
-            ...urls.map(x => ({
-              url: x,
-            })),
-          );
+          if (!acceptingSitemapUrls) {
+            return;
+          }
+          const batch = urls.map(x => ({ url: x }));
+          mapResults.push(...batch);
+          if (discoverStartPage && !search && !sitemapCutoff.signal.aborted) {
+            for (const doc of applyMapScope(batch, url, scope)) {
+              const parsed = URL.parse(doc.url);
+              if (parsed && !isMapUtilityPath(parsed.pathname)) {
+                scopedSitemapUrls.add(doc.url);
+              }
+            }
+            if (scopedSitemapUrls.size >= limit) {
+              sitemapCutoff.abort();
+            }
+          }
         },
         true,
         false,
-        crawlerOptions.timeout ?? 30_000,
-        abort,
+        sitemapTimeout,
+        sitemapSignal,
         undefined,
         ignoreCache ? 0 : undefined,
       );
     } catch {
       // Silently handle sitemap errors
+    } finally {
+      acceptingSitemapUrls = false;
     }
   }
 
-  const scope: MapScopeOptions = {
-    ignoreQueryParameters: crawlerOptions.ignoreQueryParameters ?? true,
-    includeSubdomains,
-    filterByPath,
-    allowExternalLinks,
-  };
   mapResults = applyMapScope(mapResults, url, scope);
+  let effectiveScopeUrl = url;
+
+  const hooks = installedService()?.hooks;
+  if (
+    discoverStartPage &&
+    !hooks?.has("map.collect") &&
+    crawlerOptions.sitemap === "include" &&
+    !search &&
+    !indexOnly
+  ) {
+    mapResults = mapResults.filter(link => {
+      const parsed = URL.parse(link.url);
+      return Boolean(parsed && !isMapUtilityPath(parsed.pathname));
+    });
+  }
+  const discoveryBudget = Math.min(
+    START_PAGE_BUDGET_MS,
+    (crawlerOptions.timeout ?? 30_000) - (Date.now() - functionStartTime) - 250,
+  );
+  if (
+    discoverStartPage &&
+    !hooks?.has("map.collect") &&
+    crawlerOptions.sitemap === "include" &&
+    !search &&
+    !indexOnly &&
+    !abort.aborted
+  ) {
+    const seedKeys = new Set(
+      [startUrl, resolvedUrl, url].map(seed =>
+        startPageLinkKey(
+          checkAndUpdateURLForMap(
+            seed,
+            crawlerOptions.ignoreQueryParameters ?? true,
+          ).url,
+        ),
+      ),
+    );
+    const hasNonSeedLinks = () =>
+      mapResults.some(link => {
+        const parsed = URL.parse(link.url);
+        return Boolean(
+          parsed &&
+          !isMapUtilityPath(parsed.pathname) &&
+          !seedKeys.has(startPageLinkKey(link.url)),
+        );
+      });
+
+    if (mapResults.length >= limit) {
+      if (hasNonSeedLinks()) {
+        discovery = { outcome: "links_found" };
+      }
+    } else if (discoveryBudget < 1000) {
+      discovery = {
+        outcome: hasNonSeedLinks() ? "links_found" : "timeout",
+      };
+    } else {
+      const deadline = Date.now() + Math.ceil(discoveryBudget);
+      const signal = AbortSignal.any([
+        abort,
+        AbortSignal.timeout(Math.ceil(discoveryBudget)),
+      ]);
+      const internalOptions: InternalOptions = {
+        ctx: mapCtx,
+        teamId,
+        orgId: orgId ?? null,
+        teamFlags: flags,
+        zeroDataRetention,
+        bypassBilling: true,
+        externalAbort: {
+          signal,
+          tier: "external",
+          throwable: () =>
+            signal.reason instanceof Error
+              ? signal.reason
+              : new Error(String(signal.reason ?? "Aborted")),
+        },
+      };
+      const startOrigin = new URL(startUrl).origin;
+      const startBaseDomain = extractBaseDomain(startUrl);
+      const startPathname = new URL(startUrl).pathname.replace(/\/+$/, "");
+      const options: ScrapeOptions = {
+        ...sc.scrapeOptions,
+        // A Map request's caller headers belong to the origin the caller supplied.
+        headers:
+          new URL(resolvedUrl).origin === startOrigin ? headers : undefined,
+      };
+      if (crawlerOptions.useMock) {
+        options.useMock = crawlerOptions.useMock;
+      }
+
+      try {
+        const robotsByOrigin = new Map<
+          string,
+          Promise<ReturnType<typeof crawlToCrawler>>
+        >();
+        if (sc.robots !== undefined) {
+          robotsByOrigin.set(new URL(url).origin, Promise.resolve(crawler));
+        }
+        type RobotsDecision =
+          | "allowed"
+          | "disallowed"
+          | "aborted"
+          | "cap_exceeded";
+        const checkRobots = async (target: string): Promise<RobotsDecision> => {
+          if (signal.aborted) {
+            return "aborted";
+          }
+          const origin = new URL(target).origin;
+          let rules = robotsByOrigin.get(origin);
+          if (!rules) {
+            if (robotsByOrigin.size >= MAX_MAP_ROBOTS_ORIGINS) {
+              return "cap_exceeded";
+            }
+            const originCrawler = crawlToCrawler(
+              id,
+              {
+                ...sc,
+                originUrl: origin,
+                robots: undefined,
+                scrapeOptions: {
+                  ...sc.scrapeOptions,
+                  headers: undefined,
+                },
+              },
+              flags,
+            );
+            rules = originCrawler
+              .getRobotsTxt(false, signal)
+              .then(content => {
+                originCrawler.importRobotsTxt(content);
+                return originCrawler;
+              })
+              .catch((error: unknown) => {
+                if (signal.aborted) {
+                  throw error;
+                }
+                return originCrawler;
+              });
+            robotsByOrigin.set(origin, rules);
+          }
+          try {
+            const originCrawler = await rules;
+            if (signal.aborted) {
+              return "aborted";
+            }
+            return originCrawler.isRobotsAllowed(target)
+              ? "allowed"
+              : "disallowed";
+          } catch {
+            return "aborted";
+          }
+        };
+
+        const resolveScopeForPage = (pageUrl: string): string | null => {
+          if (startBaseDomain) {
+            const pageBaseDomain = extractBaseDomain(pageUrl);
+            if (!pageBaseDomain) {
+              return null;
+            }
+            if (pageBaseDomain === extractBaseDomain(url)) {
+              return url;
+            }
+            const landedObj = new URL(pageUrl);
+            if (!startPathname) {
+              return landedObj.origin;
+            }
+            const scopedObj = new URL(url);
+            scopedObj.protocol = landedObj.protocol;
+            scopedObj.hostname = landedObj.hostname;
+            scopedObj.port = landedObj.port;
+            return scopedObj.toString();
+          }
+          return URL.parse(pageUrl)?.origin === startOrigin ? url : null;
+        };
+
+        const existingKeys = new Set(
+          mapResults.map(link => startPageLinkKey(link.url)),
+        );
+        let robotsDeniedLanding = false;
+        let robotsTimedOut = false;
+        let acceptedScopeUrl = url;
+
+        const additionalLinks = async (page: {
+          url: string;
+          links: Array<string>;
+        }): Promise<Array<MapDocument> | null> => {
+          const scopeUrl = resolveScopeForPage(page.url);
+          if (!scopeUrl) {
+            return null;
+          }
+          const pageRobots = await checkRobots(page.url);
+          if (pageRobots === "disallowed") {
+            robotsDeniedLanding = true;
+            return null;
+          }
+          if (pageRobots !== "allowed") {
+            if (pageRobots === "aborted") {
+              robotsTimedOut = true;
+            }
+            return null;
+          }
+          acceptedScopeUrl = scopeUrl;
+          const pageKey = startPageLinkKey(
+            checkAndUpdateURLForMap(
+              page.url,
+              crawlerOptions.ignoreQueryParameters ?? true,
+            ).url,
+          );
+          const candidates = page.links.flatMap(link => {
+            const target = URL.parse(link);
+            if (
+              !target ||
+              !["http:", "https:"].includes(target.protocol) ||
+              target.username ||
+              target.password ||
+              isMapUtilityPath(target.pathname) ||
+              !isSameMapSite(target.href, scopeUrl) ||
+              crawler.isFile(target.pathname)
+            ) {
+              return [];
+            }
+            target.hash = "";
+            return [{ url: target.href }];
+          });
+          const seen = new Set([...seedKeys, pageKey, ...existingKeys]);
+          const extra: Array<MapDocument> = [];
+          for (const link of applyMapScope(candidates, scopeUrl, scope)) {
+            const key = startPageLinkKey(link.url);
+            if (seen.has(key)) {
+              continue;
+            }
+            seen.add(key);
+            if ((await checkRobots(link.url)) === "allowed") {
+              extra.push(link);
+            }
+            if (signal.aborted || mapResults.length + extra.length >= limit) {
+              break;
+            }
+          }
+          return extra;
+        };
+
+        const isFilePath = (pathname: string) => crawler.isFile(pathname);
+        const resolvedScopeOk = resolveScopeForPage(resolvedUrl) !== null;
+        const [startRobots, resolvedRobots] = await Promise.all([
+          checkRobots(startUrl),
+          resolvedScopeOk
+            ? checkRobots(resolvedUrl)
+            : Promise.resolve("cap_exceeded" as const),
+        ]);
+
+        if (startRobots === "aborted" || resolvedRobots === "aborted") {
+          discovery = {
+            outcome: hasNonSeedLinks() ? "links_found" : "timeout",
+          };
+        } else if (
+          startRobots === "disallowed" ||
+          resolvedRobots === "disallowed"
+        ) {
+          discovery = {
+            outcome: hasNonSeedLinks() ? "links_found" : "robots_disallowed",
+          };
+        } else if (!resolvedScopeOk || resolvedRobots !== "allowed") {
+          discovery = {
+            outcome: hasNonSeedLinks() ? "links_found" : "blocked_or_challenge",
+          };
+        } else {
+          const step1 = await scrapeMapStartPage(
+            resolvedUrl,
+            options,
+            internalOptions,
+            deadline,
+            0,
+            isFilePath,
+          );
+          let extra =
+            step1.kind === "html" ? await additionalLinks(step1) : null;
+          let rendered: StartPageAttempt | null = null;
+
+          const shouldRetryWithBrowser =
+            !hasNonSeedLinks() &&
+            !robotsDeniedLanding &&
+            !robotsTimedOut &&
+            (step1.kind === "html"
+              ? extra !== null && extra.length === 0
+              : step1.reason === "blocked_status" ||
+                step1.reason === "http_error" ||
+                step1.reason === "transport_error");
+
+          if (shouldRetryWithBrowser) {
+            rendered = await scrapeMapStartPage(
+              resolvedUrl,
+              options,
+              internalOptions,
+              deadline,
+              START_PAGE_BROWSER_WAIT_MS,
+              isFilePath,
+            );
+            if (rendered.kind === "html") {
+              const renderedExtra = await additionalLinks(rendered);
+              if (renderedExtra !== null) {
+                extra = renderedExtra;
+              }
+            }
+          }
+
+          if (extra && extra.length > 0) {
+            if (!hasNonSeedLinks() && !isSameMapSite(acceptedScopeUrl, url)) {
+              effectiveScopeUrl = acceptedScopeUrl;
+            }
+            mapResults = mapResults.concat(extra).slice(0, limit);
+          }
+
+          const finalAttempt =
+            rendered &&
+            !(rendered.kind === "failed" && rendered.reason === "permit_busy")
+              ? rendered
+              : step1;
+          if (hasNonSeedLinks()) {
+            discovery = {
+              outcome: "links_found",
+              statusCode: finalAttempt.statusCode,
+              landedUrl: finalAttempt.url,
+            };
+          } else if (robotsDeniedLanding) {
+            discovery = { outcome: "robots_disallowed" };
+          } else if (robotsTimedOut) {
+            discovery = { outcome: "timeout" };
+          } else if (rendered?.kind === "html") {
+            const normalizedLanded = checkAndUpdateURLForMap(
+              rendered.url,
+              crawlerOptions.ignoreQueryParameters ?? true,
+            ).url;
+            const isSubpathScoped = Boolean(
+              filterByPath && !allowExternalLinks && startPathname,
+            );
+            discovery = {
+              outcome:
+                !isSubpathScoped &&
+                isVerifiedCleanSinglePage(rendered.rawHtml, rendered.title)
+                  ? "verified_single_page"
+                  : "blocked_or_challenge",
+              statusCode: rendered.statusCode,
+              landedUrl: normalizedLanded,
+            };
+          } else {
+            const failure =
+              finalAttempt.kind === "failed" ? finalAttempt : null;
+            const reason = failure?.reason;
+            discovery = {
+              outcome:
+                reason === "dns_error"
+                  ? "dns_error"
+                  : reason === "http_not_found"
+                    ? "http_not_found"
+                    : reason === "ssl_error"
+                      ? "ssl_error"
+                      : reason === "unsupported_file"
+                        ? "unsupported_file"
+                        : reason === "timeout"
+                          ? "timeout"
+                          : reason === "http_error"
+                            ? "http_error"
+                            : "blocked_or_challenge",
+              statusCode: finalAttempt.statusCode,
+              landedUrl: finalAttempt.url,
+            };
+          }
+        }
+      } catch {
+        // Optional discovery must not discard sitemap results.
+        discovery = {
+          outcome: hasNonSeedLinks() ? "links_found" : "timeout",
+        };
+      }
+    }
+  }
 
   const mapState: MapState = {};
-  const hooks = installedService()?.hooks;
   if (hooks?.has("map.collect")) {
     mapResults = await applyMapCollectHook(mapResults, {
       ctx: mapCtx,
-      url,
+      url: effectiveScopeUrl,
       limit,
       scope,
       search,
@@ -482,7 +1308,7 @@ export async function getMapResults({
     if (hooks?.has("map.filter")) {
       mapResults = await applyMapFilterHook(mapResults, {
         ctx: mapCtx,
-        url,
+        url: effectiveScopeUrl,
         limit,
         state: mapState,
       });
@@ -491,13 +1317,17 @@ export async function getMapResults({
 
   const totalTimeMs = Date.now() - functionStartTime;
 
-  return {
+  const mapOutput: MapResult = {
     success: true,
     mapResults,
     job_id: id,
     time_taken: totalTimeMs,
     state: mapState,
   };
+  if (discovery) {
+    mapOutput.discovery = discovery;
+  }
+  return mapOutput;
 }
 
 export async function buildPromptWithWebsiteStructure({

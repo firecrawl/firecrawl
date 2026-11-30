@@ -80,6 +80,19 @@ export async function mapController(
   let timeoutHandle: NodeJS.Timeout | null = null;
 
   const abort = new AbortController();
+  // Discovery runs only when no hosted map.collect extension owns discovery.
+  const discoverStartPage = !installedService()?.hooks.has("map.collect");
+  const cancelOnClose = () => {
+    if (!res.writableEnded) {
+      abort.abort();
+    }
+  };
+  if (discoverStartPage) {
+    res.once("close", cancelOnClose);
+    if (res.destroyed) {
+      cancelOnClose();
+    }
+  }
   try {
     const mapPromise = getMapResults({
       url: req.body.url,
@@ -104,6 +117,7 @@ export async function mapController(
       headers: req.body.headers,
       id: mapId,
       ctx,
+      startPageDiscovery: discoverStartPage,
     });
     if (req.body.timeout !== undefined) {
       const timeoutPromise = new Promise<never>((_resolve, reject) => {
@@ -116,7 +130,13 @@ export async function mapController(
     } else {
       result = await mapPromise;
     }
-  } catch (error) {
+  } catch (error: unknown) {
+    if (res.destroyed) {
+      if (error !== abort.signal.reason) {
+        logger.warn("Map failed after client disconnected", { mapId, error });
+      }
+      return;
+    }
     if (error instanceof MapTimeoutError) {
       return res.status(408).json({
         success: false,
@@ -128,6 +148,9 @@ export async function mapController(
       throw error;
     }
   } finally {
+    if (discoverStartPage) {
+      res.off("close", cancelOnClose);
+    }
     if (timeoutHandle) {
       clearTimeout(timeoutHandle);
     }
@@ -211,5 +234,22 @@ export async function mapController(
     ...(warning && { warning }),
   });
 
-  return res.status(200).json(response);
+  if (!res.destroyed) {
+    if (result.discovery) {
+      res.setHeader?.("X-Firecrawl-Map-Outcome", result.discovery.outcome);
+      if (result.discovery.statusCode !== undefined) {
+        res.setHeader?.(
+          "X-Firecrawl-Map-Status-Code",
+          String(result.discovery.statusCode),
+        );
+      }
+      if (result.discovery.landedUrl) {
+        res.setHeader?.(
+          "X-Firecrawl-Map-Landed-Url",
+          result.discovery.landedUrl,
+        );
+      }
+    }
+    return res.status(200).json(response);
+  }
 }
