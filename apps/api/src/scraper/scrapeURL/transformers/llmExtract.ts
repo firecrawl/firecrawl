@@ -10,7 +10,12 @@ import type { Logger } from "winston";
 import type { Meta } from "..";
 import { logger } from "../../../lib/logger";
 import { modelPrices } from "../../../lib/model-prices";
-import type { JSONValue, LanguageModel, RepairTextFunction } from "ai";
+import type {
+  JSONValue,
+  LanguageModel,
+  LanguageModelUsage,
+  RepairTextFunction,
+} from "ai";
 import {
   generateObject,
   generateText,
@@ -1037,6 +1042,42 @@ export async function generateCompletions({
       });
     };
 
+    const recordGenerateObjectUsage = (
+      usage: LanguageModelUsage | undefined,
+      gcDetails: string,
+    ) => {
+      const input = usage?.inputTokens ?? 0;
+      const output = usage?.outputTokens ?? 0;
+      costTrackingOptions.costTracking.addCall({
+        type: "other",
+        metadata: {
+          ...costTrackingOptions.metadata,
+          gcDetails,
+          gcModel: modelId,
+        },
+        tokens: { input, output },
+        model: modelId,
+        cost: calculateCost(modelId, input, output),
+      });
+    };
+
+    const generateObjectWithUsage = async (
+      targetModel: LanguageModel,
+      gcDetails: string,
+    ) => {
+      const response = await callGenerateObject(targetModel).catch(
+        (error: unknown) => {
+          // The provider can report billable usage even when no object was parsed.
+          if (NoObjectGeneratedError.isInstance(error) && error.usage) {
+            recordGenerateObjectUsage(error.usage, gcDetails);
+          }
+          throw error;
+        },
+      );
+      recordGenerateObjectUsage(response.usage, gcDetails);
+      return response;
+    };
+
     logger.debug("Generating object...", {
       generateObjectConfig: {
         ...baseConfig,
@@ -1058,25 +1099,7 @@ export async function generateCompletions({
         }
       | undefined;
     try {
-      result = await callGenerateObject(currentModel);
-      costTrackingOptions.costTracking.addCall({
-        type: "other",
-        metadata: {
-          ...costTrackingOptions.metadata,
-          gcDetails: "generateObject",
-          gcModel: modelId,
-        },
-        tokens: {
-          input: result.usage?.inputTokens ?? 0,
-          output: result.usage?.outputTokens ?? 0,
-        },
-        model: modelId,
-        cost: calculateCost(
-          modelId,
-          result.usage?.inputTokens ?? 0,
-          result.usage?.outputTokens ?? 0,
-        ),
-      });
+      result = await generateObjectWithUsage(currentModel, "generateObject");
     } catch (error: unknown) {
       lastError = toError(error);
       if (
@@ -1093,25 +1116,10 @@ export async function generateCompletions({
             ? currentModel
             : currentModel.modelId;
         try {
-          result = await callGenerateObject(currentModel);
-          costTrackingOptions.costTracking.addCall({
-            type: "other",
-            metadata: {
-              ...costTrackingOptions.metadata,
-              gcDetails: "generateObject fallback",
-              gcModel: modelId,
-            },
-            tokens: {
-              input: result.usage?.inputTokens ?? 0,
-              output: result.usage?.outputTokens ?? 0,
-            },
-            model: modelId,
-            cost: calculateCost(
-              modelId,
-              result.usage?.inputTokens ?? 0,
-              result.usage?.outputTokens ?? 0,
-            ),
-          });
+          result = await generateObjectWithUsage(
+            currentModel,
+            "generateObject fallback",
+          );
         } catch (retryError: unknown) {
           lastError = toError(retryError);
           logger.error("Failed with fallback model", {

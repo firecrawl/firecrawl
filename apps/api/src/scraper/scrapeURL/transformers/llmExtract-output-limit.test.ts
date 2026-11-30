@@ -36,7 +36,7 @@ import { CostTracking } from "../../../lib/cost-tracking";
 
 const noopLogger = createLogger({ silent: true });
 
-function run() {
+function run(costTracking = new CostTracking()) {
   return generateCompletions({
     logger: noopLogger,
     options: {
@@ -48,19 +48,25 @@ function run() {
     markdown: "page",
     model: new MockLanguageModelV3({ modelId: "gpt-4o-mini" }),
     retryModel: new MockLanguageModelV3({ modelId: "gpt-4.1-mini" }),
-    costTrackingOptions: { costTracking: new CostTracking(), metadata: {} },
+    costTrackingOptions: { costTracking, metadata: {} },
     metadata: { teamId: "test-team" },
   });
 }
 
 // Mirrors the SDK: the repair hook runs on the unparseable text, and the call
 // fails if it returns null.
-function respondWith(text: string, finishReason: "length" | "stop") {
+function respondWith(
+  text: string,
+  finishReason: "length" | "stop",
+  tryRepair = true,
+) {
   mocks.generateObject.mockImplementationOnce(async args => {
-    const repaired = await args.experimental_repairText?.({
-      text,
-      error: new JSONParseError({ text, cause: new Error("parse failed") }),
-    });
+    const repaired = tryRepair
+      ? await args.experimental_repairText?.({
+          text,
+          error: new JSONParseError({ text, cause: new Error("parse failed") }),
+        })
+      : undefined;
     if (repaired !== null && repaired !== undefined) {
       const parsed: unknown = JSON.parse(repaired);
       return {
@@ -77,16 +83,16 @@ function respondWith(text: string, finishReason: "length" | "stop") {
         modelId: "gpt-4o-mini",
       },
       usage: {
-        inputTokens: 0,
-        outputTokens: 0,
-        totalTokens: 0,
+        inputTokens: 40,
+        outputTokens: 20,
+        totalTokens: 60,
         inputTokenDetails: {
-          noCacheTokens: 0,
+          noCacheTokens: 40,
           cacheReadTokens: undefined,
           cacheWriteTokens: undefined,
         },
         outputTokenDetails: {
-          textTokens: 0,
+          textTokens: 20,
           reasoningTokens: undefined,
         },
       },
@@ -120,20 +126,54 @@ describe("isTruncatedJson", () => {
 
 describe("generateCompletions at the output token limit", () => {
   it("returns nothing and skips the LLM repair when output was cut off", async () => {
+    const costTracking = new CostTracking();
     respondWith('{"items": ["a", "b", "c', "length");
 
-    await expect(run()).rejects.toThrow(
+    await expect(run(costTracking)).rejects.toThrow(
       "the extracted data exceeded the model's maximum output length",
     );
     expect(mocks.generateText).not.toHaveBeenCalled();
+    expect(costTracking.calls).toMatchObject([
+      { model: "gpt-4o-mini", tokens: { input: 40, output: 20 } },
+    ]);
+    expect(costTracking.toJSON().totalCost).toBeGreaterThan(0);
+  });
+
+  it("records a truncated fallback response against the fallback model", async () => {
+    const costTracking = new CostTracking();
+    mocks.generateObject.mockRejectedValueOnce(new Error("Quota exceeded"));
+    respondWith('{"items": ["a", "b", "c', "length");
+
+    await expect(run(costTracking)).rejects.toThrow("could not parse");
+    expect(mocks.generateObject).toHaveBeenCalledTimes(2);
+    expect(costTracking.calls).toMatchObject([
+      { model: "gpt-4.1-mini", tokens: { input: 40, output: 20 } },
+    ]);
+    expect(costTracking.toJSON().totalCost).toBeGreaterThan(0);
   });
 
   it("still repairs complete output wrapped in a code block", async () => {
+    const costTracking = new CostTracking();
     respondWith('```json\n{"items": ["a"]}\n```', "stop");
 
-    const result = await run();
+    const result = await run(costTracking);
 
     expect(result.extract).toEqual({ items: ["a"] });
     expect(mocks.generateText).not.toHaveBeenCalled();
+    expect(costTracking.calls).toMatchObject([
+      { model: "gpt-4o-mini", tokens: { input: 1, output: 1 } },
+    ]);
+  });
+
+  it("records usage once when recovering a JSON object from the SDK error", async () => {
+    const costTracking = new CostTracking();
+    respondWith('```json\n{"items": ["a"]}\n```', "stop", false);
+
+    const result = await run(costTracking);
+
+    expect(result.extract).toEqual({ items: ["a"] });
+    expect(costTracking.calls).toMatchObject([
+      { model: "gpt-4o-mini", tokens: { input: 40, output: 20 } },
+    ]);
   });
 });
