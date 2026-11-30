@@ -10,6 +10,7 @@ type TransientReason = 'collected' | 'already_handled' | 'fetch_protocol' | 'tar
 const DEFAULT_LOG_INTERVAL_MS = 60_000;
 const MAX_CLASSIFY_LENGTH = 2048;
 const MAX_LOG_LENGTH = 200;
+const MAX_STACK_LOG_LENGTH = 1000;
 
 const DISALLOWED_PROTOCOL_RE = /invalid http status code|unsafe header/i;
 const COLLECTED_RE =
@@ -19,9 +20,12 @@ const ROUTE_API_PREFIX_RE = /\broute\.(?:abort|continue|fulfill|fallback|fetch):
 const ROUTE_CALLBACK_RE = /while running route callback/i;
 const FETCH_STALE_RE =
   /no resource with given identifier|invalid interceptionid|request is not paused|interception id not found|cannot continue request/i;
-const FETCH_PROTOCOL_RE = /protocol error\s*\(fetch\.[^)]*\)/i;
+const FETCH_STALE_PROTOCOL_RE =
+  /protocol error\s*\(fetch\.(?:continuerequest|failrequest|fulfillrequest|continueresponse)\):\s*(?:no resource with given identifier|invalid interceptionid|request is not paused|interception id not found|cannot continue request|session closed|target closed|inspected target navigated or closed)/i;
 const ROUTE_TARGET_CLOSED_RE =
   /target page, context or browser has been closed|target closed|page crashed|frame was detached|request context disposed|execution context was destroyed|cannot find context with specified id|(?:page|context)(?:\s+(?:has\s+been|was))?\s+closed/i;
+const URL_TOKEN_RE =
+  /(?:(?:blob:|view-source:)+)?(?:[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s"'<>)\]]+|data:[^\s"'<>)\]]+)/g;
 
 const truncate = (s: string, max = MAX_LOG_LENGTH): string =>
   s.length <= max ? s : `${s.slice(0, max - 3)}...`;
@@ -38,39 +42,6 @@ const extractMessage = (error: unknown): string => {
     return 'Unknown error';
   }
 };
-
-const summarizeError = (error: unknown): string =>
-  truncate(extractMessage(error).split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? 'Unknown error');
-
-const classifyChain = (error: unknown, includeTargetClosed: boolean): TransientReason | null => {
-  const seen = new Set<unknown>();
-  for (let cur: unknown = error; cur !== undefined && cur !== null && !seen.has(cur); ) {
-    seen.add(cur);
-    const name =
-      cur instanceof Error
-        ? cur.name
-        : typeof cur === 'object' && typeof (cur as { name?: unknown }).name === 'string'
-          ? (cur as { name: string }).name
-          : '';
-    const message = extractMessage(cur).slice(0, MAX_CLASSIFY_LENGTH);
-    if (DISALLOWED_PROTOCOL_RE.test(message)) return null;
-    if (COLLECTED_RE.test(message)) return 'collected';
-    if (ALREADY_HANDLED_RE.test(message)) return 'already_handled';
-    if (FETCH_STALE_RE.test(message) || FETCH_PROTOCOL_RE.test(message)) return 'fetch_protocol';
-    if (
-      ROUTE_CALLBACK_RE.test(message) ||
-      (ROUTE_API_PREFIX_RE.test(message) && ROUTE_TARGET_CLOSED_RE.test(message)) ||
-      (includeTargetClosed && (name === 'TargetClosedError' || ROUTE_TARGET_CLOSED_RE.test(message)))
-    ) {
-      return 'target_closed';
-    }
-    cur = typeof cur === 'object' ? (cur as { cause?: unknown }).cause : undefined;
-  }
-  return null;
-};
-
-export const isTransientRouteError = (error: unknown): boolean => classifyChain(error, true) !== null;
-export const isRecoverablePlaywrightRejection = (reason: unknown): boolean => classifyChain(reason, false) !== null;
 
 export const sanitizeUrlForLog = (rawUrl: string): string => {
   let prefix = '';
@@ -96,6 +67,72 @@ export const sanitizeUrlForLog = (rawUrl: string): string => {
   return truncate(`${prefix}${cleaned}`);
 };
 
+export const redactUrlsInText = (text: string): string =>
+  text.replace(URL_TOKEN_RE, (raw) => sanitizeUrlForLog(raw));
+
+const summarizeError = (error: unknown): string => {
+  const firstLine =
+    extractMessage(error)
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find(Boolean) ?? 'Unknown error';
+  return truncate(redactUrlsInText(firstLine));
+};
+
+const serializeSafeError = (
+  error: unknown,
+): { name: string; message: string; stack?: string } => {
+  const name = error instanceof Error && error.name ? error.name : 'Error';
+  const message = truncate(redactUrlsInText(extractMessage(error)), MAX_LOG_LENGTH);
+  const rawStack =
+    error instanceof Error && typeof error.stack === 'string'
+      ? error.stack
+      : undefined;
+  return rawStack
+    ? {
+        name,
+        message,
+        stack: truncate(redactUrlsInText(rawStack), MAX_STACK_LOG_LENGTH),
+      }
+    : { name, message };
+};
+
+const classifyChain = (error: unknown, includeTargetClosed: boolean): TransientReason | null => {
+  const seen = new Set<unknown>();
+  let matched: TransientReason | null = null;
+  for (let cur: unknown = error; cur !== undefined && cur !== null && !seen.has(cur); ) {
+    seen.add(cur);
+    const name =
+      cur instanceof Error
+        ? cur.name
+        : typeof cur === 'object' && typeof (cur as { name?: unknown }).name === 'string'
+          ? (cur as { name: string }).name
+          : '';
+    const message = extractMessage(cur).slice(0, MAX_CLASSIFY_LENGTH);
+    if (DISALLOWED_PROTOCOL_RE.test(message)) return null;
+    if (matched === null) {
+      if (COLLECTED_RE.test(message)) {
+        matched = 'collected';
+      } else if (ALREADY_HANDLED_RE.test(message)) {
+        matched = 'already_handled';
+      } else if (FETCH_STALE_RE.test(message) || FETCH_STALE_PROTOCOL_RE.test(message)) {
+        matched = 'fetch_protocol';
+      } else if (
+        ROUTE_CALLBACK_RE.test(message) ||
+        (ROUTE_API_PREFIX_RE.test(message) && ROUTE_TARGET_CLOSED_RE.test(message)) ||
+        (includeTargetClosed && (name === 'TargetClosedError' || ROUTE_TARGET_CLOSED_RE.test(message)))
+      ) {
+        matched = 'target_closed';
+      }
+    }
+    cur = typeof cur === 'object' ? (cur as { cause?: unknown }).cause : undefined;
+  }
+  return matched;
+};
+
+export const isTransientRouteError = (error: unknown): boolean => classifyChain(error, true) !== null;
+export const isRecoverablePlaywrightRejection = (reason: unknown): boolean => classifyChain(reason, false) !== null;
+
 export const createRouteErrorGuard = ({
   logIntervalMs = DEFAULT_LOG_INTERVAL_MS,
   now = () => Date.now(),
@@ -103,7 +140,12 @@ export const createRouteErrorGuard = ({
 }: { logIntervalMs?: number; now?: () => number; logger?: Logger } = {}) => {
   const buckets = new Map<string, { count: number; lastLoggedAt: number | null; suppressed: number }>();
 
-  const warnThrottled = (source: 'route' | 'unhandled_rejection', reason: TransientReason, detail: string, error: unknown) => {
+  const warnThrottled = (
+    source: 'route' | 'unhandled_rejection',
+    reason: TransientReason,
+    error: unknown,
+    url?: string,
+  ) => {
     const key = `${source}:${reason}`;
     const bucket = buckets.get(key) ?? { count: 0, lastLoggedAt: null, suppressed: 0 };
     buckets.set(key, bucket);
@@ -113,10 +155,17 @@ export const createRouteErrorGuard = ({
       bucket.suppressed += 1;
       return;
     }
-    const suppressedPart = bucket.suppressed > 0 ? ` suppressed=${bucket.suppressed}` : '';
+    const suppressed = bucket.suppressed;
     bucket.suppressed = 0;
     bucket.lastLoggedAt = t;
-    logger.warn(`[playwright-route] ${detail} (reason=${reason} count=${bucket.count}${suppressedPart}): ${summarizeError(error)}`);
+    logger.warn('Suppressed transient Playwright route error', {
+      source,
+      reason,
+      ...(url ? { url } : {}),
+      count: bucket.count,
+      suppressed,
+      error: summarizeError(error),
+    });
   };
 
   return {
@@ -135,15 +184,21 @@ export const createRouteErrorGuard = ({
           } catch {}
           const reason = classifyChain(error, true);
           if (reason) {
-            warnThrottled('route', reason, `Suppressed transient route error url=${safeUrl}`, error);
+            warnThrottled('route', reason, error, safeUrl);
             return;
           }
-          logger.error(`[playwright-route] Unexpected error in route handler (url=${safeUrl}):`, error);
+          logger.error('Unexpected error in Playwright route handler', {
+            url: safeUrl,
+            error: serializeSafeError(error),
+          });
           try {
             await route.abort('failed');
           } catch (abortError) {
             if (!isTransientRouteError(abortError)) {
-              logger.error(`[playwright-route] Failed to abort route after unexpected error (url=${safeUrl}): ${summarizeError(abortError)}`);
+              logger.error('Failed to abort Playwright route after unexpected error', {
+                url: safeUrl,
+                error: summarizeError(abortError),
+              });
             }
           }
         }
@@ -152,7 +207,7 @@ export const createRouteErrorGuard = ({
     handleUnhandledRejection: (reason: unknown): boolean => {
       const transientReason = classifyChain(reason, false);
       if (!transientReason) return false;
-      warnThrottled('unhandled_rejection', transientReason, 'Suppressed late unhandled Playwright route rejection', reason);
+      warnThrottled('unhandled_rejection', transientReason, reason);
       return true;
     },
   };
@@ -177,7 +232,9 @@ export const installUnhandledRejectionGuard = ({
 
   const listener = (reason: unknown) => {
     if (routeGuard.handleUnhandledRejection(reason)) return;
-    logger.error('[playwright-service] Unhandled fatal promise rejection:', reason);
+    logger.error('Unhandled fatal promise rejection in Playwright service', {
+      error: serializeSafeError(reason),
+    });
     onFatal(reason);
   };
   target.on('unhandledRejection', listener);

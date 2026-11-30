@@ -6,6 +6,7 @@ import {
   installUnhandledRejectionGuard,
   isRecoverablePlaywrightRejection,
   isTransientRouteError,
+  redactUrlsInText,
   sanitizeUrlForLog,
 } from './route_guard';
 
@@ -22,8 +23,7 @@ const createMockLogger = () => {
   };
 };
 
-test('classifies Playwright GC eviction, route errors, multi-hop causes, and rejects broad non-route errors', () => {
-  // Playwright GC eviction errors match both route and process scopes.
+test('classifies Playwright GC eviction, stale Fetch interceptions, multi-hop causes, and rejects non-stale Fetch or disallowed causes', () => {
   const gcAbort = new Error(
     'route.abort: The object has been collected to prevent unbounded heap growth.',
   );
@@ -38,6 +38,9 @@ test('classifies Playwright GC eviction, route errors, multi-hop causes, and rej
       'Protocol error (Fetch.continueRequest): No resource with given identifier found',
     ),
     new Error('Protocol error (Fetch.failRequest): Invalid InterceptionId.'),
+    new Error(
+      'Protocol error (Fetch.continueRequest): Session closed. Most likely the page has been closed.',
+    ),
     new Error(
       '"Target page, context or browser has been closed" while running route callback.',
     ),
@@ -60,13 +63,16 @@ test('classifies Playwright GC eviction, route errors, multi-hop causes, and rej
     false,
   );
 
-  // Dead browser, generic session closed, non-Fetch CDP, disallowed Fetch, and programming bugs stay non-transient.
+  // Dead browser, generic session closed, non-stale Fetch CDP errors, disallowed Fetch, and programming bugs stay non-transient.
   for (const err of [
     new Error('Browser has been closed'),
     new Error('Database session closed unexpectedly'),
     new Error('Protocol error (Runtime.evaluate): SyntaxError'),
     new Error('Protocol error (Page.navigate): net::ERR_FAILED'),
     new Error('Protocol error (Network.setExtraHTTPHeaders): failed'),
+    new Error('Protocol error (Fetch.enable): Internal error'),
+    new Error('Protocol error (Fetch.fulfillRequest): Invalid base64 body'),
+    new Error('Protocol error (Fetch.continueWithAuth): Unexpected challenge response'),
     new Error(
       'Protocol error (Fetch.fulfillRequest): Invalid http status code or phrase',
     ),
@@ -93,16 +99,25 @@ test('classifies Playwright GC eviction, route errors, multi-hop causes, and rej
   assert.equal(isTransientRouteError(a), false);
   assert.equal(isRecoverablePlaywrightRejection(a), false);
 
-  // Disallowed protocol error is never suppressed even with a transient cause.
+  // Disallowed protocol error is never suppressed — whether outer OR nested under a transient/callback wrapper.
   const disallowedWithCause = Object.assign(
     new Error('Protocol error (Fetch.fulfillRequest): Unsafe header'),
     { cause: hop3 },
   );
   assert.equal(isTransientRouteError(disallowedWithCause), false);
   assert.equal(isRecoverablePlaywrightRejection(disallowedWithCause), false);
+
+  const nestedDisallowed = Object.assign(
+    new Error('"Failed" while running route callback.'),
+    {
+      cause: new Error('Protocol error (Fetch.fulfillRequest): Unsafe header'),
+    },
+  );
+  assert.equal(isTransientRouteError(nestedDisallowed), false);
+  assert.equal(isRecoverablePlaywrightRejection(nestedDisallowed), false);
 });
 
-test('sanitizeUrlForLog redacts nested blob/view-source credentials, p@ss userinfo, queries, and data bodies', () => {
+test('sanitizeUrlForLog and redactUrlsInText redact nested credentials, queries, and embedded error URLs', () => {
   assert.equal(
     sanitizeUrlForLog(
       'https://user:secret@example.com:8443/path/to/app.js?token=abc#section',
@@ -145,9 +160,17 @@ test('sanitizeUrlForLog redacts nested blob/view-source credentials, p@ss userin
     'data:image/png;base64',
   );
   assert.equal(sanitizeUrlForLog('about:blank'), 'about:blank');
+
+  const redacted = redactUrlsInText(
+    'Failed fetching https://admin:hunter2@example.com/api/v1?api_key=xyz#frag in callback',
+  );
+  assert.equal(
+    redacted,
+    'Failed fetching https://example.com/api/v1 in callback',
+  );
 });
 
-test('guardRouteHandler absorbs Playwright GC eviction without a second abort and throttles warnings', async () => {
+test('guardRouteHandler absorbs Playwright GC eviction with structured redacted logs and throttles warnings', async () => {
   let nowMs = 1_000;
   const { logger, warnings, errors } = createMockLogger();
   const guard = createRouteErrorGuard({
@@ -161,13 +184,12 @@ test('guardRouteHandler absorbs Playwright GC eviction without a second abort an
     abort: async () => {
       abortCalls += 1;
       throw new Error(
-        'route.abort: The object has been collected to prevent unbounded heap growth.',
+        'route.abort: The object has been collected to prevent unbounded heap growth for https://user:pw@example.com/img.png?api_key=secret',
       );
     },
   };
   const req = { url: () => 'https://example.com/img.png?api_key=secret' };
 
-  // Unawaited return promise must still be caught cleanly.
   const wrapped = guard.guardRouteHandler((route: typeof collectedRoute) =>
     route.abort(),
   );
@@ -176,27 +198,39 @@ test('guardRouteHandler absorbs Playwright GC eviction without a second abort an
   await wrapped(collectedRoute, req);
   await wrapped(collectedRoute, req);
 
-  // Only the handler's own abort() ran — never retried with a 2nd abort('failed').
   assert.equal(abortCalls, 3);
   assert.equal(errors.length, 0);
   assert.equal(warnings.length, 1);
-  assert.match(String(warnings[0][0]), /reason=collected count=1\b/);
-  assert.doesNotMatch(String(warnings[0][0]), /api_key=secret/);
+  assert.equal(warnings[0][0], 'Suppressed transient Playwright route error');
+  assert.deepEqual(warnings[0][1], {
+    source: 'route',
+    reason: 'collected',
+    url: 'https://example.com/img.png',
+    count: 1,
+    suppressed: 0,
+    error:
+      'route.abort: The object has been collected to prevent unbounded heap growth for https://example.com/img.png',
+  });
+  assert.doesNotMatch(JSON.stringify(warnings[0]), /api_key=secret|user:pw/);
 
   nowMs += 60_000;
   await wrapped(collectedRoute, req);
   assert.equal(warnings.length, 2);
-  assert.match(
-    String(warnings[1][0]),
-    /reason=collected count=4 suppressed=2\b/,
-  );
+  assert.deepEqual(warnings[1][1], {
+    source: 'route',
+    reason: 'collected',
+    url: 'https://example.com/img.png',
+    count: 4,
+    suppressed: 2,
+    error:
+      'route.abort: The object has been collected to prevent unbounded heap growth for https://example.com/img.png',
+  });
 });
 
-test('guardRouteHandler fails closed on pre-settlement errors and absorbs post-settlement already-handled abort', async () => {
+test('guardRouteHandler fails closed on unexpected errors, redacts error stack URLs, and absorbs post-settlement already-handled abort', async () => {
   const { logger, warnings, errors } = createMockLogger();
   const guard = createRouteErrorGuard({ logger });
 
-  // Pre-settlement unexpected error (even containing "session closed") triggers fail-closed abort('failed').
   const abortCodes: Array<string | undefined> = [];
   const preSettlementRoute = {
     abort: async (code?: string) => {
@@ -204,16 +238,19 @@ test('guardRouteHandler fails closed on pre-settlement errors and absorbs post-s
     },
   };
   const preSettlementHandler = guard.guardRouteHandler(async () => {
-    throw new Error('Database session closed unexpectedly');
+    throw new Error(
+      'Database session closed unexpectedly on https://user:secret@example.com/page?token=123',
+    );
   });
   await preSettlementHandler(preSettlementRoute, {
-    url: () => 'https://example.com/page',
+    url: () => 'https://example.com/page?token=123',
   });
   assert.deepEqual(abortCodes, ['failed']);
   assert.equal(warnings.length, 0);
   assert.equal(errors.length, 1);
+  assert.equal(errors[0][0], 'Unexpected error in Playwright route handler');
+  assert.doesNotMatch(JSON.stringify(errors[0]), /token=123|user:secret/);
 
-  // Post-settlement unexpected throw after route.continue() absorbs Route is already handled! with no 2nd error.
   let continued = 0;
   let postAbortCalls = 0;
   const postSettlementRoute = {
@@ -281,7 +318,15 @@ test('installUnhandledRejectionGuard guards against double registration, survive
     );
     assert.equal(fatalReasons.length, 0);
     assert.equal(warnings.length, 1);
-    assert.match(String(warnings[0][0]), /reason=collected count=1\b/);
+    assert.equal(warnings[0][0], 'Suppressed transient Playwright route error');
+    assert.deepEqual(warnings[0][1], {
+      source: 'unhandled_rejection',
+      reason: 'collected',
+      count: 1,
+      suppressed: 0,
+      error:
+        'route.abort: The object has been collected to prevent unbounded heap growth.',
+    });
 
     nowMs += 60_000;
     emitter.emit(
@@ -291,12 +336,15 @@ test('installUnhandledRejectionGuard guards against double registration, survive
       ),
     );
     assert.equal(warnings.length, 2);
-    assert.match(
-      String(warnings[1][0]),
-      /reason=collected count=3 suppressed=1\b/,
-    );
+    assert.deepEqual(warnings[1][1], {
+      source: 'unhandled_rejection',
+      reason: 'collected',
+      count: 3,
+      suppressed: 1,
+      error:
+        'route.abort: The object has been collected to prevent unbounded heap growth.',
+    });
 
-    // Dead browser and non-route protocol/generic errors MUST escalate to onFatal exactly once.
     const browserClosed = new Error('Browser has been closed');
     const runtimeEval = new Error('Protocol error (Runtime.evaluate): SyntaxError');
     const genericSession = new Error('Database session closed unexpectedly');
@@ -306,9 +354,13 @@ test('installUnhandledRejectionGuard guards against double registration, survive
 
     assert.deepEqual(fatalReasons, [browserClosed, runtimeEval, genericSession]);
     assert.equal(errors.length, 3);
+    assert.equal(
+      errors[0][0],
+      'Unhandled fatal promise rejection in Playwright service',
+    );
   } finally {
     dispose1();
-    dispose1(); // Idempotent dispose.
+    dispose1();
   }
 
   assert.equal(emitter.listenerCount('unhandledRejection'), 0);
