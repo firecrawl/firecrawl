@@ -45,6 +45,7 @@ export type ModelPriceEntry = {
   max_output_tokens?: number;
   input_cost_per_token?: number;
   output_cost_per_token?: number;
+  cache_read_input_token_cost?: number;
 };
 
 export const modelPriceByName: ReadonlyMap<string, ModelPriceEntry> = new Map(
@@ -491,7 +492,7 @@ const modelCosts: ReadonlyMap<string, ModelCost> = new Map<string, ModelCost>([
 
 const warnedUnpricedModels = new Set<string>();
 
-function lookupModelCost(model: string): ModelCost | undefined {
+function modelPriceCandidates(model: string): Array<string> {
   // Callers pass both bare ids ("gpt-4o") and provider-prefixed ones
   // ("openai/gpt-4o", "google/gemini-2.5-flash-lite").
   const candidates = [model];
@@ -499,7 +500,12 @@ function lookupModelCost(model: string): ModelCost | undefined {
   if (slash !== -1) {
     candidates.push(model.slice(slash + 1));
   }
+  return candidates;
+}
 
+function lookupModelCost(
+  candidates: ReadonlyArray<string>,
+): ModelCost | undefined {
   for (const id of candidates) {
     const cost = modelCosts.get(id);
     if (cost) {
@@ -521,12 +527,26 @@ function lookupModelCost(model: string): ModelCost | undefined {
   return undefined;
 }
 
+function lookupCacheReadPrice(
+  candidates: ReadonlyArray<string>,
+): number | undefined {
+  for (const id of candidates) {
+    const price = modelPriceByName.get(id)?.cache_read_input_token_cost;
+    if (typeof price === "number") {
+      return price * 1_000_000;
+    }
+  }
+  return undefined;
+}
+
 export function calculateCost(
   model: string,
   inputTokens: number,
   outputTokens: number,
+  cacheReadTokens = 0,
 ) {
-  let modelCost = lookupModelCost(model);
+  const candidates = modelPriceCandidates(model);
+  let modelCost = lookupModelCost(candidates);
   //gemini-2.5-pro-exp-03-25 pricing
   if (model.includes("gemini-2.5-pro")) {
     modelCost =
@@ -549,12 +569,20 @@ export function calculateCost(
     return 0;
   }
 
-  const totalCost =
-    (inputTokens * modelCost.input_cost +
-      outputTokens * modelCost.output_cost) /
-    1_000_000;
-
-  return totalCost;
+  // SDK usage includes cache reads in the overall input count. Missing or
+  // inconsistent usage details must not discount otherwise billable input.
+  const cacheReadPrice =
+    Number.isInteger(cacheReadTokens) &&
+    cacheReadTokens > 0 &&
+    cacheReadTokens <= inputTokens
+      ? lookupCacheReadPrice(candidates)
+      : undefined;
+  const inputCost =
+    cacheReadPrice === undefined
+      ? inputTokens * modelCost.input_cost
+      : (inputTokens - cacheReadTokens) * modelCost.input_cost +
+        cacheReadTokens * cacheReadPrice;
+  return (inputCost + outputTokens * modelCost.output_cost) / 1_000_000;
 }
 
 export type GenerateCompletionsOptions = {
@@ -737,6 +765,7 @@ export async function generateCompletions({
             modelId,
             result.usage?.inputTokens ?? 0,
             result.usage?.outputTokens ?? 0,
+            result.usage?.inputTokenDetails?.cacheReadTokens,
           ),
           tokens: {
             input: result.usage?.inputTokens ?? 0,
@@ -819,6 +848,7 @@ export async function generateCompletions({
                 modelId,
                 result.usage?.inputTokens ?? 0,
                 result.usage?.outputTokens ?? 0,
+                result.usage?.inputTokenDetails?.cacheReadTokens,
               ),
               tokens: {
                 input: result.usage?.inputTokens ?? 0,
@@ -969,6 +999,7 @@ export async function generateCompletions({
             modelId,
             repairUsage?.inputTokens ?? 0,
             repairUsage?.outputTokens ?? 0,
+            repairUsage?.inputTokenDetails?.cacheReadTokens,
           ),
           model: modelId,
           tokens: {
@@ -1057,7 +1088,12 @@ export async function generateCompletions({
         },
         tokens: { input, output },
         model: modelId,
-        cost: calculateCost(modelId, input, output),
+        cost: calculateCost(
+          modelId,
+          input,
+          output,
+          usage?.inputTokenDetails?.cacheReadTokens,
+        ),
       });
     };
 

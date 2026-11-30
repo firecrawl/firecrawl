@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { Logger } from "winston";
 import { z } from "zod";
 import { generateObject, NoObjectGeneratedError } from "ai";
+import type { LanguageModelUsage } from "ai";
 import { Semaphore } from "async-mutex";
 import { getModel } from "../../../lib/generic-ai";
 import type { CostTracking } from "../../../lib/cost-tracking";
@@ -80,10 +81,11 @@ type GuardVerdict = "clean" | "injection" | "none";
 function recordGuardCall(
   costTracking: CostTracking,
   modelId: string,
-  inputTokens: number,
-  outputTokens: number,
+  usage: LanguageModelUsage | undefined,
   verdict: GuardVerdict,
 ) {
+  const inputTokens = usage?.inputTokens ?? 0;
+  const outputTokens = usage?.outputTokens ?? 0;
   costTracking.addCall({
     type: "other",
     metadata: {
@@ -93,7 +95,12 @@ function recordGuardCall(
     },
     tokens: { input: inputTokens, output: outputTokens },
     model: modelId,
-    cost: calculateCost(modelId, inputTokens, outputTokens),
+    cost: calculateCost(
+      modelId,
+      inputTokens,
+      outputTokens,
+      usage?.inputTokenDetails?.cacheReadTokens,
+    ),
   });
 }
 
@@ -145,8 +152,7 @@ async function classifyChunk(
     recordGuardCall(
       costTracking,
       modelId,
-      result.usage?.inputTokens ?? 0,
-      result.usage?.outputTokens ?? 0,
+      result.usage,
       result.object.isInjection ? "injection" : "clean",
     );
 
@@ -171,13 +177,7 @@ async function classifyChunk(
     const usage = NoObjectGeneratedError.isInstance(error)
       ? error.usage
       : undefined;
-    recordGuardCall(
-      costTracking,
-      modelId,
-      usage?.inputTokens ?? 0,
-      usage?.outputTokens ?? 0,
-      "none",
-    );
+    recordGuardCall(costTracking, modelId, usage, "none");
 
     // Deliberately fail-open so a guard outage doesn't take down the whole scrape.
     logger.warn(
