@@ -1262,6 +1262,11 @@ pub struct SearchResultNews {
     pub image_url: Option<String>,
     pub position: Option<u32>,
     pub category: Option<String>,
+    /// Scraped content when search was called with `scrape_options`.
+    /// Fields stay at the top level on the wire, alongside the news fields.
+    /// For a plain search result, the document's optional fields are unset.
+    #[serde(default, flatten)]
+    pub document: Document,
 }
 
 /// Image search result.
@@ -1275,6 +1280,11 @@ pub struct SearchResultImage {
     pub image_height: Option<u32>,
     pub url: Option<String>,
     pub position: Option<u32>,
+    /// Content scraped from the result's page when `scrape_options` is set.
+    /// This is separate from the image-search fields such as `image_url`.
+    /// Fields stay at the top level on the wire; plain results leave them unset.
+    #[serde(default, flatten)]
+    pub document: Document,
 }
 
 /// Crawl error information.
