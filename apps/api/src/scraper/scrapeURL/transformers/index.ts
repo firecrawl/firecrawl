@@ -1,3 +1,4 @@
+import { load } from "cheerio";
 import { parseMarkdown } from "../../../lib/html-to-markdown";
 import type { Meta } from "..";
 import type { Document } from "../../../controllers/v2/types";
@@ -271,6 +272,39 @@ async function deriveImagesFromHTML(
   return document;
 }
 
+// Counts the tables that survived into the delivered HTML, so callers can spot
+// thin table extraction without re-parsing the document themselves.
+function deriveTableMetrics(_meta: Meta, document: Document): Document {
+  if (!document.html) {
+    return document;
+  }
+
+  const $ = load(document.html);
+  const tables: Array<{ rows: number; cols: number }> = [];
+  $("table").each((_, table) => {
+    let rows = 0;
+    let cols = 0;
+    $(table)
+      .find("tr")
+      .each((__, row) => {
+        // Rows of a nested table belong to that table, not to this one.
+        if ($(row).closest("table")[0] !== table) {
+          return;
+        }
+        rows += 1;
+        cols = Math.max(cols, $(row).children("th,td").length);
+      });
+    tables.push({ rows, cols });
+  });
+
+  if (tables.length === 0) {
+    return document;
+  }
+  document.metadata.tablesDetected = tables.length;
+  document.metadata.tables = tables;
+  return document;
+}
+
 function coerceFieldsToFormats(meta: Meta, document: Document): Document {
   const hasMarkdown = hasFormatOfType(meta.options.formats, "markdown");
   const hasRawHtml = hasFormatOfType(meta.options.formats, "rawHtml");
@@ -458,6 +492,7 @@ const transformerStack: Array<TransformerStep> = [
   deriveLinksFromHTML,
   deriveImagesFromHTML,
   deriveMetadataFromRawHTML,
+  deriveTableMetrics,
   { hook: "scrape.document.derived" },
   performLLMExtract,
   performSummary,

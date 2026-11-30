@@ -76,6 +76,19 @@ class TestDocumentMetadataExtras:
         assert md.concurrency_limited is True
         assert md.concurrency_queue_duration_ms == 1234
 
+    def test_table_metrics_are_mapped(self):
+        raw = {
+            "markdown": "| a | b |",
+            "metadata": {
+                "tablesDetected": 2,
+                "tables": [{"rows": 2, "cols": 2}, {"rows": 1, "cols": 1}],
+            },
+        }
+        doc = Document(**normalize_document_input(raw))
+        md = doc.metadata_typed
+        assert md.tables_detected == 2
+        assert md.tables == [{"rows": 2, "cols": 2}, {"rows": 1, "cols": 1}]
+
     def test_unknown_list_metadata_preserved(self):
         raw = {
             "markdown": "# Body",
