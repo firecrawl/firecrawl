@@ -83,7 +83,7 @@ it("varies the model's sampling when retrying crawler options after an error", a
   ]);
 });
 
-it.each(["gpt-5-mini", "openai/gpt-5-mini"])(
+it.each(["gpt-5-mini", "openai/gpt-5-mini", "openrouter/openai/gpt-5-mini"])(
   "keeps the fixed GPT-5 temperature for deployment override %s",
   async modelId => {
     const model = new MockLanguageModelV3({

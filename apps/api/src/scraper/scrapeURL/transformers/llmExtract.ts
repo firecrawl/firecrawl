@@ -1020,9 +1020,9 @@ export async function generateCompletions({
     const callGenerateObject = (targetModel: LanguageModel) => {
       const targetModelId =
         typeof targetModel === "string" ? targetModel : targetModel.modelId;
-      // Gateway model IDs can include a provider prefix. Only normalize for
-      // the temperature check; the SDK still receives the original model.
-      const modelName = targetModelId.slice(targetModelId.indexOf("/") + 1);
+      // Gateway model IDs can include multiple provider prefixes. Only normalize
+      // for the temperature check; the SDK still receives the original model.
+      const modelName = targetModelId.slice(targetModelId.lastIndexOf("/") + 1);
       const temperature = modelName.startsWith("gpt-5")
         ? 1
         : options.temperature;
