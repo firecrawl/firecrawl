@@ -82,8 +82,10 @@ export async function mapController(
   const abort = new AbortController();
   // Discovery runs only when no hosted map.collect extension owns discovery.
   const discoverStartPage = !installedService()?.hooks.has("map.collect");
+  let abortedOnDisconnect = false;
   const cancelOnClose = () => {
     if (!res.writableEnded) {
+      abortedOnDisconnect = true;
       abort.abort();
     }
   };
@@ -154,6 +156,10 @@ export async function mapController(
     if (timeoutHandle) {
       clearTimeout(timeoutHandle);
     }
+  }
+
+  if (abortedOnDisconnect) {
+    return;
   }
 
   const creditsToBill = await service.modules.billing

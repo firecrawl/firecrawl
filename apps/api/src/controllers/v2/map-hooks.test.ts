@@ -156,25 +156,41 @@ describe("map lifecycle hooks", () => {
     replaceService(undefined);
     Reflect.set(config, "PLAYWRIGHT_MICROSERVICE_URL", originalPlaywrightUrl);
     mocks.crawler.isRobotsAllowed.mockReturnValue(true);
+    mocks.crawler.isFile.mockReturnValue(false);
   });
 
-  it.each(["completed", "failed"])(
-    "records %s map work after disconnect",
+  it.each(["aborted", "completed", "failed"])(
+    "handles %s map work across client disconnects",
     async outcome => {
       let jsonCalled = false;
       let activeRes: Response<MapResponse | ResponsePayload> | undefined;
       const error = new Error("map filter failed");
       const finished = vi.fn();
+      const disconnectClient = () => {
+        if (activeRes) {
+          Object.defineProperty(activeRes, "destroyed", {
+            value: true,
+            configurable: true,
+          });
+          activeRes.emit("close");
+        }
+      };
+
+      if (outcome === "completed") {
+        mocks.billingCharge.mockImplementationOnce(async () => {
+          disconnectClient();
+          return undefined;
+        });
+      }
+
       installHooks({
         "map.filter": docs => {
-          if (activeRes) {
-            Object.defineProperty(activeRes, "destroyed", {
-              value: true,
-              configurable: true,
-            });
-            activeRes.emit("close");
+          if (outcome === "aborted") {
+            disconnectClient();
+            return docs;
           }
           if (outcome === "failed") {
+            disconnectClient();
             throw error;
           }
           return docs;
@@ -221,6 +237,9 @@ describe("map lifecycle hooks", () => {
       if (outcome === "completed") {
         expect(mocks.billingCharge).toHaveBeenCalledTimes(1);
         expect(finished).toHaveBeenCalledTimes(1);
+      } else if (outcome === "aborted") {
+        expect(mocks.billingCharge).not.toHaveBeenCalled();
+        expect(finished).not.toHaveBeenCalled();
       } else {
         expect(mocks.warn).toHaveBeenCalledWith(
           expect.any(String),
@@ -959,7 +978,6 @@ describe("map lifecycle hooks", () => {
     });
     expect(mocks.scrapeURL).toHaveBeenCalledTimes(1);
     expect(fileRes.discovery?.outcome).toBe("unsupported_file");
-    mocks.crawler.isFile.mockReturnValue(false);
   });
 
   it("does not claim verified_single_page for sub-path start URLs without child links", async () => {
