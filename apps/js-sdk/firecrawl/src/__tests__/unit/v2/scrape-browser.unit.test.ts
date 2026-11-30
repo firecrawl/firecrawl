@@ -118,7 +118,7 @@ describe("JS SDK v2 scrape-browser methods", () => {
       data: { success: true, stdout: "ok", exitCode: 0 },
     }));
 
-    const http = { post } as any;
+    const http = { post, getTimeoutMs: () => 100000 } as any;
     await interact(http, "job-123", {
       code: "console.log('ok')",
       timeout: 150,
@@ -128,6 +128,22 @@ describe("JS SDK v2 scrape-browser methods", () => {
       "/v2/scrape/job-123/interact",
       { code: "console.log('ok')", language: "node", timeout: 150 },
       { timeoutMs: 155000 },
+    );
+  });
+
+  test("interact never waits less than the client timeout", async () => {
+    const post = vi.fn(async () => ({
+      status: 200,
+      data: { success: true, output: "done", exitCode: 0 },
+    }));
+
+    const http = { post, getTimeoutMs: () => 300000 } as any;
+    await interact(http, "job-123", { prompt: "Click submit", timeout: 30 });
+
+    expect(post).toHaveBeenCalledWith(
+      "/v2/scrape/job-123/interact",
+      { prompt: "Click submit", language: "node", timeout: 30 },
+      { timeoutMs: 300000 },
     );
   });
 });
