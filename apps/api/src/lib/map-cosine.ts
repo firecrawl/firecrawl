@@ -11,35 +11,58 @@ function cosineSimilarity(vec1: Array<number>, vec2: Array<number>): number {
   return dotProduct / (magnitude1 * magnitude2);
 }
 
+// Splitting on \W+ leaves empty strings whenever the query starts or ends with
+// a non-word character ("blog/", " pricing", "café"). An empty pattern matches
+// at every position, so it used to add a dimension worth ~1.0 to every vector
+// and drown out the real terms. Only non-empty \w+ tokens are kept, which also
+// means every token is safe to use as a regex source without escaping.
+function tokenize(query: string): Array<string> {
+  return query
+    .toLowerCase()
+    .split(/\W+/)
+    .filter(word => word.length > 0);
+}
+
+// Orders items by how closely their text matches the query terms. Items with
+// equal scores keep their original relative order (Array.prototype.sort is
+// stable). A query with no word characters leaves the order unchanged.
+function rankBySimilarity<T>(
+  items: Array<T>,
+  searchQuery: string,
+  getText: (item: T) => string,
+): Array<T> {
+  const words = tokenize(searchQuery);
+  if (words.length === 0 || items.length === 0) {
+    return items;
+  }
+  const patterns = words.map(word => new RegExp(word, "g"));
+
+  const textToVector = (text: string): Array<number> => {
+    const lower = text.toLowerCase();
+    if (lower.length === 0) {
+      return patterns.map(() => 0);
+    }
+    return patterns.map(
+      pattern => (lower.match(pattern)?.length ?? 0) / lower.length,
+    );
+  };
+
+  const searchVector = textToVector(searchQuery);
+  return items
+    .map(item => ({
+      item,
+      score: cosineSimilarity(textToVector(getText(item)), searchVector),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .map(({ item }) => item);
+}
+
 export function performCosineSimilarity(
   links: Array<string>,
   searchQuery: string,
-) {
+): Array<string> {
   try {
-    // Function to convert text to vector
-    const textToVector = (text: string): Array<number> => {
-      const words = searchQuery.toLowerCase().split(/\W+/);
-      return words.map(word => {
-        const count = (text.toLowerCase().match(new RegExp(word, "g")) || [])
-          .length;
-        return count / text.length;
-      });
-    };
-
-    // Calculate similarity scores
-    const similarityScores = links.map(link => {
-      const linkVector = textToVector(link);
-      const searchVector = textToVector(searchQuery);
-      return cosineSimilarity(linkVector, searchVector);
-    });
-
-    // Sort links based on similarity scores and print scores
-    const a = links
-      .map((link, index) => ({ link, score: similarityScores[index] }))
-      .sort((a, b) => b.score - a.score);
-
-    links = a.map(item => item.link);
-    return links;
+    return rankBySimilarity(links, searchQuery, link => link);
   } catch (error) {
     logger.error(`Error performing cosine similarity: ${error}`);
     return links;
@@ -49,32 +72,10 @@ export function performCosineSimilarity(
 export function performCosineSimilarityV2(
   links: Array<MapDocument>,
   searchQuery: string,
-) {
+): Array<MapDocument> {
   try {
-    // Function to convert text to vector
-    const textToVector = (text: string): Array<number> => {
-      const words = searchQuery.toLowerCase().split(/\W+/);
-      return words.map(word => {
-        const count = (text.toLowerCase().match(new RegExp(word, "g")) || [])
-          .length;
-        return count / text.length;
-      });
-    };
-
-    // Calculate similarity scores
-    const similarityScores = links.map(link => {
-      const linkVector = textToVector(link.url); // TODO: we can use title/description here as well!
-      const searchVector = textToVector(searchQuery);
-      return cosineSimilarity(linkVector, searchVector);
-    });
-
-    // Sort links based on similarity scores and print scores
-    const a = links
-      .map((link, index) => ({ link, score: similarityScores[index] }))
-      .sort((a, b) => b.score - a.score);
-
-    links = a.map(item => item.link);
-    return links;
+    // TODO: we can use title/description here as well!
+    return rankBySimilarity(links, searchQuery, link => link.url);
   } catch (error) {
     logger.error(`Error performing cosine similarity: ${error}`);
     return links;
