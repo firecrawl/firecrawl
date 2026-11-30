@@ -2,7 +2,7 @@
 //!
 //! Nothing is downloaded. Chrome runs headless, sandboxed, in a throwaway
 //! profile: never the person's own profile, cookies or logins. It starts on
-//! the first page that needs it and is reused after that.
+//! the first page that needs it and is reused until idle.
 
 use std::{
   path::PathBuf,
@@ -18,7 +18,7 @@ use chromiumoxide::{
   page::ScreenshotParams,
 };
 use futures::StreamExt;
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 use url::Url;
 
 use crate::guard::{self, NetworkPolicy};
@@ -207,6 +207,9 @@ pub struct Rendered {
   pub screenshot_png: Option<Vec<u8>>,
 }
 
+const BROWSER_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const BROWSER_CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
+
 struct Launched {
   browser: Browser,
   handler: tokio::task::JoinHandle<()>,
@@ -215,12 +218,41 @@ struct Launched {
   _proxy: crate::netguard::GuardProxy,
 }
 
+impl Launched {
+  async fn close(mut self) {
+    let close = tokio::time::timeout(BROWSER_CLOSE_TIMEOUT, async {
+      self.browser.close().await.ok()?;
+      self.browser.wait().await.ok()?
+    });
+    if !matches!(close.await, Ok(Some(_))) {
+      let _ = tokio::time::timeout(BROWSER_CLOSE_TIMEOUT, self.browser.kill()).await;
+    }
+    self.handler.abort();
+    let _ = tokio::fs::remove_dir_all(&self.profile).await;
+  }
+}
+
+// The timestamp must be updated before the slot becomes available, including
+// when the render future is dropped by a cancelled request.
+struct BrowserUse<'a> {
+  last_used: &'a StdMutex<Instant>,
+  _slot: SemaphorePermit<'a>,
+}
+
+impl Drop for BrowserUse<'_> {
+  fn drop(&mut self) {
+    *self.last_used.lock().unwrap() = Instant::now();
+  }
+}
+
 pub struct BrowserPool {
   chrome: PathBuf,
   policy: NetworkPolicy,
   user_agent: String,
   launched: Mutex<Option<Launched>>,
   pages: Semaphore,
+  page_capacity: u32,
+  last_used: StdMutex<Instant>,
 }
 
 /// Find a Chromium-family browser. `FIRECRAWL_CHROME_PATH` wins.
@@ -268,19 +300,31 @@ pub fn find_chrome() -> Option<PathBuf> {
 impl BrowserPool {
   pub fn new(policy: NetworkPolicy, user_agent: &str, max_pages: usize) -> Option<Arc<Self>> {
     let chrome = find_chrome()?;
+    let page_capacity = u32::try_from(max_pages.max(1)).ok()?;
+    if page_capacity as usize > Semaphore::MAX_PERMITS {
+      return None;
+    }
     Some(Arc::new(Self {
       chrome,
       policy,
       user_agent: user_agent.to_string(),
       launched: Mutex::new(None),
-      pages: Semaphore::new(max_pages.max(1)),
+      pages: Semaphore::new(page_capacity as usize),
+      page_capacity,
+      last_used: StdMutex::new(Instant::now()),
     }))
   }
 
   async fn ensure_launched(&self) -> Result<(), String> {
     let mut guard = self.launched.lock().await;
-    if guard.is_some() {
+    if guard
+      .as_ref()
+      .is_some_and(|launched| !launched.handler.is_finished())
+    {
       return Ok(());
+    }
+    if let Some(launched) = guard.take() {
+      launched.close().await;
     }
     let profile = std::env::temp_dir().join(format!(
       "firecrawl-local-chrome-{}-{}",
@@ -314,9 +358,13 @@ impl BrowserPool {
       .args(proxy.chrome_args())
       .build()
       .map_err(|e| format!("browser configuration failed: {e}"))?;
-    let (browser, mut handler) = Browser::launch(config)
-      .await
-      .map_err(|e| chrome_start_error(&self.chrome, &e.to_string()))?;
+    let (browser, mut handler) = match Browser::launch(config).await {
+      Ok(launched) => launched,
+      Err(error) => {
+        let _ = tokio::fs::remove_dir_all(&profile).await;
+        return Err(chrome_start_error(&self.chrome, &error.to_string()));
+      }
+    };
     let handler = tokio::spawn(async move {
       while let Some(event) = handler.next().await {
         if event.is_err() {
@@ -342,7 +390,10 @@ impl BrowserPool {
     screenshot: bool,
   ) -> Result<Rendered, String> {
     guard::check_url(url, self.policy).map_err(|e| e.0)?;
-    let _permit = self.pages.acquire().await.map_err(|e| e.to_string())?;
+    let _use = BrowserUse {
+      last_used: &self.last_used,
+      _slot: self.pages.acquire().await.map_err(|e| e.to_string())?,
+    };
     self.ensure_launched().await?;
 
     let page = {
@@ -356,7 +407,7 @@ impl BrowserPool {
     };
 
     let result = tokio::time::timeout(timeout, self.drive(&page, url, wait_for, screenshot)).await;
-    let _ = page.close().await;
+    let _ = tokio::time::timeout(BROWSER_CLOSE_TIMEOUT, page.close()).await;
     match result {
       Ok(r) => r,
       Err(_) => Err("the page did not finish loading in time".to_string()),
@@ -486,13 +537,22 @@ impl BrowserPool {
     })
   }
 
+  /// Retire Chrome only when the render slots are all free. Keep the slots
+  /// until shutdown finishes so a new render cannot race the old browser.
+  pub async fn close_if_idle(&self) {
+    let Ok(_slots) = self.pages.try_acquire_many(self.page_capacity) else {
+      return;
+    };
+    let idle = self.last_used.lock().unwrap().elapsed() >= BROWSER_IDLE_TIMEOUT;
+    if idle {
+      self.shutdown().await;
+    }
+  }
+
   /// Stop Chrome and delete its throwaway profile.
   pub async fn shutdown(&self) {
-    if let Some(mut launched) = self.launched.lock().await.take() {
-      let _ = launched.browser.close().await;
-      let _ = tokio::time::timeout(Duration::from_secs(3), launched.browser.wait()).await;
-      launched.handler.abort();
-      let _ = std::fs::remove_dir_all(&launched.profile);
+    if let Some(launched) = self.launched.lock().await.take() {
+      launched.close().await;
     }
   }
 }
@@ -778,6 +838,43 @@ fn chrome_start_error(chrome: &std::path::Path, detail: &str) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[tokio::test]
+  async fn finishing_or_cancelling_a_render_resets_idle_before_releasing_its_slot() {
+    let slots = Semaphore::new(1);
+    let last_used = StdMutex::new(Instant::now() - BROWSER_IDLE_TIMEOUT);
+    let active = BrowserUse {
+      last_used: &last_used,
+      _slot: slots.acquire().await.unwrap(),
+    };
+    assert!(slots.try_acquire_many(1).is_err());
+    drop(active);
+    let _idle_slot = slots.try_acquire_many(1).unwrap();
+    assert!(last_used.lock().unwrap().elapsed() < BROWSER_IDLE_TIMEOUT);
+  }
+
+  #[tokio::test]
+  #[ignore = "requires Chrome or Chromium"]
+  async fn retires_idle_chrome_and_relaunches_a_fresh_profile() {
+    let pool = BrowserPool::new(NetworkPolicy::PublicOnly, "idle-test", 2).unwrap();
+    pool.ensure_launched().await.unwrap();
+    let original_profile = pool.launched.lock().await.as_ref().unwrap().profile.clone();
+    *pool.last_used.lock().unwrap() = Instant::now() - BROWSER_IDLE_TIMEOUT;
+    let active = pool.pages.acquire().await.unwrap();
+    pool.close_if_idle().await;
+    assert!(pool.launched.lock().await.is_some());
+    drop(active);
+
+    pool.close_if_idle().await;
+    assert!(pool.launched.lock().await.is_none());
+    assert!(!original_profile.exists());
+
+    pool.ensure_launched().await.unwrap();
+    let new_profile = pool.launched.lock().await.as_ref().unwrap().profile.clone();
+    assert_ne!(new_profile, original_profile);
+    pool.shutdown().await;
+    assert!(!new_profile.exists());
+  }
 
   #[test]
   fn a_sandbox_failure_is_explained() {
