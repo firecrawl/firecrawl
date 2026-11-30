@@ -2,6 +2,7 @@ import asyncio
 from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from os import fsencode
 from os import name as os_name
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryFile
@@ -66,6 +67,7 @@ def test_async_parse_accepts_unnamed_temporary_file(parse_endpoint):
         try:
             doc = loop.run_until_complete(client.parse(file, content_type="text/plain"))
         finally:
+            loop.run_until_complete(client._v2_client.async_http_client.close())
             loop.run_until_complete(loop.shutdown_asyncgens())
             loop.close()
 
@@ -83,3 +85,15 @@ def test_parse_keeps_basename_for_named_file(parse_endpoint):
 
     assert doc.markdown == "parsed"
     assert uploads == [(expected_filename, "text/plain", b"named upload")]
+
+
+
+def test_parse_keeps_basename_for_bytes_path(parse_endpoint, tmp_path):
+    url, uploads = parse_endpoint
+    path = tmp_path / "report.txt"
+    path.write_bytes(b"named upload")
+    with open(fsencode(path), "rb") as file:
+        doc = Firecrawl(api_key="test", api_url=url).parse(file)
+
+    assert doc.markdown == "parsed"
+    assert uploads == [("report.txt", "text/plain", b"named upload")]
