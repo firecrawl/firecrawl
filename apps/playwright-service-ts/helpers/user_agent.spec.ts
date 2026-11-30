@@ -37,14 +37,17 @@ test('resolveContextUserAgent preserves explicit overrides and ignores blank str
   assert.equal(resolveContextUserAgent('   ', defaultUa), defaultUa);
 });
 
-test('resolveContextUserAgent fallback never emits mobile user agents', () => {
-  for (let i = 0; i < 50; i++) {
-    const ua = resolveContextUserAgent(undefined, undefined);
-    assert.ok(ua.length > 0);
-    assert.equal(
-      /\b(?:Mobile|iPhone|iPad|iPod|Android)\b/i.test(ua),
-      false,
-      `unexpected mobile user agent: ${ua}`,
-    );
-  }
+test('resolveContextUserAgent fallback emits deterministic host-OS desktop Chrome without Firefox, Safari, or mobile UAs', () => {
+  assert.equal(
+    resolveContextUserAgent(undefined, undefined, 'linux'),
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  );
+  assert.equal(
+    resolveContextUserAgent(undefined, undefined, 'darwin'),
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  );
+  assert.equal(
+    resolveContextUserAgent(undefined, undefined, 'win32'),
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  );
 });
