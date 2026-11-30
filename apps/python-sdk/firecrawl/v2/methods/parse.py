@@ -4,6 +4,7 @@ Parse (multipart upload) functionality for Firecrawl v2 API.
 
 import json
 import mimetypes
+from os import PathLike
 from pathlib import Path
 from typing import Optional, Dict, Any, BinaryIO, List, Union, Tuple
 
@@ -102,7 +103,12 @@ def _prepare_file_payload(
         else:
             file_bytes = bytes(raw_bytes)
         guessed_name = getattr(file, "name", None)
-        resolved_filename = filename or (Path(guessed_name).name if guessed_name else "upload")
+        # Some file objects expose a numeric file descriptor as their name.
+        resolved_filename = filename or (
+            Path(guessed_name).name
+            if isinstance(guessed_name, (str, PathLike)) and guessed_name
+            else "upload"
+        )
     else:
         raise ValueError("Unsupported file input type. Use a file path, bytes, bytearray, or binary file object.")
 
