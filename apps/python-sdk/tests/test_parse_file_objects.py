@@ -1,3 +1,4 @@
+import asyncio
 from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -54,15 +55,19 @@ def test_parse_accepts_unnamed_temporary_file(parse_endpoint):
     assert uploads == [("upload", "text/plain", b"a short plain-text upload")]
 
 
-@pytest.mark.asyncio
 @pytest.mark.skipif(os_name != "posix", reason="TemporaryFile uses a numeric descriptor on POSIX")
-async def test_async_parse_accepts_unnamed_temporary_file(parse_endpoint):
+def test_async_parse_accepts_unnamed_temporary_file(parse_endpoint):
     url, uploads = parse_endpoint
     with TemporaryFile() as file:
         file.write(b"a short plain-text upload")
         file.seek(0)
         client = AsyncFirecrawl(api_key="test", api_url=url)
-        doc = await client.parse(file, content_type="text/plain")
+        loop = asyncio.new_event_loop()
+        try:
+            doc = loop.run_until_complete(client.parse(file, content_type="text/plain"))
+        finally:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.close()
 
     assert doc.markdown == "parsed"
     assert uploads == [("upload", "text/plain", b"a short plain-text upload")]
