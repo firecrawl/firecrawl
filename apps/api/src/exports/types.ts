@@ -16,6 +16,7 @@ export {
   scrapeOptions,
   scrapeRequestSchema,
   searchRequestSchema,
+  shouldParseDocuments,
   shouldParsePDF,
   toV0CrawlerOptions,
   toV2CrawlerOptions,

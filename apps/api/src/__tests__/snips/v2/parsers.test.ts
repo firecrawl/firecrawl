@@ -476,4 +476,56 @@ describeIf(ALLOW_TEST_SUITE_WEBSITE)("Parsers parameter tests", () => {
       scrapeTimeout * 2,
     );
   });
+
+  describe("Documents", () => {
+    const docxUrl = `${TEST_SUITE_WEBSITE}/example.docx`;
+    const docxType =
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+    it.concurrent(
+      "parses a DOCX by default",
+      async () => {
+        const response = await scrape({ url: docxUrl }, identity);
+
+        expect(response.markdown).toContain("Hello!");
+      },
+      scrapeTimeout,
+    );
+
+    it.concurrent(
+      "parses a DOCX when parsers lists only pdf",
+      async () => {
+        const response = await scrape(
+          { url: docxUrl, parsers: ["pdf"] },
+          identity,
+        );
+
+        expect(response.markdown).toContain("Hello!");
+      },
+      scrapeTimeout,
+    );
+
+    it.concurrent(
+      "accepts parsers: [] and returns the DOCX in base64",
+      async () => {
+        const response = await scrape(
+          { url: docxUrl, formats: ["rawHtml"], parsers: [] },
+          identity,
+        );
+        const original = Buffer.from(
+          await (await fetch(docxUrl)).arrayBuffer(),
+        );
+
+        expect(response.rawHtml).toBeDefined();
+        expect(Buffer.from(response.rawHtml!, "base64").equals(original)).toBe(
+          true,
+        );
+        expect(response.metadata.contentType).toBe(docxType);
+        if (TEST_PRODUCTION) {
+          expect(response.metadata.creditsUsed).toBe(1);
+        }
+      },
+      scrapeTimeout,
+    );
+  });
 });
