@@ -586,6 +586,12 @@ describe("UnsupportedFileError message", () => {
     expect(error.message).toBe(
       "The file at this URL is too large for Firecrawl to process: File exceeds size limit of 50 MiB.",
     );
+    expect(getErrorHttpResponse(error)?.status).toBe(422);
+    const revived = UnsupportedFileError.deserialize(
+      "SCRAPE_UNSUPPORTED_FILE_ERROR",
+      error.serialize(),
+    );
+    expect(getErrorHttpResponse(revived)?.status).toBe(422);
   });
 
   it("keeps the file type message for unsupported types", () => {
@@ -593,5 +599,6 @@ describe("UnsupportedFileError message", () => {
     expect(error.message).toContain(
       "The URL returned a file type that Firecrawl cannot process: application/zip.",
     );
+    expect(getErrorHttpResponse(error)).toBeUndefined();
   });
 });

@@ -475,6 +475,15 @@ export class UnsupportedFileError extends TransportableError {
     return true;
   }
 
+  // A size refusal is final for this file, so callers should not retry it.
+  get httpStatus(): number | undefined {
+    return this.isSizeLimit ? 422 : undefined;
+  }
+
+  private get isSizeLimit(): boolean {
+    return this.reason.startsWith("File exceeds size limit");
+  }
+
   constructor(public reason: string) {
     super(
       "SCRAPE_UNSUPPORTED_FILE_ERROR",
