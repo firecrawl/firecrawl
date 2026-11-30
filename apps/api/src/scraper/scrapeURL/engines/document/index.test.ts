@@ -83,7 +83,7 @@ describe("document engine parses documents under any parsers list", () => {
 
   it.each(documents)("$name", async ({ name, file, contentType }) => {
     const url = `https://example.com/files/${name}`;
-    const results: Awaited<ReturnType<typeof scrapeDocument>>[] = [];
+    const results: Array<Awaited<ReturnType<typeof scrapeDocument>>> = [];
     for (const parsers of [undefined, [], ["pdf"]]) {
       serve(url, file, contentType);
       results.push(await scrapeDocument(makeMeta(url, parsers)));

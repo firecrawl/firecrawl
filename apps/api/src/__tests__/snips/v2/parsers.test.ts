@@ -489,7 +489,7 @@ describeIf(ALLOW_TEST_SUITE_WEBSITE)("Parsers parameter tests", () => {
       it.each([
         { label: "by default", parsers: undefined },
         { label: "when parsers lists only pdf", parsers: ["pdf" as const] },
-        { label: "when parsers is empty", parsers: [] as "pdf"[] },
+        { label: "when parsers is empty", parsers: [] as Array<"pdf"> },
       ])(
         "parses it $label",
         async ({ parsers }) => {
