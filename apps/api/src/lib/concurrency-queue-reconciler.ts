@@ -11,6 +11,7 @@ import {
   observeJobEnqueued,
   pushConcurrencyLimitActiveJob,
   pushConcurrencyLimitedJob,
+  pushConcurrencyLimitedJobs,
   pushCrawlConcurrencyLimitActiveJob,
   removeConcurrencyLimitActiveJob,
   removeCrawlConcurrencyLimitActiveJob,
@@ -65,54 +66,41 @@ async function requeueJob(
   );
 }
 
-async function getQueuedJobIDs(teamId: string): Promise<Set<string>> {
-  const queuedJobIDs = new Set<string>();
-  let cursor = "0";
+export const BACKLOG_PAGE_SIZE = 1000;
+export const MAX_BACKLOG_IDS_PER_TEAM_PER_PASS = 50_000;
 
-  do {
-    const [nextCursor, results] = await getRedisConnection().zscan(
-      `concurrency-limit-queue:${teamId}`,
-      cursor,
-      "COUNT",
-      100,
-    );
-    cursor = nextCursor;
+const backlogScanCursors = new Map<string, string>();
 
-    // zscan returns [member1, score1, member2, score2, ...]
-    for (let i = 0; i < results.length; i += 2) {
-      queuedJobIDs.add(results[i]);
+async function getIDsMissingFromQueue(
+  teamId: string,
+  ids: Array<string>,
+): Promise<Array<string>> {
+  const queueKey = `concurrency-limit-queue:${teamId}`;
+  const pipeline = getRedisConnection().pipeline();
+  for (const id of ids) {
+    pipeline.zscore(queueKey, id);
+  }
+  const results = (await pipeline.exec()) ?? [];
+  return ids.filter((_, i) => {
+    const [error, score] = results[i] ?? [null, null];
+    if (error) {
+      throw error;
     }
-  } while (cursor !== "0");
-
-  return queuedJobIDs;
+    return score === null;
+  });
 }
 
-async function reconcileTeam(
+interface TeamRecoveryState {
+  maxCrawlConcurrency: number;
+  maxExtractConcurrency: number;
+  activeCrawlCount: number;
+  activeExtractCount: number;
+}
+
+async function loadTeamRecoveryState(
   ownerId: string,
   teamLogger: Logger,
-): Promise<{ jobsStarted: number; jobsRequeued: number } | null> {
-  const backloggedJobIDs = new Set(
-    await scrapeQueue.getBackloggedJobIDsOfOwner(ownerId, teamLogger),
-  );
-  if (backloggedJobIDs.size === 0) {
-    return null;
-  }
-
-  const queuedJobIDs = await getQueuedJobIDs(ownerId);
-  const missingJobIDs = [...backloggedJobIDs].filter(x => !queuedJobIDs.has(x));
-
-  if (missingJobIDs.length === 0) {
-    return null;
-  }
-
-  const jobsToRecover = await scrapeQueue.getJobsFromBacklog(
-    missingJobIDs,
-    teamLogger,
-  );
-  if (jobsToRecover.length === 0) {
-    return null;
-  }
-
+): Promise<TeamRecoveryState | null> {
   // Crawl and extract share the same per-team concurrency limit; null means unlimited.
   let teamConcurrency: number | null;
   try {
@@ -124,8 +112,6 @@ async function reconcileTeam(
     );
     return null;
   }
-  const maxCrawlConcurrency = teamConcurrency ?? Infinity;
-  const maxExtractConcurrency = teamConcurrency ?? Infinity;
 
   // Split active count by type so one type's active jobs don't gate the other
   const activeJobIds = await getConcurrencyLimitActiveJobs(ownerId);
@@ -140,6 +126,20 @@ async function reconcileTeam(
     }
   }
 
+  return {
+    maxCrawlConcurrency: teamConcurrency ?? Infinity,
+    maxExtractConcurrency: teamConcurrency ?? Infinity,
+    activeCrawlCount,
+    activeExtractCount,
+  };
+}
+
+async function recoverJobs(
+  ownerId: string,
+  jobsToRecover: Array<NuQJob<ScrapeJobData>>,
+  state: TeamRecoveryState,
+  teamLogger: Logger,
+): Promise<{ jobsStarted: number; jobsRequeued: number }> {
   const jobsToStart: typeof jobsToRecover = [];
   const jobsToQueue: typeof jobsToRecover = [];
 
@@ -162,15 +162,19 @@ async function reconcileTeam(
     }
 
     const isExtract = isExtractJob(job.data);
-    const teamLimit = isExtract ? maxExtractConcurrency : maxCrawlConcurrency;
-    const activeCount = isExtract ? activeExtractCount : activeCrawlCount;
+    const teamLimit = isExtract
+      ? state.maxExtractConcurrency
+      : state.maxCrawlConcurrency;
+    const activeCount = isExtract
+      ? state.activeExtractCount
+      : state.activeCrawlCount;
 
     if (activeCount < teamLimit) {
       jobsToStart.push(job);
       if (isExtract) {
-        activeExtractCount++;
+        state.activeExtractCount++;
       } else {
-        activeCrawlCount++;
+        state.activeCrawlCount++;
       }
     } else {
       jobsToQueue.push(job);
@@ -180,10 +184,19 @@ async function reconcileTeam(
   let jobsStarted = 0;
   let jobsRequeued = 0;
 
-  for (const job of jobsToQueue) {
-    await requeueJob(ownerId, job);
-    jobsRequeued++;
-  }
+  await pushConcurrencyLimitedJobs(
+    ownerId,
+    jobsToQueue.map(job => ({
+      job: {
+        id: job.id,
+        data: job.data,
+        priority: job.priority,
+        listenable: job.listenChannelId !== undefined,
+      },
+      timeout: getBacklogJobTimeout(job.data),
+    })),
+  );
+  jobsRequeued += jobsToQueue.length;
 
   for (const job of jobsToStart) {
     const promoted = await scrapeQueue.promoteJobFromBacklogOrAdd(
@@ -222,9 +235,78 @@ async function reconcileTeam(
     }
   }
 
+  return { jobsStarted, jobsRequeued };
+}
+
+async function reconcileTeam(
+  ownerId: string,
+  teamLogger: Logger,
+): Promise<{ jobsStarted: number; jobsRequeued: number } | null> {
+  let afterId = backlogScanCursors.get(ownerId) ?? null;
+  let scanned = 0;
+  let state: TeamRecoveryState | null = null;
+  let missingJobs = 0;
+  let recoveredJobs = 0;
+  let jobsStarted = 0;
+  let jobsRequeued = 0;
+
+  while (true) {
+    const backloggedJobIDs = await scrapeQueue.getBackloggedJobIDsOfOwner(
+      ownerId,
+      afterId,
+      BACKLOG_PAGE_SIZE,
+      teamLogger,
+    );
+    scanned += backloggedJobIDs.length;
+
+    const missingJobIDs =
+      backloggedJobIDs.length === 0
+        ? []
+        : await getIDsMissingFromQueue(ownerId, backloggedJobIDs);
+    const jobsToRecover = await scrapeQueue.getJobsFromBacklog(
+      missingJobIDs,
+      teamLogger,
+    );
+    missingJobs += missingJobIDs.length;
+
+    if (jobsToRecover.length > 0) {
+      state ??= await loadTeamRecoveryState(ownerId, teamLogger);
+      if (state === null) {
+        return null;
+      }
+      recoveredJobs += jobsToRecover.length;
+      const pageResult = await recoverJobs(
+        ownerId,
+        jobsToRecover,
+        state,
+        teamLogger,
+      );
+      jobsStarted += pageResult.jobsStarted;
+      jobsRequeued += pageResult.jobsRequeued;
+    }
+
+    const lastId = backloggedJobIDs.at(-1);
+    if (backloggedJobIDs.length < BACKLOG_PAGE_SIZE || lastId === undefined) {
+      backlogScanCursors.delete(ownerId);
+      break;
+    }
+    afterId = lastId;
+    if (scanned >= MAX_BACKLOG_IDS_PER_TEAM_PER_PASS) {
+      backlogScanCursors.set(ownerId, lastId);
+      teamLogger.info("Backlog scan hit per-pass cap, resuming next pass", {
+        scanned,
+      });
+      break;
+    }
+  }
+
+  if (recoveredJobs === 0) {
+    return null;
+  }
+
   teamLogger.info("Recovered drift in concurrency queue", {
-    missingJobs: missingJobIDs.length,
-    recoveredJobs: jobsToRecover.length,
+    missingJobs,
+    recoveredJobs,
     requeuedJobs: jobsRequeued,
     startedJobs: jobsStarted,
   });
@@ -370,6 +452,12 @@ export async function reconcileConcurrencyQueue(
       .map(k => k.replace("concurrency-limit-queue:", ""))
       .filter(id => id.length > 0 && isUUID(id));
     ownerIds = [...new Set([...backlogOwners, ...queueOwners])];
+    const ownerIdSet = new Set(ownerIds);
+    for (const ownerId of backlogScanCursors.keys()) {
+      if (!ownerIdSet.has(ownerId)) {
+        backlogScanCursors.delete(ownerId);
+      }
+    }
   }
 
   const result: ReconcileResult = {

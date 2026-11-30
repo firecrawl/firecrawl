@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => {
     sadd: vi.fn().mockReturnThis(),
     zrem: vi.fn().mockReturnThis(),
     del: vi.fn().mockReturnThis(),
+    zscore: vi.fn().mockReturnThis(),
     exec: vi.fn(async () => []),
   };
 
@@ -20,7 +21,6 @@ const mocks = vi.hoisted(() => {
     zadd: vi.fn(async () => 1),
     zrem: vi.fn(async () => 1),
     zpopmin: vi.fn(async (): Promise<Array<string>> => []),
-    zscan: vi.fn(async (): Promise<[string, Array<string>]> => ["0", []]),
     get: vi.fn(async (): Promise<string | null> => null),
     del: vi.fn(async () => 1),
     pipeline: vi.fn(() => pipeline),
@@ -194,7 +194,6 @@ describe("queue and concurrency hooks", () => {
     mocks.redis.zrangebyscore.mockResolvedValue([]);
     mocks.redis.zcount.mockResolvedValue(0);
     mocks.redis.zpopmin.mockResolvedValue([]);
-    mocks.redis.zscan.mockResolvedValue(["0", []]);
     mocks.redis.get.mockResolvedValue(null);
     mocks.getACUCTeam.mockResolvedValue({ concurrency_limit: 2 });
     mocks.getCrawl.mockResolvedValue(null);
