@@ -6,7 +6,7 @@
 
 use std::{
   path::PathBuf,
-  sync::{Arc, Mutex as StdMutex},
+  sync::{Arc, Mutex as StdMutex, PoisonError},
   time::{Duration, Instant},
 };
 
@@ -241,7 +241,10 @@ struct BrowserUse<'a> {
 
 impl Drop for BrowserUse<'_> {
   fn drop(&mut self) {
-    *self.last_used.lock().unwrap() = Instant::now();
+    *self
+      .last_used
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner) = Instant::now();
   }
 }
 
@@ -331,8 +334,6 @@ impl BrowserPool {
       std::process::id(),
       uuid::Uuid::new_v4().simple()
     ));
-    std::fs::create_dir_all(&profile)
-      .map_err(|e| format!("could not create a browser profile: {e}"))?;
     // Chrome does its own networking, so it is sent through a loopback proxy
     // that applies the network policy to every connection it opens: the
     // page, its redirects, subresources, scripts' requests and WebSockets.
@@ -358,6 +359,8 @@ impl BrowserPool {
       .args(proxy.chrome_args())
       .build()
       .map_err(|e| format!("browser configuration failed: {e}"))?;
+    std::fs::create_dir_all(&profile)
+      .map_err(|e| format!("could not create a browser profile: {e}"))?;
     let (browser, mut handler) = match Browser::launch(config).await {
       Ok(launched) => launched,
       Err(error) => {
@@ -543,7 +546,12 @@ impl BrowserPool {
     let Ok(_slots) = self.pages.try_acquire_many(self.page_capacity) else {
       return;
     };
-    let idle = self.last_used.lock().unwrap().elapsed() >= BROWSER_IDLE_TIMEOUT;
+    let idle = self
+      .last_used
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .elapsed()
+      >= BROWSER_IDLE_TIMEOUT;
     if idle {
       self.shutdown().await;
     }
@@ -851,6 +859,25 @@ mod tests {
     drop(active);
     let _idle_slot = slots.try_acquire_many(1).unwrap();
     assert!(last_used.lock().unwrap().elapsed() < BROWSER_IDLE_TIMEOUT);
+  }
+
+  #[tokio::test]
+  async fn dropping_a_render_recovers_the_idle_clock_after_mutex_poisoning() {
+    let slots = Semaphore::new(1);
+    let last_used = StdMutex::new(Instant::now() - BROWSER_IDLE_TIMEOUT);
+    let poisoned = std::panic::catch_unwind(|| {
+      let _timestamp = last_used.lock().unwrap();
+      panic!("poison the idle clock for this test");
+    });
+    assert!(poisoned.is_err());
+
+    drop(BrowserUse {
+      last_used: &last_used,
+      _slot: slots.acquire().await.unwrap(),
+    });
+
+    let _idle_slot = slots.try_acquire_many(1).unwrap();
+    assert!(last_used.lock().unwrap_err().into_inner().elapsed() < BROWSER_IDLE_TIMEOUT);
   }
 
   #[tokio::test]
