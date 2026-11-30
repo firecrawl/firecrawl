@@ -167,10 +167,12 @@ export const htmlTransform = async (
   }
 
   if (scrapeOptions.onlyMainContent) {
+    const forceIncludeFilter = forceIncludeMainTags
+      .map(x => `:not(${x}):not(:has(${x}))`)
+      .join("");
+
     excludeNonMainTags.forEach(tag => {
-      const elementsToRemove = soup(tag).filter(
-        forceIncludeMainTags.map(x => ":not(:has(" + x + "))").join(""),
-      );
+      const elementsToRemove = soup(tag).filter(forceIncludeFilter);
 
       elementsToRemove.remove();
     });

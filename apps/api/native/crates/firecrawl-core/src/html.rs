@@ -1045,6 +1045,7 @@ mod tests {
         <body>
           <div class="modal-container"><div id="main"><p>Kept main</p></div></div>
           <div role="dialog" aria-hidden="true"><div id="main"><p>Kept dialog main</p></div></div>
+          <main id="main" class="modal-container"><p>Kept self main</p></main>
         </body>
       </html>
     "#;
@@ -1052,5 +1053,6 @@ mod tests {
     let main_only = transform(html, true);
     assert!(main_only.contains("Kept main"));
     assert!(main_only.contains("Kept dialog main"));
+    assert!(main_only.contains("Kept self main"));
   }
 }
