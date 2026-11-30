@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ScrapeOptions } from "../../../../controllers/v2/types";
+import { scrapeOptions } from "../../../../controllers/v2/types";
 
 vi.mock("@mendable/firecrawl-rs", () => ({
   transformHtml: vi.fn().mockRejectedValue(new Error("force cheerio fallback")),
@@ -7,9 +7,7 @@ vi.mock("@mendable/firecrawl-rs", () => ({
 
 import { htmlTransform } from "../removeUnwantedElements";
 
-const baseOptions = {
-  onlyMainContent: true,
-} as ScrapeOptions;
+const baseOptions = scrapeOptions.parse({ onlyMainContent: true });
 
 describe("htmlTransform cheerio fallback", () => {
   it("strips .modal-container and hidden dialogs under onlyMainContent while keeping visible dialogs", async () => {
