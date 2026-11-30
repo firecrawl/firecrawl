@@ -3,7 +3,6 @@ import type { EngineScrapeResult } from "..";
 import {
   fetchFileGuardingProxyFailure,
   fetchFileToBuffer,
-  fileSizeLimitReason,
 } from "../utils/downloadFile";
 import { convertDocumentToMarkdown } from "@mendable/firecrawl-rs";
 import { safeMarkdownToHtml } from "../pdf/markdownToHtml";
@@ -11,10 +10,7 @@ import {
   DocumentAntibotError,
   DocumentFetchProxyError,
   EngineUnsuccessfulError,
-  UnsupportedFileError,
 } from "../../error";
-import { shouldParseDocuments } from "../../../../controllers/v2/types";
-import { PDF_DOWNLOAD_MAX_FILE_SIZE } from "../pdf/types";
 import {
   documentContentTypeFromExtension,
   documentExtensionFromContentType,
@@ -51,7 +47,6 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
     throw new DocumentAntibotError();
   }
 
-  const shouldParse = shouldParseDocuments(meta.options.parsers);
   let response: DocumentResponseMeta;
   let buffer: Buffer;
   let proxyUsed: "basic" | "stealth" = "basic";
@@ -86,7 +81,6 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
             headers: meta.options.headers,
             signal: meta.abort.asSignal(),
           },
-          shouldParse ? undefined : PDF_DOWNLOAD_MAX_FILE_SIZE,
         ),
       );
       response = result.response;
@@ -118,30 +112,6 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
     const extension =
       documentExtensionFromContentType(response.headers.get("content-type")) ??
       documentExtensionFromUrlPath(new URL(response.url).pathname);
-
-    if (!shouldParse) {
-      if (buffer.length > PDF_DOWNLOAD_MAX_FILE_SIZE) {
-        throw new UnsupportedFileError(
-          fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
-        );
-      }
-      const declaredType = response.headers.get("content-type");
-      const content = buffer.toString("base64");
-      return {
-        url: response.url,
-        statusCode: response.status,
-        html: content,
-        markdown: content,
-        contentType:
-          (documentExtensionFromContentType(declaredType) !== null
-            ? declaredType
-            : null) ??
-          (extension ? documentContentTypeFromExtension(extension) : null) ??
-          declaredType ??
-          "application/octet-stream",
-        proxyUsed,
-      };
-    }
 
     const markdown = await convertDocumentToMarkdown(
       new Uint8Array(buffer),

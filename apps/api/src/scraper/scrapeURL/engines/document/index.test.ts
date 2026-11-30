@@ -1,6 +1,4 @@
 import { readFileSync } from "node:fs";
-import { copyFile, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { Response } from "undici";
 import { createLogger } from "winston";
@@ -11,7 +9,6 @@ import {
 } from "../../../../controllers/v2/types";
 import { CostTracking } from "../../../../lib/cost-tracking";
 import { AbortManager } from "../../lib/abortManager";
-import { UnsupportedFileError } from "../../error";
 import { fetchFileToBuffer } from "../utils/downloadFile";
 import { scrapeDocument } from ".";
 
@@ -20,15 +17,27 @@ vi.mock("../utils/downloadFile", async importOriginal => ({
   fetchFileToBuffer: vi.fn(),
 }));
 
-const DOCX_TYPE =
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const samplesDir = path.join(process.cwd(), "samples");
-const docx = readFileSync(path.join(samplesDir, "sample.docx"));
 
-function makeMeta(parsers: unknown, prefetch?: Meta["documentPrefetch"]): Meta {
+const documents = [
+  {
+    name: "report.docx",
+    file: readFileSync(path.join(samplesDir, "sample.docx")),
+    contentType:
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  },
+  {
+    name: "sheet.xlsx",
+    file: readFileSync(path.join(samplesDir, "sample.xlsx")),
+    contentType:
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  },
+];
+
+function makeMeta(url: string, parsers: unknown): Meta {
   return {
     id: "scrape-id",
-    url: "https://example.com/files/report.docx",
+    url,
     ctx: { teamId: "test-team", zeroDataRetention: false },
     state: {},
     options: {
@@ -48,7 +57,7 @@ function makeMeta(parsers: unknown, prefetch?: Meta["documentPrefetch"]): Meta {
     mock: null,
     imageOcrEnabled: async () => false,
     pdfPrefetch: undefined,
-    documentPrefetch: prefetch,
+    documentPrefetch: undefined,
     imagePrefetch: undefined,
     fetchPrefetch: undefined,
     costTracking: new CostTracking(),
@@ -56,67 +65,43 @@ function makeMeta(parsers: unknown, prefetch?: Meta["documentPrefetch"]): Meta {
   };
 }
 
-function serve(buffer: Buffer, contentType: string) {
+function serve(url: string, buffer: Buffer, contentType: string) {
   const response = new Response(null, {
     status: 200,
     headers: { "content-type": contentType },
   });
-  Object.defineProperty(response, "url", {
-    value: "https://example.com/files/report.docx",
-  });
+  Object.defineProperty(response, "url", { value: url });
   vi.mocked(fetchFileToBuffer).mockResolvedValueOnce({ response, buffer });
 }
 
-describe("document engine", () => {
+// A document is parsed whatever `parsers` lists: the original file is the
+// rawBase64 format's job, so an empty list leaves documents as they are.
+describe("document engine parses documents under any parsers list", () => {
   beforeEach(() => {
     vi.mocked(fetchFileToBuffer).mockReset();
   });
 
-  it("parses a document by default", async () => {
-    serve(docx, DOCX_TYPE);
-    const result = await scrapeDocument(makeMeta(undefined));
+  it.each(documents)("$name", async ({ name, file, contentType }) => {
+    const url = `https://example.com/files/${name}`;
+    const results: Awaited<ReturnType<typeof scrapeDocument>>[] = [];
+    for (const parsers of [undefined, [], ["pdf"]]) {
+      serve(url, file, contentType);
+      results.push(await scrapeDocument(makeMeta(url, parsers)));
+    }
+    const [byDefault, emptyList, pdfOnly] = results;
+
+    expect(byDefault.markdown?.trim()).not.toBe("");
+    expect(byDefault.markdown).not.toBe(file.toString("base64"));
+    expect(byDefault.contentType).toBe(contentType);
+    expect(emptyList).toStrictEqual(byDefault);
+    expect(pdfOnly).toStrictEqual(byDefault);
+  });
+
+  it("keeps the text of a DOCX under an empty parsers list", async () => {
+    const { name, file, contentType } = documents[0];
+    const url = `https://example.com/files/${name}`;
+    serve(url, file, contentType);
+    const result = await scrapeDocument(makeMeta(url, []));
     expect(result.markdown).toContain("**Hello!**");
-    expect(result.contentType).toBe(DOCX_TYPE);
-  });
-
-  it("parses a document when parsers lists only pdf", async () => {
-    serve(docx, DOCX_TYPE);
-    const result = await scrapeDocument(makeMeta(["pdf"]));
-    expect(result.markdown).toContain("**Hello!**");
-  });
-
-  it("returns the original file base64-encoded with parsers: []", async () => {
-    serve(docx, DOCX_TYPE);
-    const result = await scrapeDocument(makeMeta([]));
-    expect(Buffer.from(result.html, "base64").equals(docx)).toBe(true);
-    expect(result.markdown).toBe(result.html);
-    expect(result.contentType).toBe(DOCX_TYPE);
-    expect(vi.mocked(fetchFileToBuffer).mock.calls[0][3]).toBe(
-      50 * 1024 * 1024,
-    );
-  });
-
-  it("names the type from the extension when a prefetched file is served as octet-stream", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "document-engine-"));
-    const filePath = path.join(dir, "report.docx");
-    await copyFile(path.join(samplesDir, "sample.docx"), filePath);
-    const result = await scrapeDocument(
-      makeMeta([], {
-        filePath,
-        url: "https://example.com/files/report.docx",
-        status: 200,
-        proxyUsed: "basic",
-        contentType: "application/octet-stream",
-      }),
-    );
-    expect(Buffer.from(result.html, "base64").equals(docx)).toBe(true);
-    expect(result.contentType).toBe(DOCX_TYPE);
-  });
-
-  it("refuses an original file over the size limit", async () => {
-    serve(Buffer.alloc(50 * 1024 * 1024 + 1), DOCX_TYPE);
-    await expect(scrapeDocument(makeMeta([]))).rejects.toBeInstanceOf(
-      UnsupportedFileError,
-    );
   });
 });

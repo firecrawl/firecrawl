@@ -477,55 +477,44 @@ describeIf(ALLOW_TEST_SUITE_WEBSITE)("Parsers parameter tests", () => {
     );
   });
 
+  // Documents are parsed whatever `parsers` lists; the original file is the
+  // rawBase64 format's job.
   describe("Documents", () => {
-    const docxUrl = `${TEST_SUITE_WEBSITE}/example.docx`;
-    const docxType =
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    describe.each([
+      { name: "DOCX", file: "example.docx", text: "Hello!" },
+      { name: "XLSX", file: "example.xlsx", text: "| iPhone | 1000 |" },
+    ])("$name", ({ file, text }) => {
+      const url = `${TEST_SUITE_WEBSITE}/${file}`;
 
-    it.concurrent(
-      "parses a DOCX by default",
-      async () => {
-        const response = await scrape({ url: docxUrl }, identity);
+      it.each([
+        { label: "by default", parsers: undefined },
+        { label: "when parsers lists only pdf", parsers: ["pdf" as const] },
+        { label: "when parsers is empty", parsers: [] as "pdf"[] },
+      ])(
+        "parses it $label",
+        async ({ parsers }) => {
+          const response = await scrape(
+            parsers === undefined ? { url } : { url, parsers },
+            identity,
+          );
 
-        expect(response.markdown).toContain("Hello!");
-      },
-      scrapeTimeout,
-    );
+          expect(response.markdown).toContain(text);
+        },
+        scrapeTimeout,
+      );
 
-    it.concurrent(
-      "parses a DOCX when parsers lists only pdf",
-      async () => {
-        const response = await scrape(
-          { url: docxUrl, parsers: ["pdf"] },
-          identity,
-        );
+      it.concurrent(
+        "returns the same markdown with an empty parsers list as by default",
+        async () => {
+          const [byDefault, emptyList] = await Promise.all([
+            scrape({ url }, identity),
+            scrape({ url, parsers: [] }, identity),
+          ]);
 
-        expect(response.markdown).toContain("Hello!");
-      },
-      scrapeTimeout,
-    );
-
-    it.concurrent(
-      "accepts parsers: [] and returns the DOCX in base64",
-      async () => {
-        const response = await scrape(
-          { url: docxUrl, formats: ["rawHtml"], parsers: [] },
-          identity,
-        );
-        const original = Buffer.from(
-          await (await fetch(docxUrl)).arrayBuffer(),
-        );
-
-        expect(response.rawHtml).toBeDefined();
-        expect(Buffer.from(response.rawHtml!, "base64").equals(original)).toBe(
-          true,
-        );
-        expect(response.metadata.contentType).toBe(docxType);
-        if (TEST_PRODUCTION) {
-          expect(response.metadata.creditsUsed).toBe(1);
-        }
-      },
-      scrapeTimeout,
-    );
+          expect(emptyList.markdown).toBe(byDefault.markdown);
+        },
+        scrapeTimeout * 2,
+      );
+    });
   });
 });

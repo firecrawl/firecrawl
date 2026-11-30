@@ -533,17 +533,6 @@ export function shouldParsePDF(parsers?: ReadonlyArray<unknown>): boolean {
   return parsers.some(parser => pdfParserEntrySchema.safeParse(parser).success);
 }
 
-/**
- * Documents (Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, CSV) are parsed
- * unless `parsers` is an explicit empty list, which returns the original file
- * base64-encoded, as it does for a PDF.
- */
-export function shouldParseDocuments(
-  parsers?: ReadonlyArray<unknown>,
-): boolean {
-  return parsers === undefined || parsers.length > 0;
-}
-
 export function getPDFMaxPages(
   parsers?: ReadonlyArray<unknown>,
 ): number | undefined {
