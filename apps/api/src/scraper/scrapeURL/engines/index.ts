@@ -197,12 +197,6 @@ const getFeaturePriority = (flag: FeatureFlag): number => {
 };
 
 function isEngineAllowedByPolicy(meta: Meta, engine: Engine): boolean {
-  // Zero data retention scrapes never use the Wikipedia engine: they stay on
-  // the engines that fetch the page directly.
-  if (engine === "wikipedia" && meta.internalOptions.zeroDataRetention) {
-    return false;
-  }
-
   const registered = service.engines.get(engine);
 
   const extOptions = meta.options as Meta["options"] & {
