@@ -144,7 +144,9 @@ describe("generateCompletions at the output token limit", () => {
     mocks.generateObject.mockRejectedValueOnce(new Error("Quota exceeded"));
     respondWith('{"items": ["a", "b", "c', "length");
 
-    await expect(run(costTracking)).rejects.toThrow("could not parse");
+    await expect(run(costTracking)).rejects.toThrow(
+      "the extracted data exceeded the model's maximum output length",
+    );
     expect(mocks.generateObject).toHaveBeenCalledTimes(2);
     expect(costTracking.calls).toMatchObject([
       { model: "gpt-4.1-mini", tokens: { input: 40, output: 20 } },

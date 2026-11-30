@@ -1126,6 +1126,12 @@ export async function generateCompletions({
             originalError: lastError.message,
             model: modelId,
           });
+          if (
+            NoObjectGeneratedError.isInstance(retryError) &&
+            retryError.finishReason === "length"
+          ) {
+            throw new Error(OUTPUT_LIMIT_MESSAGE, { cause: retryError });
+          }
           throw lastError;
         }
       } else if (NoObjectGeneratedError.isInstance(error)) {
