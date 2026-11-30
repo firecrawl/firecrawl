@@ -442,7 +442,9 @@ describe("queue and concurrency hooks", () => {
     installHooks();
     mocks.getACUCTeam.mockResolvedValue({ concurrency_limit: 1001 });
     const ids = Array.from({ length: 1500 }, (_, i) => `drift-${i}`);
-    mocks.getBackloggedJobIDsOfOwner.mockResolvedValueOnce(ids);
+    mocks.getBackloggedJobIDsOfOwner
+      .mockResolvedValueOnce(ids.slice(0, 1000))
+      .mockResolvedValueOnce(ids.slice(1000));
     mocks.getJobsFromBacklog.mockImplementation(async (chunk: Array<string>) =>
       chunk.map(id => ({ id, data: makeScrapeJob(), priority: 0 })),
     );
