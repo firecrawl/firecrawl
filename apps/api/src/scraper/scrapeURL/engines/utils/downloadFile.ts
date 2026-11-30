@@ -217,20 +217,27 @@ export async function fetchFileToBuffer(
   skipTlsVerification: boolean = false,
   init?: UndiciRequestInit,
   maxSize?: number,
+  validateResponse?: (response: UndiciResponse) => void | Promise<void>,
 ): Promise<{
   response: UndiciResponse;
   buffer: Buffer;
 }> {
+  let response: UndiciResponse | undefined;
+  let bodyConsumed = false;
   try {
-    const response = await undiciFetch(url, {
+    response = await undiciFetch(url, {
       ...init,
       redirect: "follow",
       dispatcher: getSecureDispatcher(skipTlsVerification),
     });
+    if (validateResponse) {
+      await validateResponse(response);
+    }
     if (maxSize !== undefined) {
       checkContentLength(response, maxSize);
     }
     if (maxSize === undefined || response.body === null) {
+      bodyConsumed = true;
       return {
         response,
         buffer: Buffer.from(await response.arrayBuffer()),
@@ -239,6 +246,7 @@ export async function fetchFileToBuffer(
     const chunks: Array<Uint8Array> = [];
     let bytesRead = 0;
     const reader = response.body.getReader();
+    bodyConsumed = true;
     while (true) {
       const next: StreamReadStep = await reader.read();
       if (next.done) {
@@ -260,6 +268,9 @@ export async function fetchFileToBuffer(
       buffer: Buffer.concat(chunks),
     };
   } catch (error: unknown) {
+    if (response?.body && !bodyConsumed) {
+      await response.body.cancel().catch(() => {});
+    }
     if (error instanceof UnsupportedFileError) {
       throw error;
     }
