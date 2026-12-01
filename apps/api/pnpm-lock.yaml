@@ -220,7 +220,7 @@ importers:
         specifier: ^3.14.2
         version: 3.14.2
       ws:
-        specifier: 8.23.0
+        specifier: ^8.23.0
         version: 8.23.0
       xml2js:
         specifier: ^0.6.2
