@@ -43,7 +43,10 @@ export class HttpClient {
   constructor(options: HttpClientOptions) {
     this.apiKey = options.apiKey;
     this.apiUrl = options.apiUrl.replace(/\/$/, "");
-    this.maxRetries = Math.max(0, options.maxRetries ?? 3);
+    const maxRetries = options.maxRetries ?? 3;
+    this.maxRetries = Number.isFinite(maxRetries)
+      ? Math.max(0, Math.floor(maxRetries))
+      : 0;
     this.backoffFactor = options.backoffFactor ?? 0.5;
     this.origin = options.origin || `js-sdk@${getVersion()}`;
     this.instance = axios.create({
