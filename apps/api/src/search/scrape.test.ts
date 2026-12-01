@@ -321,4 +321,31 @@ describe("getItemsToScrape", () => {
       },
     );
   });
+
+  it("drops only the failing candidate when policy.admitScrapeUrl rejects", async () => {
+    const admitScrapeUrl = vi.fn(async ({ url }: { url: string }) => {
+      if (url.endsWith("/b")) {
+        throw new Error("transient failure");
+      }
+      return url.endsWith("/a") || url.endsWith("/n");
+    });
+
+    await withService(
+      testService(defaultModules(), parts, {
+        policy: { ...unrestrictedPolicy(), admitScrapeUrl },
+      }),
+      async () => {
+        const items = await getItemsToScrape(sampleResults, null, {
+          team_id: "team-1",
+          org_id: "org-1",
+          origin: "search",
+        });
+        expect(items.map(i => i.scrapeInput.url)).toEqual([
+          "https://allowed.example/a",
+          "https://blocked.example/n",
+          "https://allowed.example/n",
+        ]);
+      },
+    );
+  });
 });

@@ -281,7 +281,7 @@ export async function getItemsToScrape(
   const policy = service.modules.policy;
   if (typeof policy.admitScrapeUrl === "function") {
     const allowed = await Promise.all(
-      candidates.map(candidate => {
+      candidates.map(async candidate => {
         const input: ScrapeUrlAdmitInput = {
           url: candidate.scrapeInput.url,
           ctx: blockCtx,
@@ -290,7 +290,11 @@ export async function getItemsToScrape(
         if (context?.scrapeOptions !== undefined) {
           input.scrapeOptions = context.scrapeOptions;
         }
-        return policy.admitScrapeUrl?.(input) ?? false;
+        try {
+          return (await policy.admitScrapeUrl?.(input)) === true;
+        } catch {
+          return false;
+        }
       }),
     );
     return candidates.filter((_, index) => allowed[index]);
