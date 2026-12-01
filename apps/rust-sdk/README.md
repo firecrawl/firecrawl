@@ -61,7 +61,19 @@ let doc = client
 println!("{:?}", doc.video);
 ```
 
-To cap the rendition height, set `video_options: Some(VideoOptions { max_resolution: Some(VideoMaxResolution::P480) })`. Leave it unset for best quality.
+To cap the rendition height, set `video_options`. Leave it unset for best quality.
+
+```rust
+use firecrawl::{Format, ScrapeOptions, VideoMaxResolution, VideoOptions};
+
+let options = ScrapeOptions {
+    formats: Some(vec![Format::Video]),
+    video_options: Some(VideoOptions {
+        max_resolution: Some(VideoMaxResolution::P480),
+    }),
+    ..Default::default()
+};
+```
 
 ### Product extraction
 

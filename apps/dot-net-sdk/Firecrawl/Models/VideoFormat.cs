@@ -19,10 +19,30 @@ public class VideoFormat
     [JsonPropertyName("type")]
     public string Type { get; } = "video";
 
+    private static readonly HashSet<string> SupportedResolutions = new()
+    {
+        Resolution144p, Resolution240p, Resolution360p, Resolution480p,
+        Resolution720p, Resolution1080p, Resolution1440p, Resolution2160p
+    };
+
+    private string? _maxResolution;
+
     /// <summary>
     /// Caps the rendition height, one of the Resolution constants. Leave it null for best quality.
     /// </summary>
+    /// <exception cref="ArgumentException">The value is not a supported preset.</exception>
     [JsonPropertyName("maxResolution")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? MaxResolution { get; set; }
+    public string? MaxResolution
+    {
+        get => _maxResolution;
+        set
+        {
+            if (value != null && !SupportedResolutions.Contains(value))
+                throw new ArgumentException(
+                    $"Unsupported video maxResolution '{value}'. Use one of: {string.Join(", ", SupportedResolutions)}.",
+                    nameof(MaxResolution));
+            _maxResolution = value;
+        }
+    }
 }

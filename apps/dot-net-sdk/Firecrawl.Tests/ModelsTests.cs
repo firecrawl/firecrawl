@@ -518,6 +518,8 @@ public class ModelsTests
 
         var unset = new ScrapeOptions { Formats = new List<object> { new VideoFormat() } };
         Assert.Contains("\"formats\":[{\"type\":\"video\"}]", JsonSerializer.Serialize(unset, JsonOptions));
+
+        Assert.Throws<ArgumentException>(() => new VideoFormat { MaxResolution = "500p" });
     }
 
     [Fact]
