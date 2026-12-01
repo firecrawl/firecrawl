@@ -302,7 +302,19 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
     );
   }
 
-  if (!hasRawBase64 && document.rawBase64 !== undefined) {
+  const allowsRawFile = hasRawFile || hasRawBase64?.overflow === "link";
+  if (!allowsRawFile && document.rawFile !== undefined) {
+    delete document.rawFile;
+  } else if (hasRawFile && document.rawFile === undefined) {
+    meta.logger.warn(
+      "Request had format: rawFile, but there was no rawFile field in the result.",
+    );
+  }
+
+  if (
+    (!hasRawBase64 || document.rawFile !== undefined) &&
+    document.rawBase64 !== undefined
+  ) {
     delete document.rawBase64;
   } else if (
     hasRawBase64 &&
@@ -311,14 +323,6 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
   ) {
     meta.logger.warn(
       "Request had format: rawBase64, but there was no rawBase64 field in the result.",
-    );
-  }
-
-  if (!hasRawFile && !hasRawBase64 && document.rawFile !== undefined) {
-    delete document.rawFile;
-  } else if (hasRawFile && document.rawFile === undefined) {
-    meta.logger.warn(
-      "Request had format: rawFile, but there was no rawFile field in the result.",
     );
   }
 

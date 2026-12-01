@@ -749,14 +749,14 @@ class ScreenshotFormat(BaseModel):
     viewport: Optional[Union[Dict[str, int], Viewport]] = None
 
 
-class RawBase64Format(BaseModel):
+class RawBase64Format(Format):
     """Configuration for rawBase64 format. overflow="link" returns files over the inline limit as raw_file instead of failing."""
 
     type: Literal["rawBase64"] = "rawBase64"
     overflow: Optional[Literal["error", "link"]] = None
 
 
-class RawFileFormat(BaseModel):
+class RawFileFormat(Format):
     """Configuration for rawFile format. Must be the only format in the request."""
 
     type: Literal["rawFile"] = "rawFile"

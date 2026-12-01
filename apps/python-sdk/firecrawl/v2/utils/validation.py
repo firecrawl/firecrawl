@@ -690,7 +690,11 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(fmt)
 
                     # Add booleans from ScrapeFormats
-                    if original_formats.markdown:
+                    has_raw_format = any(
+                        (f.get("type") if isinstance(f, dict) else f) in ("rawBase64", "rawFile")
+                        for f in converted_formats
+                    )
+                    if original_formats.markdown and not has_raw_format:
                         converted_formats.append("markdown")
                     if original_formats.html:
                         converted_formats.append("html")

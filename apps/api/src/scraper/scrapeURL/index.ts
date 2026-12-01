@@ -805,12 +805,15 @@ async function scrapeURLLoopIterInner(
     const hasSummary = hasFormatOfType(meta.options.formats, "summary");
     const hasQuestion = hasFormatOfType(meta.options.formats, "question");
     const hasQuery = hasFormatOfType(meta.options.formats, "query");
-    const hasRawFormat =
-      hasFormatOfType(meta.options.formats, "rawBase64") !== undefined ||
+    const rawBase64Format = hasFormatOfType(meta.options.formats, "rawBase64");
+    const hasRawFileFormat =
       hasFormatOfType(meta.options.formats, "rawFile") !== undefined;
-    const hasRawOutput =
-      engineResult.rawBase64 !== undefined ||
-      engineResult.rawFile !== undefined;
+    const hasRawFormat = rawBase64Format !== undefined || hasRawFileFormat;
+    const hasRawOutput = hasRawFileFormat
+      ? engineResult.rawFile !== undefined
+      : engineResult.rawBase64 !== undefined ||
+        (rawBase64Format?.overflow === "link" &&
+          engineResult.rawFile !== undefined);
     const needsMarkdown =
       meta.needsMarkdown ||
       hasMarkdown ||
