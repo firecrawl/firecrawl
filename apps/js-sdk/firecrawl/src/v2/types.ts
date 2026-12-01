@@ -62,6 +62,22 @@ export interface AttributesFormat extends Format {
   }>;
 }
 
+export type VideoMaxResolution =
+  | "144p"
+  | "240p"
+  | "360p"
+  | "480p"
+  | "720p"
+  | "1080p"
+  | "1440p"
+  | "2160p";
+
+export interface VideoFormat {
+  type: "video";
+  /** Caps the rendition height; omit it for best quality. */
+  maxResolution?: VideoMaxResolution;
+}
+
 export interface QuestionFormat {
   type: "question";
   question: string;
@@ -86,6 +102,7 @@ export type FormatOption =
   | ChangeTrackingFormat
   | ScreenshotFormat
   | AttributesFormat
+  | VideoFormat
   | QuestionFormat
   | HighlightsFormat
   | QueryFormat;
