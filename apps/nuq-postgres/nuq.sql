@@ -275,6 +275,8 @@ SELECT cron.schedule('nuq_group_crawl_finished', '15 seconds', $$
     SET status = 'completed'::nuq.group_status,
         expires_at = now() + MAKE_INTERVAL(secs => nuq.group_crawl.ttl / 1000)
     WHERE status = 'active'::nuq.group_status
+      -- A new group has no jobs until its creator enqueues the first one.
+      AND nuq.group_crawl.created_at < now() - interval '60 seconds'
       AND NOT EXISTS (
         SELECT 1 FROM nuq.queue_scrape
         WHERE nuq.queue_scrape.status IN ('active', 'queued')
