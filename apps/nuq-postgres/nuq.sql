@@ -281,9 +281,9 @@ SELECT cron.schedule('nuq_group_crawl_finished', '15 seconds', $$
       AND (
         nuq.group_crawl.created_at < now() - interval '60 seconds'
         OR EXISTS (
-          SELECT 1 FROM nuq.queue_scrape
-          WHERE nuq.queue_scrape.status IN ('completed', 'failed')
-            AND nuq.queue_scrape.group_id = nuq.group_crawl.id
+          SELECT 1 FROM nuq.queue_scrape q
+          WHERE q.group_id = nuq.group_crawl.id
+            AND q.status IN ('completed', 'failed')
         )
       )
       AND NOT EXISTS (
