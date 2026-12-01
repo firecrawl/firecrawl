@@ -23,6 +23,7 @@ const excludeNonMainTags = [
   ".aside",
   "#sidebar",
   ".modal",
+  ".modal-container",
   ".popup",
   "#modal",
   ".overlay",
@@ -49,6 +50,7 @@ const excludeNonMainTags = [
   ".cookie",
   "#cookie",
   '[aria-label="Cookie consent" i]',
+  '[role="dialog"][aria-hidden="true"]',
   ".grecaptcha-badge",
   '[data-original-tag="iframe"][src*="google.com/recaptcha/"]',
   '[data-original-tag="iframe"][src*="recaptcha.net/recaptcha/"]',
@@ -165,10 +167,12 @@ export const htmlTransform = async (
   }
 
   if (scrapeOptions.onlyMainContent) {
+    const forceIncludeFilter = forceIncludeMainTags
+      .map(x => `:not(${x}):not(:has(${x}))`)
+      .join("");
+
     excludeNonMainTags.forEach(tag => {
-      const elementsToRemove = soup(tag).filter(
-        forceIncludeMainTags.map(x => ":not(:has(" + x + "))").join(""),
-      );
+      const elementsToRemove = soup(tag).filter(forceIncludeFilter);
 
       elementsToRemove.remove();
     });

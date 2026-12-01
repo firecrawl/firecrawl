@@ -11,7 +11,7 @@
     <Version>1.16.0</Version>
     <Authors>Firecrawl</Authors>
     <Company>Firecrawl</Company>
-    <Description>.NET SDK for Firecrawl, the context API for AI agents: search, scrape, parse, crawl, and map the web, and run Monitor jobs.</Description>
+    <Description>.NET SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape, crawl and map the web from .NET.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/firecrawl/firecrawl</PackageProjectUrl>
     <RepositoryUrl>https://github.com/firecrawl/firecrawl</RepositoryUrl>

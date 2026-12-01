@@ -1,6 +1,8 @@
 # Firecrawl .NET SDK
 
-.NET SDK for [Firecrawl](https://firecrawl.dev), the context API for AI agents. Search, scrape, parse, crawl, and map the web, and run Monitor jobs.
+[Firecrawl](https://firecrawl.dev) is the knowledge infrastructure to make your agents smarter. It connects your agents to the web, and to Alexandria, our library of everything else. On the web, your agent can search, read any page and act on it. In Alexandria, it calls data providers for company filings, court records, research papers and more, and gets the answer from the source. It's one account and one key, and it works in the tools you already use.
+
+This is the .NET SDK. Use it to search, scrape, parse, crawl and map the web, and run Monitor jobs. Alexandria is available on Firecrawl Cloud.
 
 ## Installation
 

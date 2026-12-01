@@ -307,7 +307,7 @@ pub fn extract_metadata_from_document(
   Ok(out)
 }
 
-const EXCLUDE_NON_MAIN_TAGS: [&str; 48] = [
+const EXCLUDE_NON_MAIN_TAGS: [&str; 50] = [
   "header",
   "footer",
   "nav",
@@ -324,6 +324,7 @@ const EXCLUDE_NON_MAIN_TAGS: [&str; 48] = [
   ".aside",
   "#sidebar",
   ".modal",
+  ".modal-container",
   ".popup",
   "#modal",
   ".overlay",
@@ -350,6 +351,7 @@ const EXCLUDE_NON_MAIN_TAGS: [&str; 48] = [
   ".cookie",
   "#cookie",
   "[aria-label=\"Cookie consent\" i]",
+  "[role=\"dialog\"][aria-hidden=\"true\"]",
   ".fc-decoration",
   ".grecaptcha-badge",
   "[data-original-tag=\"iframe\"][src*=\"google.com/recaptcha/\"]",
@@ -981,4 +983,76 @@ fn remove_skip_to_content_links(input: &str) -> String {
   }
 
   out
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn transform(html: &str, only_main_content: bool) -> String {
+    transform_html(TransformHtmlOptions {
+      html: html.to_string(),
+      url: "https://example.com".to_string(),
+      include_tags: Vec::new(),
+      exclude_tags: Vec::new(),
+      only_main_content,
+      omce_signatures: None,
+    })
+    .expect("transform_html should succeed")
+  }
+
+  #[test]
+  fn strips_hidden_dialogs_and_modal_containers_when_only_main_content() {
+    let html = r#"
+      <html>
+        <body>
+          <main><p>Primary regulation text</p></main>
+          <div id="legacy_browser_modal" role="dialog" aria-hidden="true">
+            <p>Unsupported browser warning</p>
+          </div>
+          <div class="modal-container">
+            <p>Site feedback form</p>
+          </div>
+          <div role="dialog" aria-hidden="false">
+            <p>Visible dialog content</p>
+          </div>
+          <div role="dialog">
+            <p>Open dialog without aria-hidden</p>
+          </div>
+        </body>
+      </html>
+    "#;
+
+    let main_only = transform(html, true);
+    assert!(main_only.contains("Primary regulation text"));
+    assert!(!main_only.contains("Unsupported browser warning"));
+    assert!(!main_only.contains("Site feedback form"));
+    assert!(main_only.contains("Visible dialog content"));
+    assert!(main_only.contains("Open dialog without aria-hidden"));
+
+    let full = transform(html, false);
+    assert!(full.contains("Primary regulation text"));
+    assert!(full.contains("Unsupported browser warning"));
+    assert!(full.contains("Site feedback form"));
+    assert!(full.contains("Visible dialog content"));
+    assert!(full.contains("Open dialog without aria-hidden"));
+  }
+
+  #[test]
+  fn preserves_force_included_main_inside_modal_container_or_hidden_dialog() {
+    let html = r#"
+      <html>
+        <body>
+          <div class="modal-container"><div id="main"><p>Kept main</p></div></div>
+          <div role="dialog" aria-hidden="true"><div id="main"><p>Kept dialog main</p></div></div>
+          <main id="main" class="modal-container"><p>Kept self main</p></main>
+        </body>
+      </html>
+    "#;
+
+    let main_only = transform(html, true);
+    assert!(main_only.contains("Kept main"));
+    assert!(main_only.contains("Kept dialog main"));
+    assert!(main_only.contains("Kept self main"));
+  }
 }

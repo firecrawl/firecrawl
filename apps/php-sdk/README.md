@@ -1,6 +1,8 @@
 # Firecrawl PHP SDK
 
-PHP SDK for the [Firecrawl](https://firecrawl.dev) v2 API, the context API for AI agents. Search, scrape, parse, crawl, map, and interact with the web, run Agent and Monitor jobs, and manage browser sessions from PHP, with first-class Laravel support.
+[Firecrawl](https://firecrawl.dev) is the knowledge infrastructure to make your agents smarter. It connects your agents to the web, and to Alexandria, our library of everything else. On the web, your agent can search, read any page and act on it. In Alexandria, it calls data providers for company filings, court records, research papers and more, and gets the answer from the source. It's one account and one key, and it works in the tools you already use.
+
+This is the PHP SDK. Use it to search, scrape, parse, crawl, map and interact with the web, run Agent and Monitor jobs, and manage browser sessions, with first-class Laravel support. Alexandria is available on Firecrawl Cloud.
 
 ## Requirements
 

@@ -578,3 +578,27 @@ describe("scrapeLog diagnostics metadata", () => {
     ).toBeUndefined();
   });
 });
+
+describe("UnsupportedFileError message", () => {
+  it("names the size limit instead of the file type when the file is too large", () => {
+    const error = new UnsupportedFileError("File exceeds size limit of 50 MiB");
+    expect(error.code).toBe("SCRAPE_UNSUPPORTED_FILE_ERROR");
+    expect(error.message).toBe(
+      "The file at this URL is too large for Firecrawl to process: File exceeds size limit of 50 MiB.",
+    );
+    expect(getErrorHttpResponse(error)?.status).toBe(422);
+    const revived = UnsupportedFileError.deserialize(
+      "SCRAPE_UNSUPPORTED_FILE_ERROR",
+      error.serialize(),
+    );
+    expect(getErrorHttpResponse(revived)?.status).toBe(422);
+  });
+
+  it("keeps the file type message for unsupported types", () => {
+    const error = new UnsupportedFileError("application/zip");
+    expect(error.message).toContain(
+      "The URL returned a file type that Firecrawl cannot process: application/zip.",
+    );
+    expect(getErrorHttpResponse(error)).toBeUndefined();
+  });
+});
