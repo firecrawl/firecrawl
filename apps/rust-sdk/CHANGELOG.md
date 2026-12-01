@@ -1,5 +1,14 @@
 ## CHANGELOG
 
+## [2.23.0] - 2026-11-30
+
+### Added
+
+- `ScrapeOptions::video_options` takes `VideoOptions` with an optional
+  `max_resolution` (`VideoMaxResolution`, 144p to 2160p) that caps the video
+  rendition height. It is sent as `maxResolution` on the video format object
+  and omitted when unset, which returns best quality.
+
 ## [2.22.0] - 2026-11-17
 
 ### Added

@@ -61,6 +61,8 @@ let doc = client
 println!("{:?}", doc.video);
 ```
 
+To cap the rendition height, set `video_options: Some(VideoOptions { max_resolution: Some(VideoMaxResolution::P480) })`. Leave it unset for best quality.
+
 ### Product extraction
 
 Use `Format::Product` on product pages for structured product extraction (title, price, availability, variants). The result is returned on the document's `product` field. This is the deterministic counterpart to the LLM-based `json` format.
