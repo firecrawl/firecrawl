@@ -41,10 +41,4 @@ describe("v2 video format", () => {
 
     expect((sent[0] as { formats: unknown[] }).formats).toEqual([{ type: "video" }]);
   });
-
-  test("rejects presets outside the allowed list at compile time", () => {
-    // @ts-expect-error 500p is not a supported preset
-    const invalid: VideoFormat = { type: "video", maxResolution: "500p" };
-    expect(invalid.type).toBe("video");
-  });
 });

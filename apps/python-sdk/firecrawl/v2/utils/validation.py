@@ -3,7 +3,7 @@ Shared validation functions for Firecrawl v2 API.
 """
 
 from typing import Optional, Dict, Any, List
-from ..types import ScrapeOptions, ScrapeFormats
+from ..types import ScrapeOptions, ScrapeFormats, VideoFormat
 
 
 def _convert_format_string(format_str: str) -> str:
@@ -467,10 +467,14 @@ def _validate_query_format(format_obj: Any) -> Dict[str, Any]:
 
 
 def _normalize_video_format(format_obj: Dict[str, Any]) -> Dict[str, Any]:
-    """Prepare a video format object, sending max_resolution as maxResolution."""
-    normalized = {**format_obj, "type": "video"}
-    if "max_resolution" in normalized:
-        normalized["maxResolution"] = normalized.pop("max_resolution")
+    """Prepare a video format object, sending a validated max_resolution as maxResolution."""
+    max_resolution = format_obj.get("max_resolution", format_obj.get("maxResolution"))
+    normalized = {
+        k: v for k, v in format_obj.items() if k not in ("max_resolution", "maxResolution")
+    }
+    normalized["type"] = "video"
+    if max_resolution is not None:
+        normalized["maxResolution"] = VideoFormat(max_resolution=max_resolution).max_resolution
     return normalized
 
 
