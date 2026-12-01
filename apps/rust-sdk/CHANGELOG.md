@@ -1,5 +1,17 @@
 ## CHANGELOG
 
+## [2.23.0] - 2026-11-30
+
+### Added
+
+- `Format::RawFile` requests a signed download link for the original file
+  bytes, returned in `Document::raw_file` (`RawFile`). It must be the only
+  format in the request.
+- `Format::RawBase64(RawBase64Format)` with an optional `overflow`
+  (`RawBase64Overflow::Error` or `Link`). With `Link`, files over the inline
+  limit are returned as `Document::raw_file` instead of failing. The base64
+  bytes are returned in `Document::raw_base64`.
+
 ## [2.22.0] - 2026-11-17
 
 ### Added

@@ -85,6 +85,16 @@ const storedDocumentShapeSchema = z.looseObject({
   html: z.string().nullish(),
   rawHtml: z.string().nullish(),
   rawBase64: z.string().nullish(),
+  rawFile: z
+    .object({
+      url: z.string(),
+      expiresAt: z.string(),
+      sizeBytes: z.number(),
+      contentType: z.string(),
+      filename: z.string(),
+      sha256: z.string(),
+    })
+    .nullish(),
   links: z.array(z.string()).nullish(),
   images: z.array(z.string()).nullish(),
   screenshot: z.string().nullish(),

@@ -69,6 +69,34 @@ func (q QueryFormat) MarshalJSON() ([]byte, error) {
 	})
 }
 
+// RawBase64Overflow selects what happens when a rawBase64 file is larger than the inline limit.
+type RawBase64Overflow string
+
+const (
+	RawBase64OverflowError RawBase64Overflow = "error"
+	RawBase64OverflowLink  RawBase64Overflow = "link"
+)
+
+// RawBase64Format returns the original file bytes as base64. With
+// RawBase64OverflowLink, files over the inline limit are returned as
+// Document.RawFile instead of failing the scrape.
+type RawBase64Format struct {
+	Overflow RawBase64Overflow `json:"overflow,omitempty"`
+}
+
+// MarshalJSON always emits the API-required rawBase64 format type.
+func (r RawBase64Format) MarshalJSON() ([]byte, error) {
+	type rawBase64Format struct {
+		Type     string            `json:"type"`
+		Overflow RawBase64Overflow `json:"overflow,omitempty"`
+	}
+
+	return json.Marshal(rawBase64Format{
+		Type:     "rawBase64",
+		Overflow: r.Overflow,
+	})
+}
+
 // ScrapeOptions configures a single-page scrape request.
 type ScrapeOptions struct {
 	Formats             []string                 `json:"-"`

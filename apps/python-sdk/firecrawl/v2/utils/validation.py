@@ -18,6 +18,8 @@ def _convert_format_string(format_str: str) -> str:
     """
     format_mapping = {
         "raw_html": "rawHtml",
+        "raw_base64": "rawBase64",
+        "raw_file": "rawFile",
         "change_tracking": "changeTracking",
         "screenshot_full_page": "screenshot@fullPage"
     }
@@ -676,6 +678,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'video':
                                     converted_formats.append(_normalize_video_format(fmt.model_dump(exclude_none=True)))
+                                elif fmt.type == 'rawBase64':
+                                    converted_formats.append(fmt.model_dump(exclude_none=True))
                                 elif fmt.type in ('changeTracking', 'change_tracking'):
                                     data = fmt.model_dump(exclude_none=True)
                                     data['type'] = _convert_format_string(data.get('type', fmt.type))
@@ -761,6 +765,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type == 'video':
                                 converted_formats.append(_normalize_video_format(fmt.model_dump(exclude_none=True)))
+                            elif fmt.type == 'rawBase64':
+                                converted_formats.append(fmt.model_dump(exclude_none=True))
                             elif fmt.type in ('changeTracking', 'change_tracking'):
                                 data = fmt.model_dump(exclude_none=True)
                                 data['type'] = _convert_format_string(data.get('type', fmt.type))

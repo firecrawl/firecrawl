@@ -502,6 +502,19 @@ class PdfPage(BaseModel):
     markdown: str
 
 
+class RawFile(BaseModel):
+    """Signed download link for the original file bytes, valid until expires_at."""
+
+    model_config = {"extra": "allow", "populate_by_name": True}
+
+    url: str
+    expires_at: str = Field(alias="expiresAt")
+    size_bytes: int = Field(alias="sizeBytes")
+    content_type: str = Field(alias="contentType")
+    filename: str
+    sha256: str
+
+
 class Document(BaseModel):
     """A scraped document."""
 
@@ -509,6 +522,8 @@ class Document(BaseModel):
     markdown: Optional[str] = None
     html: Optional[str] = None
     raw_html: Optional[str] = None
+    raw_base64: Optional[str] = None
+    raw_file: Optional[RawFile] = None
     json: Optional[Any] = None
     summary: Optional[str] = None
     metadata: Optional[DocumentMetadata] = None
@@ -669,6 +684,8 @@ FormatString = Literal[
     "markdown",
     "html",
     "rawHtml",
+    "rawBase64",
+    "rawFile",
     "links",
     "images",
     "screenshot",
@@ -684,6 +701,8 @@ FormatString = Literal[
     "video",
     # snake_case versions (user-friendly)
     "raw_html",
+    "raw_base64",
+    "raw_file",
     "change_tracking",
 ]
 
@@ -728,6 +747,19 @@ class ScreenshotFormat(BaseModel):
     full_page: Optional[bool] = None
     quality: Optional[int] = None
     viewport: Optional[Union[Dict[str, int], Viewport]] = None
+
+
+class RawBase64Format(BaseModel):
+    """Configuration for rawBase64 format. overflow="link" returns files over the inline limit as raw_file instead of failing."""
+
+    type: Literal["rawBase64"] = "rawBase64"
+    overflow: Optional[Literal["error", "link"]] = None
+
+
+class RawFileFormat(BaseModel):
+    """Configuration for rawFile format. Must be the only format in the request."""
+
+    type: Literal["rawFile"] = "rawFile"
 
 
 class AttributeSelector(BaseModel):
@@ -784,6 +816,8 @@ FormatOption = Union[
     JsonFormat,
     ChangeTrackingFormat,
     ScreenshotFormat,
+    RawBase64Format,
+    RawFileFormat,
     AttributesFormat,
     QuestionFormat,
     HighlightsFormat,

@@ -5,6 +5,8 @@ export type FormatString =
   | "markdown"
   | "html"
   | "rawHtml"
+  | "rawBase64"
+  | "rawFile"
   | "links"
   | "images"
   | "screenshot"
@@ -40,6 +42,20 @@ export interface ScreenshotFormat {
   fullPage?: boolean;
   quality?: number;
   viewport?: Viewport | { width: number; height: number };
+}
+
+export interface RawBase64Format {
+  type: "rawBase64";
+  /**
+   * What to do when the file is larger than the inline limit: "error" fails
+   * the scrape, "link" returns it as `rawFile` instead of `rawBase64`.
+   */
+  overflow?: "error" | "link";
+}
+
+/** Must be the only format in the request. */
+export interface RawFileFormat {
+  type: "rawFile";
 }
 
 export interface ChangeTrackingFormat extends Format {
@@ -101,6 +117,8 @@ export type FormatOption =
   | JsonFormat
   | ChangeTrackingFormat
   | ScreenshotFormat
+  | RawBase64Format
+  | RawFileFormat
   | AttributesFormat
   | VideoFormat
   | QuestionFormat
@@ -109,7 +127,13 @@ export type FormatOption =
 
 export type ParseFormatString = Exclude<
   FormatString,
-  "screenshot" | "changeTracking" | "branding" | "audio" | "video"
+  | "screenshot"
+  | "changeTracking"
+  | "branding"
+  | "audio"
+  | "video"
+  | "rawBase64"
+  | "rawFile"
 >;
 
 export interface ParseFormat {
@@ -735,12 +759,26 @@ export interface DocumentMetadata {
   [key: string]: unknown;
 }
 
+export interface RawFile {
+  /** Signed download link for the original file bytes, valid until `expiresAt`. */
+  url: string;
+  /** ISO 8601 timestamp. */
+  expiresAt: string;
+  sizeBytes: number;
+  contentType: string;
+  filename: string;
+  sha256: string;
+}
+
 export interface Document {
   /** API guidance, separate from extracted page content. */
   agent_hints?: string[];
   markdown?: string;
   html?: string;
   rawHtml?: string;
+  /** Base64 of the original file bytes. */
+  rawBase64?: string;
+  rawFile?: RawFile;
   json?: unknown;
   summary?: string;
   metadata?: DocumentMetadata;

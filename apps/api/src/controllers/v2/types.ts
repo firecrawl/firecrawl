@@ -490,11 +490,21 @@ const queryFormatWithOptions = z.strictObject({
 
 type QueryFormatWithOptions = z.output<typeof queryFormatWithOptions>;
 
+const rawBase64FormatWithOptions = z.strictObject({
+  type: z.literal("rawBase64"),
+  overflow: z.enum(["error", "link"]).optional(),
+});
+
+const rawFileFormat = z.strictObject({ type: z.literal("rawFile") });
+
+const RAW_FORMAT_TYPES = ["rawBase64", "rawFile"];
+
 export type FormatObject =
   | { type: "markdown" }
   | { type: "html" }
   | { type: "rawHtml" }
-  | { type: "rawBase64" }
+  | z.output<typeof rawBase64FormatWithOptions>
+  | { type: "rawFile" }
   | { type: "links" }
   | { type: "images" }
   | { type: "summary" }
@@ -624,7 +634,8 @@ const scrapeOptionFields = z.strictObject({
           z.strictObject({ type: z.literal("markdown") }),
           z.strictObject({ type: z.literal("html") }),
           z.strictObject({ type: z.literal("rawHtml") }),
-          z.strictObject({ type: z.literal("rawBase64") }),
+          rawBase64FormatWithOptions,
+          rawFileFormat,
           z.strictObject({ type: z.literal("links") }),
           z.strictObject({ type: z.literal("images") }),
           z.strictObject({ type: z.literal("summary") }),
@@ -643,6 +654,10 @@ const scrapeOptionFields = z.strictObject({
     .refine(
       x => !x.some(f => f.type === "rawBase64") || x.length === 1,
       "The rawBase64 format cannot be combined with other formats",
+    )
+    .refine(
+      x => !x.some(f => f.type === "rawFile") || x.length === 1,
+      "The rawFile format cannot be combined with other formats",
     ),
   headers: z.record(z.string(), z.string()).optional(),
   includeTags: z
@@ -678,11 +693,11 @@ export const baseScrapeOptions = scrapeOptionFields.refine(
   options =>
     !(
       options.checkPromptInjection &&
-      options.formats.some(f => f.type === "rawBase64")
+      options.formats.some(f => RAW_FORMAT_TYPES.includes(f.type))
     ),
   {
     message:
-      "checkPromptInjection scans page markdown and cannot be used with the rawBase64 format.",
+      "checkPromptInjection scans page markdown and cannot be used with the rawBase64 or rawFile formats.",
     path: ["checkPromptInjection"],
   },
 );
@@ -846,6 +861,10 @@ export const parseRequestSchema = strictWithMessage(parseRequestSchemaBase)
   .refine(
     x => !x.formats.some(format => format.type === "rawBase64"),
     "The rawBase64 format is not supported for parse uploads",
+  )
+  .refine(
+    x => !x.formats.some(format => format.type === "rawFile"),
+    "The rawFile format is not supported for parse uploads",
   )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(x => {
@@ -1074,6 +1093,15 @@ export interface DocumentMetadata {
   concurrencyQueueDurationMs?: number;
 }
 
+export interface RawFile {
+  url: string;
+  expiresAt: string;
+  sizeBytes: number;
+  contentType: string;
+  filename: string;
+  sha256: string;
+}
+
 export interface Document {
   title?: string;
   description?: string;
@@ -1082,6 +1110,7 @@ export interface Document {
   html?: string;
   rawHtml?: string;
   rawBase64?: string;
+  rawFile?: RawFile;
   links?: Array<string>;
   images?: Array<string>;
   screenshot?: string;
@@ -1354,6 +1383,8 @@ export type TeamFlags = {
   debugBranding?: boolean;
   // grants the privileged large-PDF size cap
   largePdfs?: boolean;
+  // grants the larger rawFile size cap
+  largeRawFiles?: boolean;
   // POST /v2/search/:jobId/feedback returns 403 TEAM_OPTED_OUT when true.
   searchFeedbackOptOut?: boolean;
   menuBeta?: boolean;
@@ -1798,7 +1829,8 @@ const coreScrapeFormatSchemas = {
   markdown: z.strictObject({ type: z.literal("markdown") }),
   html: z.strictObject({ type: z.literal("html") }),
   rawHtml: z.strictObject({ type: z.literal("rawHtml") }),
-  rawBase64: z.strictObject({ type: z.literal("rawBase64") }),
+  rawBase64: rawBase64FormatWithOptions,
+  rawFile: rawFileFormat,
   links: z.strictObject({ type: z.literal("links") }),
   images: z.strictObject({ type: z.literal("images") }),
   summary: z.strictObject({ type: z.literal("summary") }),
@@ -1870,6 +1902,10 @@ function createScrapeFormatsSchema(
     .refine(
       x => !x.some(f => hasFormatType(f, "rawBase64")) || x.length === 1,
       "The rawBase64 format cannot be combined with other formats",
+    )
+    .refine(
+      x => !x.some(f => hasFormatType(f, "rawFile")) || x.length === 1,
+      "The rawFile format cannot be combined with other formats",
     );
 }
 
@@ -1905,11 +1941,13 @@ function applyBaseScrapeOptionsRefines<T extends CheckPromptInjectionCandidate>(
     options =>
       !(
         options.checkPromptInjection &&
-        options.formats.some(f => hasFormatType(f, "rawBase64"))
+        options.formats.some(f =>
+          RAW_FORMAT_TYPES.some(type => hasFormatType(f, type)),
+        )
       ),
     {
       message:
-        "checkPromptInjection scans page markdown and cannot be used with the rawBase64 format.",
+        "checkPromptInjection scans page markdown and cannot be used with the rawBase64 or rawFile formats.",
       path: ["checkPromptInjection"],
     },
   );
@@ -2167,6 +2205,10 @@ export function buildV2RequestSchemas(
           .refine(
             x => !x.formats.some(format => hasFormatType(format, "rawBase64")),
             "The rawBase64 format is not supported for parse uploads",
+          )
+          .refine(
+            x => !x.formats.some(format => hasFormatType(format, "rawFile")),
+            "The rawFile format is not supported for parse uploads",
           )
           .refine(x => waitForRefine(x), waitForRefineOpts)
           .transform((x, ctx) => {
