@@ -33,8 +33,10 @@ async fn site() -> (Arc<Engine>, String, Arc<AtomicUsize>) {
     "<sitemapindex><sitemap><loc>{root}/pages.xml</loc></sitemap>\
     <sitemap><loc>{root}/extra.xml</loc></sitemap></sitemapindex>"
   );
-  let fallback_requests = Arc::new(AtomicUsize::new(0));
-  let count = fallback_requests.clone();
+  let extra = format!("<urlset><url><loc>{root}/guides/extra</loc></url></urlset>");
+  let extra_or_fallback_requests = Arc::new(AtomicUsize::new(0));
+  let extra_count = extra_or_fallback_requests.clone();
+  let fallback_count = extra_or_fallback_requests.clone();
   let app = Router::new()
     .route("/sitemap.xml", get(move || async move { index }))
     .route(
@@ -42,11 +44,19 @@ async fn site() -> (Arc<Engine>, String, Arc<AtomicUsize>) {
       get(move || async move { format!("<urlset>{urls}</urlset>") }),
     )
     .route(
+      "/extra.xml",
+      get(move || {
+        extra_count.fetch_add(1, Ordering::Relaxed);
+        let extra = extra.clone();
+        async move { extra }
+      }),
+    )
+    .route(
       "/robots.txt",
       get(|| async { "User-agent: *\nDisallow: /guides/hidden\n" }),
     )
     .fallback(get(move || {
-      count.fetch_add(1, Ordering::Relaxed);
+      fallback_count.fetch_add(1, Ordering::Relaxed);
       async { Html("<html><body><h1>Guide</h1><a href='/from-home'>More</a></body></html>") }
     }));
   tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -56,7 +66,7 @@ async fn site() -> (Arc<Engine>, String, Arc<AtomicUsize>) {
     user_agent: None,
   })
   .unwrap();
-  (Arc::new(engine), root, fallback_requests)
+  (Arc::new(engine), root, extra_or_fallback_requests)
 }
 
 #[tokio::test]
@@ -74,7 +84,7 @@ async fn map_finds_a_late_match_in_an_indexed_sitemap() {
 
 #[tokio::test]
 async fn map_stops_after_collecting_distinct_matches() {
-  let (engine, root, fallback_requests) = site().await;
+  let (engine, root, extra_or_fallback_requests) = site().await;
   let options = MapOptions {
     search: Some("/guides/".into()),
     limit: 3,
@@ -86,7 +96,23 @@ async fn map_stops_after_collecting_distinct_matches() {
     ["hidden", "first", "second"].map(|p| format!("{root}/guides/{p}"))
   );
   // Neither the next sitemap nor the start page was requested.
-  assert_eq!(fallback_requests.load(Ordering::Relaxed), 0);
+  assert_eq!(extra_or_fallback_requests.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn map_continues_to_the_next_sitemap_with_remaining_capacity() {
+  let (engine, root, _) = site().await;
+  let options = MapOptions {
+    search: Some("/guides/".into()),
+    sitemap: "only".into(),
+    limit: 4,
+    ..Default::default()
+  };
+  let urls = map(engine, &root, &options).await.unwrap();
+  assert_eq!(
+    urls,
+    ["hidden", "first", "second", "extra"].map(|p| format!("{root}/guides/{p}"))
+  );
 }
 
 #[tokio::test]
