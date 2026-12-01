@@ -11,8 +11,9 @@ overrides:
   # GHSA-g3hv-75wg-m249: fixed in 11.0.1. Bounded <12.0.0.
   "minimatch@<11.0.1": ">=11.0.1 <12.0.0"
   # GHSA-3g3m-2fjr-6pw4: every 9.x to 14.0.1 is affected; fixed in 14.0.2.
+  # GHSA-qxr8-q827-836c: 13.0.5 to 14.0.5 is affected; fixed in 14.0.6.
   # Bounded <15.0.0.
-  "glob@>=9.0.0 <14.0.2": ">=14.0.2 <15.0.0"
+  "glob@>=9.0.0 <14.0.6": ">=14.0.6 <15.0.0"
   "rollup@<4.59.0": ">=4.59.0"
   "picomatch@<4.0.4": ">=4.0.4"
   # GHSA-q2hr-2g5m-vwhr / GHSA-qhr7-859c-m2p7 / GHSA-6j4f-fj2g-mc7p:
