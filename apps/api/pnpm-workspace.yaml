@@ -82,6 +82,9 @@ overrides:
   "form-data@>=2.0.0 <2.5.6": "2.5.6"
   "form-data@>=3.0.0 <3.0.5": "3.0.5"
   "form-data@>=4.0.0 <4.0.6": "4.0.6"
+  # GHSA-ghv9-86vm-4v8m: fixed in 7.1.0. Pin the 7.x line only.
+  # Exact 7.1.2 cannot resolve to 8.x.
+  "cross-spawn@>=7.0.0 <7.1.0": "7.1.2"
   "@babel/core@>=7.0.0 <7.29.6": "7.29.7"
   # GHSA-Q3JH-WRC6-JGQ8 / GHSA-8R9P-F939-6H3C: fixed in 1.16.1.
   # GHSA-mrwp-f3q8-3g9p: fixed in 1.16.2.
