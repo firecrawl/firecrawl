@@ -43,7 +43,7 @@ export class HttpClient {
   constructor(options: HttpClientOptions) {
     this.apiKey = options.apiKey;
     this.apiUrl = options.apiUrl.replace(/\/$/, "");
-    this.maxRetries = options.maxRetries ?? 3;
+    this.maxRetries = Math.max(0, options.maxRetries ?? 3);
     this.backoffFactor = options.backoffFactor ?? 0.5;
     this.origin = options.origin || `js-sdk@${getVersion()}`;
     this.instance = axios.create({
@@ -88,7 +88,7 @@ export class HttpClient {
     if (config.url) config.url = pinToApiOrigin(this.apiUrl, config.url);
 
     let lastError: any;
-    for (let attempt = 0; attempt < this.maxRetries; attempt++) {
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       try {
         const cfg: AxiosRequestConfig = { ...config };
         const isFormDataBody =
@@ -122,7 +122,7 @@ export class HttpClient {
         }
 
         const res = await this.instance.request<T>(cfg);
-        if (res.status === 502 && attempt < this.maxRetries - 1) {
+        if (res.status === 502 && attempt < this.maxRetries) {
           await this.sleep(this.backoffFactor * Math.pow(2, attempt));
           continue;
         }
@@ -130,7 +130,7 @@ export class HttpClient {
       } catch (err: any) {
         lastError = err;
         const status = err?.response?.status;
-        if (status === 502 && attempt < this.maxRetries - 1) {
+        if (status === 502 && attempt < this.maxRetries) {
           await this.sleep(this.backoffFactor * Math.pow(2, attempt));
           continue;
         }
