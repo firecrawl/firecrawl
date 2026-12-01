@@ -128,6 +128,8 @@ $doc = $client->scrape('https://www.youtube.com/watch?v=dQw4w9WgXcQ', ScrapeOpti
 echo $doc->getVideo();
 ```
 
+To cap the resolution, pass `VideoFormat::with(maxResolution: '480p')` instead of `'video'`. Omit `maxResolution` for best quality.
+
 ### Parse
 
 Upload a local file (`html`, `pdf`, `docx`, etc.) via multipart form data and
