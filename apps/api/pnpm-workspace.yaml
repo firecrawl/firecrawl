@@ -113,6 +113,9 @@ overrides:
   # GHSA-j6r3-76f7-8jcv / GHSA-h3mg-xc3c-68pw: geoip-country@5 still asks for
   # ip-address@^6, but only its updatedb script loads it; lookup() never does.
   "geoip-country>ip-address": "10.7.4"
+  # GHSA-ghv9-86vm-4v8m: cross-spawn command injection on Windows via batch
+  # files. Fixed in >=7.1.0. Exact pin 7.1.2; cannot resolve to 8.x.
+  "cross-spawn@>=7.0.0 <7.1.0": "7.1.2"
 allowBuilds:
   "@mendable/firecrawl-rs": true
   bigint-buffer: true
