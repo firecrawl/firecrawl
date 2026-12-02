@@ -72,6 +72,18 @@ const coreEngineSpecsList = [
     },
     method: "scrapeURLWithFetch",
   },
+  // Self-hosted stealth tier. Negative quality keeps it out of the regular
+  // waterfall; declaring stealthProxy makes it the engine an auto-proxy scrape
+  // escalates to after a 401/403/429.
+  {
+    name: "flaresolverr",
+    quality: -10,
+    features: {
+      waitFor: true,
+      stealthProxy: true,
+    },
+    method: "scrapeURLWithFlareSolverr",
+  },
   // The file engines (pdf, document) pass skipTlsVerification through to their
   // direct downloads, and a browser handoff already applied it upstream, so
   // they declare it supported: otherwise every file scrape that sets it

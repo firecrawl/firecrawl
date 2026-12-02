@@ -6,6 +6,10 @@ import { documentMaxReasonableTime, scrapeDocument } from "./document";
 import { pdfMaxReasonableTime, scrapePDF } from "./pdf";
 import { fetchMaxReasonableTime, scrapeURLWithFetch } from "./fetch";
 import {
+  flareSolverrMaxReasonableTime,
+  scrapeURLWithFlareSolverr,
+} from "./flaresolverr";
+import {
   playwrightMaxReasonableTime,
   scrapeURLWithPlaywright,
 } from "./playwright";
@@ -98,6 +102,12 @@ const coreEngineRuntime: Record<
     enabled: () => true,
     scrape: scrapeURLWithFetch,
     maxReasonableTime: fetchMaxReasonableTime,
+  },
+  flaresolverr: {
+    enabled: () =>
+      config.FLARESOLVERR_URL !== "" && config.FLARESOLVERR_URL !== undefined,
+    scrape: scrapeURLWithFlareSolverr,
+    maxReasonableTime: flareSolverrMaxReasonableTime,
   },
   pdf: {
     enabled: () => true,
