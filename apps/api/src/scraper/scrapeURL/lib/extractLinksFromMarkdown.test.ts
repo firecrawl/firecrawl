@@ -66,4 +66,26 @@ describe("extractLinksFromMarkdown", () => {
       ["https://a.com/docs"],
     );
   });
+
+  it("does not extract URLs from reference definition titles", () => {
+    expect(
+      extractLinksFromMarkdown(
+        '[ref]: https://example.com/guide "See https://other.example.com"',
+        base,
+      ),
+    ).toEqual(["https://example.com/guide"]);
+  });
+
+  it("preserves bare URLs after an unclosed '[' before a later inline link", () => {
+    const markdown = [
+      "[unclosed bracket",
+      "See https://a.com",
+      "[docs](https://b.com)",
+    ].join("\n");
+
+    expect(extractLinksFromMarkdown(markdown, base)).toEqual([
+      "https://b.com/",
+      "https://a.com/",
+    ]);
+  });
 });
