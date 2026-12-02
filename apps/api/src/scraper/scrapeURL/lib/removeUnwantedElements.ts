@@ -85,13 +85,7 @@ export const htmlTransform = async (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
-  dropSignatures?: Array<string>,
 ) => {
-  const omceSignatures: Array<string> | undefined =
-    dropSignatures && dropSignatures.length > 0
-      ? [...dropSignatures]
-      : undefined;
-
   try {
     return await transformHtml({
       html,
@@ -103,7 +97,6 @@ export const htmlTransform = async (
         .map(x => x.trim())
         .filter(x => x.length !== 0),
       onlyMainContent: scrapeOptions.onlyMainContent,
-      omceSignatures,
     });
   } catch (error: unknown) {
     logger.warn("Failed to call html-transformer! Falling back to cheerio...", {
