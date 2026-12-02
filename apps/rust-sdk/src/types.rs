@@ -341,16 +341,47 @@ pub struct JsonOptions {
     pub check_prompt_injection: Option<bool>,
 }
 
+/// Video format options.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize, Debug, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoOptions {
+    /// Caps the rendition height. Leave it unset for best quality.
+    pub max_resolution: Option<VideoMaxResolution>,
+}
+
+/// Maximum video rendition height.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoMaxResolution {
+    #[serde(rename = "144p")]
+    P144,
+    #[serde(rename = "240p")]
+    P240,
+    #[serde(rename = "360p")]
+    P360,
+    #[serde(rename = "480p")]
+    P480,
+    #[serde(rename = "720p")]
+    P720,
+    #[serde(rename = "1080p")]
+    P1080,
+    #[serde(rename = "1440p")]
+    P1440,
+    #[serde(rename = "2160p")]
+    P2160,
+}
+
 /// Top-level option keys that /v2 only accepts inside their format object in `formats`.
-const FORMAT_OPTIONS: [(&str, &str); 4] = [
+const FORMAT_OPTIONS: [(&str, &str); 5] = [
     ("jsonOptions", "json"),
     ("screenshotOptions", "screenshot"),
     ("changeTrackingOptions", "changeTracking"),
     ("attributeSelectors", "attributes"),
+    ("videoOptions", "video"),
 ];
 
-/// Moves serialized `jsonOptions`, `screenshotOptions`, `changeTrackingOptions` and
-/// `attributeSelectors` into their format object in `formats`, since /v2 rejects them as
+/// Moves serialized `jsonOptions`, `screenshotOptions`, `changeTrackingOptions`,
+/// `videoOptions` and `attributeSelectors` into their format object in `formats`, since /v2 rejects them as
 /// top-level keys. Adds the format when it is not listed.
 pub(crate) fn fold_format_options(value: &mut Value) {
     let Some(map) = value.as_object_mut() else {

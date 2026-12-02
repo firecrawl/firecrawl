@@ -110,6 +110,8 @@ if err != nil {
 fmt.Println(doc.Video)
 ```
 
+To cap the rendition height, pass a `VideoFormat` in `FormatOptions` instead, for example `FormatOptions: []interface{}{firecrawl.VideoFormat{MaxResolution: firecrawl.VideoMaxResolution480p}}`. Omit `MaxResolution` for best quality.
+
 ### Product Extraction
 
 Use the `product` format on product pages for structured product extraction
