@@ -192,6 +192,11 @@ services:
       LOG_LEVEL: ${FLARESOLVERR_LOG_LEVEL:-info}
     networks:
       - backend
+    # Runs its own headless Chrome; cap it like playwright-service so a
+    # browser spike cannot starve the api and workers.
+    cpus: 2.0
+    mem_limit: 2G
+    memswap_limit: 2G
     logging:
       driver: "json-file"
       options:

@@ -13,6 +13,10 @@ import { EngineUnsuccessfulError } from "../../error";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 
+// The statuses that make an auto-proxy scrape escalate to stealthProxy. If
+// FlareSolverr still lands on one of them, the challenge was not solved.
+const CHALLENGE_STATUS_CODES = new Set([401, 403, 429]);
+
 const flareSolverrResponseSchema = z.object({
   status: z.string(),
   message: z.string().optional(),
@@ -87,6 +91,14 @@ export async function scrapeURLWithFlareSolverr(
   }
 
   const { solution } = response;
+  if (CHALLENGE_STATUS_CODES.has(solution.status)) {
+    meta.logger.warn("FlareSolverr did not get past the challenge", {
+      statusCode: solution.status,
+      message: response.message,
+    });
+    throw new EngineUnsuccessfulError("flaresolverr");
+  }
+
   return {
     url: solution.url || (meta.rewrittenUrl ?? meta.url),
     html: solution.response ?? "",
