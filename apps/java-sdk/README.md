@@ -84,13 +84,13 @@ Before using the Java SDK, ensure you have the following installed:
 ### Gradle (Kotlin DSL)
 
 ```kotlin
-implementation("com.firecrawl:firecrawl-java:1.19.0")
+implementation("com.firecrawl:firecrawl-java:1.20.0")
 ```
 
 ### Gradle (Groovy)
 
 ```groovy
-implementation 'com.firecrawl:firecrawl-java:1.19.0'
+implementation 'com.firecrawl:firecrawl-java:1.20.0'
 ```
 
 ### Maven
@@ -99,7 +99,7 @@ implementation 'com.firecrawl:firecrawl-java:1.19.0'
 <dependency>
     <groupId>com.firecrawl</groupId>
     <artifactId>firecrawl-java</artifactId>
-    <version>1.19.0</version>
+    <version>1.20.0</version>
 </dependency>
 ```
 
@@ -161,6 +161,8 @@ Document doc = client.scrape("https://www.youtube.com/watch?v=dQw4w9WgXcQ",
 
 System.out.println(doc.getVideo());
 ```
+
+To cap the rendition height, pass `VideoFormat.builder().maxResolution(VideoFormat.MaxResolution.P480).build()` in `formats` instead of `"video"`. Leave `maxResolution` unset for best quality.
 
 ### Parse Uploaded Files
 
@@ -480,14 +482,14 @@ gradle build
 
 ```bash
 gradle jar
-# Output: build/libs/firecrawl-java-1.19.0.jar
+# Output: build/libs/firecrawl-java-1.20.0.jar
 ```
 
 ### Install Locally
 
 ```bash
 gradle publishToMavenLocal
-# Now available as: com.firecrawl:firecrawl-java:1.19.0 in local Maven repository
+# Now available as: com.firecrawl:firecrawl-java:1.20.0 in local Maven repository
 ```
 
 ## Running Tests

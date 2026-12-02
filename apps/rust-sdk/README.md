@@ -61,6 +61,20 @@ let doc = client
 println!("{:?}", doc.video);
 ```
 
+To cap the rendition height, set `video_options`. Leave it unset for best quality.
+
+```rust
+use firecrawl::{Format, ScrapeOptions, VideoMaxResolution, VideoOptions};
+
+let options = ScrapeOptions {
+    formats: Some(vec![Format::Video]),
+    video_options: Some(VideoOptions {
+        max_resolution: Some(VideoMaxResolution::P480),
+    }),
+    ..Default::default()
+};
+```
+
 ### Product extraction
 
 Use `Format::Product` on product pages for structured product extraction (title, price, availability, variants). The result is returned on the document's `product` field. This is the deterministic counterpart to the LLM-based `json` format.
