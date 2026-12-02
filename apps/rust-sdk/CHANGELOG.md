@@ -11,6 +11,10 @@
   (`RawBase64Overflow::Error` or `Link`). With `Link`, files over the inline
   limit are returned as `Document::raw_file` instead of failing. The base64
   bytes are returned in `Document::raw_base64`.
+- `ScrapeOptions::video_options` takes `VideoOptions` with an optional
+  `max_resolution` (`VideoMaxResolution`, 144p to 2160p) that caps the video
+  rendition height. It is sent as `maxResolution` on the video format object
+  and omitted when unset, which returns best quality.
 
 ## [2.22.0] - 2026-11-17
 

@@ -128,6 +128,17 @@ $doc = $client->scrape('https://www.youtube.com/watch?v=dQw4w9WgXcQ', ScrapeOpti
 echo $doc->getVideo();
 ```
 
+To cap the resolution, use `VideoFormat` instead of `'video'`. Omit `maxResolution` for best quality.
+
+```php
+use Firecrawl\Models\ScrapeOptions;
+use Firecrawl\Models\VideoFormat;
+
+$doc = $client->scrape('https://www.youtube.com/watch?v=dQw4w9WgXcQ', ScrapeOptions::with(
+    formats: [VideoFormat::with(maxResolution: '480p')],
+));
+```
+
 ### Parse
 
 Upload a local file (`html`, `pdf`, `docx`, etc.) via multipart form data and
