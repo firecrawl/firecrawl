@@ -49,6 +49,13 @@ describe.each([["v2", urlSchemaV2]])("%s url schema", (_version, schema) => {
     expect(result.data!.url).toBe("https://example.com/path");
   });
 
+  it("accepts a fully qualified host with a trailing root dot", () => {
+    const result = parse({ url: "https://www.example.com./Terms-of-Use" });
+
+    expect(result.success).toBe(true);
+    expect(result.data!.url).toBe("https://www.example.com./Terms-of-Use");
+  });
+
   it("still rejects a host with no usable TLD", () => {
     const result = parse({ url: "http://nodots" });
 

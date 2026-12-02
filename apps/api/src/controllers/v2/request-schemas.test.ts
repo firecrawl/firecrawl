@@ -133,6 +133,11 @@ describe("v2 request schema wiring", () => {
         ignoreInvalidURLs: true,
       }).urls,
     ).toEqual(["https://example.com", "not a url"]);
+    expect(
+      parseBatchScrapeRequest({
+        urls: ["https://example.com", "https://example.com./a", "not a url"],
+      }).urls,
+    ).toEqual(["https://example.com", "https://example.com./a", "not a url"]);
     expect(() =>
       parseBatchScrapeRequest({
         urls: ["not a url"],
@@ -174,7 +179,20 @@ describe("v2 request schema wiring", () => {
         searchRequestSchema.parse({ query: "firecrawl" }),
       );
       expect(parseBatchScrapeRequest({ urls: ["example.com"] })).toEqual(
-        batchScrapeRequestSchema.parse({ urls: ["example.com"] }),
+        batchScrapeRequestSchemaNoURLValidation.parse({
+          urls: ["example.com"],
+        }),
+      );
+      expect(
+        parseBatchScrapeRequest({
+          urls: ["example.com"],
+          ignoreInvalidURLs: false,
+        }),
+      ).toEqual(
+        batchScrapeRequestSchema.parse({
+          urls: ["example.com"],
+          ignoreInvalidURLs: false,
+        }),
       );
       expect(schemas.scrapeOptions.parse({})).toEqual(scrapeOptions.parse({}));
 
@@ -335,7 +353,7 @@ describe("v2 request schema wiring", () => {
         path: ["scrapeOptions", "formats"],
       });
 
-      // Batch scrape helper: strict URL mode and ignoreInvalidURLs: true mode
+      // Batch scrape helper: strict URL mode (ignoreInvalidURLs: false) and lenient mode
       const parsedBatch = parsedExtensionOutputSchema.parse(
         parseBatchScrapeRequest({
           urls: ["https://example.com"],
@@ -367,6 +385,7 @@ describe("v2 request schema wiring", () => {
       expect(() =>
         parseBatchScrapeRequest({
           urls: ["not a url"],
+          ignoreInvalidURLs: false,
           formats: ["markdown", "customExtract"],
         }),
       ).toThrow(ZodError);
