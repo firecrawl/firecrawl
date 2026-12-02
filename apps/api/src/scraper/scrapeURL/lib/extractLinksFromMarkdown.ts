@@ -91,7 +91,7 @@ export function extractLinksFromMarkdown(
   text: string,
   baseUrl: string,
 ): Array<string> {
-  const body = stripCode(text).replaceAll(IMAGE, " ");
+  let remaining = stripCode(text).replaceAll(IMAGE, " ");
   const links: Array<string> = [];
 
   const push = (href: string, trimPunctuation = false) => {
@@ -101,16 +101,15 @@ export function extractLinksFromMarkdown(
     }
   };
 
-  for (const match of body.matchAll(INLINE_LINK)) {
-    push(match[1]);
+  // Blank out structured link constructs after extracting them so BARE_URL
+  // cannot re-match their destinations or title text.
+  for (const pattern of [INLINE_LINK, REFERENCE_DEFINITION, AUTOLINK]) {
+    remaining = remaining.replaceAll(pattern, (match, href: string) => {
+      push(href);
+      return " ".repeat(match.length);
+    });
   }
-  for (const match of body.matchAll(REFERENCE_DEFINITION)) {
-    push(match[1]);
-  }
-  for (const match of body.matchAll(AUTOLINK)) {
-    push(match[1]);
-  }
-  for (const match of body.matchAll(BARE_URL)) {
+  for (const match of remaining.matchAll(BARE_URL)) {
     push(match[1], true);
   }
 
