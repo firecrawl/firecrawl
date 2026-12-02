@@ -88,4 +88,26 @@ describe("extractLinksFromMarkdown", () => {
       "https://a.com/",
     ]);
   });
+
+  it("does not extract URLs from parenthesized inline link titles", () => {
+    expect(
+      extractLinksFromMarkdown(
+        "[docs](https://example.com/guide (See https://other.example.com))",
+        base,
+      ),
+    ).toEqual(["https://example.com/guide"]);
+  });
+
+  it("preserves bare URLs after an unclosed '[' line before a reference definition", () => {
+    const markdown = [
+      "[prose note",
+      "See https://a.com",
+      "[ref]: https://b.com",
+    ].join("\n");
+
+    expect(extractLinksFromMarkdown(markdown, base)).toEqual([
+      "https://b.com/",
+      "https://a.com/",
+    ]);
+  });
 });
