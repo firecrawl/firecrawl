@@ -119,6 +119,22 @@ export const redisEvictBulkConnection = createRedisClient(redisEvictURL, {
   maxRetriesPerRequest: 1,
 });
 
+const evictReadFailureLastWarn = new Map<string, number>();
+
+/** Logs a failed cache store read at most once a minute per operation. */
+export function warnEvictReadFailure(operation: string, error: unknown): void {
+  const now = Date.now();
+  if (now - (evictReadFailureLastWarn.get(operation) ?? 0) < 60_000) {
+    return;
+  }
+  evictReadFailureLastWarn.set(operation, now);
+  logger.warn("Cache store read failed, treating it as a miss", {
+    module: "redis-evict",
+    operation,
+    error,
+  });
+}
+
 const redisCrawlStateURL = config.REDIS_CRAWL_STATE_URL || redisEvictURL;
 
 /** Store for crawl and batch scrape state. It must not evict live keys. */

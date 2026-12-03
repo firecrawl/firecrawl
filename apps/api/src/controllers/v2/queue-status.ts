@@ -1,6 +1,9 @@
 import type { DefaultRequestParams, RequestWithAuth } from "./types";
 import type { Response } from "express";
-import { redisEvictConnection } from "../../services/redis";
+import {
+  redisEvictConnection,
+  warnEvictReadFailure,
+} from "../../services/redis";
 import { isFdbTeam } from "../../services/worker/nuq-router";
 import {
   nuqFdbHealthCheck,
@@ -81,11 +84,7 @@ export async function queueStatusController(
   const mostRecentSuccess = await redisEvictConnection
     .get("most-recent-success:" + req.auth.team_id)
     .catch((error: unknown) => {
-      logger.warn("Failed to read most recent success", {
-        module: "queue-status",
-        version: "v2",
-        error,
-      });
+      warnEvictReadFailure("v2.queue-status.mostRecentSuccess", error);
       return null;
     });
   const maxConcurrency = await currentLimits().concurrency(ctx);

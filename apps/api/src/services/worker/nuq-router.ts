@@ -4,7 +4,10 @@ import { logger as _logger } from "../../lib/logger";
 import { config } from "../../config";
 import type { Document } from "../../controllers/v2/types";
 import type { ScrapeJobData } from "../../types";
-import { redisEvictConnection } from "../../services/redis";
+import {
+  redisEvictConnection,
+  warnEvictReadFailure,
+} from "../../services/redis";
 import { crawlStateStore } from "../../lib/crawl-state-store";
 import { getRedisConnection } from "../../services/queue-service";
 import { currentLimits } from "../../lib/limits";
@@ -219,7 +222,7 @@ async function getJobQueueBackend(jobId: string): Promise<QueueBackend> {
       ? "fdb"
       : "pg";
   } catch (error) {
-    logFdbFallback(_logger, "getJobQueueBackend", error);
+    warnEvictReadFailure("nuq-router.getJobQueueBackend", error);
     return "pg";
   }
 }
