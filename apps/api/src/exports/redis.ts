@@ -2,6 +2,7 @@ export {
   deleteKey,
   getValue,
   redisCrawlStateConnection,
+  redisEvictBulkConnection,
   redisEvictConnection,
   redisRateLimitClient,
   setValue,

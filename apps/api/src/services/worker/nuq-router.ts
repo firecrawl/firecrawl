@@ -214,9 +214,14 @@ async function getJobQueueBackend(jobId: string): Promise<QueueBackend> {
   if (fdbForced()) {
     return "fdb";
   }
-  return (await redisEvictConnection.get(jobBackendKey(jobId))) === "fdb"
-    ? "fdb"
-    : "pg";
+  try {
+    return (await redisEvictConnection.get(jobBackendKey(jobId))) === "fdb"
+      ? "fdb"
+      : "pg";
+  } catch (error) {
+    logFdbFallback(_logger, "getJobQueueBackend", error);
+    return "pg";
+  }
 }
 
 // Which backend a job belongs to at enqueue time. Crawl jobs follow their

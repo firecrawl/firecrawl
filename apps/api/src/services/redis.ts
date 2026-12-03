@@ -1,11 +1,16 @@
 import IORedis from "ioredis";
+import type { RedisOptions } from "ioredis";
 import { config } from "../config";
 import { logger } from "../lib/logger";
 
-function createRedisClient(url: string | undefined): IORedis {
-  const options = {
+function createRedisClient(
+  url: string | undefined,
+  overrides: RedisOptions = {},
+): IORedis {
+  const options: RedisOptions = {
     lazyConnect: true,
     enableAutoPipelining: true,
+    ...overrides,
   };
   return url ? new IORedis(url, options) : new IORedis(options);
 }
@@ -96,20 +101,28 @@ const deleteKey = async (key: string) => {
 export { setValue, getValue, deleteKey };
 
 const redisEvictURL = config.REDIS_EVICT_URL ?? config.REDIS_RATE_LIMIT_URL;
-export const redisEvictConnection = createRedisClient(redisEvictURL);
+
+/**
+ * Cache store client. Commands fail within about 250ms when the store is slow
+ * or restarting, so callers must treat an error as a cache miss.
+ */
+export const redisEvictConnection = createRedisClient(redisEvictURL, {
+  commandTimeout: 250,
+  maxRetriesPerRequest: 1,
+});
+
+/**
+ * Same store without a command timeout, for large values and list pops: a pop
+ * the client gives up on is still applied by the server, and its items are lost.
+ */
+export const redisEvictBulkConnection = createRedisClient(redisEvictURL, {
+  maxRetriesPerRequest: 1,
+});
 
 const redisCrawlStateURL = config.REDIS_CRAWL_STATE_URL || redisEvictURL;
 
-function crawlStateConnection(url: string | undefined): IORedis {
-  if (url === redisEvictURL) {
-    return redisEvictConnection;
-  }
-  return createRedisClient(url);
-}
-
 /** Store for crawl and batch scrape state. It must not evict live keys. */
-export const redisCrawlStateConnection =
-  crawlStateConnection(redisCrawlStateURL);
+export const redisCrawlStateConnection = createRedisClient(redisCrawlStateURL);
 
 /**
  * Previous crawl state store, read while REDIS_CRAWL_STATE_URL moves to a new
@@ -118,5 +131,5 @@ export const redisCrawlStateConnection =
 export const redisCrawlStateFallbackConnection: IORedis | null =
   config.REDIS_CRAWL_STATE_FALLBACK_URL &&
   config.REDIS_CRAWL_STATE_FALLBACK_URL !== redisCrawlStateURL
-    ? crawlStateConnection(config.REDIS_CRAWL_STATE_FALLBACK_URL)
+    ? createRedisClient(config.REDIS_CRAWL_STATE_FALLBACK_URL)
     : null;

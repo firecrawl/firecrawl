@@ -78,9 +78,16 @@ export async function queueStatusController(
   // most-recent-success is written by the scrape worker via redisEvictConnection
   // (REDIS_EVICT_URL), which is a different instance from getRedisConnection()
   // (REDIS_URL). Read it from the same connection it is written to.
-  const mostRecentSuccess = await redisEvictConnection.get(
-    "most-recent-success:" + req.auth.team_id,
-  );
+  const mostRecentSuccess = await redisEvictConnection
+    .get("most-recent-success:" + req.auth.team_id)
+    .catch((error: unknown) => {
+      logger.warn("Failed to read most recent success", {
+        module: "queue-status",
+        version: "v2",
+        error,
+      });
+      return null;
+    });
   const maxConcurrency = await currentLimits().concurrency(ctx);
 
   return res.status(200).json({
