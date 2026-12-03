@@ -420,6 +420,17 @@ pub fn transform_document(
     &Url::parse(&opts.url)?,
   )?)?;
 
+  // html5ever keeps <template> content in a separate fragment, which serialization drops.
+  while let Ok(x) = document.select_first("template") {
+    let node = x.as_node().clone();
+    if let Some(contents) = node.as_element().and_then(|x| x.template_contents.clone()) {
+      for child in contents.children().collect::<Vec<_>>() {
+        node.insert_before(child);
+      }
+    }
+    node.detach();
+  }
+
   if !opts.include_tags.is_empty() {
     let new_document = parse_html().one("<div></div>").document_node;
     let root = new_document
@@ -1054,5 +1065,32 @@ mod tests {
     assert!(main_only.contains("Kept main"));
     assert!(main_only.contains("Kept dialog main"));
     assert!(main_only.contains("Kept self main"));
+  }
+
+  #[test]
+  fn keeps_template_content() {
+    let html = r#"
+      <html>
+        <body>
+          <main>
+            <p>Short summary</p>
+            <template id="item-0">
+              <p>Full text of the period</p>
+              <template><p>Nested template text</p></template>
+              <script>alert(1)</script>
+            </template>
+          </main>
+        </body>
+      </html>
+    "#;
+
+    for only_main_content in [true, false] {
+      let out = transform(html, only_main_content);
+      assert!(out.contains("Short summary"));
+      assert!(out.contains("Full text of the period"));
+      assert!(out.contains("Nested template text"));
+      assert!(!out.contains("<template"));
+      assert!(!out.contains("alert(1)"));
+    }
   }
 }
