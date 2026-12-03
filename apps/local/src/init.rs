@@ -56,6 +56,21 @@ struct Target {
   kind: Kind,
 }
 
+// Claude desktop keeps its config in the platform's app-data folder: the
+// same places `cloud::cli_credentials_path` uses for the Firecrawl CLI.
+#[cfg(target_os = "macos")]
+const CLAUDE_DESKTOP_DIR: &str = "Library/Application Support/Claude";
+#[cfg(target_os = "macos")]
+const CLAUDE_DESKTOP_CONFIG: &str = "Library/Application Support/Claude/claude_desktop_config.json";
+#[cfg(target_os = "windows")]
+const CLAUDE_DESKTOP_DIR: &str = "AppData/Roaming/Claude";
+#[cfg(target_os = "windows")]
+const CLAUDE_DESKTOP_CONFIG: &str = "AppData/Roaming/Claude/claude_desktop_config.json";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const CLAUDE_DESKTOP_DIR: &str = ".config/Claude";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const CLAUDE_DESKTOP_CONFIG: &str = ".config/Claude/claude_desktop_config.json";
+
 fn targets() -> Vec<Target> {
   vec![
     Target {
@@ -68,8 +83,8 @@ fn targets() -> Vec<Target> {
     Target {
       name: "claude-desktop",
       label: "Claude desktop",
-      config: "Library/Application Support/Claude/claude_desktop_config.json",
-      marker: "Library/Application Support/Claude",
+      config: CLAUDE_DESKTOP_CONFIG,
+      marker: CLAUDE_DESKTOP_DIR,
       kind: Kind::Json { key: "mcpServers" },
     },
     Target {
@@ -164,7 +179,59 @@ fn server_entry(binary: &Path, public_only: bool) -> Value {
   json!({ "command": binary.to_string_lossy(), "args": server_args(public_only) })
 }
 
-/// A short, human-readable description of an existing JSON server entry.
+const REDACTED: &str = "***";
+
+/// Whether a flag or `NAME=value` name looks like it carries a secret.
+fn is_secret_name(name: &str) -> bool {
+  let name = name.to_ascii_lowercase();
+  ["key", "token", "secret", "password", "auth"]
+    .iter()
+    .any(|w| name.contains(w))
+}
+
+/// Only the scheme and host of a URL: hosted MCP URLs can carry the API key
+/// in their path or query.
+fn redact_url(raw: &str) -> String {
+  match url::Url::parse(raw) {
+    Ok(u) if u.host_str().is_some() => {
+      let host = u.host_str().unwrap_or_default();
+      let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
+      let rest = if u.path().len() > 1 || u.query().is_some() {
+        "/..."
+      } else {
+        ""
+      };
+      format!("{}://{host}{port}{rest}", u.scheme())
+    }
+    _ => REDACTED.to_string(),
+  }
+}
+
+/// A command line with anything that may be a secret masked: Firecrawl API
+/// keys (`fc-...`), values after secret-looking flags, `NAME=value` pairs
+/// with a secret-looking name, and URL paths.
+fn describe_command(command: &str, args: &[&str]) -> String {
+  let mut parts = vec![command.to_string()];
+  let mut prev: Option<&str> = None;
+  for arg in args {
+    let after_secret_flag = prev.is_some_and(|p| p.starts_with('-') && is_secret_name(p));
+    let shown = if arg.starts_with("fc-") || after_secret_flag {
+      REDACTED.to_string()
+    } else if let Some((name, _)) = arg.split_once('=').filter(|(n, _)| is_secret_name(n)) {
+      format!("{name}={REDACTED}")
+    } else if arg.contains("://") {
+      redact_url(arg)
+    } else {
+      arg.to_string()
+    };
+    parts.push(shown);
+    prev = Some(arg);
+  }
+  parts.join(" ")
+}
+
+/// A short description of an existing JSON server entry that is safe to
+/// print: never its `env` or `headers`, and no secrets from its arguments.
 fn describe_json_entry(entry: &Value) -> String {
   if let Some(command) = entry.get("command").and_then(Value::as_str) {
     let args: Vec<&str> = entry
@@ -172,15 +239,14 @@ fn describe_json_entry(entry: &Value) -> String {
       .and_then(Value::as_array)
       .map(|a| a.iter().filter_map(Value::as_str).collect())
       .unwrap_or_default();
-    if args.is_empty() {
-      command.to_string()
-    } else {
-      format!("{command} {}", args.join(" "))
-    }
-  } else if let Some(url) = entry.get("url").and_then(Value::as_str) {
-    url.to_string()
+    describe_command(command, &args)
+  } else if let Some(url) = ["url", "serverUrl", "httpUrl"]
+    .iter()
+    .find_map(|k| entry.get(*k).and_then(Value::as_str))
+  {
+    redact_url(url)
   } else {
-    entry.to_string()
+    "an entry without a command".to_string()
   }
 }
 
@@ -232,23 +298,70 @@ fn toml_string(s: &str) -> String {
   format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// The `command = ...` value of a Codex server table, unquoted. Basic and
-/// literal TOML strings are handled; escapes are not, which is enough to
-/// recognise and describe the entry.
-fn codex_command(table: &str) -> Option<String> {
+/// Parse a single-line TOML basic (`"..."`) or literal (`'...'`) string at
+/// the start of `value`, ignoring whatever follows it (such as a `# comment`).
+/// Multi-line strings and other value types give `None`.
+fn parse_toml_string(value: &str) -> Option<String> {
+  let value = value.trim_start();
+  if value.starts_with("\"\"\"") || value.starts_with("'''") {
+    return None;
+  }
+  if let Some(rest) = value.strip_prefix('\'') {
+    return rest.split_once('\'').map(|(s, _)| s.to_string());
+  }
+  let rest = value.strip_prefix('"')?;
+  let mut out = String::new();
+  let mut chars = rest.chars();
+  while let Some(c) = chars.next() {
+    match c {
+      '"' => return Some(out),
+      '\\' => match chars.next()? {
+        'n' => out.push('\n'),
+        't' => out.push('\t'),
+        'r' => out.push('\r'),
+        other => out.push(other),
+      },
+      c => out.push(c),
+    }
+  }
+  None
+}
+
+/// The string value of `key = ...` in a Codex server table.
+fn codex_value(table: &str, key: &str) -> Option<String> {
   table.lines().find_map(|line| {
-    let (key, value) = line.split_once('=')?;
-    if key.trim() != "command" {
+    let (k, value) = line.split_once('=')?;
+    if k.trim() != key {
       return None;
     }
-    let value = value.trim();
-    let unquoted = value
-      .strip_prefix('"')
-      .and_then(|v| v.strip_suffix('"'))
-      .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-      .unwrap_or(value);
-    Some(unquoted.replace("\\\\", "\\"))
+    parse_toml_string(value)
   })
+}
+
+/// Whether a TOML line is the header of a sub-table of the Firecrawl server,
+/// such as `[mcp_servers.firecrawl.env]`.
+fn is_firecrawl_subtable_header(line: &str) -> bool {
+  let line = line.trim_start();
+  line
+    .strip_prefix("[[")
+    .or_else(|| line.strip_prefix('['))
+    .is_some_and(|rest| rest.trim_start().starts_with("mcp_servers.firecrawl."))
+}
+
+/// Drop every `[mcp_servers.firecrawl.*]` sub-table, for example the `env`
+/// table of a hosted entry, which holds its API key.
+fn remove_firecrawl_subtables(text: &str) -> String {
+  let mut out = String::with_capacity(text.len());
+  let mut skipping = false;
+  for line in text.split_inclusive('\n') {
+    if line.trim_start().starts_with('[') {
+      skipping = is_firecrawl_subtable_header(line);
+    }
+    if !skipping {
+      out.push_str(line);
+    }
+  }
+  out
 }
 
 /// Add or replace the `[mcp_servers.firecrawl]` table in Codex's config,
@@ -283,9 +396,13 @@ fn merge_codex_toml(
       if current.trim_end() == block.trim_end() {
         return (text.to_string(), Outcome::AlreadySet);
       }
-      let command = codex_command(current);
+      let command = codex_value(current, "command");
       let ours = command.as_deref().is_some_and(is_local_command);
-      let previous = command.unwrap_or_else(|| current.trim().to_string());
+      let previous = match (&command, codex_value(current, "url")) {
+        (Some(c), _) => describe_command(c, &[]),
+        (None, Some(u)) => redact_url(&u),
+        (None, None) => "an entry without a command".to_string(),
+      };
       let outcome = outcome_for_existing(ours, previous, replace);
       if matches!(outcome, Outcome::Conflict(_)) {
         return (text.to_string(), outcome);
@@ -297,6 +414,11 @@ fn merge_codex_toml(
         out.push('\n');
       }
       out.push_str(&text[end..]);
+      // A replaced server's sub-tables (its `env`, with the hosted API key)
+      // would otherwise carry over to the local server.
+      if matches!(outcome, Outcome::Replaced(_)) {
+        out = remove_firecrawl_subtables(&out);
+      }
       (out, outcome)
     }
     None => {
@@ -555,7 +677,7 @@ mod tests {
     let (_, outcome) = merge_json(Some(remote), "mcpServers", &bin(), false, false).unwrap();
     assert_eq!(
       outcome,
-      Outcome::Conflict("https://mcp.firecrawl.dev/sse".to_string())
+      Outcome::Conflict("https://mcp.firecrawl.dev/...".to_string())
     );
   }
 
@@ -662,5 +784,117 @@ mod tests {
     );
     assert!(!home.join(".cursor/mcp.json.firecrawl-bak").exists());
     let _ = fs::remove_dir_all(&home);
+  }
+
+  #[test]
+  fn descriptions_never_print_secrets() {
+    // Hosted MCP URLs carry the API key in the path.
+    let remote = json!({ "url": "https://mcp.firecrawl.dev/fc-secret123/v2/mcp" });
+    assert_eq!(
+      describe_json_entry(&remote),
+      "https://mcp.firecrawl.dev/..."
+    );
+    let with_query = json!({ "serverUrl": "https://example.com/mcp?apiKey=fc-secret123" });
+    assert_eq!(describe_json_entry(&with_query), "https://example.com/...");
+
+    let args = json!({
+      "command": "npx",
+      "args": ["-y", "firecrawl-mcp", "--api-key", "abc123", "FIRECRAWL_API_KEY=fc-1", "fc-raw", "--token=t0k"],
+      "env": { "FIRECRAWL_API_KEY": "fc-env" }
+    });
+    let shown = describe_json_entry(&args);
+    assert_eq!(
+      shown,
+      "npx -y firecrawl-mcp --api-key *** FIRECRAWL_API_KEY=*** *** --token=***"
+    );
+    for secret in ["abc123", "fc-1", "fc-raw", "t0k", "fc-env"] {
+      assert!(!shown.contains(secret), "{shown}");
+    }
+
+    // Unknown shapes are not dumped.
+    let odd = json!({ "transport": "custom", "headers": { "Authorization": "Bearer x" } });
+    assert_eq!(describe_json_entry(&odd), "an entry without a command");
+
+    // Codex: a table without `command` is not printed either.
+    let toml = "[mcp_servers.firecrawl]\nurl = \"https://mcp.firecrawl.dev/fc-secret/v2/mcp\"\nbearer_token = \"fc-secret\"\n";
+    let (_, outcome) = merge_codex_toml(Some(toml), &bin(), false, false);
+    assert_eq!(
+      outcome,
+      Outcome::Conflict("https://mcp.firecrawl.dev/...".to_string())
+    );
+  }
+
+  #[test]
+  fn parses_toml_strings_with_trailing_comments() {
+    assert_eq!(
+      parse_toml_string(" \"/a/firecrawl-local\" # moved here"),
+      Some("/a/firecrawl-local".to_string())
+    );
+    assert_eq!(
+      parse_toml_string(" 'C:\\bin\\firecrawl-local.exe' # win"),
+      Some("C:\\bin\\firecrawl-local.exe".to_string())
+    );
+    assert_eq!(
+      parse_toml_string(r#""C:\\bin\\x \"q\"""#),
+      Some(r#"C:\bin\x "q""#.to_string())
+    );
+    assert_eq!(parse_toml_string(" npx"), None);
+    assert_eq!(parse_toml_string(" \"\"\"multi"), None);
+
+    // Our own entry with a comment is still updated without --replace.
+    let old = "[mcp_servers.firecrawl]\ncommand = \"/old/firecrawl-local\" # installed by init\nargs = [\"mcp\"]\n";
+    let (text, outcome) = merge_codex_toml(Some(old), &bin(), false, false);
+    assert_eq!(
+      outcome,
+      Outcome::Updated("/old/firecrawl-local".to_string())
+    );
+    assert!(text.contains("/usr/local/bin/firecrawl-local"));
+  }
+
+  #[test]
+  fn codex_replace_drops_the_old_servers_sub_tables() {
+    let hosted = "model = \"gpt\"\n\n[mcp_servers.firecrawl]\ncommand = \"npx\"\nargs = [\"-y\", \"firecrawl-mcp\"]\n\n[mcp_servers.firecrawl.env]\nFIRECRAWL_API_KEY = \"fc-secret\"\n\n[mcp_servers.other]\ncommand = \"x\"\n\n[mcp_servers.other.env]\nKEEP = \"1\"\n";
+    let (text, outcome) = merge_codex_toml(Some(hosted), &bin(), false, true);
+    assert_eq!(outcome, Outcome::Replaced("npx".to_string()));
+    assert!(!text.contains("fc-secret"), "{text}");
+    assert!(!text.contains("[mcp_servers.firecrawl.env]"), "{text}");
+    assert!(text.starts_with("model = \"gpt\"\n"), "{text}");
+    assert!(
+      text.contains("[mcp_servers.other]\ncommand = \"x\""),
+      "{text}"
+    );
+    assert!(
+      text.contains("[mcp_servers.other.env]\nKEEP = \"1\""),
+      "{text}"
+    );
+
+    // Updating our own entry keeps the user's sub-tables.
+    let ours = "[mcp_servers.firecrawl]\ncommand = \"/old/firecrawl-local\"\nargs = [\"mcp\"]\n\n[mcp_servers.firecrawl.env]\nRUST_LOG = \"debug\"\n";
+    let (text, outcome) = merge_codex_toml(Some(ours), &bin(), false, false);
+    assert!(matches!(outcome, Outcome::Updated(_)), "{outcome:?}");
+    assert!(
+      text.contains("[mcp_servers.firecrawl.env]\nRUST_LOG = \"debug\""),
+      "{text}"
+    );
+  }
+
+  #[test]
+  fn claude_desktop_uses_the_platform_app_data_folder() {
+    let desktop = targets()
+      .into_iter()
+      .find(|t| t.name == "claude-desktop")
+      .unwrap();
+    let expected = if cfg!(target_os = "macos") {
+      "Library/Application Support/Claude"
+    } else if cfg!(target_os = "windows") {
+      "AppData/Roaming/Claude"
+    } else {
+      ".config/Claude"
+    };
+    assert_eq!(desktop.marker, expected);
+    assert_eq!(
+      desktop.config,
+      format!("{expected}/claude_desktop_config.json")
+    );
   }
 }
