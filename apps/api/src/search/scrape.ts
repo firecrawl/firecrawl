@@ -106,7 +106,7 @@ async function scrapeSearchResultDirect(
 
     const scrapeOptions: SearchScrapeOptions = {
       ...options.scrapeOptions,
-      timeout: options.scrapeOptions.timeout ?? options.timeout,
+      timeout: options.scrapeOptions.timeout ?? Math.max(1000, options.timeout),
       maxAge: 3 * 24 * 60 * 60 * 1000, // 3 days
     };
 

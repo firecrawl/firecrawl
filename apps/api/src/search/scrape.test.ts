@@ -84,6 +84,29 @@ describe("scrapeSearchResults", () => {
     );
   });
 
+  it("applies the minimum scrape timeout to an inherited search timeout", async () => {
+    await scrapeSearchResults(
+      [{ url: "https://example.com", title: "Example", description: "Desc" }],
+      {
+        teamId: "team-1",
+        origin: "api",
+        timeout: 500,
+        scrapeOptions: defaultScrapeOptions,
+        apiKeyId: 123,
+      },
+      logger,
+      null,
+    );
+
+    expect(processJobInternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          scrapeOptions: expect.objectContaining({ timeout: 1000 }),
+        }),
+      }),
+    );
+  });
+
   it("returns scrape errors in result metadata after applying the search timeout", async () => {
     vi.mocked(processJobInternal).mockRejectedValueOnce(
       new Error("Scrape timed out"),
