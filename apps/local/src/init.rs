@@ -6,6 +6,7 @@
 //! `firecrawl-local mcp`. Nothing else in the file is touched.
 
 use std::{
+  ffi::OsString,
   fs,
   path::{Path, PathBuf},
 };
@@ -21,6 +22,21 @@ pub struct InitOptions {
   pub home: PathBuf,
   /// Path to this binary, written into each config.
   pub binary: PathBuf,
+  /// Write `mcp --public-only` so the server refuses private-network targets.
+  pub public_only: bool,
+  /// Overwrite a `firecrawl` entry that points at something other than
+  /// Firecrawl Local (for example the hosted Firecrawl MCP server).
+  pub replace: bool,
+}
+
+/// The home directory to look for tool configs in: `HOME`, or `USERPROFILE`
+/// on Windows, where `HOME` is usually not set. Empty values are ignored.
+pub fn resolve_home(home: Option<OsString>, userprofile: Option<OsString>) -> Option<PathBuf> {
+  [home, userprofile]
+    .into_iter()
+    .flatten()
+    .find(|v| !v.is_empty())
+    .map(PathBuf::from)
 }
 
 enum Kind {
@@ -94,8 +110,44 @@ pub fn target_names() -> Vec<&'static str> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
   Added,
-  Updated,
+  /// An older Firecrawl Local entry was rewritten. Holds a description of it.
+  Updated(String),
   AlreadySet,
+  /// A `firecrawl` entry for some other server exists and was replaced
+  /// because `replace` was set. Holds a description of it.
+  Replaced(String),
+  /// A `firecrawl` entry for some other server exists and was left alone.
+  /// Holds a description of it.
+  Conflict(String),
+}
+
+/// Decide what to do with an existing `firecrawl` entry that differs from
+/// the one we would write.
+fn outcome_for_existing(ours: bool, previous: String, replace: bool) -> Outcome {
+  if ours {
+    Outcome::Updated(previous)
+  } else if replace {
+    Outcome::Replaced(previous)
+  } else {
+    Outcome::Conflict(previous)
+  }
+}
+
+/// Whether `command` runs this tool: its file name is `firecrawl-local`
+/// (with or without `.exe`). Both `/` and `\` count as separators so a
+/// Windows path is recognised on any platform.
+fn is_local_command(command: &str) -> bool {
+  let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
+  let name = name.to_ascii_lowercase();
+  name == "firecrawl-local" || name == "firecrawl-local.exe"
+}
+
+fn server_args(public_only: bool) -> Vec<&'static str> {
+  if public_only {
+    vec!["mcp", "--public-only"]
+  } else {
+    vec!["mcp"]
+  }
 }
 
 fn backup(path: &Path) -> Result<(), String> {
@@ -108,8 +160,28 @@ fn backup(path: &Path) -> Result<(), String> {
   Ok(())
 }
 
-fn server_entry(binary: &Path) -> Value {
-  json!({ "command": binary.to_string_lossy(), "args": ["mcp"] })
+fn server_entry(binary: &Path, public_only: bool) -> Value {
+  json!({ "command": binary.to_string_lossy(), "args": server_args(public_only) })
+}
+
+/// A short, human-readable description of an existing JSON server entry.
+fn describe_json_entry(entry: &Value) -> String {
+  if let Some(command) = entry.get("command").and_then(Value::as_str) {
+    let args: Vec<&str> = entry
+      .get("args")
+      .and_then(Value::as_array)
+      .map(|a| a.iter().filter_map(Value::as_str).collect())
+      .unwrap_or_default();
+    if args.is_empty() {
+      command.to_string()
+    } else {
+      format!("{command} {}", args.join(" "))
+    }
+  } else if let Some(url) = entry.get("url").and_then(Value::as_str) {
+    url.to_string()
+  } else {
+    entry.to_string()
+  }
 }
 
 /// Merge the server entry into a JSON config, keeping every other key and
@@ -118,6 +190,8 @@ fn merge_json(
   existing: Option<&str>,
   key: &str,
   binary: &Path,
+  public_only: bool,
+  replace: bool,
 ) -> Result<(String, Outcome), String> {
   let mut root: Value = match existing {
     Some(text) if !text.trim().is_empty() => serde_json::from_str(text)
@@ -133,12 +207,21 @@ fn merge_json(
   let servers = servers
     .as_object_mut()
     .ok_or_else(|| format!("'{key}' is not an object; left untouched"))?;
-  let entry = server_entry(binary);
+  let entry = server_entry(binary, public_only);
   let outcome = match servers.get("firecrawl") {
     Some(current) if *current == entry => Outcome::AlreadySet,
-    Some(_) => Outcome::Updated,
+    Some(current) => {
+      let ours = current
+        .get("command")
+        .and_then(Value::as_str)
+        .is_some_and(is_local_command);
+      outcome_for_existing(ours, describe_json_entry(current), replace)
+    }
     None => Outcome::Added,
   };
+  if matches!(outcome, Outcome::Conflict(_)) {
+    return Ok((existing.unwrap_or_default().to_string(), outcome));
+  }
   servers.insert("firecrawl".to_string(), entry);
   let mut text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
   text.push('\n');
@@ -149,11 +232,40 @@ fn toml_string(s: &str) -> String {
   format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// The `command = ...` value of a Codex server table, unquoted. Basic and
+/// literal TOML strings are handled; escapes are not, which is enough to
+/// recognise and describe the entry.
+fn codex_command(table: &str) -> Option<String> {
+  table.lines().find_map(|line| {
+    let (key, value) = line.split_once('=')?;
+    if key.trim() != "command" {
+      return None;
+    }
+    let value = value.trim();
+    let unquoted = value
+      .strip_prefix('"')
+      .and_then(|v| v.strip_suffix('"'))
+      .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+      .unwrap_or(value);
+    Some(unquoted.replace("\\\\", "\\"))
+  })
+}
+
 /// Add or replace the `[mcp_servers.firecrawl]` table in Codex's config,
 /// leaving the rest of the file byte-for-byte as it was.
-fn merge_codex_toml(existing: Option<&str>, binary: &Path) -> (String, Outcome) {
+fn merge_codex_toml(
+  existing: Option<&str>,
+  binary: &Path,
+  public_only: bool,
+  replace: bool,
+) -> (String, Outcome) {
+  let args = server_args(public_only)
+    .iter()
+    .map(|a| toml_string(a))
+    .collect::<Vec<_>>()
+    .join(", ");
   let block = format!(
-    "[mcp_servers.firecrawl]\ncommand = {}\nargs = [\"mcp\"]\n",
+    "[mcp_servers.firecrawl]\ncommand = {}\nargs = [{args}]\n",
     toml_string(&binary.to_string_lossy())
   );
   let text = existing.unwrap_or("");
@@ -171,6 +283,13 @@ fn merge_codex_toml(existing: Option<&str>, binary: &Path) -> (String, Outcome) 
       if current.trim_end() == block.trim_end() {
         return (text.to_string(), Outcome::AlreadySet);
       }
+      let command = codex_command(current);
+      let ours = command.as_deref().is_some_and(is_local_command);
+      let previous = command.unwrap_or_else(|| current.trim().to_string());
+      let outcome = outcome_for_existing(ours, previous, replace);
+      if matches!(outcome, Outcome::Conflict(_)) {
+        return (text.to_string(), outcome);
+      }
       let mut out = String::with_capacity(text.len() + block.len());
       out.push_str(&text[..start]);
       out.push_str(&block);
@@ -178,7 +297,7 @@ fn merge_codex_toml(existing: Option<&str>, binary: &Path) -> (String, Outcome) 
         out.push('\n');
       }
       out.push_str(&text[end..]);
-      (out, Outcome::Updated)
+      (out, outcome)
     }
     None => {
       let mut out = text.to_string();
@@ -213,8 +332,19 @@ pub fn run(opts: &InitOptions) -> Report {
     let path = opts.home.join(target.config);
     let existing = fs::read_to_string(&path).ok();
     let merged = match &target.kind {
-      Kind::Json { key } => merge_json(existing.as_deref(), key, &opts.binary),
-      Kind::CodexToml => Ok(merge_codex_toml(existing.as_deref(), &opts.binary)),
+      Kind::Json { key } => merge_json(
+        existing.as_deref(),
+        key,
+        &opts.binary,
+        opts.public_only,
+        opts.replace,
+      ),
+      Kind::CodexToml => Ok(merge_codex_toml(
+        existing.as_deref(),
+        &opts.binary,
+        opts.public_only,
+        opts.replace,
+      )),
     };
     match merged {
       Err(e) => lines.push(format!(
@@ -226,15 +356,22 @@ pub fn run(opts: &InitOptions) -> Report {
         configured += 1;
         lines.push(format!("  {}: already set up", target.label));
       }
+      Ok((_, Outcome::Conflict(previous))) => lines.push(format!(
+        "  {}: skipped, a different 'firecrawl' server is already set up ({previous}); \
+         rerun with --replace to overwrite it ({})",
+        target.label,
+        path.display()
+      )),
       Ok((text, outcome)) => {
-        let verb = if outcome == Outcome::Added {
-          "added"
-        } else {
-          "updated"
+        let (verb, previous) = match &outcome {
+          Outcome::Updated(p) => ("updated", Some(p)),
+          Outcome::Replaced(p) => ("replaced", Some(p)),
+          _ => ("added", None),
         };
+        let was = previous.map(|p| format!(", was: {p}")).unwrap_or_default();
         if opts.dry_run {
           lines.push(format!(
-            "  {}: would be {verb} in {}",
+            "  {}: would be {verb} in {}{was}",
             target.label,
             path.display()
           ));
@@ -250,7 +387,11 @@ pub fn run(opts: &InitOptions) -> Report {
         match write() {
           Ok(()) => {
             configured += 1;
-            lines.push(format!("  {}: {verb} ({})", target.label, path.display()));
+            lines.push(format!(
+              "  {}: {verb} ({}){was}",
+              target.label,
+              path.display()
+            ));
           }
           Err(e) => lines.push(format!(
             "  {}: could not write {} ({e})",
@@ -275,7 +416,7 @@ mod tests {
   #[test]
   fn json_merge_keeps_other_servers_and_keys() {
     let existing = r#"{"theme":"dark","mcpServers":{"other":{"command":"x"}}}"#;
-    let (text, outcome) = merge_json(Some(existing), "mcpServers", &bin()).unwrap();
+    let (text, outcome) = merge_json(Some(existing), "mcpServers", &bin(), false, false).unwrap();
     assert_eq!(outcome, Outcome::Added);
     let v: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(v["theme"], "dark");
@@ -284,34 +425,36 @@ mod tests {
     // Key order is preserved: theme still comes first.
     assert!(text.find("theme").unwrap() < text.find("mcpServers").unwrap());
 
-    let (_, again) = merge_json(Some(&text), "mcpServers", &bin()).unwrap();
+    let (_, again) = merge_json(Some(&text), "mcpServers", &bin(), false, false).unwrap();
     assert_eq!(again, Outcome::AlreadySet);
   }
 
   #[test]
   fn json_merge_refuses_broken_files() {
-    assert!(merge_json(Some("{not json"), "mcpServers", &bin()).is_err());
-    assert!(merge_json(Some("[]"), "mcpServers", &bin()).is_err());
+    assert!(merge_json(Some("{not json"), "mcpServers", &bin(), false, false).is_err());
+    assert!(merge_json(Some("[]"), "mcpServers", &bin(), false, false).is_err());
   }
 
   #[test]
   fn codex_toml_append_and_replace() {
     let existing = "model = \"gpt\"\n\n[mcp_servers.other]\ncommand = \"x\"\n";
-    let (text, outcome) = merge_codex_toml(Some(existing), &bin());
+    let (text, outcome) = merge_codex_toml(Some(existing), &bin(), false, false);
     assert_eq!(outcome, Outcome::Added);
     assert!(text.starts_with(existing));
     assert!(text.contains(
       "[mcp_servers.firecrawl]\ncommand = \"/usr/local/bin/firecrawl-local\"\nargs = [\"mcp\"]"
     ));
 
-    let (again, outcome) = merge_codex_toml(Some(&text), &bin());
+    let (again, outcome) = merge_codex_toml(Some(&text), &bin(), false, false);
     assert_eq!(outcome, Outcome::AlreadySet);
     assert_eq!(again, text);
 
-    let old =
-      "[mcp_servers.firecrawl]\ncommand = \"/old/path\"\n\n[mcp_servers.other]\ncommand = \"x\"\n";
-    let (replaced, outcome) = merge_codex_toml(Some(old), &bin());
-    assert_eq!(outcome, Outcome::Updated);
+    let old = "[mcp_servers.firecrawl]\ncommand = \"/old/path/firecrawl-local\"\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+    let (replaced, outcome) = merge_codex_toml(Some(old), &bin(), false, false);
+    assert_eq!(
+      outcome,
+      Outcome::Updated("/old/path/firecrawl-local".to_string())
+    );
     assert!(replaced.contains("/usr/local/bin/firecrawl-local"));
     assert!(!replaced.contains("/old/path"));
     assert!(replaced.contains("[mcp_servers.other]\ncommand = \"x\""));
@@ -333,6 +476,8 @@ mod tests {
       dry_run: false,
       home: home.clone(),
       binary: bin(),
+      public_only: false,
+      replace: false,
     };
     let report = run(&opts);
     assert_eq!(report.configured, 1, "{:?}", report.lines);
@@ -347,6 +492,175 @@ mod tests {
     // Tools that are not installed get no config file.
     assert!(!home.join(".codex/config.toml").exists());
     assert!(!home.join(".claude.json").exists());
+    let _ = fs::remove_dir_all(&home);
+  }
+
+  #[test]
+  fn resolve_home_falls_back_to_userprofile() {
+    let os = |s: &str| Some(OsString::from(s));
+    assert_eq!(
+      resolve_home(os("/home/me"), os(r"C:\Users\me")),
+      Some(PathBuf::from("/home/me"))
+    );
+    // Windows: HOME is not set, USERPROFILE is.
+    assert_eq!(
+      resolve_home(None, os(r"C:\Users\me")),
+      Some(PathBuf::from(r"C:\Users\me"))
+    );
+    // An empty HOME is treated as unset.
+    assert_eq!(
+      resolve_home(os(""), os(r"C:\Users\me")),
+      Some(PathBuf::from(r"C:\Users\me"))
+    );
+    assert_eq!(resolve_home(None, None), None);
+    assert_eq!(resolve_home(os(""), os("")), None);
+  }
+
+  #[test]
+  fn recognises_local_binary_paths() {
+    assert!(is_local_command("/usr/local/bin/firecrawl-local"));
+    assert!(is_local_command("firecrawl-local"));
+    assert!(is_local_command(
+      r"C:\Users\me\.cargo\bin\firecrawl-local.exe"
+    ));
+    assert!(is_local_command(r"C:\Tools\FIRECRAWL-LOCAL.EXE"));
+    assert!(!is_local_command("npx"));
+    assert!(!is_local_command("/usr/bin/firecrawl-mcp"));
+    assert!(!is_local_command("/opt/firecrawl-local-old/run"));
+  }
+
+  #[test]
+  fn json_merge_leaves_a_foreign_firecrawl_server_alone() {
+    let hosted = r#"{"mcpServers":{"firecrawl":{"command":"npx","args":["-y","firecrawl-mcp"],"env":{"FIRECRAWL_API_KEY":"fc-x"}}}}"#;
+    let (text, outcome) = merge_json(Some(hosted), "mcpServers", &bin(), false, false).unwrap();
+    assert_eq!(
+      outcome,
+      Outcome::Conflict("npx -y firecrawl-mcp".to_string())
+    );
+    assert_eq!(text, hosted);
+
+    let (text, outcome) = merge_json(Some(hosted), "mcpServers", &bin(), false, true).unwrap();
+    assert_eq!(
+      outcome,
+      Outcome::Replaced("npx -y firecrawl-mcp".to_string())
+    );
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+      v["mcpServers"]["firecrawl"]["command"],
+      "/usr/local/bin/firecrawl-local"
+    );
+
+    // A remote (url) entry is described by its URL.
+    let remote = r#"{"mcpServers":{"firecrawl":{"url":"https://mcp.firecrawl.dev/sse"}}}"#;
+    let (_, outcome) = merge_json(Some(remote), "mcpServers", &bin(), false, false).unwrap();
+    assert_eq!(
+      outcome,
+      Outcome::Conflict("https://mcp.firecrawl.dev/sse".to_string())
+    );
+  }
+
+  #[test]
+  fn json_merge_updates_an_older_local_entry() {
+    let old = r#"{"mcpServers":{"firecrawl":{"command":"/old/firecrawl-local","args":["mcp"]}}}"#;
+    let (text, outcome) = merge_json(Some(old), "mcpServers", &bin(), false, false).unwrap();
+    assert_eq!(
+      outcome,
+      Outcome::Updated("/old/firecrawl-local mcp".to_string())
+    );
+    assert!(text.contains("/usr/local/bin/firecrawl-local"));
+  }
+
+  #[test]
+  fn public_only_is_written_and_toggles_cleanly() {
+    let (text, outcome) = merge_json(None, "mcpServers", &bin(), true, false).unwrap();
+    assert_eq!(outcome, Outcome::Added);
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+      v["mcpServers"]["firecrawl"]["args"],
+      json!(["mcp", "--public-only"])
+    );
+    let (_, again) = merge_json(Some(&text), "mcpServers", &bin(), true, false).unwrap();
+    assert_eq!(again, Outcome::AlreadySet);
+    // Dropping the flag later counts as an update of our own entry.
+    let (_, off) = merge_json(Some(&text), "mcpServers", &bin(), false, false).unwrap();
+    assert!(matches!(off, Outcome::Updated(_)), "{off:?}");
+
+    let (toml, _) = merge_codex_toml(None, &bin(), true, false);
+    assert!(
+      toml.contains("args = [\"mcp\", \"--public-only\"]"),
+      "{toml}"
+    );
+    let (_, again) = merge_codex_toml(Some(&toml), &bin(), true, false);
+    assert_eq!(again, Outcome::AlreadySet);
+  }
+
+  #[test]
+  fn codex_toml_leaves_a_foreign_firecrawl_server_alone() {
+    let hosted = "[mcp_servers.firecrawl]\ncommand = \"npx\"\nargs = [\"-y\", \"firecrawl-mcp\"]\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+    let (text, outcome) = merge_codex_toml(Some(hosted), &bin(), false, false);
+    assert_eq!(outcome, Outcome::Conflict("npx".to_string()));
+    assert_eq!(text, hosted);
+
+    let (text, outcome) = merge_codex_toml(Some(hosted), &bin(), false, true);
+    assert_eq!(outcome, Outcome::Replaced("npx".to_string()));
+    assert!(text.contains("/usr/local/bin/firecrawl-local"));
+    assert!(!text.contains("firecrawl-mcp"));
+    assert!(text.contains("[mcp_servers.other]\ncommand = \"x\""));
+
+    // A Windows path in a literal string is still recognised as ours.
+    let win = "[mcp_servers.firecrawl]\ncommand = 'C:\\Users\\me\\.cargo\\bin\\firecrawl-local.exe'\nargs = [\"mcp\"]\n";
+    let (_, outcome) = merge_codex_toml(Some(win), &bin(), false, false);
+    assert!(matches!(outcome, Outcome::Updated(_)), "{outcome:?}");
+  }
+
+  #[test]
+  fn run_dry_run_reports_conflicts_and_writes_nothing() {
+    let home = std::env::temp_dir().join(format!("fc-init-conflict-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(home.join(".cursor")).unwrap();
+    let hosted = r#"{"mcpServers":{"firecrawl":{"command":"npx","args":["-y","firecrawl-mcp"]}}}"#;
+    fs::write(home.join(".cursor/mcp.json"), hosted).unwrap();
+
+    let mut opts = InitOptions {
+      only: Vec::new(),
+      dry_run: true,
+      home: home.clone(),
+      binary: bin(),
+      public_only: false,
+      replace: false,
+    };
+    let report = run(&opts);
+    assert_eq!(report.configured, 0);
+    assert_eq!(report.lines.len(), 1, "{:?}", report.lines);
+    assert!(
+      report.lines[0].contains("npx -y firecrawl-mcp"),
+      "{:?}",
+      report.lines
+    );
+    assert!(report.lines[0].contains("--replace"), "{:?}", report.lines);
+
+    opts.replace = true;
+    let report = run(&opts);
+    assert!(
+      report.lines[0].contains("would be replaced")
+        && report.lines[0].contains("was: npx -y firecrawl-mcp"),
+      "{:?}",
+      report.lines
+    );
+    assert_eq!(
+      fs::read_to_string(home.join(".cursor/mcp.json")).unwrap(),
+      hosted
+    );
+
+    // Without --dry-run and without --replace the file is not touched.
+    opts.dry_run = false;
+    opts.replace = false;
+    run(&opts);
+    assert_eq!(
+      fs::read_to_string(home.join(".cursor/mcp.json")).unwrap(),
+      hosted
+    );
+    assert!(!home.join(".cursor/mcp.json.firecrawl-bak").exists());
     let _ = fs::remove_dir_all(&home);
   }
 }

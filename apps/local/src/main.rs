@@ -148,6 +148,12 @@ enum Command {
     /// Show what would change without writing anything.
     #[arg(long)]
     dry_run: bool,
+    /// Register `mcp --public-only`, which refuses localhost and private-network targets.
+    #[arg(long)]
+    public_only: bool,
+    /// Overwrite an existing `firecrawl` server that is not Firecrawl Local.
+    #[arg(long)]
+    replace: bool,
   },
   /// Serve the Firecrawl HTTP API (scrape, crawl, map) on one port.
   Serve {
@@ -574,14 +580,21 @@ async fn run(cli: Cli) -> ExitCode {
         }
       }
     }
-    Command::Init { agents, dry_run } => {
+    Command::Init {
+      agents,
+      dry_run,
+      public_only,
+      replace,
+    } => {
       let known = init::target_names();
       if let Some(bad) = agents.iter().find(|a| !known.contains(&a.as_str())) {
         eprintln!("Unknown tool '{bad}'. Known: {}.", known.join(", "));
         return ExitCode::FAILURE;
       }
-      let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
-        eprintln!("HOME is not set.");
+      let Some(home) =
+        init::resolve_home(std::env::var_os("HOME"), std::env::var_os("USERPROFILE"))
+      else {
+        eprintln!("Could not find your home directory: neither HOME nor USERPROFILE is set.");
         return ExitCode::FAILURE;
       };
       let binary = match std::env::current_exe() {
@@ -596,6 +609,8 @@ async fn run(cli: Cli) -> ExitCode {
         dry_run,
         home,
         binary: binary.clone(),
+        public_only,
+        replace,
       });
       if report.lines.is_empty() {
         println!("No supported AI tool found. Known: {}.", known.join(", "));
