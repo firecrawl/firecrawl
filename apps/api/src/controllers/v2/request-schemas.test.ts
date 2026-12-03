@@ -135,9 +135,15 @@ describe("v2 request schema wiring", () => {
     ).toEqual(["https://example.com", "not a url"]);
     expect(
       parseBatchScrapeRequest({
-        urls: ["https://example.com", "https://example.com./a", "not a url"],
+        urls: ["https://example.com", "not a url"],
       }).urls,
-    ).toEqual(["https://example.com", "https://example.com./a", "not a url"]);
+    ).toEqual(["https://example.com", "not a url"]);
+    expect(
+      parseBatchScrapeRequest({
+        urls: ["https://example.com./a"],
+        ignoreInvalidURLs: false,
+      }).urls,
+    ).toEqual(["https://example.com./a"]);
     expect(() =>
       parseBatchScrapeRequest({
         urls: ["not a url"],

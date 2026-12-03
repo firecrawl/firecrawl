@@ -34,11 +34,14 @@ export function parseHostname(hostname: string): ReturnType<typeof parseTld> {
 
 /**
  * The historic "looks like it has a TLD" test: a final label of 2+ alphanumerics
- * (incl. the Cyrillic ranges) or an xn-- punycode label, optionally followed by
- * the root dot of a fully qualified name (example.com.) and a port.
+ * (incl. the Cyrillic ranges) or an xn-- punycode label, optionally with a port.
  */
 const LOOKS_LIKE_TLD =
-  /(\.[\u2DE0-\u2DFFa-zA-Z0-9\-\u0400-\u052F\uA640-\uA69F]{2,}|\.xn--[a-zA-Z0-9-]{1,})\.?(:\d+)?([/?#]|$)/iu;
+  /(\.[\u2DE0-\u2DFFa-zA-Z0-9\-\u0400-\u052F\uA640-\uA69F]{2,}|\.xn--[a-zA-Z0-9-]{1,})(:\d+)?([/?#]|$)/iu;
+
+/** The root dot of a fully qualified host (example.com.), matched only in the authority. */
+const AUTHORITY_ROOT_DOT =
+  /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*?)\.(?=(?::\d+)?(?:[/?#]|$))/i;
 
 /**
  * Whether a URL's host is plausibly reachable. Used only for request validation.
@@ -63,7 +66,7 @@ export function hasReachableHost(url: string): boolean {
   if (parseTld(url).isIp === true) {
     return true;
   }
-  return LOOKS_LIKE_TLD.test(url);
+  return LOOKS_LIKE_TLD.test(url.replace(AUTHORITY_ROOT_DOT, "$1"));
 }
 
 /**
