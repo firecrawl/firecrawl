@@ -1,6 +1,6 @@
 import { parseMarkdown } from "../../../lib/html-to-markdown";
-import { Meta } from "..";
-import { Document } from "../../../controllers/v2/types";
+import type { Meta } from "..";
+import type { Document } from "../../../controllers/v2/types";
 import { htmlTransform } from "../lib/removeUnwantedElements";
 import { extractLinks } from "../lib/extractLinks";
 import { isMarkdownContentType } from "../lib/extractLinksFromMarkdown";
@@ -226,11 +226,16 @@ async function deriveLinksFromHTML(
   document: Document,
 ): Promise<Document> {
   const isMarkdown = isMarkdownContentType(document.metadata.contentType);
+  let source: string;
 
-  if (document.html === undefined && !isMarkdown) {
+  if (isMarkdown) {
+    source = document.markdown ?? document.rawHtml ?? "";
+  } else if (document.html === undefined) {
     throw new Error(
       "html is undefined -- this transformer is being called out of order",
     );
+  } else {
+    source = document.html;
   }
 
   const requiresLinks = !!hasFormatOfType(meta.options.formats, "links");
@@ -242,7 +247,7 @@ async function deriveLinksFromHTML(
   // Engines that carry markdown natively (exchange) put synthetic metadata in
   // rawHtml, so the markdown field is the only place their links live.
   document.links = await extractLinks(
-    isMarkdown ? (document.markdown ?? document.rawHtml ?? "") : document.html!,
+    source,
     document.metadata.url ??
       document.metadata.sourceURL ??
       meta.rewrittenUrl ??
@@ -454,7 +459,7 @@ type DocumentHookName =
 type TransformerStep = Transformer | { hook: DocumentHookName };
 
 // TODO: allow some of these to run in parallel
-const transformerStack: TransformerStep[] = [
+const transformerStack: Array<TransformerStep> = [
   deriveMetadataFromRawHTML, // Must run before link extraction to enforce noindex
   deriveHTMLFromRawHTML,
   deriveMarkdownFromHTML,
@@ -499,7 +504,7 @@ export async function executeTransformers(
     return coerceFieldsToFormats(meta, document);
   }
 
-  const executions: [string, number][] = [];
+  const executions: Array<[string, number]> = [];
 
   for (const step of transformerStack) {
     if (typeof step !== "function") {

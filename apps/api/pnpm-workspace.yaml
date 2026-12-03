@@ -77,8 +77,8 @@ overrides:
   "brace-expansion@>=5.0.0 <5.0.12": "5.0.12"
   "postcss@>=8.0.0 <8.5.26": "8.5.26"
   "nanoid@>=3.0.0 <3.3.18": "3.3.18"
-  "ws@>=7.0.0 <7.5.11": "7.5.11"
-  "ws@>=8.0.0 <8.21.0": "8.21.0"
+  "ws@>=7.0.0 <7.5.14": "7.5.14"
+  "ws@>=8.0.0 <8.23.0": "8.23.0"
   "form-data@>=2.0.0 <2.5.6": "2.5.6"
   "form-data@>=3.0.0 <3.0.5": "3.0.5"
   "form-data@>=4.0.0 <4.0.6": "4.0.6"
@@ -113,6 +113,9 @@ overrides:
   # GHSA-j6r3-76f7-8jcv / GHSA-h3mg-xc3c-68pw: geoip-country@5 still asks for
   # ip-address@^6, but only its updatedb script loads it; lookup() never does.
   "geoip-country>ip-address": "10.7.4"
+  # GHSA-ghv9-86vm-4v8m: cross-spawn command injection on Windows via batch
+  # files. Fixed in >=7.1.0. Exact pin 7.1.2; cannot resolve to 8.x.
+  "cross-spawn@>=7.0.0 <7.1.0": "7.1.2"
 allowBuilds:
   "@mendable/firecrawl-rs": true
   bigint-buffer: true

@@ -1,7 +1,8 @@
 // TODO: refactor
 
-import { AnyNode, Cheerio, load } from "cheerio"; // rustified
-import { ScrapeOptions } from "../../../controllers/v2/types";
+import type { AnyNode, Cheerio } from "cheerio";
+import { load } from "cheerio"; // rustified
+import type { ScrapeOptions } from "../../../controllers/v2/types";
 import { transformHtml } from "@mendable/firecrawl-rs";
 import { logger } from "../../../lib/logger";
 
@@ -22,6 +23,7 @@ const excludeNonMainTags = [
   ".aside",
   "#sidebar",
   ".modal",
+  ".modal-container",
   ".popup",
   "#modal",
   ".overlay",
@@ -48,6 +50,7 @@ const excludeNonMainTags = [
   ".cookie",
   "#cookie",
   '[aria-label="Cookie consent" i]',
+  '[role="dialog"][aria-hidden="true"]',
   ".grecaptcha-badge",
   '[data-original-tag="iframe"][src*="google.com/recaptcha/"]',
   '[data-original-tag="iframe"][src*="recaptcha.net/recaptcha/"]',
@@ -82,9 +85,9 @@ export const htmlTransform = async (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
-  dropSignatures?: string[],
+  dropSignatures?: Array<string>,
 ) => {
-  const omceSignatures: string[] | undefined =
+  const omceSignatures: Array<string> | undefined =
     dropSignatures && dropSignatures.length > 0
       ? [...dropSignatures]
       : undefined;
@@ -102,7 +105,7 @@ export const htmlTransform = async (
       onlyMainContent: scrapeOptions.onlyMainContent,
       omceSignatures,
     });
-  } catch (error) {
+  } catch (error: unknown) {
     logger.warn("Failed to call html-transformer! Falling back to cheerio...", {
       error,
       module: "scrapeURL",
@@ -115,7 +118,7 @@ export const htmlTransform = async (
   // remove unwanted elements
   if (
     scrapeOptions.includeTags &&
-    scrapeOptions.includeTags.filter(x => x.trim().length !== 0).length > 0
+    scrapeOptions.includeTags.some(x => x.trim().length !== 0)
   ) {
     // Create a new root element to hold the tags to keep
     const newRoot = load("<div></div>")("div");
@@ -132,7 +135,7 @@ export const htmlTransform = async (
 
   if (
     scrapeOptions.excludeTags &&
-    scrapeOptions.excludeTags.filter(x => x.trim().length !== 0).length > 0
+    scrapeOptions.excludeTags.some(x => x.trim().length !== 0)
   ) {
     scrapeOptions.excludeTags.forEach(tag => {
       let elementsToRemove: Cheerio<AnyNode>;
@@ -164,10 +167,12 @@ export const htmlTransform = async (
   }
 
   if (scrapeOptions.onlyMainContent) {
+    const forceIncludeFilter = forceIncludeMainTags
+      .map(x => `:not(${x}):not(:has(${x}))`)
+      .join("");
+
     excludeNonMainTags.forEach(tag => {
-      const elementsToRemove = soup(tag).filter(
-        forceIncludeMainTags.map(x => ":not(:has(" + x + "))").join(""),
-      );
+      const elementsToRemove = soup(tag).filter(forceIncludeFilter);
 
       elementsToRemove.remove();
     });
@@ -181,7 +186,7 @@ export const htmlTransform = async (
       const tok = x.trim().split(" ");
       return {
         url: tok[0],
-        size: parseInt((tok[1] ?? "1x").slice(0, -1), 10),
+        size: Number.parseInt((tok[1] ?? "1x").slice(0, -1), 10),
         isX: (tok[1] ?? "").endsWith("x"),
       };
     });
@@ -203,12 +208,16 @@ export const htmlTransform = async (
   soup("img[src]").each((_, el) => {
     try {
       el.attribs.src = new URL(el.attribs.src, url).href;
-    } catch (_) {}
+    } catch {
+      // Leave malformed src unchanged.
+    }
   });
   soup("a[href]").each((_, el) => {
     try {
       el.attribs.href = new URL(el.attribs.href, url).href;
-    } catch (_) {}
+    } catch {
+      // Leave malformed href unchanged.
+    }
   });
 
   const cleanedHtml = soup.html();
