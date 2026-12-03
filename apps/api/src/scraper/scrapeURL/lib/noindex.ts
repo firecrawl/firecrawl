@@ -13,9 +13,7 @@ function contentValues(value: unknown): string[] {
 
 // Returns true when any robots or FirecrawlAgent meta tag contains noindex.
 // Values may be a string or, when a page repeats the tag, an array of strings.
-export function hasNoindexDirective(
-  metadata: object | undefined,
-): boolean {
+export function hasNoindexDirective(metadata: object | undefined): boolean {
   if (!metadata) return false;
   for (const [key, value] of Object.entries(metadata)) {
     if (!NOINDEX_META_NAMES.has(key.toLowerCase())) continue;
