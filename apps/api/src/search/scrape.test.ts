@@ -1,6 +1,13 @@
 vi.mock("uuid", () => ({
   v7: vi.fn(() => "job-1"),
 }));
+vi.mock("../lib/crawl-regex", async () => {
+  const { z } = await import("zod");
+  return {
+    addPathRegexIssues: vi.fn(),
+    pathPatternsSchema: z.array(z.string()),
+  };
+});
 
 import { describe, expect, it, vi } from "vitest";
 import { createLogger } from "winston";
@@ -33,6 +40,81 @@ vi.mock("../services/worker/scrape-worker", () => ({
 const parts: CoreParts = { core: { name: "core" }, logger: { error: vi.fn() } };
 
 describe("scrapeSearchResults", () => {
+  it("uses the search timeout for result scrapes unless explicitly overridden", async () => {
+    await scrapeSearchResults(
+      [{ url: "https://example.com", title: "Example", description: "Desc" }],
+      {
+        teamId: "team-1",
+        origin: "api",
+        timeout: 60_000,
+        scrapeOptions: defaultScrapeOptions,
+        apiKeyId: 123,
+      },
+      logger,
+      null,
+    );
+
+    expect(processJobInternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          scrapeOptions: expect.objectContaining({ timeout: 60_000 }),
+        }),
+      }),
+    );
+
+    await scrapeSearchResults(
+      [{ url: "https://example.com", title: "Example", description: "Desc" }],
+      {
+        teamId: "team-1",
+        origin: "api",
+        timeout: 60_000,
+        scrapeOptions: { ...defaultScrapeOptions, timeout: 12_000 },
+        apiKeyId: 123,
+      },
+      logger,
+      null,
+    );
+
+    expect(processJobInternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          scrapeOptions: expect.objectContaining({ timeout: 12_000 }),
+        }),
+      }),
+    );
+  });
+
+  it("returns scrape errors in result metadata after applying the search timeout", async () => {
+    vi.mocked(processJobInternal).mockRejectedValueOnce(
+      new Error("Scrape timed out"),
+    );
+
+    const results = await scrapeSearchResults(
+      [{ url: "https://example.com", title: "Example", description: "Desc" }],
+      {
+        teamId: "team-1",
+        origin: "api",
+        timeout: 60_000,
+        scrapeOptions: defaultScrapeOptions,
+        apiKeyId: 123,
+      },
+      logger,
+      null,
+    );
+
+    expect(processJobInternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          scrapeOptions: expect.objectContaining({ timeout: 60_000 }),
+        }),
+      }),
+    );
+    expect(results[0].document.metadata).toMatchObject({
+      statusCode: 500,
+      error: "Scrape timed out",
+    });
+  });
+
   it("preserves billing metadata and uses limits.jobPriority on spawned scrape jobs", async () => {
     const jobPriority = vi.fn().mockResolvedValue(17);
 
