@@ -213,7 +213,15 @@ async function markJobBackend(
   );
 }
 
-async function getJobQueueBackend(jobId: string): Promise<QueueBackend> {
+// Reads fall back to pg when the marker is unreadable; removals pass
+// failSoft: false so an FDB job is never silently skipped.
+async function getJobQueueBackend(
+  jobId: string,
+  failSoft = true,
+): Promise<QueueBackend> {
+  if (!fdbQueueEnabled()) {
+    return "pg";
+  }
   if (fdbForced()) {
     return "fdb";
   }
@@ -222,6 +230,9 @@ async function getJobQueueBackend(jobId: string): Promise<QueueBackend> {
       ? "fdb"
       : "pg";
   } catch (error) {
+    if (!failSoft) {
+      throw error;
+    }
     warnEvictReadFailure("nuq-router.getJobQueueBackend", error);
     return "pg";
   }
@@ -726,7 +737,7 @@ class RoutedScrapeQueue {
   }
 
   public async removeJob(id: string, logger: Logger = _logger): Promise<void> {
-    if ((await getJobQueueBackend(id)) === "fdb") {
+    if ((await getJobQueueBackend(id, false)) === "fdb") {
       await optionalFdb(() => scrapeQueueFdb.removeJob(id, logger));
       return;
     }
