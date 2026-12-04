@@ -65,15 +65,15 @@ const emptyNonMainFrames = [
   '[data-original-tag="iframe"][src*="youtube-nocookie.com/embed/"]',
 ];
 
-// Containers the site itself marks as main content: only loading shells are stripped inside them.
+// CMS-declared main content containers: nothing inside them is stripped as non-main.
 const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
 
 // Loading shells of the same platforms, stripped wherever they sit once a main content root exists.
 const mainContentRootShells = ["#divAjaxProgress", ".cp-Splash-wrapper"];
 
 const forceIncludeMainTags = [
-  ...mainContentRoots,
   "#main",
+  ...mainContentRoots,
   ".swoogo-cols",
   ".swoogo-text",
   ".swoogo-table-div",
@@ -178,13 +178,16 @@ export const htmlTransform = async (
       soup(mainContentRootShells.join(",")).remove();
     }
 
-    const forceIncludeFilter = [
-      ...forceIncludeMainTags.map(x => `:not(${x}):not(:has(${x}))`),
-      ...mainContentRoots.map(x => `:not(${x} *)`),
-    ].join("");
+    const forceIncludeFilter = forceIncludeMainTags
+      .map(x => `:not(${x}):not(:has(${x}))`)
+      .join("");
 
     excludeNonMainTags.forEach(tag => {
-      const elementsToRemove = soup(tag).filter(forceIncludeFilter);
+      const elementsToRemove = soup(tag)
+        .filter(forceIncludeFilter)
+        .filter(
+          (_, el) => soup(el).parents(mainContentRoots.join(",")).length === 0,
+        );
 
       elementsToRemove.remove();
     });
