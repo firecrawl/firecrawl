@@ -12,6 +12,11 @@ import UserAgent from 'user-agents';
 import { getError } from './helpers/get_error';
 import { Server } from 'proxy-chain';
 import { isInternalHost, ssrfPrepareRequest } from './helpers/ssrf';
+import {
+  createRouteErrorGuard,
+  installUnhandledRejectionGuard,
+  sanitizeUrlForLog,
+} from './helpers/route_guard';
 
 dotenv.config();
 
@@ -132,6 +137,7 @@ class Semaphore {
   }
 }
 const pageSemaphore = new Semaphore(MAX_CONCURRENT_PAGES);
+const routeErrorGuard = createRouteErrorGuard();
 
 const AD_SERVING_DOMAINS = [
   'doubleclick.net',
@@ -204,38 +210,46 @@ const createContext = async (
   if (BLOCK_MEDIA) {
     await newContext.route(
       '**/*.{png,jpg,jpeg,gif,svg,mp3,mp4,avi,flac,ogg,wav,webm}',
-      async (route: Route, request: PlaywrightRequest) => {
-        await route.abort();
-      },
+      routeErrorGuard.guardRouteHandler(
+        async (route: Route, _request: PlaywrightRequest) => {
+          await route.abort();
+        },
+      ),
     );
   }
 
   // Intercept all requests to avoid loading ads
   await newContext.route(
     '**/*',
-    async (route: Route, request: PlaywrightRequest) => {
-      const requestUrlString = request.url();
-      try {
-        await assertSafeTargetUrl(requestUrlString);
-      } catch (error) {
-        if (error instanceof InsecureConnectionError) {
-          if (request.isNavigationRequest()) {
-            securityState.blockedNavigationRequestUrl = requestUrlString;
+    routeErrorGuard.guardRouteHandler(
+      async (route: Route, request: PlaywrightRequest) => {
+        const requestUrlString = request.url();
+        try {
+          await assertSafeTargetUrl(requestUrlString);
+        } catch (error) {
+          if (error instanceof InsecureConnectionError) {
+            if (request.isNavigationRequest()) {
+              securityState.blockedNavigationRequestUrl = requestUrlString;
+            }
+            console.warn('Blocked insecure request', {
+              url: sanitizeUrlForLog(requestUrlString),
+            });
+            await route.abort('blockedbyclient');
+            return;
           }
-          console.warn(`Blocked request: ${requestUrlString}`);
-          return route.abort('blockedbyclient');
+          throw error;
         }
-        throw error;
-      }
 
-      const hostname = new URL(requestUrlString).hostname.toLowerCase();
+        const hostname = new URL(requestUrlString).hostname.toLowerCase();
 
-      if (AD_SERVING_DOMAINS.some((domain) => hostname.includes(domain))) {
-        console.log(hostname);
-        return route.abort();
-      }
-      return route.continue();
-    },
+        if (AD_SERVING_DOMAINS.some((domain) => hostname.includes(domain))) {
+          console.log('Blocked ad domain request', { hostname });
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      },
+    ),
   );
 
   return { context: newContext, securityState };
@@ -332,6 +346,7 @@ app.get('/health', async (req: Request, res: Response) => {
 
     const { context: testContext } = await createContext();
     const testPage = await testContext.newPage();
+    await testContext.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
     await testPage.close();
     await testContext.close();
 
@@ -533,6 +548,11 @@ app.post('/scrape', async (req: Request, res: Response) => {
       .status(500)
       .json({ error: 'An error occurred while fetching the page.' });
   } finally {
+    if (requestContext) {
+      await requestContext
+        .unrouteAll({ behavior: 'ignoreErrors' })
+        .catch(() => {});
+    }
     if (page) await page.close();
     if (requestContext) await requestContext.close();
     pageSemaphore.release();
@@ -543,6 +563,7 @@ const start = async () => {
   ssrfProxyPort = await startSSRFProxy();
   await initializeBrowser();
   app.listen(port, () => {
+    installUnhandledRejectionGuard({ routeGuard: routeErrorGuard });
     console.log(`Server is running on port ${port}`);
   });
 };
