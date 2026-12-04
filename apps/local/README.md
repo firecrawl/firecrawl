@@ -38,7 +38,7 @@ cargo build --release
 Two optional extras unlock more of it.
 
 - **Chrome or Chromium.** Firecrawl Local renders pages that need JavaScript in the browser already installed on your machine. Without one, static pages still work and a page that needed a browser comes back with a warning saying so.
-- **Node.js 22 or newer.** The MCP server is the `firecrawl-mcp` npm package, which Firecrawl Local runs through `npx`.
+- **Node.js 22 or newer, or Bun.** The MCP server is the `firecrawl-mcp` npm package, which Firecrawl Local runs through `npx` by default. If `npx` is not on `PATH` it falls back to `bunx`; `--mcp-runner bunx` or `FIRECRAWL_MCP_RUNNER=bunx` picks the runner explicitly.
 
 ## Quick start
 

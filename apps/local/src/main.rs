@@ -139,6 +139,9 @@ enum Command {
     /// Refuse localhost and private-network targets.
     #[arg(long)]
     public_only: bool,
+    /// Runner for the MCP server package: npx (default) or bunx.
+    #[arg(long = "mcp-runner", value_name = "RUNNER")]
+    mcp_runner: Option<String>,
   },
   /// Add Firecrawl to the AI coding tools on this machine.
   Init {
@@ -178,7 +181,7 @@ enum Command {
 /// it, with this process's stdin and stdout handed straight through. Scrape,
 /// crawl and map are answered here; everything else the server offers is
 /// passed on to Firecrawl cloud.
-async fn launch_mcp(engine: Arc<Engine>) -> Result<(), String> {
+async fn launch_mcp(engine: Arc<Engine>, mcp_runner: Option<&str>) -> Result<(), String> {
   let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
     .await
     .map_err(|e| format!("could not open a local port for Firecrawl Local: {e}"))?;
@@ -207,8 +210,8 @@ async fn launch_mcp(engine: Arc<Engine>) -> Result<(), String> {
     .ok()
     .filter(|p| !p.trim().is_empty())
     .unwrap_or_else(|| "firecrawl-mcp".to_string());
-  let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
-  let mut command = tokio::process::Command::new(npx);
+  let runner = resolve_mcp_runner(mcp_runner);
+  let mut command = tokio::process::Command::new(&runner);
   command
     .args(["-y", &package])
     .env("FIRECRAWL_API_URL", format!("http://{addr}"))
@@ -227,11 +230,10 @@ async fn launch_mcp(engine: Arc<Engine>) -> Result<(), String> {
         "the Firecrawl MCP server could not be watched: {e}"
       )),
     },
-    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(
-      "The MCP server needs Node.js 22 or newer, and `npx` was not found on this machine. \
-       Install Node.js from https://nodejs.org and try again."
-        .to_string(),
-    ),
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+      "The MCP server needs Node.js 22 or newer, and `{runner}` was not found on this machine. \
+       Install Node.js from https://nodejs.org, or install Bun and pass `--mcp-runner bunx`, and try again."
+    )),
     Err(e) => Err(format!("could not start the Firecrawl MCP server: {e}")),
   };
   let _ = stop_tx.send(());
@@ -239,6 +241,47 @@ async fn launch_mcp(engine: Arc<Engine>) -> Result<(), String> {
   outcome
 }
 
+/// Runners we know how to launch the MCP package with, in fallback order.
+const DEFAULT_MCP_RUNNERS: [&str; 2] = ["npx", "bunx"];
+
+/// Name of the runner binary for this platform.
+fn runner_binary(runner: &str) -> String {
+  if cfg!(windows) {
+    format!("{runner}.cmd")
+  } else {
+    runner.to_string()
+  }
+}
+
+/// True when the runner can be spawned from the current PATH.
+fn runner_found_on_path(runner: &str) -> bool {
+  let binary = runner_binary(runner);
+  std::env::var_os("PATH")
+    .map(|path| std::env::split_paths(&path).any(|dir| dir.join(&binary).exists()))
+    .unwrap_or(false)
+}
+
+/// Runner for the MCP server: an explicit choice, then FIRECRAWL_MCP_RUNNER,
+/// then the first runner found on PATH, then the default so the error message
+/// can name what was expected.
+fn resolve_mcp_runner(explicit: Option<&str>) -> String {
+  if let Some(runner) = explicit.map(str::trim).filter(|r| !r.is_empty()) {
+    return runner.to_string();
+  }
+  if let Some(runner) = std::env::var("FIRECRAWL_MCP_RUNNER")
+    .ok()
+    .map(|r| r.trim().to_string())
+    .filter(|r| !r.is_empty())
+  {
+    return runner;
+  }
+  for runner in DEFAULT_MCP_RUNNERS {
+    if runner_found_on_path(runner) {
+      return runner.to_string();
+    }
+  }
+  DEFAULT_MCP_RUNNERS[0].to_string()
+}
 fn main() -> ExitCode {
   let cli = Cli::parse();
   // Parsing is CPU-bound, so more blocking threads than cores only adds
@@ -559,12 +602,15 @@ async fn run(cli: Cli) -> ExitCode {
         }
       }
     }
-    Command::Mcp { public_only } => {
+    Command::Mcp {
+      public_only,
+      mcp_runner,
+    } => {
       let Some(engine) = local_engine(public_only, browser) else {
         return ExitCode::FAILURE;
       };
       tokio::spawn(engine.clone().trim_memory_when_idle());
-      let served = launch_mcp(engine.clone()).await;
+      let served = launch_mcp(engine.clone(), mcp_runner.as_deref()).await;
       engine.shutdown().await;
       match served {
         Ok(()) => ExitCode::SUCCESS,
@@ -605,14 +651,9 @@ async fn run(cli: Cli) -> ExitCode {
           println!("{line}");
         }
         // The MCP server is the firecrawl-mcp package, run through npx.
-        let has_npx = std::env::var_os("PATH")
-          .map(|path| {
-            std::env::split_paths(&path)
-              .any(|dir| dir.join("npx").exists() || dir.join("npx.cmd").exists())
-          })
-          .unwrap_or(false);
-        if !has_npx {
-          println!("  Needs Node.js 22 or newer, and `npx` was not found. Install it from https://nodejs.org.");
+        let runner = resolve_mcp_runner(None);
+        if !runner_found_on_path(&runner) {
+          println!("  Needs Node.js 22 or newer, and `{runner}` was not found. Install Node.js from https://nodejs.org, or install Bun.");
         }
       }
       println!();
@@ -686,5 +727,37 @@ async fn run(cli: Cli) -> ExitCode {
         }
       }
     }
+  }
+}
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn explicit_runner_wins_over_env_and_path() {
+    // Explicit choice is used verbatim, even when it is not on PATH.
+    assert_eq!(resolve_mcp_runner(Some("bunx")), "bunx");
+    assert_eq!(resolve_mcp_runner(Some("  bunx  ")), "bunx");
+    // Blank explicit values fall through instead of being used.
+    assert!(!resolve_mcp_runner(Some("")).is_empty());
+  }
+
+  #[test]
+  fn runner_binary_matches_the_platform() {
+    let expected = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    assert_eq!(runner_binary("npx"), expected);
+  }
+
+  #[test]
+  fn fallback_order_starts_with_npx() {
+    assert_eq!(DEFAULT_MCP_RUNNERS[0], "npx");
+    assert_eq!(DEFAULT_MCP_RUNNERS[1], "bunx");
+  }
+
+  #[test]
+  fn path_lookup_is_false_for_a_runner_that_cannot_exist() {
+    assert!(!runner_found_on_path(
+      "firecrawl-runner-that-does-not-exist"
+    ));
   }
 }
