@@ -118,11 +118,22 @@ const role = (modulePath: string): Worker => ({
   run: env => requireRoleModule(modulePath).start(env),
 });
 
-// Connects the cache store at startup, so its fail-fast client is ready
-// before the first request instead of failing it.
+// Connects the cache store at startup, so its fail-fast client is usually
+// ready before the first request instead of failing it.
+function connectCacheStore(): void {
+  const loaded: unknown = require("../services/redis");
+  if (
+    typeof loaded === "object" &&
+    loaded !== null &&
+    "connectCacheStore" in loaded &&
+    typeof loaded.connectCacheStore === "function"
+  ) {
+    loaded.connectCacheStore();
+  }
+}
+
 const serviceRole = (modulePath: string): Worker => ({
-  run: async env => {
-    const { connectCacheStore } = await import("../services/redis.js");
+  run: env => {
     connectCacheStore();
     return requireRoleModule(modulePath).start(env);
   },
