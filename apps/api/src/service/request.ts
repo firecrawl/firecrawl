@@ -35,6 +35,7 @@ export interface Formats {
   html: BuiltInFormat<"html">;
   rawHtml: BuiltInFormat<"rawHtml">;
   rawBase64: BuiltInFormat<"rawBase64">;
+  rawFile: BuiltInFormat<"rawFile">;
   links: BuiltInFormat<"links">;
   images: BuiltInFormat<"images">;
   summary: BuiltInFormat<"summary">;

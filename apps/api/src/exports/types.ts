@@ -33,6 +33,7 @@ export {
   type InternalAction,
   type JsonFormatWithOptions,
   type MapDocument,
+  type RawFile,
   type RequestWithAuth,
   type ScrapeOptions,
   type TeamFlags,

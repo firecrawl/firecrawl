@@ -275,6 +275,7 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
   const hasMarkdown = hasFormatOfType(meta.options.formats, "markdown");
   const hasRawHtml = hasFormatOfType(meta.options.formats, "rawHtml");
   const hasRawBase64 = hasFormatOfType(meta.options.formats, "rawBase64");
+  const hasRawFile = hasFormatOfType(meta.options.formats, "rawFile");
   const hasHtml = hasFormatOfType(meta.options.formats, "html");
   const hasLinks = hasFormatOfType(meta.options.formats, "links");
   const hasImages = hasFormatOfType(meta.options.formats, "images");
@@ -301,9 +302,25 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
     );
   }
 
-  if (!hasRawBase64 && document.rawBase64 !== undefined) {
+  const allowsRawFile = hasRawFile || hasRawBase64?.overflow === "link";
+  if (!allowsRawFile && document.rawFile !== undefined) {
+    delete document.rawFile;
+  } else if (hasRawFile && document.rawFile === undefined) {
+    meta.logger.warn(
+      "Request had format: rawFile, but there was no rawFile field in the result.",
+    );
+  }
+
+  if (
+    (!hasRawBase64 || document.rawFile !== undefined) &&
+    document.rawBase64 !== undefined
+  ) {
     delete document.rawBase64;
-  } else if (hasRawBase64 && document.rawBase64 === undefined) {
+  } else if (
+    hasRawBase64 &&
+    document.rawBase64 === undefined &&
+    document.rawFile === undefined
+  ) {
     meta.logger.warn(
       "Request had format: rawBase64, but there was no rawBase64 field in the result.",
     );
@@ -489,7 +506,10 @@ export async function executeTransformers(
     return coerceFieldsToFormats(meta, document);
   }
 
-  if (hasFormatOfType(meta.options.formats, "rawBase64")) {
+  if (
+    hasFormatOfType(meta.options.formats, "rawBase64") ||
+    hasFormatOfType(meta.options.formats, "rawFile")
+  ) {
     return coerceFieldsToFormats(meta, document);
   }
 
