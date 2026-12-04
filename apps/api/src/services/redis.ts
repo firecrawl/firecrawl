@@ -107,10 +107,10 @@ const REDIS_EVICT_COMMAND_TIMEOUT_MS = 5000;
 
 /**
  * Cache store client. Commands fail at once while the store is unreachable
- * and are never retried, so callers must treat an error as a miss.
+ * and are never retried, so callers must treat an error as a miss. Service
+ * processes connect it at startup with connectCacheStore.
  */
 export const redisEvictConnection = createRedisClient(redisEvictURL, {
-  lazyConnect: false,
   enableOfflineQueue: false,
   maxRetriesPerRequest: 0,
   commandTimeout: REDIS_EVICT_COMMAND_TIMEOUT_MS,
@@ -124,6 +124,13 @@ export const redisEvictConnection = createRedisClient(redisEvictURL, {
 export const redisEvictBulkConnection = createRedisClient(redisEvictURL, {
   maxRetriesPerRequest: 1,
 });
+
+/** Starts connecting the cache store client; reconnects stay automatic. */
+export function connectCacheStore(): void {
+  if (redisEvictConnection.status === "wait") {
+    redisEvictConnection.connect().catch(() => {});
+  }
+}
 
 const evictReadFailureLastWarn = new Map<string, number>();
 const evictConnectionErrorLastWarn = new Map<IORedis, number>();
