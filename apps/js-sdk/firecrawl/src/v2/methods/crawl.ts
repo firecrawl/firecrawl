@@ -11,7 +11,7 @@ import {
 } from "../types";
 import { HttpClient } from "../utils/httpClient";
 import { ensureNoV1Options, ensureValidScrapeOptions } from "../utils/validation";
-import { normalizeAxiosError, throwForBadResponse, isRetryableError } from "../utils/errorHandler";
+import { normalizeAxiosError, throwForBadResponse, isRetryableError, withSdkErrorJobId } from "../utils/errorHandler";
 import type { HttpClient as _Http } from "../utils/httpClient";
 import { fetchAllPages } from "../utils/pagination";
 
@@ -200,14 +200,7 @@ export async function waitForCrawlCompletion(
       if (!isRetryableError(err)) {
         // Create new error with jobId for better debugging (non-retryable errors like 404)
         if (err instanceof SdkError) {
-          const errorWithJobId = new SdkError(
-            err.message,
-            err.status,
-            err.code,
-            err.details,
-            jobId
-          );
-          throw errorWithJobId;
+          throw withSdkErrorJobId(err, jobId);
         }
         throw err;
       }

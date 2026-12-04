@@ -1,6 +1,7 @@
 import { type AxiosError, type AxiosResponse } from "axios";
 import { SdkError, JobTimeoutError, parseRequiresAction } from "../types";
 import { agentHintMetadata } from "./agentHints";
+import { rateLimitMetadata } from "./rateLimitMetadata";
 
 /** Names the fields a validation error rejected, so a bare "Bad Request" says what to change. */
 function describeValidationIssues(details: unknown): string | undefined {
@@ -27,15 +28,19 @@ export function throwForBadResponse(resp: AxiosResponse, action: string): never 
   const status = resp.status;
   const body = resp.data || {};
   const msg = body?.error || body?.message || `Request failed (${status}) while trying to ${action}`;
-  throw Object.assign(new SdkError(
-    withIssues(msg, body?.details),
-    status,
-    body?.code,
-    body?.details,
-    typeof body?.jobId === "string" ? body.jobId : undefined,
-    body?.chargeId,
-    parseRequiresAction(body?.requiresAction),
-  ), agentHintMetadata(body));
+  throw Object.assign(
+    new SdkError(
+      withIssues(msg, body?.details),
+      status,
+      body?.code,
+      body?.details,
+      typeof body?.jobId === "string" ? body.jobId : undefined,
+      body?.chargeId,
+      parseRequiresAction(body?.requiresAction),
+    ),
+    agentHintMetadata(body),
+    rateLimitMetadata(resp.headers, body),
+  );
 }
 
 export function normalizeAxiosError(err: AxiosError, action: string): never {
@@ -43,15 +48,38 @@ export function normalizeAxiosError(err: AxiosError, action: string): never {
   const body: any = err.response?.data;
   const message = body?.error || err.message || `Request failed${status ? ` (${status})` : ""} while trying to ${action}`;
   const code = (body?.code as string) || err.code;
-  throw Object.assign(new SdkError(
-    withIssues(message, body?.details),
-    status,
-    code,
-    body?.details ?? body,
-    typeof body?.jobId === "string" ? body.jobId : undefined,
-    body?.chargeId,
-    parseRequiresAction(body?.requiresAction),
-  ), agentHintMetadata(body));
+  throw Object.assign(
+    new SdkError(
+      withIssues(message, body?.details),
+      status,
+      code,
+      body?.details ?? body,
+      typeof body?.jobId === "string" ? body.jobId : undefined,
+      body?.chargeId,
+      parseRequiresAction(body?.requiresAction),
+    ),
+    agentHintMetadata(body),
+    rateLimitMetadata(err.response?.headers, body),
+  );
+}
+
+/** Clones an SdkError with jobId while preserving attached metadata fields. */
+export function withSdkErrorJobId(err: SdkError, jobId: string): SdkError {
+  return Object.assign(
+    new SdkError(
+      err.message,
+      err.status,
+      err.code,
+      err.details,
+      jobId,
+      err.chargeId,
+      err.requiresAction,
+    ),
+    ...(err.requestId !== undefined ? [{ requestId: err.requestId }] : []),
+    ...(err.agent_hints !== undefined ? [{ agent_hints: err.agent_hints }] : []),
+    ...(err.retryAfter !== undefined ? [{ retryAfter: err.retryAfter }] : []),
+    ...(err.rateLimitReset !== undefined ? [{ rateLimitReset: err.rateLimitReset }] : []),
+  );
 }
 
 export function isRetryableError(err: any): boolean {
