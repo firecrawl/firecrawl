@@ -1700,7 +1700,12 @@ export async function generateSchemaFromPrompt(
   teamFlags?: TeamFlags | null,
   ctx?: RequestContext,
 ): Promise<{ extract: unknown }> {
-  const modelOptions = { ctx, teamFlags, feature: "JSON format" };
+  const modelOptions = {
+    ctx,
+    teamId: metadata.teamId,
+    teamFlags,
+    feature: "JSON format",
+  };
   const model = getModel("gpt-4o-mini", "openai", modelOptions);
   const retryModel = getModel("gpt-4.1-mini", "openai", modelOptions);
   const temperatures = [0, 0.1, 0.3]; // Different temperatures to try
@@ -1803,7 +1808,12 @@ export async function generateCrawlerOptionsFromPrompt(
   teamFlags?: TeamFlags | null,
   ctx?: RequestContext,
 ): Promise<{ extract: unknown }> {
-  const modelOptions = { ctx, teamFlags, feature: "Crawl prompt" };
+  const modelOptions = {
+    ctx,
+    teamId: metadata.teamId,
+    teamFlags,
+    feature: "Crawl prompt",
+  };
   const model = getModel("gpt-4o-mini", "openai", modelOptions);
   const retryModel = getModel("gpt-4.1-mini", "openai", modelOptions);
   const temperatures = [0, 0.1, 0.3];
