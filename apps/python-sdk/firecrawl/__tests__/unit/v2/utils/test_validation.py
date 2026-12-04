@@ -115,6 +115,8 @@ class TestPrepareScrapeOptions:
         assert result["formats"] == ["markdown", "video"]
         assert result["timeout"] == 30000
         assert result["waitFor"] == 2000
+        assert "storeInCache" not in result
+        assert "maxAge" not in result
 
     def test_prepare_top_level_check_prompt_injection(self):
         """check_prompt_injection is sent as the top-level checkPromptInjection."""
