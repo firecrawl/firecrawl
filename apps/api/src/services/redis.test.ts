@@ -48,15 +48,22 @@ describe("redisEvictConnection", () => {
     );
   });
 
-  it("fails fast when the store accepts connections but never answers", async () => {
+  it("gives up after the configured timeout when the store never answers", async () => {
+    vi.stubEnv("REDIS_EVICT_COMMAND_TIMEOUT_MS", "200");
     const { redisEvictConnection } = await loadRedis(
       await listenWithoutAnswering(cleanups),
     );
     cleanups.push(() => redisEvictConnection.disconnect());
 
     expect(await timeRejection(redisEvictConnection.get("key"))).toBeLessThan(
-      2000,
+      1000,
     );
+  });
+
+  it("defaults to a 2s command timeout", async () => {
+    const { redisEvictConnection } = await loadRedis("redis://127.0.0.1:1");
+
+    expect(redisEvictConnection.options.commandTimeout).toBe(2000);
   });
 });
 

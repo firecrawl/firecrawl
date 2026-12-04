@@ -103,11 +103,11 @@ export { setValue, getValue, deleteKey };
 const redisEvictURL = config.REDIS_EVICT_URL ?? config.REDIS_RATE_LIMIT_URL;
 
 /**
- * Cache store client. Commands fail within about 250ms when the store is slow
- * or restarting, so callers must treat an error as a cache miss.
+ * Cache store client. Commands fail after REDIS_EVICT_COMMAND_TIMEOUT_MS when
+ * the store is slow or restarting, so callers must treat an error as a miss.
  */
 export const redisEvictConnection = createRedisClient(redisEvictURL, {
-  commandTimeout: 250,
+  commandTimeout: config.REDIS_EVICT_COMMAND_TIMEOUT_MS,
   maxRetriesPerRequest: 1,
 });
 

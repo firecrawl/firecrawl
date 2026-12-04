@@ -213,12 +213,9 @@ async function markJobBackend(
   );
 }
 
-// Reads fall back to pg when the marker is unreadable; removals pass
-// failSoft: false so an FDB job is never silently skipped.
-async function getJobQueueBackend(
-  jobId: string,
-  failSoft = true,
-): Promise<QueueBackend> {
+// Null when the marker is unreadable: reads then use pg, and removals clear
+// both backends so an FDB job is never skipped.
+async function getJobQueueBackend(jobId: string): Promise<QueueBackend | null> {
   if (!fdbQueueEnabled()) {
     return "pg";
   }
@@ -230,11 +227,8 @@ async function getJobQueueBackend(
       ? "fdb"
       : "pg";
   } catch (error) {
-    if (!failSoft) {
-      throw error;
-    }
     warnEvictReadFailure("nuq-router.getJobQueueBackend", error);
-    return "pg";
+    return null;
   }
 }
 
@@ -646,7 +640,7 @@ class RoutedScrapeQueue {
     }
     const backends = await Promise.all(ids.map(id => getJobQueueBackend(id)));
     const fdbIds = ids.filter((_, i) => backends[i] === "fdb");
-    const pgIds = ids.filter((_, i) => backends[i] === "pg");
+    const pgIds = ids.filter((_, i) => backends[i] !== "fdb");
     const [fdbJobs, pgJobs] = await Promise.all([
       fdbIds.length > 0
         ? optionalFdb(() => scrapeQueueFdb.getJobs(fdbIds, logger))
@@ -737,9 +731,15 @@ class RoutedScrapeQueue {
   }
 
   public async removeJob(id: string, logger: Logger = _logger): Promise<void> {
-    if ((await getJobQueueBackend(id, false)) === "fdb") {
+    const backend = await getJobQueueBackend(id);
+    if (backend === "fdb") {
       await optionalFdb(() => scrapeQueueFdb.removeJob(id, logger));
       return;
+    }
+    if (backend === null) {
+      await optionalFdb(() => scrapeQueueFdb.removeJob(id, logger)).catch(
+        (error: unknown) => logFdbFallback(logger, "scrape.removeJob", error),
+      );
     }
     await scrapeQueuePg.removeJob(id, logger);
   }
