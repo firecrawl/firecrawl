@@ -367,7 +367,7 @@ const EMPTY_NON_MAIN_FRAMES: [&str; 3] = [
   "[data-original-tag=\"iframe\"][src*=\"youtube-nocookie.com/embed/\"]",
 ];
 
-// Containers the site itself marks as main content: nothing inside them is stripped.
+// Containers the site itself marks as main content: only loading shells are stripped inside them.
 const MAIN_CONTENT_ROOTS: [&str; 1] = ["[data-cprole=\"mainContentContainer\"]"];
 
 // Loading shells of the same platforms, stripped wherever they sit once a main content root exists.
