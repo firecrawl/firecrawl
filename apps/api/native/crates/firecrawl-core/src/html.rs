@@ -375,10 +375,8 @@ const EMPTY_NON_MAIN_FRAMES: [&str; 3] = [
 // CMS-declared main content containers: nothing inside them is stripped as non-main.
 const MAIN_CONTENT_ROOTS: [&str; 1] = ["[data-cprole=\"mainContentContainer\"]"];
 
-static MAIN_CONTENT_ROOT_SELECTORS: LazyLock<Selectors> = LazyLock::new(|| {
-  Selectors::compile(&MAIN_CONTENT_ROOTS.join(", "))
-    .expect("MAIN_CONTENT_ROOTS are valid static selectors")
-});
+static MAIN_CONTENT_ROOT_SELECTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile(&MAIN_CONTENT_ROOTS.join(", ")).ok());
 
 const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
   "#main",
@@ -527,12 +525,11 @@ pub fn transform_document(
         .map_err(|_| "Failed to select tags")?
         .collect();
       for tag in x {
-        if tag
-          .as_node()
-          .ancestors()
-          .elements()
-          .any(|a| MAIN_CONTENT_ROOT_SELECTORS.matches(&a))
-        {
+        if tag.as_node().ancestors().elements().any(|a| {
+          MAIN_CONTENT_ROOT_SELECTORS
+            .as_ref()
+            .is_some_and(|s| s.matches(&a))
+        }) {
           continue;
         }
         if !FORCE_INCLUDE_MAIN_TAGS.iter().any(|x| {
