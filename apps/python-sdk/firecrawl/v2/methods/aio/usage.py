@@ -61,7 +61,7 @@ async def get_queue_status(client: AsyncHttpClient) -> QueueStatusResponse:
         jobs_in_queue=data.get("jobsInQueue", 0),
         active_jobs_in_queue=data.get("activeJobsInQueue", 0),
         waiting_jobs_in_queue=data.get("waitingJobsInQueue", 0),
-        max_concurrency=data.get("maxConcurrency", 0),
+        max_concurrency=data.get("maxConcurrency", data.get("max_concurrency", 0)),
         most_recent_success=data.get("mostRecentSuccess", None),
     )
 
