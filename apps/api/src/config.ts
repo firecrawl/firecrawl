@@ -55,11 +55,9 @@ const configSchema = z.object({
   POSTGRES_PASSWORD: z.string().default("postgres"),
   REDIS_URL: z.string().optional(),
   REDIS_EVICT_URL: z.string().optional(),
-  REDIS_EVICT_COMMAND_TIMEOUT_MS: z.coerce
-    .number()
-    .int()
-    .positive()
-    .default(2000),
+  REDIS_EVICT_COMMAND_TIMEOUT_MS: emptyStringAsDefault(
+    z.coerce.number().int().positive().default(2000),
+  ),
   REDIS_RATE_LIMIT_URL: z.string().optional(),
   REDIS_CRAWL_STATE_URL: z.string().optional(),
   REDIS_CRAWL_STATE_FALLBACK_URL: z.string().optional(),
