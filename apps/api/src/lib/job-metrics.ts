@@ -12,7 +12,7 @@ export const jobDurationSeconds = new Histogram({
 // Fixed labels only: never put URLs, team IDs, or free-form options here.
 const scrapeJobsFinishedTotal = new Counter({
   name: "scrape_jobs_finished_total",
-  help: "Finished scrape jobs by requested location country, requested proxy mode and final result: success, a known error code, or other",
+  help: "Finished scrape jobs by requested location country, proxy mode after request defaults (unset when the job carries none) and final result: success, a known error code, or other",
   labelNames: ["country", "proxy", "result"],
 });
 
@@ -48,7 +48,7 @@ function countryLabel(country: string | undefined) {
 
 function proxyLabel(proxy: string | undefined) {
   if (!proxy) {
-    return "default";
+    return "unset";
   }
   const mode = proxy === "stealth" ? "enhanced" : proxy;
   return KNOWN_PROXIES.has(mode) ? mode : "other";

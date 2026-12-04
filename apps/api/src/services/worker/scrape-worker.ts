@@ -1810,10 +1810,16 @@ async function processJobWithTracing(
             throw result.error;
           }
         } else {
-          const result = await processJob({
-            ...job,
-            data: job.data,
-          });
+          let result: ProcessJobResult;
+          try {
+            result = await processJob({
+              ...job,
+              data: job.data,
+            });
+          } catch (error: unknown) {
+            recordScrapeJobFinished(job.data.scrapeOptions, error);
+            throw error;
+          }
           recordScrapeJobFinished(
             job.data.scrapeOptions,
             result.success ? undefined : result.error,
