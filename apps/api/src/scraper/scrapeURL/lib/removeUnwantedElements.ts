@@ -51,8 +51,6 @@ const excludeNonMainTags = [
   "#cookie",
   '[aria-label="Cookie consent" i]',
   '[role="dialog"][aria-hidden="true"]',
-  "#divAjaxProgress",
-  ".cp-Splash-wrapper",
   ".grecaptcha-badge",
   '[data-original-tag="iframe"][src*="google.com/recaptcha/"]',
   '[data-original-tag="iframe"][src*="recaptcha.net/recaptcha/"]',
@@ -69,6 +67,9 @@ const emptyNonMainFrames = [
 
 // Containers the site itself marks as main content: nothing inside them is stripped.
 const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
+
+// Loading shells of the same platforms, stripped wherever they sit once a main content root exists.
+const mainContentRootShells = ["#divAjaxProgress", ".cp-Splash-wrapper"];
 
 const forceIncludeMainTags = [
   ...mainContentRoots,
@@ -173,6 +174,10 @@ export const htmlTransform = async (
   }
 
   if (scrapeOptions.onlyMainContent) {
+    if (soup(mainContentRoots.join(",")).length > 0) {
+      soup(mainContentRootShells.join(",")).remove();
+    }
+
     const forceIncludeFilter = [
       ...forceIncludeMainTags.map(x => `:not(${x}):not(:has(${x}))`),
       ...mainContentRoots.map(x => `:not(${x} *)`),

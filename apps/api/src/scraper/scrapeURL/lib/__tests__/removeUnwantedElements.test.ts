@@ -80,6 +80,7 @@ describe("htmlTransform cheerio fallback", () => {
           <nav id="secondaryNav"><a href="/1">Department nav</a></nav>
           <div class="widget widgetGraphicLinks"><p>Footer social widget</p></div>
           <div data-cprole="mainContentContainer" id="moduleContent">
+            <div class="cp-Splash-wrapper"><h2>Inner splash title</h2></div>
             <div class="widget editor pageStyles"><p>Property tax editor content</p></div>
             <nav class="widget widgetPages"><a href="/170">Human Resources subpage</a></nav>
           </div>
@@ -99,7 +100,27 @@ describe("htmlTransform cheerio fallback", () => {
     expect(mainOnly).toContain("Human Resources subpage");
     expect(mainOnly).not.toContain("Ajax loading shell");
     expect(mainOnly).not.toContain("Splash loading title");
+    expect(mainOnly).not.toContain("Inner splash title");
     expect(mainOnly).not.toContain("Department nav");
     expect(mainOnly).not.toContain("Footer social widget");
+  });
+
+  it("leaves loading-shell selectors alone on pages without a main content root", async () => {
+    const html = `
+      <html>
+        <body>
+          <main><p>Article body</p></main>
+          <div id="divAjaxProgress"><p>Unrelated progress text</p></div>
+        </body>
+      </html>
+    `;
+
+    const mainOnly = await htmlTransform(
+      html,
+      "https://example.com",
+      baseOptions,
+    );
+    expect(mainOnly).toContain("Article body");
+    expect(mainOnly).toContain("Unrelated progress text");
   });
 });

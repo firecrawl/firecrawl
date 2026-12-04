@@ -1515,7 +1515,7 @@ describe("Scrape tests", () => {
 
   describeIf(TEST_PRODUCTION)("onlyMainContent on CivicPlus sites", () => {
     it.concurrent(
-      "keeps the CivicPlus page content instead of the loading shell",
+      "keeps the CivicPlus page content and drops the loading shell and site chrome",
       async () => {
         const response = await scrape(
           {
@@ -1529,22 +1529,6 @@ describe("Scrape tests", () => {
         expect(response.markdown).toContain("Ad valorem taxes");
         expect(response.markdown).toContain("Millage Rate");
         expect(response.markdown).not.toContain("ajax-loader.gif");
-      },
-      scrapeTimeout,
-    );
-
-    it.concurrent(
-      "still strips the CivicPlus site navigation and footer",
-      async () => {
-        const response = await scrape(
-          {
-            url: "https://www.lawrencevillega.org/181/Property-Taxes",
-            onlyMainContent: true,
-            maxAge: 0,
-          },
-          identity,
-        );
-
         expect(response.markdown).not.toContain("Government Websites by");
         expect(response.markdown).not.toContain("Website Sign In");
       },

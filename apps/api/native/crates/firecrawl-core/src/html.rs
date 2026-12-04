@@ -307,7 +307,7 @@ pub fn extract_metadata_from_document(
   Ok(out)
 }
 
-const EXCLUDE_NON_MAIN_TAGS: [&str; 52] = [
+const EXCLUDE_NON_MAIN_TAGS: [&str; 50] = [
   "header",
   "footer",
   "nav",
@@ -353,8 +353,6 @@ const EXCLUDE_NON_MAIN_TAGS: [&str; 52] = [
   "[aria-label=\"Cookie consent\" i]",
   "[role=\"dialog\"][aria-hidden=\"true\"]",
   ".fc-decoration",
-  "#divAjaxProgress",
-  ".cp-Splash-wrapper",
   ".grecaptcha-badge",
   "[data-original-tag=\"iframe\"][src*=\"google.com/recaptcha/\"]",
   "[data-original-tag=\"iframe\"][src*=\"recaptcha.net/recaptcha/\"]",
@@ -371,6 +369,9 @@ const EMPTY_NON_MAIN_FRAMES: [&str; 3] = [
 
 // Containers the site itself marks as main content: nothing inside them is stripped.
 const MAIN_CONTENT_ROOTS: [&str; 1] = ["[data-cprole=\"mainContentContainer\"]"];
+
+// Loading shells of the same platforms, stripped wherever they sit once a main content root exists.
+const MAIN_CONTENT_ROOT_SHELLS: [&str; 2] = ["#divAjaxProgress", ".cp-Splash-wrapper"];
 
 const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
   "[data-cprole=\"mainContentContainer\"]",
@@ -521,6 +522,18 @@ pub fn transform_document(
           .map_err(|_| "Failed to select main content roots")?
           .map(|root| root.as_node().clone()),
       );
+    }
+
+    if !main_roots.is_empty() {
+      for x in MAIN_CONTENT_ROOT_SHELLS.iter() {
+        let shells: Vec<_> = document
+          .select(x)
+          .map_err(|_| "Failed to select loading shells")?
+          .collect();
+        for shell in shells {
+          shell.as_node().detach();
+        }
+      }
     }
 
     for x in EXCLUDE_NON_MAIN_TAGS.iter() {
@@ -1091,6 +1104,7 @@ mod tests {
           <div data-cprole="structuralContainer" class="sidebar"><p>Sidebar links</p></div>
           <div class="widget widgetGraphicLinks"><p>Footer social widget</p></div>
           <div data-cprole="mainContentContainer" id="moduleContent">
+            <div class="cp-Splash-wrapper"><h2>Inner splash title</h2></div>
             <div class="widget editor pageStyles"><p>Property tax editor content</p></div>
             <nav class="widget widgetPages"><a href="/170">Human Resources subpage</a></nav>
             <section class="widget widgetFAQ"><header class="widgetHeader">FAQs</header><dd>Taxes are due in December</dd></section>
@@ -1109,6 +1123,7 @@ mod tests {
     assert!(main_only.contains("Taxes are due in December"));
     assert!(!main_only.contains("Ajax loading shell"));
     assert!(!main_only.contains("Splash loading title"));
+    assert!(!main_only.contains("Inner splash title"));
     assert!(!main_only.contains("Site header"));
     assert!(!main_only.contains("Department nav"));
     assert!(!main_only.contains("Sidebar links"));
@@ -1126,12 +1141,14 @@ mod tests {
         <body>
           <main id="main"><p>Article body</p><nav class="menu"><a>Inline menu</a></nav></main>
           <div class="widget"><p>Unrelated widget</p></div>
+          <div id="divAjaxProgress"><p>Unrelated progress text</p></div>
         </body>
       </html>
     "#;
 
     let main_only = transform(html, true);
     assert!(main_only.contains("Article body"));
+    assert!(main_only.contains("Unrelated progress text"));
     assert!(!main_only.contains("Inline menu"));
     assert!(!main_only.contains("Unrelated widget"));
   }
