@@ -8,7 +8,7 @@ interface IORedisModule {
 
 // The core suite runs without Redis, but many modules create a Redis client
 // when they are imported. Make every client connect on first use, so importing
-// a module opens no connection.
+// a module opens no connection, even for clients that ask to connect eagerly.
 vi.mock("ioredis", async importOriginal => {
   const ioredis = await importOriginal<IORedisModule>();
 
@@ -29,16 +29,16 @@ vi.mock("ioredis", async importOriginal => {
       if (typeof arg1 === "number" && typeof arg2 === "string") {
         super(arg1, arg2, {
           ...arg3,
-          lazyConnect: arg3?.lazyConnect ?? true,
+          lazyConnect: true,
         });
       } else if (typeof arg1 === "string") {
         const opts = typeof arg2 === "object" && arg2 !== null ? arg2 : {};
-        super(arg1, { ...opts, lazyConnect: opts.lazyConnect ?? true });
+        super(arg1, { ...opts, lazyConnect: true });
       } else if (typeof arg1 === "number") {
         const opts = typeof arg2 === "object" && arg2 !== null ? arg2 : {};
-        super(arg1, { ...opts, lazyConnect: opts.lazyConnect ?? true });
+        super(arg1, { ...opts, lazyConnect: true });
       } else if (typeof arg1 === "object" && arg1 !== null) {
-        super({ ...arg1, lazyConnect: arg1.lazyConnect ?? true });
+        super({ ...arg1, lazyConnect: true });
       } else {
         super({ lazyConnect: true });
       }

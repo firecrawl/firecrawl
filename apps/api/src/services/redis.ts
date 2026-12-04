@@ -102,24 +102,49 @@ export { setValue, getValue, deleteKey };
 
 const redisEvictURL = config.REDIS_EVICT_URL ?? config.REDIS_RATE_LIMIT_URL;
 
+// Backstop for a store that accepts connections but stops answering.
+const REDIS_EVICT_COMMAND_TIMEOUT_MS = 5000;
+
 /**
- * Cache store client. Commands fail after REDIS_EVICT_COMMAND_TIMEOUT_MS when
- * the store is slow or restarting, so callers must treat an error as a miss.
+ * Cache store client. Commands fail at once while the store is unreachable
+ * and are never retried, so callers must treat an error as a miss.
  */
 export const redisEvictConnection = createRedisClient(redisEvictURL, {
-  commandTimeout: config.REDIS_EVICT_COMMAND_TIMEOUT_MS,
-  maxRetriesPerRequest: 1,
+  lazyConnect: false,
+  enableOfflineQueue: false,
+  maxRetriesPerRequest: 0,
+  commandTimeout: REDIS_EVICT_COMMAND_TIMEOUT_MS,
 });
 
 /**
- * Same store without a command timeout, for large values and list pops: a pop
- * the client gives up on is still applied by the server, and its items are lost.
+ * Same store for writes and list pops that should wait out a reconnect rather
+ * than fail. It has no command timeout: a pop the client gives up on is still
+ * applied by the server, and its items are lost.
  */
 export const redisEvictBulkConnection = createRedisClient(redisEvictURL, {
   maxRetriesPerRequest: 1,
 });
 
 const evictReadFailureLastWarn = new Map<string, number>();
+const evictConnectionErrorLastWarn = new Map<IORedis, number>();
+
+for (const client of [redisEvictConnection, redisEvictBulkConnection]) {
+  client.on("error", error => {
+    const now = Date.now();
+    if (now - (evictConnectionErrorLastWarn.get(client) ?? 0) < 60_000) {
+      return;
+    }
+    evictConnectionErrorLastWarn.set(client, now);
+    try {
+      logger.warn("Cache store connection error", {
+        module: "redis-evict",
+        error,
+      });
+    } catch {
+      // Ignore logging failures in Redis lifecycle listeners.
+    }
+  });
+}
 
 /** Logs a failed cache store read at most once a minute per operation. */
 export function warnEvictReadFailure(operation: string, error: unknown): void {

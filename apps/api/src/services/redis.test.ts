@@ -8,9 +8,26 @@ async function loadRedis(url: string) {
   return await import("./redis.js");
 }
 
-async function listenWithoutAnswering(cleanups: Array<() => void>) {
+// A TCP server that answers the client's ready check like Redis, and then
+// either never answers (hang) or drops the connection (drop).
+async function listen(
+  cleanups: Array<() => void>,
+  mode: "silent" | "hang" | "drop",
+) {
   const sockets: Array<net.Socket> = [];
-  const server = net.createServer(socket => sockets.push(socket));
+  const server = net.createServer(socket => {
+    sockets.push(socket);
+    socket.on("data", data => {
+      if (mode === "silent") {
+        return;
+      }
+      if (data.toString().toLowerCase().includes("info")) {
+        socket.write("$0\r\n\r\n");
+      } else if (mode === "drop") {
+        socket.destroy();
+      }
+    });
+  });
   await new Promise<void>(resolve => {
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -39,32 +56,60 @@ describe("redisEvictConnection", () => {
     vi.unstubAllEnvs();
   });
 
-  it("fails fast when the store refuses connections", async () => {
+  it("fails fast instead of queueing or retrying", async () => {
+    const { redisEvictConnection } = await loadRedis("redis://127.0.0.1:1");
+
+    expect(redisEvictConnection.options.enableOfflineQueue).toBe(false);
+    expect(redisEvictConnection.options.maxRetriesPerRequest).toBe(0);
+    expect(redisEvictConnection.options.commandTimeout).toBe(5000);
+  });
+
+  it("rejects at once when the store refuses connections", async () => {
     const { redisEvictConnection } = await loadRedis("redis://127.0.0.1:1");
     cleanups.push(() => redisEvictConnection.disconnect());
 
     expect(await timeRejection(redisEvictConnection.get("key"))).toBeLessThan(
-      2000,
+      500,
+    );
+    expect(await timeRejection(redisEvictConnection.get("key"))).toBeLessThan(
+      500,
     );
   });
 
-  it("gives up after the configured timeout when the store never answers", async () => {
-    vi.stubEnv("REDIS_EVICT_COMMAND_TIMEOUT_MS", "200");
+  it("rejects at once while the connection is not ready", async () => {
     const { redisEvictConnection } = await loadRedis(
-      await listenWithoutAnswering(cleanups),
+      await listen(cleanups, "silent"),
     );
     cleanups.push(() => redisEvictConnection.disconnect());
+
+    expect(await timeRejection(redisEvictConnection.get("key"))).toBeLessThan(
+      500,
+    );
+  });
+
+  it("rejects an in-flight command when the connection drops", async () => {
+    const { redisEvictConnection } = await loadRedis(
+      await listen(cleanups, "drop"),
+    );
+    cleanups.push(() => redisEvictConnection.disconnect());
+    await redisEvictConnection.connect();
 
     expect(await timeRejection(redisEvictConnection.get("key"))).toBeLessThan(
       1000,
     );
   });
 
-  it("defaults to a 2s command timeout", async () => {
-    const { redisEvictConnection } = await loadRedis("redis://127.0.0.1:1");
+  it("gives up after 5s when a connected store stops answering", async () => {
+    const { redisEvictConnection } = await loadRedis(
+      await listen(cleanups, "hang"),
+    );
+    cleanups.push(() => redisEvictConnection.disconnect());
+    await redisEvictConnection.connect();
 
-    expect(redisEvictConnection.options.commandTimeout).toBe(2000);
-  });
+    const elapsed = await timeRejection(redisEvictConnection.get("key"));
+    expect(elapsed).toBeGreaterThanOrEqual(4500);
+    expect(elapsed).toBeLessThan(7000);
+  }, 15_000);
 });
 
 describe("redisEvictBulkConnection", () => {
@@ -75,9 +120,9 @@ describe("redisEvictBulkConnection", () => {
     vi.unstubAllEnvs();
   });
 
-  it("does not give up on a slow command", async () => {
+  it("waits for a slow command instead of giving up", async () => {
     const { redisEvictBulkConnection } = await loadRedis(
-      await listenWithoutAnswering(cleanups),
+      await listen(cleanups, "hang"),
     );
     cleanups.push(() => redisEvictBulkConnection.disconnect());
 
@@ -106,5 +151,6 @@ describe("redisCrawlStateConnection", () => {
 
     expect(redisCrawlStateConnection).not.toBe(redisEvictConnection);
     expect(redisCrawlStateConnection.options.commandTimeout).toBeUndefined();
+    expect(redisCrawlStateConnection.options.enableOfflineQueue).toBe(true);
   });
 });
