@@ -122,14 +122,20 @@ const role = (modulePath: string): Worker => ({
 // ready before the first request instead of failing it.
 function connectCacheStore(): void {
   const loaded: unknown = require("../services/redis");
-  if (
-    typeof loaded === "object" &&
-    loaded !== null &&
-    "connectCacheStore" in loaded &&
-    typeof loaded.connectCacheStore === "function"
-  ) {
+  if (isCacheStoreModule(loaded)) {
     loaded.connectCacheStore();
   }
+}
+
+function isCacheStoreModule(
+  value: unknown,
+): value is { connectCacheStore: () => void } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "connectCacheStore" in value &&
+    typeof value.connectCacheStore === "function"
+  );
 }
 
 const serviceRole = (modulePath: string): Worker => ({
