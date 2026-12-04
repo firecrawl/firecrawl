@@ -644,12 +644,20 @@ export async function generateCompletions({
   isExtractEndpoint,
   teamFlags,
   ctx,
-  model = getModel("gpt-4o-mini", "openai", { ctx, teamFlags }),
+  metadata,
+  model = getModel("gpt-4o-mini", "openai", {
+    ctx,
+    teamId: metadata.teamId,
+    teamFlags,
+  }),
   mode = "object",
   providerOptions,
-  retryModel = getModel("gpt-4.1-mini", "openai", { ctx, teamFlags }),
+  retryModel = getModel("gpt-4.1-mini", "openai", {
+    ctx,
+    teamId: metadata.teamId,
+    teamFlags,
+  }),
   costTrackingOptions,
-  metadata,
   zeroDataRetention: zeroDataRetentionOption,
 }: GenerateCompletionsOptions): Promise<{
   extract: unknown;

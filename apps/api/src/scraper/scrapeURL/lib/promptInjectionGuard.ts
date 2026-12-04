@@ -231,6 +231,7 @@ export async function checkForPromptInjection({
 
   const model = getModel(GUARD_MODEL, "openai", {
     ctx,
+    teamId: metadata.teamId,
     teamFlags,
     feature: "The prompt injection check",
   });
