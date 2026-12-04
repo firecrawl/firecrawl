@@ -170,7 +170,8 @@ public class FirecrawlClient
     }
 
     /// <summary>
-    /// Gets the status and results of a crawl job.
+    /// Gets the status and results of a crawl job. Once the job has finished,
+    /// every page of results is fetched and returned together.
     /// </summary>
     public async Task<CrawlJob> GetCrawlStatusAsync(
         string jobId,
@@ -178,8 +179,9 @@ public class FirecrawlClient
     {
         ArgumentNullException.ThrowIfNull(jobId);
 
-        return await _http.GetAsync<CrawlJob>(
+        var job = await _http.GetAsync<CrawlJob>(
             $"/v2/crawl/{jobId}", cancellationToken);
+        return job.IsDone ? await PaginateCrawlAsync(job, cancellationToken) : job;
     }
 
     /// <summary>
@@ -271,7 +273,8 @@ public class FirecrawlClient
     }
 
     /// <summary>
-    /// Gets the status and results of a batch scrape job.
+    /// Gets the status and results of a batch scrape job. Once the job has
+    /// finished, every page of results is fetched and returned together.
     /// </summary>
     public async Task<BatchScrapeJob> GetBatchScrapeStatusAsync(
         string jobId,
@@ -279,8 +282,9 @@ public class FirecrawlClient
     {
         ArgumentNullException.ThrowIfNull(jobId);
 
-        return await _http.GetAsync<BatchScrapeJob>(
+        var job = await _http.GetAsync<BatchScrapeJob>(
             $"/v2/batch/scrape/{jobId}", cancellationToken);
+        return job.IsDone ? await PaginateBatchScrapeAsync(job, cancellationToken) : job;
     }
 
     /// <summary>
@@ -817,7 +821,7 @@ public class FirecrawlClient
 
             var job = await GetCrawlStatusAsync(jobId, cancellationToken);
             if (job.IsDone)
-                return await PaginateCrawlAsync(job, cancellationToken);
+                return job;
 
             await Task.Delay(TimeSpan.FromSeconds(pollIntervalSec), cancellationToken);
         }
@@ -839,7 +843,7 @@ public class FirecrawlClient
 
             var job = await GetBatchScrapeStatusAsync(jobId, cancellationToken);
             if (job.IsDone)
-                return await PaginateBatchScrapeAsync(job, cancellationToken);
+                return job;
 
             await Task.Delay(TimeSpan.FromSeconds(pollIntervalSec), cancellationToken);
         }
@@ -881,8 +885,10 @@ public class FirecrawlClient
             var nextPage = await _http.GetAbsoluteAsync<CrawlJob>(
                 current.Next, cancellationToken);
 
-            if (nextPage.Data is { Count: > 0 })
-                job.Data.AddRange(nextPage.Data);
+            if (nextPage.Data is not { Count: > 0 })
+                break;
+
+            job.Data.AddRange(nextPage.Data);
 
             current = nextPage;
         }
@@ -903,8 +909,10 @@ public class FirecrawlClient
             var nextPage = await _http.GetAbsoluteAsync<BatchScrapeJob>(
                 current.Next, cancellationToken);
 
-            if (nextPage.Data is { Count: > 0 })
-                job.Data.AddRange(nextPage.Data);
+            if (nextPage.Data is not { Count: > 0 })
+                break;
+
+            job.Data.AddRange(nextPage.Data);
 
             current = nextPage;
         }
