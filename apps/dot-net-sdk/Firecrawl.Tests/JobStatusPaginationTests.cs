@@ -38,7 +38,9 @@ public class JobStatusPaginationTests
 
         Assert.Equal(new[] { "one", "two" }, job.Data!.Select(d => d.Markdown));
         Assert.Null(job.Next);
-        Assert.Equal(2, handler.RequestedUrls.Count);
+        Assert.Equal(
+            new[] { "http://localhost/v2/crawl/abc", "http://localhost/v2/crawl/abc?skip=1" },
+            handler.RequestedUrls);
     }
 
     [Fact]
@@ -64,7 +66,10 @@ public class JobStatusPaginationTests
         var job = await ClientFor(handler).GetCrawlStatusAsync("abc");
 
         Assert.Single(job.Data!);
-        Assert.Equal(2, handler.RequestedUrls.Count);
+        Assert.Null(job.Next);
+        Assert.Equal(
+            new[] { "http://localhost/v2/crawl/abc", "http://localhost/v2/crawl/abc?skip=1" },
+            handler.RequestedUrls);
     }
 
     [Fact]
@@ -78,5 +83,8 @@ public class JobStatusPaginationTests
 
         Assert.Equal(new[] { "one", "two" }, job.Data!.Select(d => d.Markdown));
         Assert.Null(job.Next);
+        Assert.Equal(
+            new[] { "http://localhost/v2/batch/scrape/abc", "http://localhost/v2/batch/scrape/abc?skip=1" },
+            handler.RequestedUrls);
     }
 }
