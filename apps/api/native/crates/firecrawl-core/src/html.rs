@@ -307,7 +307,7 @@ pub fn extract_metadata_from_document(
   Ok(out)
 }
 
-const EXCLUDE_NON_MAIN_TAGS: [&str; 50] = [
+const EXCLUDE_NON_MAIN_TAGS: [&str; 52] = [
   "header",
   "footer",
   "nav",
@@ -353,6 +353,8 @@ const EXCLUDE_NON_MAIN_TAGS: [&str; 50] = [
   "[aria-label=\"Cookie consent\" i]",
   "[role=\"dialog\"][aria-hidden=\"true\"]",
   ".fc-decoration",
+  "#divAjaxProgress",
+  ".cp-Splash-wrapper",
   ".grecaptcha-badge",
   "[data-original-tag=\"iframe\"][src*=\"google.com/recaptcha/\"]",
   "[data-original-tag=\"iframe\"][src*=\"recaptcha.net/recaptcha/\"]",
@@ -367,7 +369,11 @@ const EMPTY_NON_MAIN_FRAMES: [&str; 3] = [
   "[data-original-tag=\"iframe\"][src*=\"youtube-nocookie.com/embed/\"]",
 ];
 
-const FORCE_INCLUDE_MAIN_TAGS: [&str; 13] = [
+// Containers the site itself marks as main content: nothing inside them is stripped.
+const MAIN_CONTENT_ROOTS: [&str; 1] = ["[data-cprole=\"mainContentContainer\"]"];
+
+const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
+  "[data-cprole=\"mainContentContainer\"]",
   "#main",
   ".swoogo-cols",
   ".swoogo-text",
@@ -507,12 +513,30 @@ pub fn transform_document(
   }
 
   if opts.only_main_content {
+    let mut main_roots: Vec<NodeRef> = Vec::new();
+    for x in MAIN_CONTENT_ROOTS.iter() {
+      main_roots.extend(
+        document
+          .select(x)
+          .map_err(|_| "Failed to select main content roots")?
+          .map(|root| root.as_node().clone()),
+      );
+    }
+
     for x in EXCLUDE_NON_MAIN_TAGS.iter() {
       let x: Vec<_> = document
         .select(x)
         .map_err(|_| "Failed to select tags")?
         .collect();
       for tag in x {
+        if !main_roots.is_empty()
+          && tag
+            .as_node()
+            .inclusive_ancestors()
+            .any(|ancestor| main_roots.contains(&ancestor))
+        {
+          continue;
+        }
         if !FORCE_INCLUDE_MAIN_TAGS.iter().any(|x| {
           tag
             .as_node()
@@ -1054,5 +1078,61 @@ mod tests {
     assert!(main_only.contains("Kept main"));
     assert!(main_only.contains("Kept dialog main"));
     assert!(main_only.contains("Kept self main"));
+  }
+
+  #[test]
+  fn keeps_civicplus_main_content_container_and_drops_loading_shell() {
+    let html = r#"
+      <html>
+        <body>
+          <div id="divAjaxProgress" style="display: none;"><img alt="Loading"><p>Ajax loading shell</p></div>
+          <header><p>Site header</p></header>
+          <nav id="secondaryNav" class="siteNav"><a href="/1">Department nav</a></nav>
+          <div data-cprole="structuralContainer" class="sidebar"><p>Sidebar links</p></div>
+          <div class="widget widgetGraphicLinks"><p>Footer social widget</p></div>
+          <div data-cprole="mainContentContainer" id="moduleContent">
+            <div class="widget editor pageStyles"><p>Property tax editor content</p></div>
+            <nav class="widget widgetPages"><a href="/170">Human Resources subpage</a></nav>
+            <section class="widget widgetFAQ"><header class="widgetHeader">FAQs</header><dd>Taxes are due in December</dd></section>
+          </div>
+          <div id="SplashMessageWrapper" class="cp-Splash-wrapper">
+            <div role="dialog" class="hidden cp-Splash"><h2>Splash loading title</h2></div>
+          </div>
+        </body>
+      </html>
+    "#;
+
+    let main_only = transform(html, true);
+    assert!(main_only.contains("Property tax editor content"));
+    assert!(main_only.contains("Human Resources subpage"));
+    assert!(main_only.contains("FAQs"));
+    assert!(main_only.contains("Taxes are due in December"));
+    assert!(!main_only.contains("Ajax loading shell"));
+    assert!(!main_only.contains("Splash loading title"));
+    assert!(!main_only.contains("Site header"));
+    assert!(!main_only.contains("Department nav"));
+    assert!(!main_only.contains("Sidebar links"));
+    assert!(!main_only.contains("Footer social widget"));
+
+    let full = transform(html, false);
+    assert!(full.contains("Ajax loading shell"));
+    assert!(full.contains("Footer social widget"));
+  }
+
+  #[test]
+  fn still_strips_widgets_and_navs_outside_main_content_roots() {
+    let html = r#"
+      <html>
+        <body>
+          <main id="main"><p>Article body</p><nav class="menu"><a>Inline menu</a></nav></main>
+          <div class="widget"><p>Unrelated widget</p></div>
+        </body>
+      </html>
+    "#;
+
+    let main_only = transform(html, true);
+    assert!(main_only.contains("Article body"));
+    assert!(!main_only.contains("Inline menu"));
+    assert!(!main_only.contains("Unrelated widget"));
   }
 }

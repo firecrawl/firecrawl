@@ -51,6 +51,8 @@ const excludeNonMainTags = [
   "#cookie",
   '[aria-label="Cookie consent" i]',
   '[role="dialog"][aria-hidden="true"]',
+  "#divAjaxProgress",
+  ".cp-Splash-wrapper",
   ".grecaptcha-badge",
   '[data-original-tag="iframe"][src*="google.com/recaptcha/"]',
   '[data-original-tag="iframe"][src*="recaptcha.net/recaptcha/"]',
@@ -65,7 +67,11 @@ const emptyNonMainFrames = [
   '[data-original-tag="iframe"][src*="youtube-nocookie.com/embed/"]',
 ];
 
+// Containers the site itself marks as main content: nothing inside them is stripped.
+const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
+
 const forceIncludeMainTags = [
+  ...mainContentRoots,
   "#main",
   ".swoogo-cols",
   ".swoogo-text",
@@ -167,9 +173,10 @@ export const htmlTransform = async (
   }
 
   if (scrapeOptions.onlyMainContent) {
-    const forceIncludeFilter = forceIncludeMainTags
-      .map(x => `:not(${x}):not(:has(${x}))`)
-      .join("");
+    const forceIncludeFilter = [
+      ...forceIncludeMainTags.map(x => `:not(${x}):not(:has(${x}))`),
+      ...mainContentRoots.map(x => `:not(${x} *)`),
+    ].join("");
 
     excludeNonMainTags.forEach(tag => {
       const elementsToRemove = soup(tag).filter(forceIncludeFilter);
