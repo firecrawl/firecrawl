@@ -476,4 +476,45 @@ describeIf(ALLOW_TEST_SUITE_WEBSITE)("Parsers parameter tests", () => {
       scrapeTimeout * 2,
     );
   });
+
+  // Documents are parsed whatever `parsers` lists; the original file is the
+  // rawBase64 format's job.
+  describe("Documents", () => {
+    describe.each([
+      { name: "DOCX", file: "example.docx", text: "Hello!" },
+      { name: "XLSX", file: "example.xlsx", text: "| iPhone | 1000 |" },
+    ])("$name", ({ file, text }) => {
+      const url = `${TEST_SUITE_WEBSITE}/${file}`;
+
+      it.each([
+        { label: "by default", parsers: undefined },
+        { label: "when parsers lists only pdf", parsers: ["pdf" as const] },
+        { label: "when parsers is empty", parsers: [] as Array<"pdf"> },
+      ])(
+        "parses it $label",
+        async ({ parsers }) => {
+          const response = await scrape(
+            parsers === undefined ? { url } : { url, parsers },
+            identity,
+          );
+
+          expect(response.markdown).toContain(text);
+        },
+        scrapeTimeout,
+      );
+
+      it.concurrent(
+        "returns the same markdown with an empty parsers list as by default",
+        async () => {
+          const [byDefault, emptyList] = await Promise.all([
+            scrape({ url }, identity),
+            scrape({ url, parsers: [] }, identity),
+          ]);
+
+          expect(emptyList.markdown).toBe(byDefault.markdown);
+        },
+        scrapeTimeout * 2,
+      );
+    });
+  });
 });
