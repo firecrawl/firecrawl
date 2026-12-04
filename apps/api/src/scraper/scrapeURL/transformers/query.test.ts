@@ -393,6 +393,7 @@ describe("performQuery freeform", () => {
     expect(mocks.getModel.mock.calls[0]).toEqual([
       "gemini-3.5-flash-lite",
       "google",
+      { ctx: { teamId: "test-team", zeroDataRetention: false } },
     ]);
 
     mocks.getModel.mockClear();
@@ -403,6 +404,7 @@ describe("performQuery freeform", () => {
     expect(mocks.getModel.mock.calls[0]).toEqual([
       "gemini-3.5-flash-lite",
       "vertex",
+      { ctx: { teamId: "test-team", zeroDataRetention: false } },
     ]);
   });
 
@@ -427,7 +429,13 @@ describe("performQuery freeform", () => {
     const doc = makeDocument("hello");
     await performQuery(makeMeta([{ type: "query", prompt: "hi" }]), doc);
 
-    expect(mocks.getModel.mock.calls).toEqual([["gpt-4o-mini", "openai"]]);
+    expect(mocks.getModel.mock.calls).toEqual([
+      [
+        "gpt-4o-mini",
+        "openai",
+        { ctx: { teamId: "test-team", zeroDataRetention: false } },
+      ],
+    ]);
     expect(doc.answer).toBe("from openai");
   });
 
@@ -463,7 +471,13 @@ describe("performQuery freeform", () => {
     const doc = makeDocument("hello");
     await performQuery(makeMeta([{ type: "query", prompt: "hi" }]), doc);
 
-    expect(mocks.getModel.mock.calls).toEqual([["gpt-4o-mini", "openai"]]);
+    expect(mocks.getModel.mock.calls).toEqual([
+      [
+        "gpt-4o-mini",
+        "openai",
+        { ctx: { teamId: "test-team", zeroDataRetention: false } },
+      ],
+    ]);
     expect(doc.answer).toBe("from openai");
   });
 
@@ -488,7 +502,13 @@ describe("performQuery freeform", () => {
     const doc = makeDocument("hello");
     await performQuery(makeMeta([{ type: "query", prompt: "hi" }]), doc);
 
-    expect(mocks.getModel.mock.calls).toEqual([["gpt-4o-mini", "ollama"]]);
+    expect(mocks.getModel.mock.calls).toEqual([
+      [
+        "gpt-4o-mini",
+        "ollama",
+        { ctx: { teamId: "test-team", zeroDataRetention: false } },
+      ],
+    ]);
     expect(doc.answer).toBe("from ollama");
   });
 
@@ -520,7 +540,13 @@ describe("performQuery freeform", () => {
       "highlights",
     );
 
-    expect(mocks.getModel.mock.calls).toEqual([["gpt-4o-mini", "openai"]]);
+    expect(mocks.getModel.mock.calls).toEqual([
+      [
+        "gpt-4o-mini",
+        "openai",
+        { ctx: { teamId: "test-team", zeroDataRetention: false } },
+      ],
+    ]);
     expect(highlights).toBe("hello world.");
   });
 
