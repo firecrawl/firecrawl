@@ -1,11 +1,16 @@
 import IORedis from "ioredis";
+import type { RedisOptions } from "ioredis";
 import { config } from "../config";
 import { logger } from "../lib/logger";
 
-function createRedisClient(url: string | undefined): IORedis {
-  const options = {
+function createRedisClient(
+  url: string | undefined,
+  overrides: RedisOptions = {},
+): IORedis {
+  const options: RedisOptions = {
     lazyConnect: true,
     enableAutoPipelining: true,
+    ...overrides,
   };
   return url ? new IORedis(url, options) : new IORedis(options);
 }
@@ -96,20 +101,76 @@ const deleteKey = async (key: string) => {
 export { setValue, getValue, deleteKey };
 
 const redisEvictURL = config.REDIS_EVICT_URL ?? config.REDIS_RATE_LIMIT_URL;
-export const redisEvictConnection = createRedisClient(redisEvictURL);
+
+// Backstop for a store that accepts connections but stops answering.
+const REDIS_EVICT_COMMAND_TIMEOUT_MS = 5000;
+
+/**
+ * Cache store client. Commands fail at once while the store is unreachable
+ * and are never retried, so callers must treat an error as a miss. Service
+ * processes connect it at startup with connectCacheStore.
+ */
+export const redisEvictConnection = createRedisClient(redisEvictURL, {
+  enableOfflineQueue: false,
+  maxRetriesPerRequest: 0,
+  commandTimeout: REDIS_EVICT_COMMAND_TIMEOUT_MS,
+});
+
+/**
+ * Same store for writes and list pops that should wait out a reconnect rather
+ * than fail. It has no command timeout: a pop the client gives up on is still
+ * applied by the server, and its items are lost.
+ */
+export const redisEvictBulkConnection = createRedisClient(redisEvictURL, {
+  maxRetriesPerRequest: 1,
+});
+
+/** Starts connecting the cache store client; reconnects stay automatic. */
+export function connectCacheStore(): void {
+  if (redisEvictConnection.status === "wait") {
+    redisEvictConnection.connect().catch(() => {});
+  }
+}
+
+const evictReadFailureLastWarn = new Map<string, number>();
+const evictConnectionErrorLastWarn = new Map<IORedis, number>();
+
+for (const client of [redisEvictConnection, redisEvictBulkConnection]) {
+  client.on("error", error => {
+    const now = Date.now();
+    if (now - (evictConnectionErrorLastWarn.get(client) ?? 0) < 60_000) {
+      return;
+    }
+    evictConnectionErrorLastWarn.set(client, now);
+    try {
+      logger.warn("Cache store connection error", {
+        module: "redis-evict",
+        error,
+      });
+    } catch {
+      // Ignore logging failures in Redis lifecycle listeners.
+    }
+  });
+}
+
+/** Logs a failed cache store read at most once a minute per operation. */
+export function warnEvictReadFailure(operation: string, error: unknown): void {
+  const now = Date.now();
+  if (now - (evictReadFailureLastWarn.get(operation) ?? 0) < 60_000) {
+    return;
+  }
+  evictReadFailureLastWarn.set(operation, now);
+  logger.warn("Cache store read failed, treating it as a miss", {
+    module: "redis-evict",
+    operation,
+    error,
+  });
+}
 
 const redisCrawlStateURL = config.REDIS_CRAWL_STATE_URL || redisEvictURL;
 
-function crawlStateConnection(url: string | undefined): IORedis {
-  if (url === redisEvictURL) {
-    return redisEvictConnection;
-  }
-  return createRedisClient(url);
-}
-
 /** Store for crawl and batch scrape state. It must not evict live keys. */
-export const redisCrawlStateConnection =
-  crawlStateConnection(redisCrawlStateURL);
+export const redisCrawlStateConnection = createRedisClient(redisCrawlStateURL);
 
 /**
  * Previous crawl state store, read while REDIS_CRAWL_STATE_URL moves to a new
@@ -118,5 +179,5 @@ export const redisCrawlStateConnection =
 export const redisCrawlStateFallbackConnection: IORedis | null =
   config.REDIS_CRAWL_STATE_FALLBACK_URL &&
   config.REDIS_CRAWL_STATE_FALLBACK_URL !== redisCrawlStateURL
-    ? crawlStateConnection(config.REDIS_CRAWL_STATE_FALLBACK_URL)
+    ? createRedisClient(config.REDIS_CRAWL_STATE_FALLBACK_URL)
     : null;

@@ -4,7 +4,10 @@ import { logger as _logger } from "../../lib/logger";
 import { config } from "../../config";
 import type { Document } from "../../controllers/v2/types";
 import type { ScrapeJobData } from "../../types";
-import { redisEvictConnection } from "../../services/redis";
+import {
+  redisEvictConnection,
+  warnEvictReadFailure,
+} from "../../services/redis";
 import { crawlStateStore } from "../../lib/crawl-state-store";
 import { getRedisConnection } from "../../services/queue-service";
 import { currentLimits } from "../../lib/limits";
@@ -210,13 +213,23 @@ async function markJobBackend(
   );
 }
 
-async function getJobQueueBackend(jobId: string): Promise<QueueBackend> {
+// Null when the marker is unreadable: reads then use pg, and removals clear
+// both backends so an FDB job is never skipped.
+async function getJobQueueBackend(jobId: string): Promise<QueueBackend | null> {
+  if (!fdbQueueEnabled()) {
+    return "pg";
+  }
   if (fdbForced()) {
     return "fdb";
   }
-  return (await redisEvictConnection.get(jobBackendKey(jobId))) === "fdb"
-    ? "fdb"
-    : "pg";
+  try {
+    return (await redisEvictConnection.get(jobBackendKey(jobId))) === "fdb"
+      ? "fdb"
+      : "pg";
+  } catch (error) {
+    warnEvictReadFailure("nuq-router.getJobQueueBackend", error);
+    return null;
+  }
 }
 
 // Which backend a job belongs to at enqueue time. Crawl jobs follow their
@@ -627,7 +640,7 @@ class RoutedScrapeQueue {
     }
     const backends = await Promise.all(ids.map(id => getJobQueueBackend(id)));
     const fdbIds = ids.filter((_, i) => backends[i] === "fdb");
-    const pgIds = ids.filter((_, i) => backends[i] === "pg");
+    const pgIds = ids.filter((_, i) => backends[i] !== "fdb");
     const [fdbJobs, pgJobs] = await Promise.all([
       fdbIds.length > 0
         ? optionalFdb(() => scrapeQueueFdb.getJobs(fdbIds, logger))
@@ -718,9 +731,15 @@ class RoutedScrapeQueue {
   }
 
   public async removeJob(id: string, logger: Logger = _logger): Promise<void> {
-    if ((await getJobQueueBackend(id)) === "fdb") {
+    const backend = await getJobQueueBackend(id);
+    if (backend === "fdb") {
       await optionalFdb(() => scrapeQueueFdb.removeJob(id, logger));
       return;
+    }
+    if (backend === null) {
+      await optionalFdb(() => scrapeQueueFdb.removeJob(id, logger)).catch(
+        (error: unknown) => logFdbFallback(logger, "scrape.removeJob", error),
+      );
     }
     await scrapeQueuePg.removeJob(id, logger);
   }
