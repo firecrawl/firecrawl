@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import net from "node:net";
+import type { Redis } from "ioredis";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 async function loadRedis(url: string) {
@@ -40,6 +42,17 @@ async function listen(
     throw new Error("Expected a TCP address");
   }
   return `redis://127.0.0.1:${address.port}`;
+}
+
+async function waitUntilReady(client: Redis): Promise<void> {
+  if (client.status === "ready") {
+    return;
+  }
+  if (client.status === "wait") {
+    await client.connect();
+    return;
+  }
+  await once(client, "ready");
 }
 
 async function timeRejection(promise: Promise<unknown>): Promise<number> {
@@ -92,7 +105,7 @@ describe("redisEvictConnection", () => {
       await listen(cleanups, "drop"),
     );
     cleanups.push(() => redisEvictConnection.disconnect());
-    await redisEvictConnection.connect();
+    await waitUntilReady(redisEvictConnection);
 
     expect(await timeRejection(redisEvictConnection.get("key"))).toBeLessThan(
       1000,
@@ -104,7 +117,7 @@ describe("redisEvictConnection", () => {
       await listen(cleanups, "hang"),
     );
     cleanups.push(() => redisEvictConnection.disconnect());
-    await redisEvictConnection.connect();
+    await waitUntilReady(redisEvictConnection);
 
     const elapsed = await timeRejection(redisEvictConnection.get("key"));
     expect(elapsed).toBeGreaterThanOrEqual(4500);
