@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use kuchikiki::{NodeRef, parse_html, traits::TendrilSink};
+use kuchikiki::{NodeRef, Selectors, iter::NodeIterator, parse_html, traits::TendrilSink};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -366,8 +366,15 @@ const EMPTY_NON_MAIN_FRAMES: [&str; 3] = [
   "[data-original-tag=\"iframe\"][src*=\"youtube-nocookie.com/embed/\"]",
 ];
 
-const FORCE_INCLUDE_MAIN_TAGS: [&str; 13] = [
+// CMS-declared main content containers: nothing inside them is stripped as non-main.
+const MAIN_CONTENT_ROOTS: [&str; 1] = ["[data-cprole=\"mainContentContainer\"]"];
+
+static MAIN_CONTENT_ROOT_SELECTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile(&MAIN_CONTENT_ROOTS.join(", ")).ok());
+
+const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
   "#main",
+  "[data-cprole=\"mainContentContainer\"]",
   ".swoogo-cols",
   ".swoogo-text",
   ".swoogo-table-div",
@@ -466,6 +473,13 @@ pub fn transform_document(
         .map_err(|_| "Failed to select tags")?
         .collect();
       for tag in x {
+        if tag.as_node().ancestors().elements().any(|a| {
+          MAIN_CONTENT_ROOT_SELECTORS
+            .as_ref()
+            .is_some_and(|s| s.matches(&a))
+        }) {
+          continue;
+        }
         if !FORCE_INCLUDE_MAIN_TAGS.iter().any(|x| {
           tag
             .as_node()
@@ -1006,5 +1020,27 @@ mod tests {
     assert!(main_only.contains("Kept main"));
     assert!(main_only.contains("Kept dialog main"));
     assert!(main_only.contains("Kept self main"));
+  }
+
+  #[test]
+  fn keeps_widgets_inside_civicplus_main_content_container() {
+    let html = r#"
+      <html>
+        <body>
+          <nav class="siteNav">Site navigation</nav>
+          <div class="widget widgetQuickLinks">Footer quick links</div>
+          <div id="moduleContent" data-cprole="mainContentContainer">
+            <div class="widget editor pageStyles"><p>Property tax details</p></div>
+            <nav class="widget widgetPages"><a href="/1">Department list</a></nav>
+          </div>
+        </body>
+      </html>
+    "#;
+
+    let main_only = transform(html, true);
+    assert!(main_only.contains("Property tax details"));
+    assert!(main_only.contains("Department list"));
+    assert!(!main_only.contains("Site navigation"));
+    assert!(!main_only.contains("Footer quick links"));
   }
 }
