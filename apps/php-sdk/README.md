@@ -1,6 +1,8 @@
 # Firecrawl PHP SDK
 
-PHP SDK for the [Firecrawl](https://firecrawl.dev) v2 API, the context API for AI agents. Search, scrape, parse, crawl, map, and interact with the web, run Agent and Monitor jobs, and manage browser sessions from PHP, with first-class Laravel support.
+[Firecrawl](https://firecrawl.dev) is the knowledge infrastructure to make your agents smarter. It connects your agents to the web, and to Alexandria, our library of everything else. On the web, your agent can search, read any page and act on it. In Alexandria, it calls data providers for company filings, court records, research papers and more, and gets the answer from the source. It's one account and one key, and it works in the tools you already use.
+
+This is the PHP SDK. Use it to search, scrape, parse, crawl, map and interact with the web, run Agent and Monitor jobs, and manage browser sessions, with first-class Laravel support. Alexandria is available on Firecrawl Cloud.
 
 ## Requirements
 
@@ -126,6 +128,17 @@ $doc = $client->scrape('https://www.youtube.com/watch?v=dQw4w9WgXcQ', ScrapeOpti
 echo $doc->getVideo();
 ```
 
+To cap the resolution, use `VideoFormat` instead of `'video'`. Omit `maxResolution` for best quality.
+
+```php
+use Firecrawl\Models\ScrapeOptions;
+use Firecrawl\Models\VideoFormat;
+
+$doc = $client->scrape('https://www.youtube.com/watch?v=dQw4w9WgXcQ', ScrapeOptions::with(
+    formats: [VideoFormat::with(maxResolution: '480p')],
+));
+```
+
 ### Parse
 
 Upload a local file (`html`, `pdf`, `docx`, etc.) via multipart form data and
@@ -243,7 +256,7 @@ foreach ($result->getWeb() as $item) {
 
 ### Developer search
 
-Search public repositories, GitHub issues, merged pull requests, READMEs and code documentation. `developerSearch` replaces the deprecated `searchGithub`.
+Search public repositories, GitHub issues, merged pull requests, READMEs and code documentation. It replaces the research index GitHub search, which was removed after 2026-11-03.
 
 ```php
 use Firecrawl\Models\DeveloperSearchOptions;

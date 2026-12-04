@@ -109,7 +109,9 @@ dist
 
 # Rust
 /target
-Cargo.lock
+
+# Hegel failing-example database
+.hegel/
 
 *.node
 .pnp.*

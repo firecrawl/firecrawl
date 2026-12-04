@@ -3,7 +3,7 @@ Shared validation functions for Firecrawl v2 API.
 """
 
 from typing import Optional, Dict, Any, List
-from ..types import ScrapeOptions, ScrapeFormats
+from ..types import ScrapeOptions, ScrapeFormats, VideoFormat
 
 
 def _convert_format_string(format_str: str) -> str:
@@ -466,6 +466,18 @@ def _validate_query_format(format_obj: Any) -> Dict[str, Any]:
     return format_obj
 
 
+def _normalize_video_format(format_obj: Dict[str, Any]) -> Dict[str, Any]:
+    """Prepare a video format object, sending a validated max_resolution as maxResolution."""
+    max_resolution = format_obj.get("max_resolution", format_obj.get("maxResolution"))
+    normalized = {
+        k: v for k, v in format_obj.items() if k not in ("max_resolution", "maxResolution")
+    }
+    normalized["type"] = "video"
+    if max_resolution is not None:
+        normalized["maxResolution"] = VideoFormat(max_resolution=max_resolution).max_resolution
+    return normalized
+
+
 def _validate_question_format(format_obj: Any) -> Dict[str, Any]:
     """Validate and prepare question format object."""
     if not isinstance(format_obj, dict):
@@ -537,7 +549,6 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
     default_values = {
         "only_main_content": True,
         "mobile": False,
-        "skip_tls_verification": True,
         "remove_base64_images": True,
         "fast_mode": False,
         "block_ads": True,
@@ -638,6 +649,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_highlights_format(fmt))
                                 elif fmt_type == 'query':
                                     converted_formats.append(_validate_query_format(fmt))
+                                elif fmt_type == 'video':
+                                    converted_formats.append(_normalize_video_format(fmt))
                                 elif fmt_type == 'screenshot':
                                     # Normalize screenshot options
                                     normalized = {**fmt, 'type': 'screenshot'}
@@ -661,6 +674,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'query':
                                     converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
+                                elif fmt.type == 'video':
+                                    converted_formats.append(_normalize_video_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type in ('changeTracking', 'change_tracking'):
                                     data = fmt.model_dump(exclude_none=True)
                                     data['type'] = _convert_format_string(data.get('type', fmt.type))
@@ -711,6 +726,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(_validate_highlights_format(fmt))
                             elif fmt_type == 'query':
                                 converted_formats.append(_validate_query_format(fmt))
+                            elif fmt_type == 'video':
+                                converted_formats.append(_normalize_video_format(fmt))
                             elif fmt_type == 'screenshot':
                                 normalized = {**fmt, 'type': 'screenshot'}
                                 if 'full_page' in normalized:
@@ -742,6 +759,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(normalized)
                             elif fmt.type == 'query':
                                 converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
+                            elif fmt.type == 'video':
+                                converted_formats.append(_normalize_video_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type in ('changeTracking', 'change_tracking'):
                                 data = fmt.model_dump(exclude_none=True)
                                 data['type'] = _convert_format_string(data.get('type', fmt.type))

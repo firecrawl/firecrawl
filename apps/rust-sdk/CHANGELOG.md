@@ -1,5 +1,45 @@
 ## CHANGELOG
 
+## [2.23.0] - 2026-11-30
+
+### Added
+
+- `ScrapeOptions::video_options` takes `VideoOptions` with an optional
+  `max_resolution` (`VideoMaxResolution`, 144p to 2160p) that caps the video
+  rendition height. It is sent as `maxResolution` on the video format object
+  and omitted when unset, which returns best quality.
+
+## [2.22.0] - 2026-11-17
+
+### Added
+
+- `ProductVariant` includes optional `gtin`, `mpn` and `condition`.
+
+### Changed
+
+- `ProductAvailability::in_stock` is now `Option<bool>`. It is `None` when the
+  page does not state whether the product is in stock, including when the key
+  is missing. Code that reads it as a `bool` must handle `None`, which means
+  unknown stock.
+
+## [2.21.10] - 2026-11-04
+
+### Added
+
+- `SearchPapersOptions::sort` accepts `relevance` or `date_desc`.
+- `PaperResult` includes optional `created_date` and `update_date` strings
+  in `YYYY-MM-DD` format for search and related-paper results.
+
+## [2.21.9] - 2026-11-04
+
+### Changed
+
+- `Client::search_github`: the research index GitHub search endpoint it calls
+  was removed after 2026-11-03. Use `Client::developer_search` instead. The
+  method remains in the SDK until the next major release.
+- `SearchCategory::Github` is documented as removed. Use
+  `Client::developer_search` for GitHub issues, pull requests and READMEs.
+
 ## [2.21.8] - 2026-10-20
 
 ### Added

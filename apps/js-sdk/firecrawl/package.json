@@ -1,7 +1,7 @@
 {
   "name": "@mendable/firecrawl-js",
-  "version": "4.51.0",
-  "description": "JavaScript SDK for Firecrawl, the context API for AI agents: search, scrape, parse, crawl, map, and interact with the web, run Agent and Monitor jobs, and search scientific papers (PubMed, bioRxiv, medRxiv, arXiv)",
+  "version": "4.58.0",
+  "description": "JavaScript SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape and interact with the web, plus Firecrawl Alexandria, our library of everything else.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
@@ -28,9 +28,8 @@
   "dependencies": {
     "axios": "1.20.0",
     "firecrawl": "4.49.1",
-    "typescript-event-target": "^1.1.1",
-    "zod": "^3.23.8",
-    "zod-to-json-schema": "^3.23.0"
+    "zod": "^3.25.28 || ^4.6.6",
+    "zod-to-json-schema": "^3.25.2"
   },
   "bugs": {
     "url": "https://github.com/firecrawl/firecrawl/issues"
@@ -48,7 +47,8 @@
   },
   "keywords": [
     "firecrawl",
-    "mendable",
+    "ai-agents",
+    "knowledge-infrastructure",
     "crawler",
     "web",
     "scraper",

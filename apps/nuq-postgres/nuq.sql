@@ -275,6 +275,17 @@ SELECT cron.schedule('nuq_group_crawl_finished', '15 seconds', $$
     SET status = 'completed'::nuq.group_status,
         expires_at = now() + MAKE_INTERVAL(secs => nuq.group_crawl.ttl / 1000)
     WHERE status = 'active'::nuq.group_status
+      -- A new group has no jobs until its creator enqueues the first one. Jobs
+      -- enqueue their children before finishing, so a finished job means the
+      -- group really drained; only a group with none waits out the grace.
+      AND (
+        nuq.group_crawl.created_at < now() - interval '60 seconds'
+        OR EXISTS (
+          SELECT 1 FROM nuq.queue_scrape q
+          WHERE q.group_id = nuq.group_crawl.id
+            AND q.status IN ('completed', 'failed')
+        )
+      )
       AND NOT EXISTS (
         SELECT 1 FROM nuq.queue_scrape
         WHERE nuq.queue_scrape.status IN ('active', 'queued')
