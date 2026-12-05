@@ -413,6 +413,35 @@ struct ImageSource {
   is_x: bool,
 }
 
+/// Deepest node nesting kept, in line with the cap browsers apply while parsing.
+const MAX_NESTING_DEPTH: usize = 512;
+
+/// Flattens subtrees nested deeper than `MAX_NESTING_DEPTH`, keeping document
+/// order. kuchikiki serializes recursively, so unbounded nesting overflows the
+/// stack.
+fn limit_nesting_depth(document: &NodeRef) {
+  let mut depth: usize = 0;
+  let mut deepest_kept = Vec::new();
+  for edge in document.traverse() {
+    match edge {
+      NodeEdge::Start(node) => {
+        depth += 1;
+        if depth == MAX_NESTING_DEPTH && node.children().any(|x| x.first_child().is_some()) {
+          deepest_kept.push(node);
+        }
+      }
+      NodeEdge::End(_) => depth -= 1,
+    }
+  }
+
+  for node in deepest_kept {
+    let descendants: Vec<_> = node.descendants().collect();
+    for descendant in descendants {
+      node.append(descendant);
+    }
+  }
+}
+
 /// Transform and clean HTML content based on provided options.
 pub fn transform_html(
   opts: TransformHtmlOptions,
@@ -427,6 +456,8 @@ pub fn transform_document(
   mut document: NodeRef,
   opts: &TransformHtmlOptions,
 ) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
+  limit_nesting_depth(&document);
+
   let url = Url::parse(&extract_base_href_from_document(
     &document,
     &Url::parse(&opts.url)?,
@@ -1018,6 +1049,21 @@ mod tests {
       omce_signatures: None,
     })
     .expect("transform_html should succeed")
+  }
+
+  #[test]
+  fn flattens_nesting_deeper_than_the_limit() {
+    let depth = 20_000;
+    let html = format!(
+      "<body>{}<p>first</p><p>second</p>{}</body>",
+      "<div>".repeat(depth),
+      "</div>".repeat(depth)
+    );
+
+    let out = transform(&html, false);
+
+    assert!(out.contains("<div></div><div></div>"));
+    assert!(out.contains("<p>first</p><p>second</p>"));
   }
 
   #[test]
