@@ -154,7 +154,7 @@ describe("Search Query Builder", () => {
 
     it("should keep later exclusions that fit after one that does not", () => {
       const longDomain = `${"a".repeat(60)}.${"b".repeat(60)}.example.com`;
-      const result = buildSearchQuery("x".repeat(1900), undefined, {
+      const result = buildSearchQuery("x".repeat(1950), undefined, {
         excludeDomains: [longDomain, "short.example.com"],
       });
       expect(result.query).not.toContain(longDomain);
