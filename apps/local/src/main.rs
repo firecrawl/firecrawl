@@ -207,10 +207,13 @@ async fn launch_mcp(engine: Arc<Engine>) -> Result<(), String> {
     .ok()
     .filter(|p| !p.trim().is_empty())
     .unwrap_or_else(|| "firecrawl-mcp".to_string());
-  let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
-  let mut command = tokio::process::Command::new(npx);
+  let runner = firecrawl_local::mcp_runner::select(
+    std::env::var("FIRECRAWL_MCP_RUNNER").ok().as_deref(),
+    std::env::var_os("PATH").as_deref(),
+  )?;
+  let mut command = tokio::process::Command::new(runner.command());
   command
-    .args(["-y", &package])
+    .args(firecrawl_local::mcp_runner::args(runner, &package))
     .env("FIRECRAWL_API_URL", format!("http://{addr}"))
     .stdin(std::process::Stdio::inherit())
     .stdout(std::process::Stdio::inherit())
@@ -227,11 +230,10 @@ async fn launch_mcp(engine: Arc<Engine>) -> Result<(), String> {
         "the Firecrawl MCP server could not be watched: {e}"
       )),
     },
-    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(
-      "The MCP server needs Node.js 22 or newer, and `npx` was not found on this machine. \
-       Install Node.js from https://nodejs.org and try again."
-        .to_string(),
-    ),
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+      "the selected MCP runner `{}` could not be started: {e}",
+      runner.label()
+    )),
     Err(e) => Err(format!("could not start the Firecrawl MCP server: {e}")),
   };
   let _ = stop_tx.send(());
@@ -604,15 +606,11 @@ async fn run(cli: Cli) -> ExitCode {
         for line in &report.lines {
           println!("{line}");
         }
-        // The MCP server is the firecrawl-mcp package, run through npx.
-        let has_npx = std::env::var_os("PATH")
-          .map(|path| {
-            std::env::split_paths(&path)
-              .any(|dir| dir.join("npx").exists() || dir.join("npx.cmd").exists())
-          })
-          .unwrap_or(false);
-        if !has_npx {
-          println!("  Needs Node.js 22 or newer, and `npx` was not found. Install it from https://nodejs.org.");
+        if let Err(message) = firecrawl_local::mcp_runner::select(
+          std::env::var("FIRECRAWL_MCP_RUNNER").ok().as_deref(),
+          std::env::var_os("PATH").as_deref(),
+        ) {
+          println!("  {message}");
         }
       }
       println!();
