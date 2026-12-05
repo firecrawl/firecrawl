@@ -389,12 +389,6 @@ app.post('/scrape', async (req: Request, res: Response) => {
     throw error;
   }
 
-  if (!PROXY_SERVER) {
-    console.warn(
-      '⚠️ WARNING: No proxy server provided. Your IP address may be blocked.',
-    );
-  }
-
   if (!browser) {
     await initializeBrowser();
   }
@@ -540,6 +534,13 @@ app.post('/scrape', async (req: Request, res: Response) => {
 });
 
 const start = async () => {
+  // The proxy setting is fixed for the life of the process, so say it once at
+  // startup rather than on every /scrape request.
+  if (!PROXY_SERVER) {
+    console.warn(
+      '⚠️ WARNING: No proxy server provided. Your IP address may be blocked.',
+    );
+  }
   ssrfProxyPort = await startSSRFProxy();
   await initializeBrowser();
   app.listen(port, () => {
