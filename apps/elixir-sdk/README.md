@@ -32,7 +32,7 @@ Or pass it as an option to any function:
 Firecrawl.scrape_and_extract_from_url([url: "https://example.com"], api_key: "fc-your-api-key")
 ```
 
-If no API key is found in config or options, a `RuntimeError` is raised with instructions.
+If no API key is found in config or options, `scrape`, `search`, and `interact` fall back to the keyless tier (rate-limited per IP), while other endpoints return HTTP 401 from the API.
 
 ## Usage
 
