@@ -110,15 +110,13 @@ export interface ScrapePlan {
 }
 
 /**
- * Options passed to HTML cleaning alongside the raw HTML. A hook handler may
- * populate `dropSignatures` with element signatures to remove during cleaning.
+ * Options passed to HTML cleaning alongside the raw HTML.
  */
 export interface HtmlCleaning {
   url: string;
   includeTags: Array<string>;
   excludeTags: Array<string>;
   onlyMainContent: boolean;
-  dropSignatures?: Array<string>;
 }
 
 /** Ordered list of candidate scrape engines to attempt. */

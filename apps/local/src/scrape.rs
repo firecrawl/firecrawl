@@ -725,7 +725,6 @@ fn process_html(
         include_tags: opts.include_tags.clone(),
         exclude_tags,
         only_main_content: only_main,
-        omce_signatures: None,
       },
     )
   };
