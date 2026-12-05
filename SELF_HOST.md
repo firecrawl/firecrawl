@@ -70,6 +70,27 @@ security, availability, capacity, upgrades, data retention, and compliance.
 Treat the Kubernetes and Helm examples as versioned starting points, not as
 evidence that these production decisions have been made for you.
 
+## Optional: FlareSolverr for challenge pages
+
+Without Fire-engine, `proxy: "auto"` has no stealth tier to escalate to, so a
+page that answers 401, 403 or 429 (a Cloudflare challenge, for example) comes
+back as that error page. Setting `FLARESOLVERR_URL` to a
+[FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) instance adds a
+`flaresolverr` engine that fills that slot:
+
+- It runs only after an auto-proxy scrape gets 401, 403 or 429. Regular
+  scrapes, and requests with `proxy: "basic"`, never touch it.
+- FlareSolverr loads the page in its own Chrome and returns the HTML, which goes
+  through the normal markdown and format pipeline.
+- Solving a challenge can take 10 to 60 seconds. Actions, screenshots, custom
+  headers and mobile emulation are not supported on this engine.
+
+The root Compose file includes the service behind a profile:
+
+```bash
+COMPOSE_PROFILES=flaresolverr FLARESOLVERR_URL=http://flaresolverr:8191 docker compose up -d
+```
+
 ## Admin routes
 
 The key-protected routes on the main API port, `/admin/ops/...` and
