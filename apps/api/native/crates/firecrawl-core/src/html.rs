@@ -416,9 +416,9 @@ struct ImageSource {
 /// Deepest node nesting kept, in line with the cap browsers apply while parsing.
 const MAX_NESTING_DEPTH: usize = 512;
 
-/// Flattens subtrees nested deeper than `MAX_NESTING_DEPTH`, keeping document
-/// order. kuchikiki serializes recursively, so unbounded nesting overflows the
-/// stack.
+/// Flattens subtrees nested deeper than `MAX_NESTING_DEPTH` into siblings,
+/// keeping text order. kuchikiki serializes recursively, so unbounded nesting
+/// overflows the stack.
 fn limit_nesting_depth(document: &NodeRef) {
   let mut depth: usize = 0;
   let mut deepest_kept = Vec::new();
@@ -435,8 +435,12 @@ fn limit_nesting_depth(document: &NodeRef) {
   }
 
   for node in deepest_kept {
-    let descendants: Vec<_> = node.descendants().collect();
-    for descendant in descendants {
+    // A leading text or comment child stays inside its element.
+    let moved: Vec<_> = node
+      .descendants()
+      .filter(|x| x.as_element().is_some() || x.previous_sibling().is_some())
+      .collect();
+    for descendant in moved {
       node.append(descendant);
     }
   }
