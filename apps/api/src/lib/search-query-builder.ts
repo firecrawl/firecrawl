@@ -137,10 +137,9 @@ export function buildSearchQuery(
   let query = baseQuery + categoryFilter + includeFilter;
   for (const domain of excludeDomains) {
     const term = ` -site:${domain}`;
-    if (query.length + term.length > MAX_QUERY_LENGTH) {
-      break;
+    if (query.length + term.length <= MAX_QUERY_LENGTH) {
+      query += term;
     }
-    query += term;
   }
 
   return {

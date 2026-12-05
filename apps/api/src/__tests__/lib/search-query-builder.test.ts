@@ -147,7 +147,18 @@ describe("Search Query Builder", () => {
       expect(result.query).toMatch(
         /^web scraping -site:site-0\.example\.com -site:site-1\.example\.com /,
       );
+      expect(result.query).toContain(" -site:site-77.example.com");
+      expect(result.query).not.toContain(" -site:site-78.example.com");
       expect(result.query).not.toContain("site-999.example.com");
+    });
+
+    it("should keep later exclusions that fit after one that does not", () => {
+      const longDomain = `${"a".repeat(60)}.${"b".repeat(60)}.example.com`;
+      const result = buildSearchQuery("x".repeat(1900), undefined, {
+        excludeDomains: [longDomain, "short.example.com"],
+      });
+      expect(result.query).not.toContain(longDomain);
+      expect(result.query.endsWith(" -site:short.example.com")).toBe(true);
     });
 
     it("should ignore empty domain filter arrays", () => {
