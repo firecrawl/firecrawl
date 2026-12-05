@@ -135,6 +135,21 @@ describe("Search Query Builder", () => {
       expect(result.categoryMap.size).toBe(0);
     });
 
+    it("should keep the query within 2048 characters when excludeDomains overflow it", () => {
+      const excludeDomains = Array.from(
+        { length: 1000 },
+        (_, i) => `site-${i}.example.com`,
+      );
+      const result = buildSearchQuery("web scraping", undefined, {
+        excludeDomains,
+      });
+      expect(result.query.length).toBeLessThanOrEqual(2048);
+      expect(result.query).toMatch(
+        /^web scraping -site:site-0\.example\.com -site:site-1\.example\.com /,
+      );
+      expect(result.query).not.toContain("site-999.example.com");
+    });
+
     it("should ignore empty domain filter arrays", () => {
       const result = buildSearchQuery("web scraping", undefined, {
         includeDomains: [],
