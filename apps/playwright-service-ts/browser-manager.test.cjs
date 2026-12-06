@@ -131,3 +131,29 @@ test('rejects a browser already disconnected at startup and retries later', asyn
   assert.equal(await manager.getBrowser(), browsers[1]);
   assert.equal(launches, 2);
 });
+
+test('rejects every waiter when a shared relaunch yields a disconnected browser', async () => {
+  const initial = new FakeBrowser();
+  const disconnected = new FakeBrowser();
+  disconnected.connected = false;
+  const replacement = new FakeBrowser();
+  let resolveRelaunch;
+  let launches = 0;
+  const manager = createBrowserManager(async () => {
+    launches++;
+    if (launches === 1) return initial;
+    if (launches === 2) return new Promise((resolve) => { resolveRelaunch = resolve; });
+    assert.equal(launches, 3);
+    return replacement;
+  });
+
+  (await manager.getBrowser()).disconnect();
+  const results = Promise.allSettled(Array.from({ length: 3 }, () => manager.getBrowser()));
+  await Promise.resolve();
+  assert.equal(launches, 2);
+  resolveRelaunch(disconnected);
+  const settled = await results;
+  assert.equal(await manager.getBrowser(), replacement);
+  assert.equal(launches, 3);
+  assert.deepEqual(settled.map(({ status }) => status), ['rejected', 'rejected', 'rejected']);
+});

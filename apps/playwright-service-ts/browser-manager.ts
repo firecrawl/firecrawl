@@ -9,22 +9,25 @@ export const createBrowserManager = (launch: () => Promise<Browser>) => {
     browser = undefined;
 
     if (!launching) {
-      const pending = Promise.resolve().then(launch);
-      launching = pending;
-
-      try {
-        const launched = await pending;
-        launched.on('disconnected', () => {
-          if (browser === launched) browser = undefined;
+      // Validate inside the shared promise so every concurrent waiter sees the
+      // same outcome, including a browser that disconnected during startup.
+      const pending = Promise.resolve()
+        .then(launch)
+        .then((launched) => {
+          launched.on('disconnected', () => {
+            if (browser === launched) browser = undefined;
+          });
+          if (!launched.isConnected()) {
+            throw new Error('Browser disconnected during startup');
+          }
+          browser = launched;
+          return launched;
         });
-        if (!launched.isConnected()) {
-          throw new Error('Browser disconnected during startup');
-        }
-        browser = launched;
-        return launched;
-      } finally {
+      launching = pending;
+      const clear = () => {
         if (launching === pending) launching = undefined;
-      }
+      };
+      pending.then(clear, clear);
     }
 
     return launching;
