@@ -65,6 +65,12 @@ describe("scrapeSearchResults", () => {
       expectedTimeout: 2_147_483_647,
     },
     {
+      name: "caps an inherited search timeout of 2,147,484,647 ms at Node's timer limit",
+      searchTimeout: 2_147_484_647,
+      scrapeTimeout: undefined,
+      expectedTimeout: 2_147_483_647,
+    },
+    {
       name: "does not cap an explicit scrape timeout above Node's timer limit",
       searchTimeout: 60_000,
       scrapeTimeout: 2_147_483_648,
