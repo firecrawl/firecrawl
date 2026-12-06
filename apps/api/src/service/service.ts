@@ -2,7 +2,7 @@
  * The service: what one deployment of the API is made of, built once from a
  * config and read by the rest of the code.
  */
-import { Agent, setGlobalDispatcher } from "undici";
+import { Agent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import type { TransportableErrorClass } from "../lib/error";
 import { defaultModules } from "./defaults";
 import { buildEngineRegistry } from "./engines";
@@ -523,21 +523,6 @@ export interface RunOptions {
 }
 
 /**
- * Whether Node routes its built-in fetch through `HTTP_PROXY`/`HTTPS_PROXY`.
- * `run` keeps Node's dispatcher then, so proxy routing and `NO_PROXY` matching
- * stay exactly as Node applies them.
- */
-function usesNodeEnvProxy(): boolean {
-  const flags = [
-    ...process.execArgv,
-    ...(process.env.NODE_OPTIONS ?? "").split(/\s+/),
-  ];
-  return (
-    process.env.NODE_USE_ENV_PROXY === "1" || flags.includes("--use-env-proxy")
-  );
-}
-
-/**
  * Starts one process role: checks the environment of every owner defined so
  * far, installs the service, runs `process.start` hooks, then runs the role.
  * The returned promise settles when the role's own start does.
@@ -570,7 +555,9 @@ export function run(
     throw new Error("A service is already installed in this process");
   }
   assertEnv();
-  if (!usesNodeEnvProxy()) {
+  // Node's env-proxy dispatcher is kept, so proxy routing and `NO_PROXY`
+  // matching stay exactly as Node applies them.
+  if (getGlobalDispatcher().constructor.name !== "EnvHttpProxyAgent") {
     setGlobalDispatcher(new Agent());
   }
   installed = next;
