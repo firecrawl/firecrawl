@@ -346,11 +346,18 @@ final class FirecrawlClient
     }
 
     /**
-     * Get the status and results of a crawl job.
+     * Get the status and results of a crawl job. Once the job has finished,
+     * every page of results is fetched and returned together; pass
+     * `autoPaginate: false` to get only the first page and its `next` URL.
      */
-    public function getCrawlStatus(string $jobId, ?float $requestTimeoutSeconds = null): CrawlJob
-    {
-        return CrawlJob::fromArray($this->http->get("/v2/crawl/{$jobId}", $requestTimeoutSeconds));
+    public function getCrawlStatus(
+        string $jobId,
+        ?float $requestTimeoutSeconds = null,
+        bool $autoPaginate = true,
+    ): CrawlJob {
+        $job = CrawlJob::fromArray($this->http->get("/v2/crawl/{$jobId}", $requestTimeoutSeconds));
+
+        return $autoPaginate && $job->isDone() ? $this->paginateCrawl($job) : $job;
     }
 
     /**
@@ -418,11 +425,15 @@ final class FirecrawlClient
     }
 
     /**
-     * Get the status and results of a batch scrape job.
+     * Get the status and results of a batch scrape job. Once the job has
+     * finished, every page of results is fetched and returned together; pass
+     * `autoPaginate: false` to get only the first page and its `next` URL.
      */
-    public function getBatchScrapeStatus(string $jobId): BatchScrapeJob
+    public function getBatchScrapeStatus(string $jobId, bool $autoPaginate = true): BatchScrapeJob
     {
-        return BatchScrapeJob::fromArray($this->http->get("/v2/batch/scrape/{$jobId}"));
+        $job = BatchScrapeJob::fromArray($this->http->get("/v2/batch/scrape/{$jobId}"));
+
+        return $autoPaginate && $job->isDone() ? $this->paginateBatchScrape($job) : $job;
     }
 
     /**
@@ -935,7 +946,7 @@ final class FirecrawlClient
         while (time() < $deadline) {
             $job = $this->getCrawlStatus($jobId);
             if ($job->isDone()) {
-                return $this->paginateCrawl($job);
+                return $job;
             }
             sleep($pollIntervalSec);
         }
@@ -958,7 +969,7 @@ final class FirecrawlClient
         while (time() < $deadline) {
             $job = $this->getBatchScrapeStatus($jobId);
             if ($job->isDone()) {
-                return $this->paginateBatchScrape($job);
+                return $job;
             }
             sleep($pollIntervalSec);
         }
@@ -1005,12 +1016,20 @@ final class FirecrawlClient
             $nextRaw = $this->http->getAbsolute($current->getNext());
             $nextPage = CrawlJob::fromArray($nextRaw);
 
+            // A failed or cancelled job keeps sending `next` past its last
+            // result, so an empty page is where the results end.
+            if ($nextPage->getData() === []) {
+                break;
+            }
+
             foreach ($nextPage->getData() as $doc) {
                 $job->appendData($doc);
             }
 
             $current = $nextPage;
         }
+
+        $job->setNext(null);
 
         return $job;
     }
@@ -1023,12 +1042,20 @@ final class FirecrawlClient
             $nextRaw = $this->http->getAbsolute($current->getNext());
             $nextPage = BatchScrapeJob::fromArray($nextRaw);
 
+            // A failed or cancelled job keeps sending `next` past its last
+            // result, so an empty page is where the results end.
+            if ($nextPage->getData() === []) {
+                break;
+            }
+
             foreach ($nextPage->getData() as $doc) {
                 $job->appendData($doc);
             }
 
             $current = $nextPage;
         }
+
+        $job->setNext(null);
 
         return $job;
     }
