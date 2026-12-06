@@ -555,9 +555,9 @@ export function run(
     throw new Error("A service is already installed in this process");
   }
   assertEnv();
-  // Node's env-proxy dispatcher is kept, so proxy routing and `NO_PROXY`
-  // matching stay exactly as Node applies them.
-  if (getGlobalDispatcher().constructor.name !== "EnvHttpProxyAgent") {
+  // Only the stock direct agent is swapped. A proxy dispatcher (Node's env
+  // proxy or one set up by the operator) is kept, so egress routing is unchanged.
+  if (getGlobalDispatcher().constructor.name === "Agent") {
     setGlobalDispatcher(new Agent());
   }
   installed = next;
