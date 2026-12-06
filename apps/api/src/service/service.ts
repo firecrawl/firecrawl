@@ -2,6 +2,7 @@
  * The service: what one deployment of the API is made of, built once from a
  * config and read by the rest of the code.
  */
+import { Agent, setGlobalDispatcher } from "undici";
 import type { TransportableErrorClass } from "../lib/error";
 import { defaultModules } from "./defaults";
 import { buildEngineRegistry } from "./engines";
@@ -551,6 +552,9 @@ export function run(
     throw new Error("A service is already installed in this process");
   }
   assertEnv();
+  // Node's built-in fetch and dispatcher-less undici calls use this agent, so
+  // they run on the pinned undici instead of the copy bundled with Node.
+  setGlobalDispatcher(new Agent());
   installed = next;
   startedRole = role;
   stopRun = undefined;
