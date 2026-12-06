@@ -33,6 +33,7 @@ import {
   stripSiteOperators,
   usesSearchSyntax,
 } from "./operators";
+import { config } from "../config";
 import type { BillingMetadata } from "../lib/billing-types";
 import type { TeamPlanClass } from "../service/search-providers";
 import { requestContext } from "../lib/request-context";
