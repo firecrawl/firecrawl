@@ -30,7 +30,10 @@ import {
   matchesQueryOperators,
   planOperatorQuery,
   siteHostnames,
+  stripSiteOperators,
+  usesSearchSyntax,
 } from "./operators";
+import { config } from "../config";
 import type { BillingMetadata } from "../lib/billing-types";
 import type { TeamPlanClass } from "../service/search-providers";
 import { requestContext } from "../lib/request-context";
@@ -252,13 +255,23 @@ export async function executeSearch(
           return [];
       }
     });
+  // Fire Engine accepts domain filters as structured request fields. Do not
+  // also encode them as `site:` operators: that changes news provider query
+  // semantics, including date filtering. Fallback providers only accept query
+  // syntax, so retain the query-builder filters for those paths.
+  const domainFiltersInQuery = !config.FIRE_ENGINE_BETA_URL;
+  const searchQueryInput = domainFiltersInQuery
+    ? operatorPlan.query
+    : stripSiteOperators(operatorPlan.query);
   const { query: searchQuery, categoryMap } = buildSearchQuery(
-    operatorPlan.query,
+    searchQueryInput,
     queryCategories,
-    {
-      includeDomains: options.includeDomains,
-      excludeDomains: options.excludeDomains,
-    },
+    domainFiltersInQuery
+      ? {
+          includeDomains: options.includeDomains,
+          excludeDomains: options.excludeDomains,
+        }
+      : {},
   );
 
   const webSearchPromise =

@@ -16,6 +16,7 @@ vi.mock("./scrape", () => ({
 import { createLogger } from "winston";
 import type { CategoryOption } from "../lib/search-query-builder";
 import { executeSearch } from "./execute";
+import { config } from "../config";
 
 const logger = createLogger({ silent: true });
 
@@ -234,6 +235,98 @@ describe("executeSearch query operators", () => {
       expect.objectContaining({ tbs, type: ["web"] }),
     );
   });
+
+  it("keeps Fire Engine news domain filters structured so date metadata survives", async () => {
+    const previousFireEngineUrl = config.FIRE_ENGINE_BETA_URL;
+    config.FIRE_ENGINE_BETA_URL = "https://fire-engine.example";
+    mocks.search.mockResolvedValue({
+      news: [
+        {
+          url: "https://news.example/electric-vehicles",
+          title: "Electric vehicle news",
+          snippet: "Latest developments",
+          date: "2026-11-06",
+        },
+      ],
+    });
+
+    try {
+      const result = await executeSearch(
+        {
+          ...options([]),
+          query: "electric vehicles",
+          sources: [{ type: "news" }],
+          tbs: "qdr:w",
+          excludeDomains: ["facebook.com", "x.com"],
+        },
+        context,
+        logger,
+      );
+
+      expect(mocks.search).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: "electric vehicles",
+          type: ["news"],
+          tbs: "qdr:w",
+          excludeDomains: ["facebook.com", "x.com"],
+        }),
+      );
+      expect(mocks.search.mock.calls[0][0].query).not.toContain("-site:");
+      expect(result.response.news?.[0]?.date).toBe("2026-11-06");
+    } finally {
+      config.FIRE_ENGINE_BETA_URL = previousFireEngineUrl;
+    }
+  });
+
+  it("keeps explicit -site filters structured for Fire Engine news searches", async () => {
+    const previousFireEngineUrl = config.FIRE_ENGINE_BETA_URL;
+    config.FIRE_ENGINE_BETA_URL = "https://fire-engine.example";
+    mocks.search.mockResolvedValue({
+      news: [
+        {
+          url: "https://news.example/electric-vehicles",
+          title: "Electric vehicle news",
+          snippet: "Latest developments",
+          date: "2026-11-06",
+        },
+        {
+          url: "https://facebook.com/electric-vehicles",
+          title: "Social post",
+          snippet: "Excluded domain",
+          date: "2026-11-06",
+        },
+      ],
+    });
+
+    try {
+      const result = await executeSearch(
+        {
+          ...options([]),
+          query: "electric vehicles -site:facebook.com",
+          sources: [{ type: "news" }],
+          tbs: "qdr:w",
+        },
+        context,
+        logger,
+      );
+
+      expect(mocks.search).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: "electric vehicles",
+          type: ["news"],
+          tbs: "qdr:w",
+          excludeDomains: ["facebook.com"],
+        }),
+      );
+      expect(result.response.news?.map(x => x.url)).toEqual([
+        "https://news.example/electric-vehicles",
+      ]);
+      expect(result.response.news?.[0]?.date).toBe("2026-11-06");
+    } finally {
+      config.FIRE_ENGINE_BETA_URL = previousFireEngineUrl;
+    }
+  });
+
 });
 
 describe("executeSearch team plan class", () => {
