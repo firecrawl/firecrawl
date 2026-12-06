@@ -555,9 +555,13 @@ export function run(
     throw new Error("A service is already installed in this process");
   }
   assertEnv();
-  // Only the stock direct agent is swapped. A proxy dispatcher (Node's env
-  // proxy or one set up by the operator) is kept, so egress routing is unchanged.
-  if (getGlobalDispatcher().constructor.name === "Agent") {
+  // Only Node's bundled direct agent is swapped. Any other dispatcher (Node's
+  // env proxy, or one set up with the pinned undici) is kept as configured.
+  const dispatcher = getGlobalDispatcher();
+  if (
+    dispatcher.constructor.name === "Agent" &&
+    !(dispatcher instanceof Agent)
+  ) {
     setGlobalDispatcher(new Agent());
   }
   installed = next;
