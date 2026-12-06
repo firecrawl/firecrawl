@@ -338,8 +338,7 @@ module Firecrawl
 
       raw = @http.get("/v2/batch/scrape/#{job_id}")
       # The status response does not echo the job ID; carry it over so the
-      # returned job can be used with cancel_batch_scrape and
-      # get_batch_scrape_errors.
+      # returned job can be used with cancel_batch_scrape.
       Models::BatchScrapeJob.new(raw.merge("id" => raw["id"] || job_id))
     end
 
