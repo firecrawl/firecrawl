@@ -523,9 +523,27 @@ export interface RunOptions {
 }
 
 /**
+ * Whether Node routes its built-in fetch through `HTTP_PROXY`/`HTTPS_PROXY`.
+ * `run` keeps Node's dispatcher then, so proxy routing and `NO_PROXY` matching
+ * stay exactly as Node applies them.
+ */
+function usesNodeEnvProxy(): boolean {
+  const flags = [
+    ...process.execArgv,
+    ...(process.env.NODE_OPTIONS ?? "").split(/\s+/),
+  ];
+  return (
+    process.env.NODE_USE_ENV_PROXY === "1" || flags.includes("--use-env-proxy")
+  );
+}
+
+/**
  * Starts one process role: checks the environment of every owner defined so
  * far, installs the service, runs `process.start` hooks, then runs the role.
  * The returned promise settles when the role's own start does.
+ *
+ * It also makes the pinned undici the default dispatcher, so Node's built-in
+ * fetch does not use the copy bundled with Node.
  *
  * The check comes before the role runs. A role that loads its code only when
  * it runs can define an owner then, and that owner is checked where it is
@@ -552,9 +570,9 @@ export function run(
     throw new Error("A service is already installed in this process");
   }
   assertEnv();
-  // Node's built-in fetch and dispatcher-less undici calls use this agent, so
-  // they run on the pinned undici instead of the copy bundled with Node.
-  setGlobalDispatcher(new Agent());
+  if (!usesNodeEnvProxy()) {
+    setGlobalDispatcher(new Agent());
+  }
   installed = next;
   startedRole = role;
   stopRun = undefined;
