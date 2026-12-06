@@ -309,7 +309,13 @@ public class FirecrawlClient {
      */
     public CrawlJob getCrawlStatus(String jobId) {
         Objects.requireNonNull(jobId, "Job ID is required");
-        return http.get("/v2/crawl/" + jobId, CrawlJob.class);
+        CrawlJob job = http.get("/v2/crawl/" + jobId, CrawlJob.class);
+        // The status response does not echo the job ID; carry it over so the
+        // returned job can be used with cancelCrawl and getCrawlErrors.
+        if (job.getId() == null) {
+            job.setId(jobId);
+        }
+        return job;
     }
 
     /**
@@ -409,7 +415,13 @@ public class FirecrawlClient {
      */
     public BatchScrapeJob getBatchScrapeStatus(String jobId) {
         Objects.requireNonNull(jobId, "Job ID is required");
-        return http.get("/v2/batch/scrape/" + jobId, BatchScrapeJob.class);
+        BatchScrapeJob job = http.get("/v2/batch/scrape/" + jobId, BatchScrapeJob.class);
+        // The status response does not echo the job ID; carry it over so the
+        // returned job can be used with cancelBatchScrape and getBatchScrapeErrors.
+        if (job.getId() == null) {
+            job.setId(jobId);
+        }
+        return job;
     }
 
     /**
