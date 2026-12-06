@@ -260,7 +260,9 @@ module Firecrawl
       raise ArgumentError, "Job ID is required" if job_id.nil?
 
       raw = @http.get("/v2/crawl/#{job_id}")
-      Models::CrawlJob.new(raw)
+      # The status response does not echo the job ID; carry it over so the
+      # returned job can be used with cancel_crawl and get_crawl_errors.
+      Models::CrawlJob.new(raw.merge("id" => raw["id"] || job_id))
     end
 
     # Crawls a website and waits for completion (auto-polling).
@@ -335,7 +337,10 @@ module Firecrawl
       raise ArgumentError, "Job ID is required" if job_id.nil?
 
       raw = @http.get("/v2/batch/scrape/#{job_id}")
-      Models::BatchScrapeJob.new(raw)
+      # The status response does not echo the job ID; carry it over so the
+      # returned job can be used with cancel_batch_scrape and
+      # get_batch_scrape_errors.
+      Models::BatchScrapeJob.new(raw.merge("id" => raw["id"] || job_id))
     end
 
     # Batch-scrapes URLs and waits for completion (auto-polling).
