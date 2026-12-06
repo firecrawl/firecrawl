@@ -49,6 +49,7 @@ final class FirecrawlClient
     private const DEFAULT_BACKOFF_FACTOR = 0.5;
     private const DEFAULT_POLL_INTERVAL = 2;
     private const DEFAULT_JOB_TIMEOUT = 300;
+    private const MAX_CONSECUTIVE_EMPTY_PAGES = 3;
 
     private readonly FirecrawlHttpClient $http;
 
@@ -357,7 +358,7 @@ final class FirecrawlClient
     ): CrawlJob {
         $job = CrawlJob::fromArray($this->http->get("/v2/crawl/{$jobId}", $requestTimeoutSeconds));
 
-        return $autoPaginate && $job->isDone() ? $this->paginateCrawl($job) : $job;
+        return $autoPaginate && $job->isDone() ? $this->paginateCrawl($job, $requestTimeoutSeconds) : $job;
     }
 
     /**
@@ -1008,19 +1009,32 @@ final class FirecrawlClient
         }
     }
 
-    private function paginateCrawl(CrawlJob $job): CrawlJob
+    private function paginateCrawl(CrawlJob $job, ?float $timeoutSeconds = null): CrawlJob
     {
         $current = $job;
+        $emptyPages = 0;
         while ($current->getNext() !== null && $current->getNext() !== '') {
-            $this->assertSameOrigin($current->getNext());
-            $nextRaw = $this->http->getAbsolute($current->getNext());
+            $url = $current->getNext();
+            $this->assertSameOrigin($url);
+            $nextRaw = $this->http->getAbsolute($url, $timeoutSeconds);
             $nextPage = CrawlJob::fromArray($nextRaw);
 
-            // A failed or cancelled job keeps sending `next` past its last
-            // result, so an empty page is where the results end.
             if ($nextPage->getData() === []) {
-                break;
+                // A failed or cancelled job keeps sending a `next` that points
+                // back at the same page, so an unchanged cursor ends the
+                // results. A moving cursor can lead past documents the API
+                // skipped to later results, so follow it for a few pages.
+                $emptyPages++;
+                if (
+                    $nextPage->getNext() === $url
+                    || $emptyPages >= self::MAX_CONSECUTIVE_EMPTY_PAGES
+                ) {
+                    break;
+                }
+                $current = $nextPage;
+                continue;
             }
+            $emptyPages = 0;
 
             foreach ($nextPage->getData() as $doc) {
                 $job->appendData($doc);
@@ -1037,16 +1051,29 @@ final class FirecrawlClient
     private function paginateBatchScrape(BatchScrapeJob $job): BatchScrapeJob
     {
         $current = $job;
+        $emptyPages = 0;
         while ($current->getNext() !== null && $current->getNext() !== '') {
-            $this->assertSameOrigin($current->getNext());
-            $nextRaw = $this->http->getAbsolute($current->getNext());
+            $url = $current->getNext();
+            $this->assertSameOrigin($url);
+            $nextRaw = $this->http->getAbsolute($url);
             $nextPage = BatchScrapeJob::fromArray($nextRaw);
 
-            // A failed or cancelled job keeps sending `next` past its last
-            // result, so an empty page is where the results end.
             if ($nextPage->getData() === []) {
-                break;
+                // A failed or cancelled job keeps sending a `next` that points
+                // back at the same page, so an unchanged cursor ends the
+                // results. A moving cursor can lead past documents the API
+                // skipped to later results, so follow it for a few pages.
+                $emptyPages++;
+                if (
+                    $nextPage->getNext() === $url
+                    || $emptyPages >= self::MAX_CONSECUTIVE_EMPTY_PAGES
+                ) {
+                    break;
+                }
+                $current = $nextPage;
+                continue;
             }
+            $emptyPages = 0;
 
             foreach ($nextPage->getData() as $doc) {
                 $job->appendData($doc);
