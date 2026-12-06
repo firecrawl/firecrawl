@@ -13,6 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use url::Url;
 
+use crate::dns;
 use crate::guard::{self, NetworkPolicy};
 
 const REPLY_OK: u8 = 0;
@@ -113,13 +114,10 @@ async fn allowed_targets(
         Refused::policy(format!("'{name}' is not a host Firecrawl Local may reach"))
       })?;
       guard::check_url(&as_url, policy).map_err(|e| Refused::policy(e.0))?;
-      let resolved: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), port))
-        .await
-        .map_err(|_| Refused {
-          code: REPLY_HOST_UNREACHABLE,
-          reason: None,
-        })?
-        .collect();
+      let resolved = dns::lookup(&name, port).await.map_err(|_| Refused {
+        code: REPLY_HOST_UNREACHABLE,
+        reason: None,
+      })?;
       // The reason names the kind of address, never the address itself:
       // what an internal name resolves to is not the caller's to learn.
       let mut never_reachable = false;
@@ -320,6 +318,9 @@ mod tests {
     let mut back = [0u8; 5];
     stream.read_exact(&mut back).await.unwrap();
     assert_eq!(&back, b"hello");
+
+    let (code, _) = ask(proxy.addr(), &name("localhost"), port).await;
+    assert_eq!(code, REPLY_OK);
 
     let (code, _) = ask(proxy.addr(), &[1, 169, 254, 169, 254], 80).await;
     assert_eq!(code, REPLY_NOT_ALLOWED);
