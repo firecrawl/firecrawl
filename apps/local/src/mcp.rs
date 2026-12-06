@@ -84,12 +84,20 @@ const PASSED_PREFIXES: &[&str] = &[
   "NODENV_",
 ];
 
+/// npm settings left out although their prefix is passed: npm hands
+/// `node-options` to the package it runs as `NODE_OPTIONS`, which can load
+/// arbitrary code into it.
+const BLOCKED: &[&str] = &["NPM_CONFIG_NODE_OPTIONS", "NPM_CONFIG_NODE-OPTIONS"];
+
 /// Whether a variable of this name reaches the MCP server.
 pub fn is_passed(name: &OsStr) -> bool {
   let Some(name) = name.to_str() else {
     return false;
   };
   let name = name.to_ascii_uppercase();
+  if BLOCKED.contains(&name.as_str()) {
+    return false;
+  }
   PASSED.contains(&name.as_str()) || PASSED_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
@@ -154,6 +162,8 @@ mod tests {
       ("OPENAI_API_KEY", "sk-x"),
       ("DATABASE_URL", "postgres://x"),
       ("NODE_OPTIONS", "--require ./hook.js"),
+      ("npm_config_node_options", "--require ./hook.js"),
+      ("NPM_CONFIG_NODE-OPTIONS", "--require ./hook.js"),
       // Would move the server off stdio.
       ("CLOUD_SERVICE", "true"),
       ("HTTP_STREAMABLE_SERVER", "true"),

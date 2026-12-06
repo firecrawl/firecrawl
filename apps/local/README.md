@@ -87,7 +87,7 @@ To add it by hand, register `firecrawl-local mcp` as a stdio MCP server. In a JS
 
 Your agent gets the standard Firecrawl MCP tools. `firecrawl-local mcp` starts the local API on a loopback port and runs the `firecrawl-mcp` package against it, so scrape, crawl, map and batch scrape run on your machine and the other tools go to Firecrawl Cloud.
 
-The `firecrawl-mcp` package runs at a fixed version, and it gets only the environment npx and Node need: the path, home and temporary folders, locale, proxy and CA certificate settings, `npm_config_*`, Node version manager variables, the Windows system variables, and the MCP server's feedback opt-outs. Other variables in your shell, such as API keys for other services, do not reach it. Firecrawl Local passes on its own API address and, when you are signed in, your key.
+By default the MCP server is `firecrawl-mcp@3.42.0`; set `FIRECRAWL_MCP_PACKAGE` to run another package or version. Whichever package runs gets only the environment npx and Node need: the path, home and temporary folders, locale, proxy and CA certificate settings, `npm_config_*` except `node_options`, Node version manager variables, the Windows system variables, and the MCP server's feedback opt-outs. Other variables in your shell, such as API keys for other services, do not reach it. Firecrawl Local passes on its own API address and, when you are signed in, your key.
 
 ## Run the Firecrawl API locally
 
