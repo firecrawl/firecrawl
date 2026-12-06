@@ -37,7 +37,7 @@ import java.util.concurrent.ForkJoinPool;
 public class FirecrawlClient {
 
     private static final String DEFAULT_API_URL = "https://api.firecrawl.dev";
-    private static final String SDK_ORIGIN = "java-sdk@1.18.9";
+    private static final String SDK_ORIGIN = "java-sdk@1.20.0";
     private static final long DEFAULT_TIMEOUT_MS = 300_000; // 5 minutes
     private static final int DEFAULT_MAX_RETRIES = 3;
     private static final double DEFAULT_BACKOFF_FACTOR = 0.5;
@@ -647,6 +647,19 @@ public class FirecrawlClient {
         return http.get("/v2/search/research/papers/" + urlEncode(paperId) + "/similar" + researchQuery(params), ResearchModels.SimilarPapersResponse.class);
     }
 
+    public ResearchModels.ProteinLookupResponse lookupProtein(String protein) {
+        return lookupProtein(protein, null);
+    }
+
+    public ResearchModels.ProteinLookupResponse lookupProtein(String protein, ResearchModels.LookupProteinOptions options) {
+        Objects.requireNonNull(protein, "Protein is required");
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("protein", protein);
+        params.put("origin", SDK_ORIGIN);
+        if (options != null) mergeOptions(params, options);
+        return http.get("/v2/search/research/proteins" + researchQuery(params), ResearchModels.ProteinLookupResponse.class);
+    }
+
     /**
      * @deprecated The research index GitHub search endpoint was removed after
      *             2026-11-03. Use {@link #developerSearch} instead.
@@ -1165,6 +1178,10 @@ public class FirecrawlClient {
 
     public CompletableFuture<ResearchModels.SimilarPapersResponse> relatedPapersAsync(String paperId, String intent, ResearchModels.RelatedPapersOptions options) {
         return CompletableFuture.supplyAsync(() -> relatedPapers(paperId, intent, options), asyncExecutor);
+    }
+
+    public CompletableFuture<ResearchModels.ProteinLookupResponse> lookupProteinAsync(String protein, ResearchModels.LookupProteinOptions options) {
+        return CompletableFuture.supplyAsync(() -> lookupProtein(protein, options), asyncExecutor);
     }
 
     /**
