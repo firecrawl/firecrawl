@@ -2,7 +2,8 @@
 
 use std::io;
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::sync::{Arc, LazyLock};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{mpsc, Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{oneshot, Semaphore};
@@ -15,11 +16,10 @@ const MAX_LOOKUP_CALLERS: usize = 4 * MAX_ACTIVE_LOOKUPS;
 // Include both queueing and resolution in the existing HTTP connect budget.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
-static DNS: LazyLock<SystemDns> = LazyLock::new(|| SystemDns {
-  active: Arc::new(Semaphore::new(MAX_ACTIVE_LOOKUPS)),
-  admitted: Semaphore::new(MAX_LOOKUP_CALLERS),
-  timeout: LOOKUP_TIMEOUT,
-});
+static DNS: LazyLock<SystemDns> =
+  LazyLock::new(|| SystemDns::new(MAX_ACTIVE_LOOKUPS, MAX_LOOKUP_CALLERS, LOOKUP_TIMEOUT));
+
+type Job = Box<dyn FnOnce() + Send>;
 
 fn lookup_timed_out() -> io::Error {
   io::Error::new(io::ErrorKind::TimedOut, "system DNS lookup timed out")
@@ -40,9 +40,36 @@ struct SystemDns {
   active: Arc<Semaphore>,
   admitted: Semaphore,
   timeout: Duration,
+  idle: Arc<Mutex<Vec<mpsc::SyncSender<Job>>>>,
 }
 
 impl SystemDns {
+  fn new(active: usize, admitted: usize, timeout: Duration) -> Self {
+    Self {
+      active: Arc::new(Semaphore::new(active)),
+      admitted: Semaphore::new(admitted),
+      timeout,
+      idle: Arc::default(),
+    }
+  }
+
+  // Only a caller holding an active permit can take or create a worker.
+  fn worker(&self) -> io::Result<mpsc::SyncSender<Job>> {
+    if let Some(worker) = self.idle.lock().unwrap().pop() {
+      return Ok(worker);
+    }
+    let (send, receive) = mpsc::sync_channel::<Job>(1);
+    // Dropping the join handle keeps resolver threads outside runtime shutdown.
+    std::thread::Builder::new()
+      .name("firecrawl-dns".into())
+      .spawn(move || {
+        while let Ok(job) = receive.recv() {
+          job();
+        }
+      })?;
+    Ok(send)
+  }
+
   async fn run(
     &self,
     resolve: impl FnOnce() -> io::Result<Vec<SocketAddr>> + Send + 'static,
@@ -65,14 +92,26 @@ impl SystemDns {
         return Err(lookup_timed_out());
       }
       let (send, recv) = oneshot::channel();
-      // getaddrinfo can outlive its caller. Keep the permit with the
-      // operation and detach the thread so runtime shutdown never joins it.
-      std::thread::Builder::new()
-        .name("firecrawl-dns".into())
-        .spawn(move || {
+      let worker = self.worker()?;
+      let available = worker.clone();
+      let idle = Arc::downgrade(&self.idle);
+      worker
+        .try_send(Box::new(move || {
           let _permit = permit;
-          let _ = send.send(resolve());
-        })?;
+          // A caller can expire or disappear while the worker is being scheduled.
+          let result = if send.is_closed() || Instant::now() >= deadline {
+            Err(lookup_timed_out())
+          } else {
+            catch_unwind(AssertUnwindSafe(resolve))
+              .unwrap_or_else(|_| Err(io::Error::other("system DNS worker panicked")))
+          };
+          // Publish the worker before releasing capacity or waking the caller.
+          if let Some(idle) = idle.upgrade() {
+            idle.lock().unwrap().push(available);
+          }
+          let _ = send.send(result);
+        }))
+        .map_err(|_| io::Error::other("could not dispatch system DNS lookup"))?;
       recv.await.map_err(io::Error::other)?
     })
     .await
@@ -92,12 +131,67 @@ mod tests {
   use tokio::net::TcpListener;
 
   #[tokio::test]
-  async fn timed_out_lookup_keeps_its_slot_until_system_call_returns() {
-    let dns = SystemDns {
-      active: Arc::new(Semaphore::new(1)),
-      admitted: Semaphore::new(1),
-      timeout: Duration::from_millis(50),
+  async fn sequential_jobs_reuse_a_worker_even_after_a_lookup_panics() {
+    let dns = SystemDns::new(MAX_ACTIVE_LOOKUPS, MAX_LOOKUP_CALLERS, LOOKUP_TIMEOUT);
+    let thread_id = async || {
+      let (send, receive) = oneshot::channel();
+      dns
+        .run(move || {
+          send.send(std::thread::current().id()).unwrap();
+          Ok(Vec::new())
+        })
+        .await
+        .unwrap();
+      receive.await.unwrap()
     };
+    let first = thread_id().await;
+    for _ in 0..2 * MAX_ACTIVE_LOOKUPS {
+      assert_eq!(thread_id().await, first);
+    }
+    assert_eq!(
+      dns
+        .run(|| panic!("simulated DNS worker panic"))
+        .await
+        .unwrap_err()
+        .kind(),
+      io::ErrorKind::Other
+    );
+    assert_eq!(thread_id().await, first);
+  }
+
+  #[tokio::test]
+  async fn worker_skips_jobs_cancelled_or_expired_after_dispatch() {
+    for cancelled in [true, false] {
+      let dns = SystemDns::new(1, 1, Duration::from_secs(1));
+      let (send, receive) = mpsc::sync_channel(1);
+      dns.idle.lock().unwrap().push(send);
+      let (started, was_started) = oneshot::channel();
+      let mut lookup = Box::pin(dns.run(move || {
+        let _ = started.send(());
+        Ok(Vec::new())
+      }));
+      assert!(futures::poll!(&mut lookup).is_pending());
+      let job = receive.try_recv().unwrap();
+      assert_eq!(dns.active.available_permits(), 0);
+
+      if cancelled {
+        drop(lookup);
+        job();
+      } else {
+        // Keep the caller alive while advancing past its deadline.
+        time::sleep(dns.timeout).await;
+        job();
+        assert_eq!(lookup.await.unwrap_err().kind(), io::ErrorKind::TimedOut);
+      }
+      assert!(was_started.await.is_err());
+      assert_eq!(dns.active.available_permits(), 1);
+      assert_eq!(dns.admitted.available_permits(), 1);
+    }
+  }
+
+  #[tokio::test]
+  async fn timed_out_lookup_keeps_its_slot_until_system_call_returns() {
+    let dns = SystemDns::new(1, 1, Duration::from_millis(50));
     let (release, blocked) = mpsc::channel::<()>();
     {
       let running = dns.run(move || {
@@ -165,11 +259,7 @@ mod tests {
 
   #[tokio::test]
   async fn expired_deadline_prevents_system_call_even_with_free_capacity() {
-    let dns = SystemDns {
-      active: Arc::new(Semaphore::new(1)),
-      admitted: Semaphore::new(1),
-      timeout: Duration::ZERO,
-    };
+    let dns = SystemDns::new(1, 1, Duration::ZERO);
     let (_release, blocked) = mpsc::channel::<()>();
     let error = dns
       .run(move || {
@@ -186,11 +276,11 @@ mod tests {
   #[test]
   fn stalled_lookups_leave_health_scraping_and_shutdown_available() {
     for concurrent in [1, 6, 12, MAX_ACTIVE_LOOKUPS] {
-      let dns = SystemDns {
-        active: Arc::new(Semaphore::new(MAX_ACTIVE_LOOKUPS)),
-        admitted: Semaphore::new(MAX_LOOKUP_CALLERS),
-        timeout: Duration::from_secs(5),
-      };
+      let dns = SystemDns::new(
+        MAX_ACTIVE_LOOKUPS,
+        MAX_LOOKUP_CALLERS,
+        Duration::from_secs(5),
+      );
       let rt = tokio::runtime::Builder::new_current_thread()
         .max_blocking_threads(1)
         .enable_all()
