@@ -20,6 +20,7 @@ use Firecrawl\Models\QueryFormat;
 use Firecrawl\Models\QuestionFormat;
 use Firecrawl\Models\ScrapeOptions;
 use Firecrawl\Models\SearchOptions;
+use Firecrawl\Models\VideoFormat;
 use Firecrawl\Models\Monitor;
 use Firecrawl\Models\MonitorCheck;
 
@@ -511,6 +512,21 @@ it('serializes question and highlights formats in ScrapeOptions', function (): v
         ],
     ]);
 });
+
+it('serializes video format maxResolution in ScrapeOptions', function (): void {
+    $options = ScrapeOptions::with(
+        formats: [VideoFormat::with(VideoFormat::RESOLUTION_480P), VideoFormat::with()],
+    );
+
+    expect($options->toArray()['formats'])->toBe([
+        ['type' => 'video', 'maxResolution' => '480p'],
+        ['type' => 'video'],
+    ]);
+});
+
+it('rejects invalid video maxResolution', function (): void {
+    VideoFormat::with('500p');
+})->throws(InvalidArgumentException::class);
 
 it('rejects invalid query format mode', function (): void {
     QueryFormat::with('What is Firecrawl?', 'quoted');

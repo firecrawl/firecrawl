@@ -8,6 +8,7 @@ use crate::client::Client;
 use crate::types::{
     fold_format_options, unfold_format_options, Action, AttributeSelector, ChangeTrackingOptions,
     Document, Format, JsonOptions, LocationConfig, ProfileConfig, ProxyType, ScreenshotOptions,
+    VideoOptions,
 };
 use crate::{AuditMetadata, FirecrawlError};
 
@@ -108,6 +109,9 @@ pub struct ScrapeOptions {
 
     /// Attribute selectors for extraction.
     pub attribute_selectors: Option<Vec<AttributeSelector>>,
+
+    /// Video format options. Setting them adds the video format when it is not listed.
+    pub video_options: Option<VideoOptions>,
 
     /// Enable Alexandria domain-tool discovery for this scrape.
     pub domain_tools: Option<bool>,
@@ -742,6 +746,39 @@ mod tests {
                 "type": "highlights",
                 "query": "What is Firecrawl?"
             })
+        );
+    }
+
+    #[test]
+    fn test_video_options_serialize_max_resolution() {
+        let options = ScrapeOptions {
+            formats: Some(vec![Format::Video]),
+            video_options: Some(VideoOptions {
+                max_resolution: Some(crate::VideoMaxResolution::P480),
+            }),
+            ..Default::default()
+        };
+
+        let payload = serde_json::to_value(&options).unwrap();
+        assert_eq!(
+            payload["formats"],
+            json!([{ "type": "video", "maxResolution": "480p" }])
+        );
+        assert!(payload.get("videoOptions").is_none());
+
+        let restored: ScrapeOptions = serde_json::from_value(payload).unwrap();
+        assert_eq!(
+            restored.video_options.and_then(|o| o.max_resolution),
+            Some(crate::VideoMaxResolution::P480)
+        );
+
+        let plain = ScrapeOptions {
+            formats: Some(vec![Format::Video]),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(plain).unwrap()["formats"],
+            json!(["video"])
         );
     }
 

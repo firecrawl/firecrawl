@@ -5,6 +5,7 @@ import {
   downloadFile,
   fetchFileGuardingProxyFailure,
   fetchFileToBuffer,
+  fileSizeLimitReason,
 } from "../utils/downloadFile";
 import { safeMarkdownToHtml } from "./markdownToHtml";
 import {
@@ -123,7 +124,9 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
       try {
         const prefetchSize = (await stat(prefetch.filePath)).size;
         if (prefetchSize > PDF_DOWNLOAD_MAX_FILE_SIZE) {
-          throw new UnsupportedFileError("File exceeds size limit");
+          throw new UnsupportedFileError(
+            fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
+          );
         }
         const content = (await readFile(prefetch.filePath)).toString("base64");
         consumed = true;

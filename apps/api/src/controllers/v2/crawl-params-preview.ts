@@ -107,6 +107,7 @@ export async function crawlParamsPreviewController(
           { teamId: req.auth.team_id },
           zeroDataRetention,
           req.acuc?.flags,
+          ctx,
         );
         const rawExtract: unknown = generated.extract;
         return { extract: rawExtract, websiteUrls };
