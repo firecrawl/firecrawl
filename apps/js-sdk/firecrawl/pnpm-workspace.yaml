@@ -8,8 +8,8 @@ overrides:
   # fixed release. The published firecrawl dependency only uses zod for types.
   "zod@<4.6.6": "4.6.7"
   "@isaacs/brace-expansion@<=5.0.0": ">=5.0.1"
-  # GHSA-g3hv-75wg-m249: fixed in 11.0.1. Bounded <12.0.0.
-  "minimatch@<11.0.1": ">=11.0.1 <12.0.0"
+  # Fixed in 11.0.10. Bounded <12.0.0.
+  "minimatch@<11.0.10": ">=11.0.10 <12.0.0"
   # GHSA-3g3m-2fjr-6pw4: every 9.x to 14.0.1 is affected; fixed in 14.0.2.
   # GHSA-qxr8-q827-836c: 13.0.5 to 14.0.5 is affected; fixed in 14.0.6.
   # Bounded <15.0.0.
