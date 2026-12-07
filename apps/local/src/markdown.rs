@@ -447,13 +447,11 @@ fn list(node: &NodeRef, ordered: bool) -> String {
         if parts.is_empty() {
           continue;
         }
-        // Keep an item and its nested list tight; separate real paragraphs.
+        // Keep nested lists tight only when their marker can interrupt a paragraph.
         let mut body = String::new();
         for (i, part) in parts.iter().enumerate() {
           if i > 0 {
-            let numbered = part.trim_start_matches(|c: char| c.is_ascii_digit());
-            let nested_list = part.starts_with("- ")
-              || (numbered.len() < part.len() && numbered.starts_with(". "));
+            let nested_list = part.starts_with("- ") || part.starts_with("1. ");
             body.push_str(if nested_list { "\n" } else { "\n\n" });
           }
           body.push_str(part);
@@ -918,7 +916,19 @@ mod tests {
     );
     assert_eq!(
       md("<ul><li><p>intro</p><ol start='12'><li>actual</li></ol></li></ul>"),
-      "- intro\n  12. actual"
+      "- intro\n\n  12. actual"
+    );
+    assert_eq!(
+      md("<ul><li><p>intro</p><ol start='0'><li>zero</li></ol></li></ul>"),
+      "- intro\n\n  0. zero"
+    );
+    assert_eq!(
+      md("<ul><li><p>intro</p><ol start='1'><li>one</li></ol></li></ul>"),
+      "- intro\n  1. one"
+    );
+    assert_eq!(
+      md("<ul><li><p>intro</p><ul><li>actual</li></ul></li></ul>"),
+      "- intro\n  - actual"
     );
   }
 
