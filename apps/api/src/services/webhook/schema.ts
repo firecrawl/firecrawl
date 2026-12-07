@@ -3,8 +3,8 @@ import { isSafeOutboundUrl } from "../../lib/outbound-url";
 
 const BLACKLISTED_WEBHOOK_HEADERS = ["x-firecrawl-signature"];
 
-// Read from the environment at parse time, as config does, so this module
-// stays free of the config import for packages that only describe routes.
+// Same environment variable config.ALLOW_LOCAL_WEBHOOKS parses. Read directly
+// so packages that only describe routes never load config.
 const allowLocalWebhooks = () =>
   z.stringbool().safeParse(process.env.ALLOW_LOCAL_WEBHOOKS).data === true;
 
