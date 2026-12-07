@@ -40,14 +40,20 @@ function appUnderTest() {
   return app;
 }
 
-async function recordedCodes(): Promise<Record<string, string>> {
+async function recorded() {
   const metric = await httpRequestErrorsTotal.get();
-  return Object.fromEntries(
-    metric.values.map(value => [
-      String(value.labels.route),
-      String(value.labels.code),
-    ]),
-  );
+  return metric.values
+    .map(value => ({ labels: value.labels, count: value.value }))
+    .sort((a, b) =>
+      String(a.labels.route).localeCompare(String(b.labels.route)),
+    );
+}
+
+function series(route: string, status: string, code: string) {
+  return {
+    labels: { version: "v2", method: "POST", route, status, code },
+    count: 1,
+  };
 }
 
 describe("http_request_errors_total code label", () => {
@@ -83,12 +89,12 @@ describe("http_request_errors_total code label", () => {
       await request(app).post(`/v2/${path}`);
     }
 
-    expect(await recordedCodes()).toEqual({
-      "/known": "SCRAPE_SSL_ERROR",
-      "/unregistered": "other",
-      "/no-code": "none",
-      "/proxy": "SCRAPE_SITE_ERROR_PROXY",
-      "/site": "SCRAPE_SITE_ERROR",
-    });
+    expect(await recorded()).toEqual([
+      series("/known", "500", "SCRAPE_SSL_ERROR"),
+      series("/no-code", "400", "none"),
+      series("/proxy", "500", "SCRAPE_SITE_ERROR_PROXY"),
+      series("/site", "500", "SCRAPE_SITE_ERROR"),
+      series("/unregistered", "500", "other"),
+    ]);
   });
 });
