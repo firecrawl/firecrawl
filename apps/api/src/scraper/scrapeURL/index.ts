@@ -1149,6 +1149,7 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
                 // catch-all branch and get reported as an unexpected error.
               } else if (endsEngineLoop(error.error)) {
                 if (!handledByFallbackHook) {
+                  snipeAbortController.abort();
                   throw error.error;
                 }
                 meta.logger.warn(
