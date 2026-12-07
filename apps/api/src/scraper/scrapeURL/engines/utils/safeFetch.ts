@@ -168,9 +168,7 @@ const checkTargetsBeforeUnpinnedProxy: Dispatcher.DispatcherComposeInterceptor =
     })().catch((error: unknown) =>
       failDispatch(
         handler,
-        error instanceof InsecureConnectionError
-          ? error
-          : new InsecureConnectionError(),
+        error instanceof Error ? error : new InsecureConnectionError(),
       ),
     );
     return true;
