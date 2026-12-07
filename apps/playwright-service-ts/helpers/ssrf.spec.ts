@@ -236,6 +236,7 @@ test('stripMetadataRequestHeaders drops cloud metadata headers in any case', () 
       'X-aws-ec2-metadata-token': 't',
       'x-google-metadata-request': 'True',
       Metadata: 'true',
+      'X-aws-ec2-metadata-token-ttl-seconds': '1',
       Accept: 'text/html',
     }),
     { Accept: 'text/html' },
