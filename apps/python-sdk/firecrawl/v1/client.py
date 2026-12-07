@@ -30,6 +30,10 @@ from ..v2.utils.get_version import get_version as get_sdk_version
 
 logger : logging.Logger = logging.getLogger("firecrawl")
 
+# Default per-request HTTP timeout in seconds: the 30000 ms request timeout
+# used across the client plus the 5 s buffer scrape already applies.
+DEFAULT_REQUEST_TIMEOUT = 35.0
+
 def get_version():
   try:
       from pathlib import Path
@@ -776,7 +780,8 @@ class V1FirecrawlApp:
         response = requests.post(
             f"{self.api_url}/v1/search",
             headers={"Authorization": f"Bearer {self.api_key}"},
-            json=params_dict
+            json=params_dict,
+            timeout=(timeout / 1000.0 + 5 if timeout is not None else DEFAULT_REQUEST_TIMEOUT)
         )
 
         if response.status_code == 200:
@@ -1429,7 +1434,8 @@ class V1FirecrawlApp:
         response = requests.post(
             f"{self.api_url}/v1/map",
             headers={"Authorization": f"Bearer {self.api_key}"},
-            json=params_dict
+            json=params_dict,
+            timeout=(timeout / 1000.0 + 5 if timeout is not None else DEFAULT_REQUEST_TIMEOUT)
         )
 
         if response.status_code == 200:
@@ -2458,7 +2464,8 @@ class V1FirecrawlApp:
             url: str,
             headers: Dict[str, str],
             retries: int = 3,
-            backoff_factor: float = 0.5) -> requests.Response:
+            backoff_factor: float = 0.5,
+            timeout: Optional[float] = DEFAULT_REQUEST_TIMEOUT) -> requests.Response:
         """
         Make a GET request with retries.
 
@@ -2475,7 +2482,7 @@ class V1FirecrawlApp:
             requests.RequestException: If the request fails after the specified retries.
         """
         for attempt in range(retries):
-            response = requests.get(url, headers=headers)
+            response = requests.get(url, headers=headers, timeout=timeout)
             if response.status_code == 502:
                 time.sleep(backoff_factor * (2 ** attempt))
             else:
@@ -2487,7 +2494,8 @@ class V1FirecrawlApp:
             url: str,
             headers: Dict[str, str],
             retries: int = 3,
-            backoff_factor: float = 0.5) -> requests.Response:
+            backoff_factor: float = 0.5,
+            timeout: Optional[float] = DEFAULT_REQUEST_TIMEOUT) -> requests.Response:
         """
         Make a DELETE request with retries.
 
@@ -2504,7 +2512,7 @@ class V1FirecrawlApp:
             requests.RequestException: If the request fails after the specified retries.
         """
         for attempt in range(retries):
-            response = requests.delete(url, headers=headers)
+            response = requests.delete(url, headers=headers, timeout=timeout)
             if response.status_code == 502:
                 time.sleep(backoff_factor * (2 ** attempt))
             else:
