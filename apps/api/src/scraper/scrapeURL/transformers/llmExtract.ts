@@ -596,7 +596,6 @@ export type GenerateCompletionsOptions = {
 
 type GenerateObjectBaseConfig = {
   model: LanguageModel;
-  maxOutputTokens: number;
   prompt: string;
   providerOptions: NonNullable<
     Parameters<typeof generateObject>[0]["providerOptions"]
@@ -1015,7 +1014,6 @@ export async function generateCompletions({
 
     const baseConfig: GenerateObjectBaseConfig = {
       model: currentModel,
-      maxOutputTokens: getModelLimits(modelId).maxOutputTokens,
       prompt,
       providerOptions: resolvedProviderOptions,
       system: options.systemPrompt,
@@ -1037,16 +1035,23 @@ export async function generateCompletions({
         : undefined;
 
     const callGenerateObject = (targetModel: LanguageModel) => {
+      // Cap from the target model: quota retries switch models, so a cap
+      // computed once for the first model would be wrong on retry.
+      const targetModelId =
+        typeof targetModel === "string" ? targetModel : targetModel.modelId;
+      const config = {
+        ...baseConfig,
+        model: targetModel,
+        maxOutputTokens: getModelLimits(targetModelId).maxOutputTokens,
+      };
       if (resolvedSchema) {
         return generateObject({
-          ...baseConfig,
-          model: targetModel,
+          ...config,
           schema: resolvedSchema,
         });
       }
       return generateObject({
-        ...baseConfig,
-        model: targetModel,
+        ...config,
         output: "no-schema",
       });
     };

@@ -167,4 +167,23 @@ describe("generateCompletions output cap", () => {
       maxOutputTokens: 4096,
     });
   });
+
+  it("recalculates the cap for the fallback model on quota retry", async () => {
+    mocks.generateObject.mockRejectedValueOnce(new Error("Quota exceeded"));
+    mocks.generateObject.mockResolvedValueOnce({
+      object: { items: ["a"] },
+      usage: { inputTokens: 1, outputTokens: 1 },
+    });
+
+    await run();
+
+    expect(mocks.generateObject).toHaveBeenCalledTimes(2);
+    expect(mocks.generateObject.mock.calls[0][0]).toMatchObject({
+      maxOutputTokens: 16_384,
+    });
+    expect(mocks.generateObject.mock.calls[1][0]).toMatchObject({
+      // gpt-4.1-mini max_output_tokens in lib/model-prices.ts
+      maxOutputTokens: 32_768,
+    });
+  });
 });
