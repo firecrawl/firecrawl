@@ -85,9 +85,15 @@ test('resolvePublicAddresses rejects non-unicast addresses', async () => {
     '::1',
     '::ffff:127.0.0.1',
     '::ffff:169.254.169.254',
+    '64:ff9b:1::a9fe:a9fe',
+    'fec0::1',
+    '3fff::1',
   ]) {
     assert.equal(await resolvePublicAddresses(ip), null, ip);
   }
+  assert.deepEqual(await resolvePublicAddresses('::ffff:8.8.8.8'), [
+    { address: '::ffff:808:808', family: 6 },
+  ]);
   assert.deepEqual(await resolvePublicAddresses('8.8.8.8'), [
     { address: '8.8.8.8', family: 4 },
   ]);

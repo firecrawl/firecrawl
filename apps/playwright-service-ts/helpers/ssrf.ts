@@ -23,10 +23,29 @@ const isInternalHostname = (host: string): boolean =>
     (suffix) => host === suffix || host.endsWith(`.${suffix}`),
   );
 
+// Not globally routable, though ipaddr.js labels them unicast: local-use
+// translation (RFC 8215), deprecated site-local, documentation (RFC 9637).
+const NON_GLOBAL_IPV6_PREFIXES = [
+  '64:ff9b:1::/48',
+  'fec0::/10',
+  '3fff::/20',
+].map((cidr) => IPAddr.IPv6.parseCIDR(cidr));
+
+/** Public unicast only; IPv4-mapped IPv6 is judged by its IPv4 address. */
+export const isPublicAddress = (address: string): boolean => {
+  if (!IPAddr.isValid(address)) return false;
+  const ip = IPAddr.process(address);
+  if (ip.range() !== 'unicast') return false;
+  return !(
+    ip instanceof IPAddr.IPv6 &&
+    NON_GLOBAL_IPV6_PREFIXES.some((range) => ip.match(range))
+  );
+};
+
 /**
  * Resolves `hostname` once. Returns the addresses if all of them are public
  * unicast, or null if the host is empty, does not resolve, or has any
- * non-unicast address (private, loopback, link-local, IPv4-mapped IPv6, ...).
+ * non-public address (private, loopback, link-local, non-global IPv6, ...).
  */
 export const resolvePublicAddresses = async (
   hostname: string,
@@ -53,7 +72,7 @@ export const resolvePublicAddresses = async (
   }
   if (
     addresses.length === 0 ||
-    addresses.some((a) => IPAddr.parse(a.address).range() !== 'unicast')
+    addresses.some((a) => !isPublicAddress(a.address))
   ) {
     return null;
   }

@@ -47,7 +47,10 @@ class InsecureConnectionError extends Error {
   }
 }
 
-const assertSafeTargetUrl = async (urlString: string): Promise<void> => {
+const assertSafeTargetUrl = async (
+  urlString: string,
+  checkedHosts?: Set<string>,
+): Promise<void> => {
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(urlString);
@@ -60,12 +63,14 @@ const assertSafeTargetUrl = async (urlString: string): Promise<void> => {
       `unsupported protocol "${parsedUrl.protocol}"`,
     );
   }
+  if (checkedHosts?.has(parsedUrl.hostname)) return;
   if (!ALLOW_LOCAL_WEBHOOKS && (await isInternalHost(parsedUrl.hostname))) {
     throw new InsecureConnectionError(
       urlString,
       'resolves to a private/internal address',
     );
   }
+  checkedHosts?.add(parsedUrl.hostname);
 };
 
 const buildUpstreamProxyUrl = (): string | undefined => {
@@ -289,8 +294,9 @@ const scrapePage = async (
   // (per Playwright), so an HTTP 3xx to a private host is followed without a
   // preflight check. Re-check every hop of the navigation's redirect chain,
   // and the URL the browser actually landed on, with the same guard.
+  const checkedHosts = new Set<string>();
   for (let req = response?.request() ?? null; req; req = req.redirectedFrom()) {
-    await assertSafeTargetUrl(req.url());
+    await assertSafeTargetUrl(req.url(), checkedHosts);
   }
 
   if (waitAfterLoad > 0) {
@@ -311,7 +317,7 @@ const scrapePage = async (
   // Re-check the landed URL too, which also covers client-side (location.href)
   // redirects. Unconditional, like the initial-URL check above, so a non-http(s)
   // client-side navigation (about:blank, data:, file:) is rejected, not returned.
-  await assertSafeTargetUrl(landedUrl);
+  await assertSafeTargetUrl(landedUrl, checkedHosts);
   let ct: string | undefined = undefined;
   if (response) {
     headers = await response.allHeaders();
@@ -400,6 +406,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
         content: '',
         pageStatusCode: 403,
         pageError: error.message,
+        unsafeDestination: true,
       });
     }
     throw error;
@@ -544,6 +551,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
         content: '',
         pageStatusCode: 403,
         pageError: error.message,
+        unsafeDestination: true,
       });
     }
     console.error('Scrape error:', error);
