@@ -5,10 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
+import jsonschema
 import requests
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -16,6 +19,13 @@ from openai import OpenAI
 DEFAULT_FIRECRAWL_API_URL = "https://api.firecrawl.dev/v1"
 DEFAULT_INFERENCE_BASE_URL = "https://api.inference.net/v1"
 DEFAULT_MODEL = "inference-net/schematron-v2-turbo"
+DEFAULT_MAX_HTML_CHARS = 300_000
+
+_NOISE_TAG_RE = re.compile(
+    r"<(script|style|noscript)\b[^>]*>.*?</\1>|<!--.*?-->",
+    re.IGNORECASE | re.DOTALL,
+)
+_WHITESPACE_RE = re.compile(r"\n{3,}")
 
 DEFAULT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -40,6 +50,32 @@ DEFAULT_SCHEMA: dict[str, Any] = {
 }
 
 
+def validate_http_url(url: str, label: str) -> str:
+    """Validate that an endpoint or target URL includes an http(s) scheme and host."""
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(
+            f"{label} must be an absolute http(s) URL with a host, got: {url!r}"
+        )
+    return cleaned
+
+
+def prepare_html_for_extraction(
+    html: str, max_chars: int = DEFAULT_MAX_HTML_CHARS
+) -> str:
+    """Strip non-content tags/comments and cap HTML length to fit the model context window."""
+    if max_chars <= 0:
+        raise ValueError("max_chars must be a positive integer")
+    cleaned = _NOISE_TAG_RE.sub("", html)
+    cleaned = _WHITESPACE_RE.sub("\n\n", cleaned).strip()
+    if not cleaned:
+        raise RuntimeError("HTML content is empty after removing non-content tags")
+    if len(cleaned) > max_chars:
+        return cleaned[:max_chars]
+    return cleaned
+
+
 def build_response_format(
     schema: dict[str, Any], schema_name: str = "page_extraction"
 ) -> dict[str, Any]:
@@ -61,14 +97,16 @@ def scrape_html_with_firecrawl(
     timeout: int = 60,
 ) -> str:
     """Fetch rendered HTML for a URL via Firecrawl /v1/scrape."""
-    endpoint = f"{api_url.rstrip('/')}/scrape"
+    target_url = validate_http_url(url, "url")
+    base_api_url = validate_http_url(api_url, "FIRECRAWL_API_URL")
+    endpoint = f"{base_api_url.rstrip('/')}/scrape"
     response = requests.post(
         endpoint,
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         },
-        json={"url": url, "formats": ["html"]},
+        json={"url": target_url, "formats": ["html"]},
         timeout=timeout,
     )
     response.raise_for_status()
@@ -87,9 +125,12 @@ def extract_json_with_schematron(
     api_key: str,
     base_url: str = DEFAULT_INFERENCE_BASE_URL,
     model: str = DEFAULT_MODEL,
+    max_html_chars: int = DEFAULT_MAX_HTML_CHARS,
 ) -> dict[str, Any]:
-    """Extract schema-constrained JSON from raw HTML using Inference.net."""
-    client = OpenAI(api_key=api_key, base_url=base_url)
+    """Extract and validate schema-constrained JSON from raw HTML using Inference.net."""
+    validated_base_url = validate_http_url(base_url, "INFERENCE_BASE_URL")
+    prepared_html = prepare_html_for_extraction(html, max_chars=max_html_chars)
+    client = OpenAI(api_key=api_key, base_url=validated_base_url)
     completion = client.chat.completions.create(
         model=model,
         temperature=0,
@@ -99,13 +140,35 @@ def extract_json_with_schematron(
                 "role": "system",
                 "content": "Extract the requested fields from the provided HTML strictly matching the JSON schema.",
             },
-            {"role": "user", "content": html},
+            {"role": "user", "content": prepared_html},
         ],
     )
-    content = completion.choices[0].message.content
+    if not completion.choices:
+        raise RuntimeError("Inference.net returned no completion choices")
+    choice = completion.choices[0]
+    message = choice.message
+    refusal = getattr(message, "refusal", None)
+    if refusal:
+        raise RuntimeError(f"Inference.net refused extraction: {refusal}")
+    finish_reason = getattr(choice, "finish_reason", None)
+    if finish_reason == "length":
+        raise RuntimeError(
+            "Inference.net completion was truncated by the output length limit"
+        )
+    content = message.content
     if not content:
         raise RuntimeError("Inference.net returned an empty completion")
-    return json.loads(content)
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Inference.net returned invalid JSON: {exc}") from exc
+    try:
+        jsonschema.validate(instance=parsed, schema=schema)
+    except jsonschema.ValidationError as exc:
+        raise RuntimeError(
+            f"Extracted JSON does not conform to schema: {exc.message}"
+        ) from exc
+    return parsed
 
 
 def load_schema(schema_path: str | None) -> dict[str, Any]:
@@ -134,6 +197,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional path to a JSON schema file",
     )
+    parser.add_argument(
+        "--max-html-chars",
+        type=int,
+        default=DEFAULT_MAX_HTML_CHARS,
+        help=f"Maximum cleaned HTML characters sent to the model (default: {DEFAULT_MAX_HTML_CHARS})",
+    )
     args = parser.parse_args(argv)
 
     firecrawl_key = os.getenv("FIRECRAWL_API_KEY", "").strip()
@@ -145,18 +214,33 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: INFERENCE_API_KEY is required", file=sys.stderr)
         return 1
 
+    try:
+        target_url = validate_http_url(args.url, "url")
+        firecrawl_api_url = validate_http_url(
+            os.getenv("FIRECRAWL_API_URL", DEFAULT_FIRECRAWL_API_URL),
+            "FIRECRAWL_API_URL",
+        )
+        inference_base_url = validate_http_url(
+            os.getenv("INFERENCE_BASE_URL", DEFAULT_INFERENCE_BASE_URL),
+            "INFERENCE_BASE_URL",
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
     schema = load_schema(args.schema)
     html = scrape_html_with_firecrawl(
-        url=args.url,
+        url=target_url,
         api_key=firecrawl_key,
-        api_url=os.getenv("FIRECRAWL_API_URL", DEFAULT_FIRECRAWL_API_URL),
+        api_url=firecrawl_api_url,
     )
     extracted = extract_json_with_schematron(
         html=html,
         schema=schema,
         api_key=inference_key,
-        base_url=os.getenv("INFERENCE_BASE_URL", DEFAULT_INFERENCE_BASE_URL),
+        base_url=inference_base_url,
         model=args.model,
+        max_html_chars=args.max_html_chars,
     )
     print(json.dumps(extracted, indent=2))
     return 0

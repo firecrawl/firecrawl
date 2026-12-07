@@ -30,18 +30,20 @@ Fill in `FIRECRAWL_API_KEY` and `INFERENCE_API_KEY` inside `.env`.
 python extractor.py https://docs.firecrawl.dev/introduction
 ```
 
-You can also override the model or pass a custom JSON schema file:
+You can also override the model, pass a custom JSON schema file, or adjust the cleaned HTML character cap:
 
 ```bash
 python extractor.py https://example.com/pricing \
   --model inference-net/schematron-v2-turbo \
-  --schema schema.json
+  --schema schema.json \
+  --max-html-chars 300000
 ```
 
 ## Running Tests
 
-Offline unit tests cover payload construction, environment validation, and strict JSON parsing:
+Install `pytest` alongside the example dependencies, then run the offline unit suite covering payload construction, URL and environment validation, HTML cleaning and capping, refusal and truncation handling, and JSON schema validation:
 
 ```bash
+pip install -r requirements.txt pytest
 pytest test_extractor.py
 ```
