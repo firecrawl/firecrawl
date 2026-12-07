@@ -155,8 +155,8 @@ test('proxy returns 403 for a host that resolves to a private address', async ()
 });
 
 test('proxy does not resolve the host again at connect time (DNS rebinding)', async () => {
-  // The check sees a public address. A second lookup of "localhost" through
-  // the system resolver would return loopback, as a rebinding record would.
+  // The check sees a public address. A second lookup of "localhost.test"
+  // through the system resolver would not return the address the check saw.
   const target = await startTarget();
   let calls = 0;
   const proxy = await startProxy(async () => {
@@ -166,7 +166,7 @@ test('proxy does not resolve the host again at connect time (DNS rebinding)', as
   try {
     const status = await requestViaProxy(
       proxy.port,
-      `http://localhost:${target.port}/`,
+      `http://localhost.test:${target.port}/`,
     );
     assert.notEqual(status, 200);
     assert.equal(calls, 1);
