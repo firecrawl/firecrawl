@@ -432,6 +432,7 @@ describe("search lifecycle hooks", () => {
     expect(mocks.search.mock.calls[0]?.[0].type).toEqual(["news"]);
 
     mocks.search.mockClear();
+    mocks.billingCharge.mockClear();
     mocks.billingAuthorize.mockResolvedValue({
       ok: true,
       handle: "reservation-handle",
