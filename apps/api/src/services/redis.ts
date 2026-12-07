@@ -116,8 +116,9 @@ export const redisEvictConnection = createRedisClient(redisEvictURL, {
   commandTimeout: REDIS_EVICT_COMMAND_TIMEOUT_MS,
 });
 
-// Reconnects back off from 100ms to 1s apart. A queued bulk command fails
-// after 65 failed reconnects, about 60s, so it outlasts a store restart.
+// Reconnects back off from 100ms to 1s apart, with up to 100ms of jitter. A
+// queued bulk command fails after 65 failed reconnects, about 55-60s, so it
+// outlasts a store restart.
 const REDIS_EVICT_BULK_MAX_RETRIES = 64;
 const REDIS_EVICT_BULK_MAX_RECONNECT_DELAY_MS = 1000;
 const REDIS_EVICT_BULK_CONNECT_TIMEOUT_MS = 2000;
@@ -130,7 +131,11 @@ const REDIS_EVICT_BULK_CONNECT_TIMEOUT_MS = 2000;
 export const redisEvictBulkConnection = createRedisClient(redisEvictURL, {
   maxRetriesPerRequest: REDIS_EVICT_BULK_MAX_RETRIES,
   retryStrategy: times =>
-    Math.min(times * 100, REDIS_EVICT_BULK_MAX_RECONNECT_DELAY_MS),
+    Math.max(
+      100,
+      Math.min(times * 100, REDIS_EVICT_BULK_MAX_RECONNECT_DELAY_MS) -
+        Math.random() * 100,
+    ),
   connectTimeout: REDIS_EVICT_BULK_CONNECT_TIMEOUT_MS,
 });
 

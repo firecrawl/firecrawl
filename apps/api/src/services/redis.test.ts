@@ -188,7 +188,8 @@ describe("redisEvictBulkConnection", () => {
     await new Promise<void>(resolve => {
       setTimeout(resolve, 2000);
     });
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
       server.listen(address.port, "127.0.0.1", resolve);
     });
 
