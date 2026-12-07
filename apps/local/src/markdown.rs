@@ -142,11 +142,11 @@ fn escape_line_starts(paragraph: &str) -> String {
     let escape_at = match bytes.first() {
       Some(b'#') if line.trim_start_matches('#').starts_with(' ') => Some(0),
       Some(b'>') => Some(0),
-      Some(b'-') | Some(b'+') | Some(b'*') if bytes.get(1) == Some(&b' ') => Some(0),
+      Some(b'-') | Some(b'+') | Some(b'*') if matches!(bytes.get(1), None | Some(b' ')) => Some(0),
       Some(c) if c.is_ascii_digit() => {
         let digits = line.chars().take_while(|c| c.is_ascii_digit()).count();
         if matches!(bytes.get(digits), Some(b'.') | Some(b')'))
-          && bytes.get(digits + 1) == Some(&b' ')
+          && matches!(bytes.get(digits + 1), None | Some(b' '))
         {
           Some(digits)
         } else {
@@ -928,6 +928,14 @@ mod tests {
       out,
       "\\# not a heading\n\n\\- not a list\n\n\\* not a list\n\n1\\. not ordered\n\n12\\) not ordered paren\n\n#hashtag stays"
     );
+  }
+
+  #[test]
+  fn paragraphs_containing_only_a_list_marker_remain_text() {
+    for (marker, escaped) in [("*", r"\*"), ("-", r"\-"), ("+", r"\+"), ("1.", r"1\."), ("12)", r"12\)")] {
+      assert_eq!(md(&format!("<p>{marker}</p>")), escaped);
+    }
+    assert_eq!(md("<ul><li>one</li></ul>"), "- one");
   }
 
   #[test]
