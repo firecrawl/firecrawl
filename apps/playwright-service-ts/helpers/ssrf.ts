@@ -7,6 +7,22 @@ type Resolver = (hostname: string) => Promise<LookupAddress[]>;
 
 const defaultResolver: Resolver = (hostname) => lookup(hostname, { all: true });
 
+// Names that only resolve inside a private network or the local host.
+const INTERNAL_HOST_SUFFIXES = [
+  'localhost',
+  'local',
+  'localdomain',
+  'internal',
+  'intranet',
+  'svc',
+  'home.arpa',
+];
+
+const isInternalHostname = (host: string): boolean =>
+  INTERNAL_HOST_SUFFIXES.some(
+    (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+  );
+
 /**
  * Resolves `hostname` once. Returns the addresses if all of them are public
  * unicast, or null if the host is empty, does not resolve, or has any
@@ -16,8 +32,11 @@ export const resolvePublicAddresses = async (
   hostname: string,
   resolve: Resolver = defaultResolver,
 ): Promise<LookupAddress[] | null> => {
-  const host = hostname.toLowerCase().replace(/\.$/, '');
-  if (!host) return null;
+  const host = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  if (!host || isInternalHostname(host)) return null;
 
   let addresses: LookupAddress[];
   if (IPAddr.isValid(host)) {
@@ -106,3 +125,22 @@ export const ssrfPrepareRequest =
     if (upstreamProxyUrl) return { upstreamProxyUrl };
     return { dnsLookup: pinnedLookup(addresses) };
   };
+
+// Cloud instance metadata services require one of these request headers.
+const METADATA_REQUEST_HEADERS = new Set([
+  'metadata',
+  'metadata-flavor',
+  'x-google-metadata-request',
+  'x-aws-ec2-metadata-token',
+  'x-aws-ec2-metadata-token-ttl-seconds',
+]);
+
+/** Drops cloud instance metadata request headers, matched case-insensitively. */
+export const stripMetadataRequestHeaders = (
+  headers: Record<string, string>,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(headers).filter(
+      ([name]) => !METADATA_REQUEST_HEADERS.has(name.trim().toLowerCase()),
+    ),
+  );

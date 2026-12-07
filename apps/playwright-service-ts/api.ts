@@ -11,7 +11,11 @@ import dotenv from 'dotenv';
 import UserAgent from 'user-agents';
 import { getError } from './helpers/get_error';
 import { Server } from 'proxy-chain';
-import { isInternalHost, ssrfPrepareRequest } from './helpers/ssrf';
+import {
+  isInternalHost,
+  ssrfPrepareRequest,
+  stripMetadataRequestHeaders,
+} from './helpers/ssrf';
 
 dotenv.config();
 
@@ -494,11 +498,13 @@ app.post('/scrape', async (req: Request, res: Response) => {
 
       // Remove user-agent (already applied at the context level) and cookie
       // (now seeded into the jar) before forwarding the rest verbatim.
-      const filteredHeaders = Object.fromEntries(
-        Object.entries(headers).filter(([k]) => {
-          const lower = k.toLowerCase();
-          return lower !== 'user-agent' && lower !== 'cookie';
-        }),
+      const filteredHeaders = stripMetadataRequestHeaders(
+        Object.fromEntries(
+          Object.entries(headers).filter(([k]) => {
+            const lower = k.toLowerCase();
+            return lower !== 'user-agent' && lower !== 'cookie';
+          }),
+        ),
       );
       if (Object.keys(filteredHeaders).length > 0) {
         await page.setExtraHTTPHeaders(filteredHeaders);

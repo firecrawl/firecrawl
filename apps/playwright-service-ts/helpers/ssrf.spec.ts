@@ -8,6 +8,7 @@ import {
   pinnedLookup,
   resolvePublicAddresses,
   ssrfPrepareRequest,
+  stripMetadataRequestHeaders,
 } from './ssrf';
 
 const PUBLIC_IP = '8.8.8.8';
@@ -184,4 +185,59 @@ test('with an upstream proxy, no dnsLookup is pinned', async () => {
   });
   const result = await prepare({ hostname: 'example.test' } as never);
   assert.deepEqual(result, { upstreamProxyUrl: 'http://proxy.internal:8080' });
+});
+
+test('resolvePublicAddresses rejects internal hosts in any URL notation', async () => {
+  const neverResolve = async (): Promise<LookupAddress[]> => {
+    throw new Error('should not resolve');
+  };
+  for (const url of [
+    'http://2130706433/',
+    'http://0x7f.1/',
+    'http://127.1/',
+    'http://0251.0376.0251.0376/',
+    'http://0xa9fea9fe/',
+    'http://0.0.0.0/',
+    'http://[::ffff:a9fe:a9fe]/',
+    'http://[64:ff9b::a9fe:a9fe]/',
+    'http://[fd00:ec2::254]/',
+    'http://metadata.google.internal/',
+    'http://METADATA.GOOGLE.INTERNAL./',
+    'http://kubernetes.default.svc/',
+    'http://redis.default.svc.cluster.local/',
+    'http://api.localhost/',
+  ]) {
+    const { hostname } = new URL(url);
+    assert.equal(
+      await resolvePublicAddresses(hostname, neverResolve),
+      null,
+      url,
+    );
+  }
+});
+
+test('resolvePublicAddresses rejects names whose DNS answer is internal', async () => {
+  for (const [host, address] of [
+    ['169.254.169.254.nip.io', '169.254.169.254'],
+    ['127.0.0.1.sslip.io', '127.0.0.1'],
+    ['mapped.test', '::ffff:10.0.0.1'],
+  ]) {
+    const resolve = async () => [
+      { address, family: address.includes(':') ? 6 : 4 },
+    ];
+    assert.equal(await resolvePublicAddresses(host, resolve), null, host);
+  }
+});
+
+test('stripMetadataRequestHeaders drops cloud metadata headers in any case', () => {
+  assert.deepEqual(
+    stripMetadataRequestHeaders({
+      'Metadata-Flavor': 'Google',
+      'X-aws-ec2-metadata-token': 't',
+      'x-google-metadata-request': 'True',
+      Metadata: 'true',
+      Accept: 'text/html',
+    }),
+    { Accept: 'text/html' },
+  );
 });
