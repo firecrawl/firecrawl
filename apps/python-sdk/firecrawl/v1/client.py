@@ -33,6 +33,10 @@ logger : logging.Logger = logging.getLogger("firecrawl")
 # Default per-request HTTP timeout in seconds: the 30000 ms request timeout
 # used across the client plus the 5 s buffer scrape already applies.
 DEFAULT_REQUEST_TIMEOUT = 35.0
+# Server-side budgets default to 60000 ms for search and 30000 ms for map, so the
+# client timeout is derived from the value actually sent plus the same 5 s buffer.
+DEFAULT_SEARCH_TIMEOUT_MS = 60000
+DEFAULT_MAP_TIMEOUT_MS = 30000
 
 def get_version():
   try:
@@ -781,7 +785,7 @@ class V1FirecrawlApp:
             f"{self.api_url}/v1/search",
             headers={"Authorization": f"Bearer {self.api_key}"},
             json=params_dict,
-            timeout=(timeout / 1000.0 + 5 if timeout is not None else DEFAULT_REQUEST_TIMEOUT)
+            timeout=((timeout if timeout is not None else DEFAULT_SEARCH_TIMEOUT_MS) / 1000.0 + 5)
         )
 
         if response.status_code == 200:
@@ -1435,7 +1439,7 @@ class V1FirecrawlApp:
             f"{self.api_url}/v1/map",
             headers={"Authorization": f"Bearer {self.api_key}"},
             json=params_dict,
-            timeout=(timeout / 1000.0 + 5 if timeout is not None else DEFAULT_REQUEST_TIMEOUT)
+            timeout=((timeout if timeout is not None else DEFAULT_MAP_TIMEOUT_MS) / 1000.0 + 5)
         )
 
         if response.status_code == 200:
