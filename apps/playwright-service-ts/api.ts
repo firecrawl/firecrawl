@@ -12,7 +12,7 @@ import UserAgent from 'user-agents';
 import { getError } from './helpers/get_error';
 import { Server } from 'proxy-chain';
 import {
-  isInternalHost,
+  classifyHost,
   ssrfPrepareRequest,
   stripMetadataRequestHeaders,
 } from './helpers/ssrf';
@@ -47,6 +47,13 @@ class InsecureConnectionError extends Error {
   }
 }
 
+class UnresolvedHostError extends Error {
+  constructor(hostname: string) {
+    super(`Could not resolve host "${hostname}"`);
+    this.name = 'UnresolvedHostError';
+  }
+}
+
 const assertSafeTargetUrl = async (
   urlString: string,
   checkedHosts?: Set<string>,
@@ -63,12 +70,16 @@ const assertSafeTargetUrl = async (
       `unsupported protocol "${parsedUrl.protocol}"`,
     );
   }
-  if (checkedHosts?.has(parsedUrl.hostname)) return;
-  if (!ALLOW_LOCAL_WEBHOOKS && (await isInternalHost(parsedUrl.hostname))) {
+  if (ALLOW_LOCAL_WEBHOOKS || checkedHosts?.has(parsedUrl.hostname)) return;
+  const host = await classifyHost(parsedUrl.hostname);
+  if (host.kind === 'private') {
     throw new InsecureConnectionError(
       urlString,
       'resolves to a private/internal address',
     );
+  }
+  if (host.kind === 'unresolved') {
+    throw new UnresolvedHostError(parsedUrl.hostname);
   }
   checkedHosts?.add(parsedUrl.hostname);
 };
@@ -234,6 +245,9 @@ const createContext = async (
           console.warn(`Blocked request: ${requestUrlString}`);
           return route.abort('blockedbyclient');
         }
+        if (error instanceof UnresolvedHostError) {
+          return route.abort('namenotresolved');
+        }
         throw error;
       }
 
@@ -277,6 +291,12 @@ const scrapePage = async (
   console.log(
     `Navigating to ${url} with waitUntil: ${waitUntil} and timeout: ${timeout}ms`,
   );
+  const navigationUrls: string[] = [];
+  page.on('request', (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      navigationUrls.push(request.url());
+    }
+  });
   let response;
   try {
     response = await page.goto(url, { waitUntil, timeout });
@@ -286,6 +306,15 @@ const scrapePage = async (
         securityState.blockedNavigationRequestUrl,
         'navigation to private/internal resource is not allowed',
       );
+    }
+    // A redirect hop refused by the local proxy fails the navigation without
+    // reaching the route handler; report it as a policy denial too.
+    for (const hop of navigationUrls) {
+      try {
+        await assertSafeTargetUrl(hop);
+      } catch (hopError) {
+        if (hopError instanceof InsecureConnectionError) throw hopError;
+      }
     }
     throw error;
   }
@@ -317,7 +346,7 @@ const scrapePage = async (
   // Re-check the landed URL too, which also covers client-side (location.href)
   // redirects. Unconditional, like the initial-URL check above, so a non-http(s)
   // client-side navigation (about:blank, data:, file:) is rejected, not returned.
-  await assertSafeTargetUrl(landedUrl, checkedHosts);
+  await assertSafeTargetUrl(landedUrl);
   let ct: string | undefined = undefined;
   if (response) {
     headers = await response.allHeaders();

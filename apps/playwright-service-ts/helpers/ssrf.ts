@@ -42,20 +42,25 @@ export const isPublicAddress = (address: string): boolean => {
   );
 };
 
+type HostClass =
+  | { kind: 'public'; addresses: LookupAddress[] }
+  | { kind: 'private' }
+  | { kind: 'unresolved' };
+
 /**
- * Resolves `hostname` once. Returns the addresses if all of them are public
- * unicast, or null if the host is empty, does not resolve, or has any
- * non-public address (private, loopback, link-local, non-global IPv6, ...).
+ * Resolves `hostname` once. `public` carries the addresses when all of them
+ * are public unicast; `private` covers internal names and any non-public
+ * answer; `unresolved` is a failed or empty lookup.
  */
-export const resolvePublicAddresses = async (
+export const classifyHost = async (
   hostname: string,
   resolve: Resolver = defaultResolver,
-): Promise<LookupAddress[] | null> => {
+): Promise<HostClass> => {
   const host = hostname
     .toLowerCase()
     .replace(/^\[|\]$/g, '')
     .replace(/\.+$/, '');
-  if (!host || isInternalHostname(host)) return null;
+  if (!host || isInternalHostname(host)) return { kind: 'private' };
 
   let addresses: LookupAddress[];
   if (IPAddr.isValid(host)) {
@@ -67,20 +72,24 @@ export const resolvePublicAddresses = async (
     try {
       addresses = await resolve(host);
     } catch {
-      return null;
+      return { kind: 'unresolved' };
     }
   }
-  if (
-    addresses.length === 0 ||
-    addresses.some((a) => !isPublicAddress(a.address))
-  ) {
-    return null;
+  if (addresses.length === 0) return { kind: 'unresolved' };
+  if (addresses.some((a) => !isPublicAddress(a.address))) {
+    return { kind: 'private' };
   }
-  return addresses;
+  return { kind: 'public', addresses };
 };
 
-export const isInternalHost = async (hostname: string): Promise<boolean> =>
-  (await resolvePublicAddresses(hostname)) === null;
+/** The public addresses of `hostname`, or null when it is not public. */
+export const resolvePublicAddresses = async (
+  hostname: string,
+  resolve: Resolver = defaultResolver,
+): Promise<LookupAddress[] | null> => {
+  const result = await classifyHost(hostname, resolve);
+  return result.kind === 'public' ? result.addresses : null;
+};
 
 /**
  * A `dns.lookup` replacement that answers only with addresses that were

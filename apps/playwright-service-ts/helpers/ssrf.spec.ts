@@ -5,6 +5,7 @@ import net, { AddressInfo } from 'node:net';
 import { LookupAddress } from 'node:dns';
 import { Server } from 'proxy-chain';
 import {
+  classifyHost,
   pinnedLookup,
   resolvePublicAddresses,
   ssrfPrepareRequest,
@@ -247,4 +248,25 @@ test('stripMetadataRequestHeaders drops cloud metadata headers in any case', () 
     }),
     { Accept: 'text/html' },
   );
+});
+
+test('classifyHost tells a failed lookup apart from a private answer', async () => {
+  const failing = async (): Promise<LookupAddress[]> => {
+    throw new Error('lookup failed');
+  };
+  assert.deepEqual(await classifyHost('example.test', failing), {
+    kind: 'unresolved',
+  });
+  assert.deepEqual(await classifyHost('example.test', async () => []), {
+    kind: 'unresolved',
+  });
+  assert.deepEqual(
+    await classifyHost('example.test', async () => [
+      { address: '10.0.0.1', family: 4 },
+    ]),
+    { kind: 'private' },
+  );
+  assert.deepEqual(await classifyHost('metadata.google.internal', failing), {
+    kind: 'private',
+  });
 });
