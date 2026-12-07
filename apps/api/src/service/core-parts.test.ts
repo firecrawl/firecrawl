@@ -324,6 +324,7 @@ describe("coreParts", () => {
         SCRAPE_ACTION_ERROR: "core",
         SCRAPE_ALL_ENGINES_FAILED: "core",
         SCRAPE_DNS_RESOLUTION_ERROR: "core",
+        SCRAPE_UNSAFE_DESTINATION: "core",
         SCRAPE_DOCUMENT_ANTIBOT_ERROR: "core",
         SCRAPE_DOCUMENT_FETCH_PROXY_ERROR: "core",
         SCRAPE_DOCUMENT_PREFETCH_FAILED: "core",

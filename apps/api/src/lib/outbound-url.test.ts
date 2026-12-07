@@ -30,7 +30,7 @@ describe("outbound destination policy", () => {
       lookup("mapped.example", { all: true }, callback);
       expect(callback).toHaveBeenCalledOnce();
       expect(callback).toHaveBeenCalledWith(
-        ...(allowed ? [null, addresses] : [expect.any(Error)]),
+        ...(allowed ? [null, addresses] : [expect.any(Error), ""]),
       );
     },
   );
@@ -113,7 +113,7 @@ describe("outbound destination policy", () => {
     const callback = vi.fn();
     lookup("mixed.example", { all: true }, callback);
     expect(callback).toHaveBeenCalledOnce();
-    expect(callback).toHaveBeenCalledWith(expect.any(Error));
+    expect(callback).toHaveBeenCalledWith(expect.any(Error), "");
     expect(resolve).toHaveBeenCalledOnce();
   });
 
@@ -138,7 +138,7 @@ describe("outbound destination policy", () => {
       const callback = vi.fn();
       lookup("missing.example", { all: true }, callback);
       expect(callback).toHaveBeenCalledOnce();
-      expect(callback).toHaveBeenCalledWith(expect.any(Error));
+      expect(callback).toHaveBeenCalledWith(expect.any(Error), "");
     }
   });
 
@@ -211,7 +211,10 @@ describe("outbound destination policy", () => {
     ]);
     const second = vi.fn();
     lookup("rebind.example", { all: true }, second);
-    expect(second).toHaveBeenCalledWith(expect.any(InsecureConnectionError));
+    expect(second).toHaveBeenCalledWith(
+      expect.any(InsecureConnectionError),
+      "",
+    );
   });
 
   it("strips cloud metadata request headers case-insensitively", () => {
