@@ -43,6 +43,8 @@ import {
 
 const IMAGE_SEARCH_US_ONLY_MESSAGE =
   "Image search is not available for teams restricted to US-only processing.";
+const IMAGE_SEARCH_ZDR_MESSAGE =
+  "Image search is not available with zero data retention.";
 
 const enterpriseSearchModeSchema = z.enum(["default", "anon", "zdr"]);
 type EnterpriseSearchMode = z.infer<typeof enterpriseSearchModeSchema>;
@@ -167,7 +169,7 @@ async function searchControllerInner(
     }
 
     const requestedFormats = req.body.scrapeOptions?.formats ?? [];
-    let usOnlyImagesWarning: string | undefined;
+    let imagesWarning: string | undefined;
 
     const agentInterop = readAgentInterop(req.body);
     const enterpriseModes = readEnterpriseModes(req.body);
@@ -269,8 +271,22 @@ async function searchControllerInner(
         };
 
     if (planHooks?.has("search.plan")) {
+      const imagesRefusal =
+        ctx.usOnly || ctx.flags?.usOnly
+          ? {
+              status: 403,
+              code: "US_ONLY_UNAVAILABLE",
+              error: IMAGE_SEARCH_US_ONLY_MESSAGE,
+            }
+          : isZDR
+            ? {
+                status: 400,
+                code: "ZDR_UNAVAILABLE",
+                error: IMAGE_SEARCH_ZDR_MESSAGE,
+              }
+            : undefined;
       if (
-        (ctx.usOnly || ctx.flags?.usOnly) &&
+        imagesRefusal &&
         planned.sources.some(source => source.type === "images")
       ) {
         planned.sources = planned.sources.filter(
@@ -281,13 +297,13 @@ async function searchControllerInner(
           !Array.isArray(searchState.routedResults)
         ) {
           await settleBilling({ ok: false });
-          return res.status(403).json({
+          return res.status(imagesRefusal.status).json({
             success: false,
-            code: "US_ONLY_UNAVAILABLE",
-            error: IMAGE_SEARCH_US_ONLY_MESSAGE,
+            code: imagesRefusal.code,
+            error: imagesRefusal.error,
           });
         }
-        usOnlyImagesWarning = IMAGE_SEARCH_US_ONLY_MESSAGE;
+        imagesWarning = imagesRefusal.error;
       }
     }
 
@@ -456,7 +472,7 @@ async function searchControllerInner(
     }
     const warning = [
       ...(req.requestWarnings ?? []),
-      usOnlyImagesWarning,
+      imagesWarning,
       result.usOnlyWarning,
     ]
       .filter(Boolean)

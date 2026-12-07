@@ -414,6 +414,39 @@ describe("search lifecycle hooks", () => {
     expect(mocks.search).not.toHaveBeenCalled();
   });
 
+  it("drops images from a zdr search with a warning and refuses an image-only one", async () => {
+    installHooks({ "search.plan": plan => plan });
+    const mixed = await postSearch({
+      query: "cats",
+      sources: ["news", "images"],
+      enterprise: ["zdr"],
+    });
+    expect(mixed.status).toBe(200);
+    expect(mixed.body.warning).toContain(
+      "Image search is not available with zero data retention.",
+    );
+    expect(mocks.search).toHaveBeenCalledTimes(1);
+    expect(mocks.search.mock.calls[0]?.[0].type).toEqual(["news"]);
+
+    mocks.search.mockClear();
+    const imagesOnly = await postSearch({
+      query: "cats",
+      sources: ["images"],
+      enterprise: ["zdr"],
+    });
+    expect(imagesOnly.status).toBe(400);
+    expect(imagesOnly.body.code).toBe("ZDR_UNAVAILABLE");
+    expect(mocks.search).not.toHaveBeenCalled();
+
+    const anon = await postSearch({
+      query: "cats",
+      sources: ["images"],
+      enterprise: ["anon"],
+    });
+    expect(anon.status).toBe(200);
+    expect(mocks.search.mock.calls[0]?.[0].type).toEqual(["images"]);
+  });
+
   it("omits charged when self-hosted and isolates search.finished observer errors", async () => {
     const events: Array<HookPoints["search.finished"]["payload"]> = [];
     const report = installHooks({
