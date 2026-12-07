@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-const config = vi.hoisted(() => ({ ALLOW_LOCAL_WEBHOOKS: false }));
-vi.mock("../../config", () => ({ config }));
 import { webhookSchema } from "./schema";
 
 afterEach(() => {
-  config.ALLOW_LOCAL_WEBHOOKS = false;
+  vi.unstubAllEnvs();
 });
 
 describe("webhook destination validation", () => {
@@ -37,7 +35,7 @@ describe("webhook destination validation", () => {
       }).success,
     ).toBe(false);
     expect(webhookSchema.safeParse("http://127.0.0.1").success).toBe(false);
-    config.ALLOW_LOCAL_WEBHOOKS = true;
+    vi.stubEnv("ALLOW_LOCAL_WEBHOOKS", "true");
     expect(webhookSchema.safeParse("http://127.0.0.1").success).toBe(true);
     expect(webhookSchema.safeParse("file:///etc/passwd").success).toBe(false);
   });
