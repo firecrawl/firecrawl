@@ -125,6 +125,10 @@ export async function assertSafeOutboundDestination(
   await resolvePublicOutboundAddresses(url, resolve);
 }
 
+// A slow resolver must not hold up the request; the engine's own connection
+// check still applies when the pre-check gives up.
+const PRECHECK_LOOKUP_TIMEOUT_MS = 3000;
+
 /** Like assertSafeOutboundDestination, but a name that does not resolve here
  * passes, so the engine that fetches it reports the DNS failure itself. Only a
  * private answer is rejected.
@@ -143,10 +147,21 @@ export async function assertNoPrivateResolution(
     return;
   }
   let addresses: Array<dns.LookupAddress>;
+  let timer: NodeJS.Timeout | undefined;
   try {
-    addresses = await resolve(hostname);
+    addresses = await Promise.race([
+      resolve(hostname),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("lookup timed out")),
+          PRECHECK_LOOKUP_TIMEOUT_MS,
+        );
+      }),
+    ]);
   } catch {
     return;
+  } finally {
+    clearTimeout(timer);
   }
   if (
     addresses.some(

@@ -1500,8 +1500,18 @@ export async function scrapeURL(
           );
           meta.abort.throwIfAborted();
           if (plan.url && plan.url !== meta.url) {
+            const rewrittenUrl = rewriteUrl(plan.url);
+            for (const target of new Set([
+              plan.url,
+              rewrittenUrl ?? plan.url,
+            ])) {
+              await assertNoPrivateResolution(
+                target,
+                config.ALLOW_LOCAL_WEBHOOKS === true,
+              );
+            }
             meta.url = plan.url;
-            meta.rewrittenUrl = rewriteUrl(plan.url);
+            meta.rewrittenUrl = rewrittenUrl;
           }
           if (plan.unnormalizedSourceURL !== undefined) {
             meta.internalOptions.unnormalizedSourceURL =

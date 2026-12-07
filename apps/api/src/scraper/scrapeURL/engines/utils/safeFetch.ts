@@ -148,6 +148,7 @@ function createBaseAgent(skipTlsVerification: boolean) {
         requestTls: {
           rejectUnauthorized: !skipTlsVerification, // Only bypass SSL verification if explicitly requested
         },
+        proxyTunnel: true,
         clientFactory: (origin, options) =>
           new Pool(origin, options).compose(pinProxyTargets),
       })

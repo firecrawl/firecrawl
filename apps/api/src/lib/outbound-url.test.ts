@@ -85,7 +85,7 @@ describe("outbound destination policy", () => {
     "ftp://example.com",
     "not a URL",
   ])("rejects %s", url => {
-    expect(() => assertSafeOutboundUrl(url)).toThrow();
+    expect(() => assertSafeOutboundUrl(url)).toThrow(InsecureConnectionError);
   });
 
   it.each([

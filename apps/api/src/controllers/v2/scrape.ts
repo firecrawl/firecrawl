@@ -416,10 +416,7 @@ export async function scrapeController(
             });
           }
 
-          if (
-            error.code === "UNSUPPORTED_SITE" ||
-            error.code === "SCRAPE_UNSAFE_DESTINATION"
-          ) {
+          if (error.code === "UNSUPPORTED_SITE") {
             setSpanAttributes(span, {
               "scrape.status_code": 403,
             });

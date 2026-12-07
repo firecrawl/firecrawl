@@ -15,7 +15,7 @@ export function createWebhookSchema<T extends [string, ...Array<string>]>(
     z
       .strictObject({
         url: z
-          .url()
+          .url({ abort: true })
           .refine(
             value =>
               isSafeOutboundUrl(value, config.ALLOW_LOCAL_WEBHOOKS === true),

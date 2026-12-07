@@ -32,10 +32,11 @@ describe("webhook destination validation", () => {
   it("only honors the deployment override, not a request field", () => {
     expect(
       webhookSchema.safeParse({
-        url: "http://127.0.0.1",
+        url: "https://example.com/hooks",
         ALLOW_LOCAL_WEBHOOKS: true,
       }).success,
     ).toBe(false);
+    expect(webhookSchema.safeParse("http://127.0.0.1").success).toBe(false);
     config.ALLOW_LOCAL_WEBHOOKS = true;
     expect(webhookSchema.safeParse("http://127.0.0.1").success).toBe(true);
     expect(webhookSchema.safeParse("file:///etc/passwd").success).toBe(false);

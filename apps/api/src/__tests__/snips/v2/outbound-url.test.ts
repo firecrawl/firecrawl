@@ -35,30 +35,35 @@ describe.skipIf(config.ALLOW_LOCAL_WEBHOOKS === true)(
       scrapeTimeout,
     );
 
-    it.each([
-      "http://169.254.169.254/latest/meta-data/",
-      "http://10.0.0.1",
-      "http://2130706433",
-      "http://0x7f.1",
-      "http://0251.0376.0251.0376",
-      "http://[::1]",
-      "http://[::ffff:a9fe:a9fe]",
-      "http://metadata.google.internal/computeMetadata/v1/",
-      "http://kubernetes.default.svc",
-    ])(
-      "rejects %s before scrape or webhook handoff",
-      async url => {
-        for (const [endpoint, body] of [
-          ["scrape", { url }],
-          ["crawl", { url: "https://example.com", webhook: { url } }],
-        ] as const) {
-          const response = await request(TEST_API_URL)
-            .post(`/v2/${endpoint}`)
-            .set("Authorization", `Bearer ${identity.apiKey}`)
-            .send(body);
-          expect(response.statusCode).toBe(400);
-          expect(response.body.success).toBe(false);
-        }
+    it.each(
+      [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1",
+        "http://2130706433",
+        "http://0x7f.1",
+        "http://0251.0376.0251.0376",
+        "http://[::1]",
+        "http://[::ffff:a9fe:a9fe]",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://kubernetes.default.svc",
+      ].flatMap(url => [
+        ["scrape", url, { url }],
+        [
+          "crawl webhook",
+          url,
+          { url: "https://example.com", webhook: { url } },
+        ],
+      ]),
+    )(
+      "%s rejects %s",
+      async (endpoint, _url, body) => {
+        const response = await request(TEST_API_URL)
+          .post(endpoint === "scrape" ? "/v2/scrape" : "/v2/crawl")
+          .set("Authorization", `Bearer ${identity.apiKey}`)
+          .send(body);
+        expect(response.statusCode).toBe(400);
+        expect(response.body.success).toBe(false);
+        expect(JSON.stringify(response.body.details)).toMatch(/public address/);
       },
       scrapeTimeout,
     );

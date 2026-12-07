@@ -6,7 +6,7 @@ import type { Socket } from "node:net";
 import { createServer as createTlsServer } from "node:tls";
 import type nodeDns from "node:dns";
 import { fetch } from "undici";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type {
   getSecureDispatcherNoCookies,
   InsecureConnectionError,
@@ -112,6 +112,12 @@ afterAll(async () => {
         }),
     ),
   );
+});
+
+afterEach(() => {
+  mocks.lookup.mockReset();
+  authorities.length = 0;
+  hosts.length = 0;
 });
 
 it("pins CONNECT to the validated IP while preserving the destination Host header", async () => {

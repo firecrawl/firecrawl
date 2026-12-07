@@ -89,8 +89,9 @@ Enable it only through administrator-controlled deployment configuration on an
 isolated, access-controlled instance; API request parameters cannot enable it.
 The override does not permit non-HTTP(S) URLs.
 
-For API HTTP requests through an HTTP(S) `PROXY_SERVER`, each CONNECT tunnel
-targets a validated IP literal while the
+For API HTTP requests through an HTTP(S) `PROXY_SERVER`, while
+`ALLOW_LOCAL_WEBHOOKS` is unset, each CONNECT tunnel targets a validated IP
+literal while the
 original HTTP Host header and TLS server name are preserved. The proxy does
 not resolve the destination hostname again; private proxy servers themselves
 remain supported as operator-configured infrastructure.

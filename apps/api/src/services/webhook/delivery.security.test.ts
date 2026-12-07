@@ -97,6 +97,23 @@ it.each(["10.0.0.1", "169.254.169.254", "::ffff:127.0.0.1"])(
   },
 );
 
+it("skips a webhook when any DNS answer is private", async () => {
+  mocks.lookup.mockResolvedValue([
+    { address: "8.8.8.8", family: 4 },
+    { address: "10.0.0.1", family: 4 },
+  ]);
+  const { result, deliver } = await send("https://mixed.example/hook");
+  expect(result).toMatchObject({ delivered: false, skipped: true });
+  expect(deliver).not.toHaveBeenCalled();
+});
+
+it("leaves an unresolvable name to the delivery connection", async () => {
+  mocks.lookup.mockRejectedValue(new Error("ENOTFOUND"));
+  const { result, deliver } = await send("https://missing.example/hook");
+  expect(result).toMatchObject({ delivered: true });
+  expect(deliver).toHaveBeenCalledOnce();
+});
+
 it("delivers a webhook whose DNS answer is public", async () => {
   mocks.lookup.mockResolvedValue([{ address: "8.8.8.8", family: 4 }]);
   const { result, deliver } = await send("https://public.example/hook");
