@@ -14,6 +14,7 @@ import { TransformStream as NodeTransformStream } from "node:stream/web";
 import { v7 as uuid } from "uuid";
 import * as undici from "undici";
 import { getSecureDispatcher, TLS_CERT_ERROR_CODES } from "./safeFetch";
+import { InsecureConnectionError } from "../../../../lib/outbound-url";
 import { logger } from "../../../../lib/logger";
 
 /**
@@ -101,6 +102,11 @@ export async function fetchFileGuardingProxyFailure<T>(
 }
 
 const mapUndiciError = (url: string, skipTlsVerification: boolean, e: any) => {
+  const seen = new Set<Error>();
+  for (let cause: unknown = e; cause instanceof Error && !seen.has(cause); cause = cause.cause) {
+    if (cause instanceof InsecureConnectionError) return cause;
+    seen.add(cause);
+  }
   const code = e?.code ?? e?.cause?.code ?? e?.errno ?? e?.name;
   if (e?.name === "AbortError") {
     return e;

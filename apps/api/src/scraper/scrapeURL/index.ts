@@ -1,8 +1,9 @@
 import { Logger } from "winston";
 import { config } from "../../config";
 import {
-  assertSafeOutboundDestination,
-  assertSafeOutboundUrl,
+  assertNoPrivateResolution,
+  assertNoPrivateResolutionAll,
+  stripMetadataRequestHeaders,
   InsecureConnectionError,
 } from "../../lib/outbound-url";
 import {
@@ -701,6 +702,10 @@ async function scrapeURLLoopIter(
       engine,
     );
 
+    if (!meta.internalOptions.uploadedFile && engineResult.url && engine !== "fetch") {
+      await assertNoPrivateResolution(engineResult.url, config.ALLOW_LOCAL_WEBHOOKS === true);
+    }
+
     const hasMarkdown = hasFormatOfType(meta.options.formats, "markdown");
     const hasChangeTracking = hasFormatOfType(
       meta.options.formats,
@@ -996,6 +1001,10 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
           break;
         } catch (error) {
           if (error instanceof WrappedEngineError) {
+            if (error.error instanceof InsecureConnectionError) {
+              snipeAbortController.abort();
+              throw error.error;
+            }
             const nextEngine = remainingEngines[0]?.engine;
             const experiment = waterfallExperimentFor(
               error.engine,
@@ -1306,14 +1315,18 @@ export async function scrapeURL(
   return withSpan(
     "scrape.pipeline",
     async span => {
+      if (options.headers) {
+        options = { ...options, headers: stripMetadataRequestHeaders(options.headers) };
+      }
       // Includes discovered URLs and queued jobs that bypass request schemas.
       // Remote engines must also enforce this policy at connection time.
       try {
-        assertSafeOutboundUrl(url, config.ALLOW_LOCAL_WEBHOOKS === true);
-        await assertSafeOutboundDestination(
-          rewriteUrl(url) ?? url,
-          config.ALLOW_LOCAL_WEBHOOKS === true,
-        );
+        if (!internalOptions.uploadedFile) {
+          await assertNoPrivateResolutionAll(
+            [url, rewriteUrl(url) ?? url],
+            config.ALLOW_LOCAL_WEBHOOKS === true,
+          );
+        }
       } catch (error) {
         const unsafeDestination = error instanceof InsecureConnectionError;
         _logger[unsafeDestination ? "warn" : "debug"](

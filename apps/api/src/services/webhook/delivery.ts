@@ -3,7 +3,7 @@ import { config } from "../../config";
 import { createHmac } from "crypto";
 import { logger as _logger, logger } from "../../lib/logger";
 import { getSecureDispatcherNoCookies } from "../../scraper/scrapeURL/engines/utils/safeFetch";
-import { assertSafeOutboundDestination } from "../../lib/outbound-url";
+import { assertSafeOutboundDestination, stripMetadataRequestHeaders } from "../../lib/outbound-url";
 import type {
   WebhookConfig,
   WebhookEvent,
@@ -142,11 +142,12 @@ export class WebhookSender {
       return { delivered: false, skipped: true };
     }
 
+    const safeHeaders = stripMetadataRequestHeaders(this.config.headers ?? {});
     if (this.usesWebhookQueue()) {
       const queueMessage: WebhookQueueMessage = {
         webhook_url: this.config.url,
         payload,
-        headers: this.config.headers,
+        headers: safeHeaders,
         team_id: this.context.teamId,
         job_id: this.context.jobId,
         scrape_id: scrapeId ?? null,
@@ -174,7 +175,7 @@ export class WebhookSender {
     const payloadString = JSON.stringify(payload);
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
-      ...this.config.headers,
+      ...safeHeaders,
     };
 
     if (this.secret) {

@@ -37,6 +37,7 @@ describe.skipIf(config.ALLOW_LOCAL_WEBHOOKS === true)(
     it.each([
       "http://169.254.169.254/latest/meta-data/",
       "http://10.0.0.1",
+      "https://printer.home.arpa",
       "http://2130706433",
       "http://[::1]",
     ])(
