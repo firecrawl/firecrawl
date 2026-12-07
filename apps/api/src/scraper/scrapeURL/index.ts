@@ -87,6 +87,7 @@ import {
 } from "../../lib/error";
 import { htmlTransform } from "./lib/removeUnwantedElements";
 import { rewriteUrl } from "./lib/rewriteUrl";
+import { pinsEveryConnection } from "./engines/utils/safeFetch";
 import {
   DOCUMENT_EXTENSIONS,
   documentContentTypeFromExtension,
@@ -804,6 +805,21 @@ async function scrapeURLLoopIterInner(
       },
       engine,
     );
+
+    // Engines that open their own sockets, or fetch through a proxy that
+    // resolves the target itself, get their landed URL re-checked even when it
+    // matches the request, before any processing or fallback sees the body.
+    if (
+      !meta.internalOptions.uploadedFile &&
+      engineResult.url &&
+      !(engine === "fetch" && pinsEveryConnection())
+    ) {
+      await assertNoPrivateResolution(
+        engineResult.url,
+        config.ALLOW_LOCAL_WEBHOOKS === true,
+      );
+    }
+
     onStatusCode(engineResult.statusCode);
 
     const hasMarkdown = hasFormatOfType(meta.options.formats, "markdown");
@@ -1314,20 +1330,6 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
 
     meta.winnerEngine = result.engine;
     let engineResult: EngineScrapeResult = result.result;
-
-    // The fetch engine connects only to validated addresses; other engines
-    // open their own sockets, so their landed URL is re-checked even when it
-    // matches the request, before any hook sees the content.
-    if (
-      !meta.internalOptions.uploadedFile &&
-      result.engine !== "fetch" &&
-      engineResult.url
-    ) {
-      await assertNoPrivateResolution(
-        engineResult.url,
-        config.ALLOW_LOCAL_WEBHOOKS === true,
-      );
-    }
 
     const hooks = scrapeHooks();
     if (hooks?.has("scrape.fetched")) {

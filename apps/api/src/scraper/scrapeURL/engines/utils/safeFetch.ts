@@ -136,6 +136,18 @@ const pinProxyTargets: Dispatcher.DispatcherComposeInterceptor =
     return true;
   };
 
+/** False when a SOCKS proxy resolves targets itself, so sockets are not pinned. */
+export function pinsEveryConnection(): boolean {
+  if (!config.PROXY_SERVER) {
+    return true;
+  }
+  return /^https?:\/\//i.test(
+    config.PROXY_SERVER.includes("://")
+      ? config.PROXY_SERVER
+      : "http://" + config.PROXY_SERVER,
+  );
+}
+
 function createBaseAgent(skipTlsVerification: boolean) {
   const baseAgent = config.PROXY_SERVER
     ? new ProxyAgent({
