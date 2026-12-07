@@ -451,8 +451,9 @@ fn list(node: &NodeRef, ordered: bool) -> String {
         let mut body = String::new();
         for (i, part) in parts.iter().enumerate() {
           if i > 0 {
-            let nested_list =
-              part.starts_with("- ") || part.starts_with(|c: char| c.is_ascii_digit());
+            let numbered = part.trim_start_matches(|c: char| c.is_ascii_digit());
+            let nested_list = part.starts_with("- ")
+              || (numbered.len() < part.len() && numbered.starts_with(". "));
             body.push_str(if nested_list { "\n" } else { "\n\n" });
           }
           body.push_str(part);
@@ -906,6 +907,18 @@ mod tests {
     assert_eq!(
       out,
       "- one\n  - nested a\n  - nested b\n- two\n\n3. third\n4. fourth"
+    );
+  }
+
+  #[test]
+  fn list_paragraphs_starting_with_numbers_are_not_nested_lists() {
+    assert_eq!(
+      md("<ul><li><p>intro</p><p>1. literal</p><p>12) literal</p><p>2026 edition</p></li></ul>"),
+      "- intro\n\n  1\\. literal\n\n  12\\) literal\n\n  2026 edition"
+    );
+    assert_eq!(
+      md("<ul><li><p>intro</p><ol start='12'><li>actual</li></ol></li></ul>"),
+      "- intro\n  12. actual"
     );
   }
 
