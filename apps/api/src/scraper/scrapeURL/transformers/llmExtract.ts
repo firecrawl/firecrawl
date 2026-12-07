@@ -596,6 +596,7 @@ export type GenerateCompletionsOptions = {
 
 type GenerateObjectBaseConfig = {
   model: LanguageModel;
+  maxOutputTokens: number;
   prompt: string;
   providerOptions: NonNullable<
     Parameters<typeof generateObject>[0]["providerOptions"]
@@ -1014,6 +1015,7 @@ export async function generateCompletions({
 
     const baseConfig: GenerateObjectBaseConfig = {
       model: currentModel,
+      maxOutputTokens: getModelLimits(modelId).maxOutputTokens,
       prompt,
       providerOptions: resolvedProviderOptions,
       system: options.systemPrompt,
