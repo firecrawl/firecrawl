@@ -393,7 +393,7 @@ fn code_block(pre: &NodeRef) -> String {
   let mut text = String::new();
   pre_text(pre, &mut text);
   let text = text.replace("\r\n", "\n");
-  let text = text.trim_matches('\n').trim_end();
+  let text = text.trim_matches('\n');
   if text.trim().is_empty() {
     return String::new();
   }
@@ -855,6 +855,18 @@ mod tests {
   fn pre_with_four_backtick_fences_preserves_code_whitespace() {
     let out = md("<pre><code class=\"language-markdown\">````\nexample  \n\n\n````</code></pre>");
     assert_eq!(out, "`````markdown\n````\nexample  \n\n\n````\n`````");
+  }
+
+  #[test]
+  fn pre_code_preserves_trailing_spaces_tabs_and_literal_backticks() {
+    assert_eq!(
+      md("<pre><code>first\nend  </code></pre>"),
+      "```\nfirst\nend  \n```"
+    );
+    assert_eq!(
+      md("<pre><code>a\n````\nend\t\n</code></pre>"),
+      "`````\na\n````\nend\t\n`````"
+    );
   }
 
   #[test]
