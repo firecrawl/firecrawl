@@ -3,14 +3,11 @@ import { z } from "zod";
 import type { EngineScrapeResult } from "..";
 import type { Meta } from "../..";
 import { SSLError } from "../../error";
-import { config } from "../../../../config";
-import { assertNoPrivateResolution } from "../../../../lib/outbound-url";
+import { TLS_CERT_ERROR_CODES } from "../utils/safeFetch";
 import { specialtyScrapeCheck } from "../utils/specialtyHandler";
 import {
   getSecureDispatcher,
   InsecureConnectionError,
-  pinsEveryConnection,
-  TLS_CERT_ERROR_CODES,
 } from "../utils/safeFetch";
 import type { MockState } from "../../lib/mock";
 import { saveMock } from "../../lib/mock";
@@ -233,15 +230,6 @@ export async function scrapeURLWithFetch(
         throw error;
       }
     }
-  }
-
-  // Without pinned sockets, check the landed URL before a document handoff
-  // can skip the pipeline's own check.
-  if (!pinsEveryConnection()) {
-    await assertNoPrivateResolution(
-      response.url,
-      config.ALLOW_LOCAL_WEBHOOKS === true,
-    );
   }
 
   await specialtyScrapeCheck(

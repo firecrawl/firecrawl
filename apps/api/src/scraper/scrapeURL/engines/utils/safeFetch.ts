@@ -136,24 +136,50 @@ const pinProxyTargets: Dispatcher.DispatcherComposeInterceptor =
     return true;
   };
 
-/** False when a SOCKS proxy resolves targets itself, so sockets are not pinned. */
-export function pinsEveryConnection(): boolean {
-  if (!config.PROXY_SERVER) {
-    return true;
-  }
-  return /^https?:\/\//i.test(
-    config.PROXY_SERVER.includes("://")
-      ? config.PROXY_SERVER
-      : "http://" + config.PROXY_SERVER,
-  );
+function proxyUri(proxyServer: string): string {
+  return proxyServer.includes("://") ? proxyServer : "http://" + proxyServer;
 }
+
+function failDispatch(handler: Dispatcher.DispatchHandler, error: Error) {
+  const compatibleHandler = handler as typeof handler & {
+    onResponseError?: (controller: unknown, error: Error) => void;
+  };
+  if (typeof compatibleHandler.onError === "function") {
+    compatibleHandler.onError(error);
+  } else {
+    compatibleHandler.onResponseError?.(null, error);
+  }
+}
+
+// Proxies other than HTTP(S) CONNECT resolve the destination themselves, so
+// the tunnel cannot be pinned. Check each request and redirect hop's DNS
+// answers before handing it to such a proxy.
+const checkTargetsBeforeUnpinnedProxy: Dispatcher.DispatcherComposeInterceptor =
+  dispatch => (options, handler) => {
+    if (config.ALLOW_LOCAL_WEBHOOKS === true) {
+      return dispatch(options, handler);
+    }
+    void (async () => {
+      if (options.origin === undefined) {
+        throw new InsecureConnectionError();
+      }
+      await resolvePublicOutboundAddresses(options.origin.toString());
+      dispatch(options, handler);
+    })().catch((error: unknown) =>
+      failDispatch(
+        handler,
+        error instanceof InsecureConnectionError
+          ? error
+          : new InsecureConnectionError(),
+      ),
+    );
+    return true;
+  };
 
 function createBaseAgent(skipTlsVerification: boolean) {
   const baseAgent = config.PROXY_SERVER
     ? new ProxyAgent({
-        uri: config.PROXY_SERVER.includes("://")
-          ? config.PROXY_SERVER
-          : "http://" + config.PROXY_SERVER,
+        uri: proxyUri(config.PROXY_SERVER),
         token: config.PROXY_USERNAME
           ? `Basic ${Buffer.from(config.PROXY_USERNAME + ":" + (config.PROXY_PASSWORD ?? "")).toString("base64")}`
           : undefined,
@@ -172,7 +198,10 @@ function createBaseAgent(skipTlsVerification: boolean) {
       });
 
   // Add redirect interceptor for handling redirects
+  const pinned =
+    !config.PROXY_SERVER || /^https?:\/\//i.test(proxyUri(config.PROXY_SERVER));
   return baseAgent.compose(
+    ...(pinned ? [] : [checkTargetsBeforeUnpinnedProxy]),
     rejectPrivateIPLiteralTargets,
     interceptors.redirect({ maxRedirections: 5000 }),
   );

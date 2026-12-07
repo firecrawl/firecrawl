@@ -87,7 +87,6 @@ import {
 } from "../../lib/error";
 import { htmlTransform } from "./lib/removeUnwantedElements";
 import { rewriteUrl } from "./lib/rewriteUrl";
-import { pinsEveryConnection } from "./engines/utils/safeFetch";
 import {
   DOCUMENT_EXTENSIONS,
   documentContentTypeFromExtension,
@@ -806,13 +805,13 @@ async function scrapeURLLoopIterInner(
       engine,
     );
 
-    // Engines that open their own sockets, or fetch through a proxy that
-    // resolves the target itself, get their landed URL re-checked even when it
-    // matches the request, before any processing or fallback sees the body.
+    // The fetch engine connects only to validated addresses. Engines that open
+    // their own sockets get their landed URL re-checked even when it matches
+    // the request, before any processing or fallback sees the body.
     if (
       !meta.internalOptions.uploadedFile &&
       engineResult.url &&
-      !(engine === "fetch" && pinsEveryConnection())
+      engine !== "fetch"
     ) {
       await assertNoPrivateResolution(
         engineResult.url,

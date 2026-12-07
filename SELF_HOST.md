@@ -94,7 +94,10 @@ For API HTTP requests through an HTTP(S) `PROXY_SERVER`, while
 literal while the
 original HTTP Host header and TLS server name are preserved. The proxy does
 not resolve the destination hostname again; private proxy servers themselves
-remain supported as operator-configured infrastructure.
+remain supported as operator-configured infrastructure. Other proxy schemes
+(such as SOCKS) resolve the destination themselves, so each request and
+redirect hop is checked against its DNS answers before it is handed to the
+proxy, but the connection is not pinned; prefer an HTTP(S) proxy.
 
 Remote scraping engines and webhook consumers must enforce their own destination
 policy on every connection and redirect. API-side DNS validation cannot pin the
