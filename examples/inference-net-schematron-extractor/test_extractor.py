@@ -44,14 +44,42 @@ def test_validate_http_url_rejects_invalid_urls(bad_url: str):
         extractor.validate_http_url(bad_url, "FIRECRAWL_API_URL")
 
 
-def test_prepare_html_strips_noise_and_caps_length():
-    raw = "<!-- comment --><script>alert(1)</script><style>body{}</style><h1>Title</h1><p>" + ("a" * 50) + "</p>"
-    cleaned = extractor.prepare_html_for_extraction(raw, max_chars=25)
-    assert "<script>" not in cleaned
+def test_prepare_html_strips_noise_preserves_json_ld_and_caps_length():
+    raw = (
+        '<!-- comment --><script>alert(1)</script>'
+        '<script type="application/ld+json">{"@type":"Article"}</script>'
+        '<style>body{}</style><h1>Title</h1><p>' + ("a" * 50) + "</p>"
+    )
+    cleaned = extractor.prepare_html_for_extraction(raw, max_chars=90)
+    assert "alert(1)" not in cleaned
     assert "<style>" not in cleaned
     assert "comment" not in cleaned
-    assert cleaned.startswith("<h1>Title</h1>")
-    assert len(cleaned) == 25
+    assert 'type="application/ld+json"' in cleaned
+    assert len(cleaned) == 90
+
+
+def test_validate_http_url_rejects_query_and_fragment_for_api_bases():
+    with pytest.raises(ValueError, match="query parameters or fragments"):
+        extractor.validate_http_url(
+            "https://api.firecrawl.dev/v1?tenant=x",
+            "FIRECRAWL_API_URL",
+            allow_query_or_fragment=False,
+        )
+    with pytest.raises(ValueError, match="query parameters or fragments"):
+        extractor.validate_http_url(
+            "https://api.inference.net/v1#frag",
+            "INFERENCE_BASE_URL",
+            allow_query_or_fragment=False,
+        )
+
+
+def test_main_rejects_non_positive_max_html_chars(monkeypatch, capsys):
+    monkeypatch.setattr(extractor, "load_dotenv", lambda: None)
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "fc-test")
+    monkeypatch.setenv("INFERENCE_API_KEY", "inf-test")
+
+    assert extractor.main(["https://example.com", "--max-html-chars", "0"]) == 1
+    assert "--max-html-chars must be a positive integer" in capsys.readouterr().err
 
 
 def test_scrape_html_with_firecrawl_returns_html():

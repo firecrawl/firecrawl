@@ -21,8 +21,16 @@ DEFAULT_INFERENCE_BASE_URL = "https://api.inference.net/v1"
 DEFAULT_MODEL = "inference-net/schematron-v2-turbo"
 DEFAULT_MAX_HTML_CHARS = 300_000
 
+_SCRIPT_TAG_RE = re.compile(
+    r"<script(?P<attrs>\b[^>]*)>.*?</script>",
+    re.IGNORECASE | re.DOTALL,
+)
+_JSON_LD_TYPE_RE = re.compile(
+    r"""\btype\s*=\s*(?:["']application/ld\+json["']|application/ld\+json\b)""",
+    re.IGNORECASE,
+)
 _NOISE_TAG_RE = re.compile(
-    r"<(script|style|noscript)\b[^>]*>.*?</\1>|<!--.*?-->",
+    r"<(style|noscript)\b[^>]*>.*?</\1>|<!--.*?-->",
     re.IGNORECASE | re.DOTALL,
 )
 _WHITESPACE_RE = re.compile(r"\n{3,}")
@@ -50,7 +58,9 @@ DEFAULT_SCHEMA: dict[str, Any] = {
 }
 
 
-def validate_http_url(url: str, label: str) -> str:
+def validate_http_url(
+    url: str, label: str, *, allow_query_or_fragment: bool = True
+) -> str:
     """Validate that an endpoint or target URL includes an http(s) scheme and host."""
     cleaned = url.strip()
     parsed = urlparse(cleaned)
@@ -58,16 +68,28 @@ def validate_http_url(url: str, label: str) -> str:
         raise ValueError(
             f"{label} must be an absolute http(s) URL with a host, got: {url!r}"
         )
+    if not allow_query_or_fragment and (parsed.params or parsed.query or parsed.fragment):
+        raise ValueError(
+            f"{label} must not include query parameters or fragments, got: {url!r}"
+        )
     return cleaned
+
+
+def _strip_executable_script(match: re.Match[str]) -> str:
+    attrs = match.group("attrs") or ""
+    if _JSON_LD_TYPE_RE.search(attrs):
+        return match.group(0)
+    return ""
 
 
 def prepare_html_for_extraction(
     html: str, max_chars: int = DEFAULT_MAX_HTML_CHARS
 ) -> str:
-    """Strip non-content tags/comments and cap HTML length to fit the model context window."""
+    """Strip non-content tags/comments (preserving JSON-LD) and cap HTML length."""
     if max_chars <= 0:
         raise ValueError("max_chars must be a positive integer")
-    cleaned = _NOISE_TAG_RE.sub("", html)
+    cleaned = _SCRIPT_TAG_RE.sub(_strip_executable_script, html)
+    cleaned = _NOISE_TAG_RE.sub("", cleaned)
     cleaned = _WHITESPACE_RE.sub("\n\n", cleaned).strip()
     if not cleaned:
         raise RuntimeError("HTML content is empty after removing non-content tags")
@@ -98,7 +120,9 @@ def scrape_html_with_firecrawl(
 ) -> str:
     """Fetch rendered HTML for a URL via Firecrawl /v1/scrape."""
     target_url = validate_http_url(url, "url")
-    base_api_url = validate_http_url(api_url, "FIRECRAWL_API_URL")
+    base_api_url = validate_http_url(
+        api_url, "FIRECRAWL_API_URL", allow_query_or_fragment=False
+    )
     endpoint = f"{base_api_url.rstrip('/')}/scrape"
     response = requests.post(
         endpoint,
@@ -128,7 +152,9 @@ def extract_json_with_schematron(
     max_html_chars: int = DEFAULT_MAX_HTML_CHARS,
 ) -> dict[str, Any]:
     """Extract and validate schema-constrained JSON from raw HTML using Inference.net."""
-    validated_base_url = validate_http_url(base_url, "INFERENCE_BASE_URL")
+    validated_base_url = validate_http_url(
+        base_url, "INFERENCE_BASE_URL", allow_query_or_fragment=False
+    )
     prepared_html = prepare_html_for_extraction(html, max_chars=max_html_chars)
     client = OpenAI(api_key=api_key, base_url=validated_base_url)
     completion = client.chat.completions.create(
@@ -214,15 +240,21 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: INFERENCE_API_KEY is required", file=sys.stderr)
         return 1
 
+    if args.max_html_chars <= 0:
+        print("Error: --max-html-chars must be a positive integer", file=sys.stderr)
+        return 1
+
     try:
         target_url = validate_http_url(args.url, "url")
         firecrawl_api_url = validate_http_url(
             os.getenv("FIRECRAWL_API_URL", DEFAULT_FIRECRAWL_API_URL),
             "FIRECRAWL_API_URL",
+            allow_query_or_fragment=False,
         )
         inference_base_url = validate_http_url(
             os.getenv("INFERENCE_BASE_URL", DEFAULT_INFERENCE_BASE_URL),
             "INFERENCE_BASE_URL",
+            allow_query_or_fragment=False,
         )
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
