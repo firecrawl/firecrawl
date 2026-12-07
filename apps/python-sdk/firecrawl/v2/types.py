@@ -20,6 +20,7 @@ from pydantic import (
     ValidationError,
     model_serializer,
     model_validator,
+    StringConstraints,
 )
 
 # Suppress pydantic warnings about schema field shadowing
@@ -297,11 +298,14 @@ class ProductPrice(BaseModel):
 
 
 class ProductAvailability(BaseModel):
-    """Availability information for a product or variant."""
+    """Availability information for a product or variant.
+
+    ``in_stock`` is None when the page doesn't state stock.
+    """
 
     model_config = {"extra": "allow", "populate_by_name": True}
 
-    in_stock: bool = Field(alias="inStock")
+    in_stock: Optional[bool] = Field(default=None, alias="inStock")
     text: Optional[str] = None
 
 
@@ -329,6 +333,9 @@ class ProductVariant(BaseModel):
 
     id: Optional[str] = None
     sku: Optional[str] = None
+    gtin: Optional[str] = None
+    mpn: Optional[str] = None
+    condition: Optional[Literal["new", "used", "refurbished", "damaged"]] = None
     title: Optional[str] = None
     values: Optional[Dict[str, Any]] = None
     price: Optional[ProductPrice] = None
@@ -759,6 +766,18 @@ class QueryFormat(Format):
     mode: Optional[Literal["freeform", "directQuote"]] = None
 
 
+VideoMaxResolution = Literal[
+    "144p", "240p", "360p", "480p", "720p", "1080p", "1440p", "2160p"
+]
+
+
+class VideoFormat(Format):
+    """Configuration for video format. max_resolution caps the rendition height; omit it for best quality."""
+
+    type: Literal["video"] = "video"
+    max_resolution: Optional[VideoMaxResolution] = None
+
+
 FormatOption = Union[
     Dict[str, Any],
     FormatString,
@@ -769,6 +788,7 @@ FormatOption = Union[
     QuestionFormat,
     HighlightsFormat,
     QueryFormat,
+    VideoFormat,
     Format,
 ]
 
@@ -1120,10 +1140,14 @@ class DiscoveredTool(ExchangeSearchResult):
 
 
 class FindToolsData(BaseModel):
+    model_config = {"populate_by_name": True}
+
     level: Literal["categories", "providers", "groups", "tools"]
     items: List[Dict[str, Any]]
     total: int
     next: Optional[Dict[str, Any]] = None
+    # Meta calls are not scored, so this token is optional to keep.
+    feedback_token: Optional[str] = Field(default=None, alias="feedbackToken")
 
 
 class AlexandriaCall(BaseModel):
@@ -1152,6 +1176,8 @@ class AlexandriaScrapeResult(BaseModel):
     records: Optional[int] = None
     upstream_status: Optional[int] = Field(default=None, alias="upstreamStatus")
     recorded_at: Optional[str] = Field(default=None, alias="recordedAt")
+    # Opaque token for alexandria_feedback. Absent under zero data retention.
+    feedback_token: Optional[str] = Field(default=None, alias="feedbackToken")
     error: Optional[AlexandriaError] = None
 
     @property
@@ -1166,6 +1192,96 @@ class AlexandriaScrapeData(BaseModel):
     request_id: Optional[str] = None
     alexandria: List[AlexandriaScrapeResult] = Field(default_factory=list)
     credits_cost: Union[int, float] = Field(default=0, alias="creditsCost")
+
+
+AlexandriaFeedbackRating = Literal["good", "partial", "bad"]
+_FeedbackToken = Annotated[str, Field(min_length=1, max_length=1024)]
+_FeedbackText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class AlexandriaCallRating(BaseModel):
+    """Rating for one Alexandria call, identified by its feedback token."""
+
+    model_config = {"extra": "forbid"}
+
+    token: _FeedbackToken
+    rating: AlexandriaFeedbackRating
+
+
+class AlexandriaRequestedWebsite(BaseModel):
+    model_config = {"extra": "forbid", "populate_by_name": True}
+
+    url: str
+    requested_functionality: _FeedbackText = Field(alias="requestedFunctionality")
+
+
+class AlexandriaProviderFeedback(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    name: str
+    issue: Literal["missing_provider", "insufficient_coverage", "provider_unavailable", "other"]
+    why: _FeedbackText
+
+
+class AlexandriaCapabilityFeedback(BaseModel):
+    model_config = {"extra": "forbid", "populate_by_name": True}
+
+    name: str
+    provider: str
+    issue: Literal[
+        "new_capability_request",
+        "missing_capability",
+        "insufficient_functionality",
+        "incorrect_result",
+        "execution_error",
+        "other",
+    ]
+    why: _FeedbackText
+    requested_functionality: Optional[_FeedbackText] = Field(default=None, alias="requestedFunctionality")
+
+    @model_validator(mode="after")
+    def _require_functionality_for_new_capability(self):
+        if self.issue == "new_capability_request" and self.requested_functionality is None:
+            raise ValueError("requested_functionality is required for new_capability_request")
+        return self
+
+
+class AlexandriaFeedbackRequest(BaseModel):
+    """Feedback for Alexandria calls.
+
+    ``tokens`` lists the calls the session-level ``rating`` covers (at most 20,
+    newest last). ``call_ratings`` rates individual calls (at most 20); a token there
+    need not also be in ``tokens``.
+    """
+
+    model_config = {"extra": "forbid", "populate_by_name": True}
+
+    rating: AlexandriaFeedbackRating
+    requested_website: AlexandriaRequestedWebsite = Field(alias="requestedWebsite")
+    rationale: _FeedbackText
+    objective: Optional[_FeedbackText] = None
+    provider_feedback: Optional[List[AlexandriaProviderFeedback]] = Field(
+        default=None, alias="providerFeedback", max_length=20
+    )
+    capability_feedback: Optional[List[AlexandriaCapabilityFeedback]] = Field(
+        default=None, alias="capabilityFeedback", max_length=20
+    )
+    tokens: Optional[List[_FeedbackToken]] = Field(default=None, max_length=20)
+    call_ratings: Optional[List[AlexandriaCallRating]] = Field(
+        default=None, alias="callRatings", max_length=20
+    )
+    integration: Optional[str] = None
+    origin: Optional[str] = None
+
+
+class AlexandriaFeedbackResponse(BaseModel):
+    model_config = {"extra": "allow", "populate_by_name": True}
+
+    success: bool = True
+    feedback_id: Optional[str] = Field(default=None, alias="feedbackId")
+    credits_refunded: Optional[Union[int, float]] = Field(default=None, alias="creditsRefunded")
+    # Tokens that failed verification (expired, other team, or forged).
+    rejected_tokens: Optional[int] = Field(default=None, alias="rejectedTokens")
 
 
 class MapDocument(Document):
@@ -2445,6 +2561,8 @@ GovSearchCourtType = Literal[
     "state-attorney-general",
 ]
 
+GovSearchSource = Literal["web", "gov"]
+
 
 class GovSearchRequest(BaseModel):
     """Request for the Government Index search endpoint."""
@@ -2456,12 +2574,28 @@ class GovSearchRequest(BaseModel):
     jurisdiction: Optional[str] = None
     court: Optional[str] = None
     court_type: Optional[GovSearchCourtType] = Field(default=None, alias="courtType")
-    cites: Optional[str] = None
+    cites: Optional[Union[str, Annotated[List[str], Field(max_length=32)]]] = None
     domain: Optional[str] = None
+    sources: Optional[List[GovSearchSource]] = None
+
+
+class GovSearchResult(SearchResultWeb):
+    """A Government Index result with the index's labels; a label the index does not have is None."""
+
+    model_config = {"populate_by_name": True}
+
+    jurisdiction: Optional[str] = None
+    court: Optional[str] = None
+    court_type: Optional[str] = Field(default=None, alias="courtType")
+    cites: Optional[List[str]] = None
+    cited_as: Optional[List[str]] = Field(default=None, alias="citedAs")
+    lang: Optional[str] = None
+    updated_at: Optional[int] = Field(default=None, alias="updatedAt")
 
 
 class GovSearchData(BaseModel):
-    web: List[SearchResultWeb]
+    web: Optional[List[SearchResultWeb]] = None
+    gov: Optional[List[GovSearchResult]] = None
 
 
 class GovSearchResponse(BaseModel):
@@ -2559,6 +2693,19 @@ class LinkResult(BaseModel):
 SearchResult = LinkResult
 
 
+class SkillCard(BaseModel):
+    """Short skill card returned by the skills search source."""
+
+    model_config = {"extra": "ignore"}
+
+    id: str
+    name: str
+    description: str
+    source: Literal["official", "provider"]
+    provider: Optional[str] = None
+    similarity: Optional[float] = None
+
+
 class SearchData(BaseModel):
     """Search results grouped by source type."""
 
@@ -2568,6 +2715,7 @@ class SearchData(BaseModel):
     news: Optional[List[Union[SearchResultNews, Document]]] = None
     images: Optional[List[Union[SearchResultImages, Document]]] = None
     tools: Optional[List[DiscoveredTool]] = None
+    skills: Optional[List[SkillCard]] = None
 
     @property
     def data(self):
@@ -2580,7 +2728,9 @@ class SearchData(BaseModel):
             parts.append(f".images ({len(self.images)} results)")
         if self.tools:
             parts.append(f".tools ({len(self.tools)} results)")
-        available = ", ".join(parts) if parts else ".web, .news, .images, or .tools"
+        if self.skills:
+            parts.append(f".skills ({len(self.skills)} results)")
+        available = ", ".join(parts) if parts else ".web, .news, .images, .tools, or .skills"
         raise AttributeError(
             f"SearchData has no '.data'. Results are grouped by source: {available}"
         )

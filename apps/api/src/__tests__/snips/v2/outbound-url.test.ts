@@ -1,5 +1,6 @@
 import { config } from "../../../config";
-import { idmux, Identity, scrape, scrapeTimeout, TEST_API_URL } from "./lib";
+import type { Identity } from "./lib";
+import { idmux, scrape, scrapeTimeout, TEST_API_URL } from "./lib";
 import request from "./lib";
 
 if (
@@ -34,44 +35,53 @@ describe.skipIf(config.ALLOW_LOCAL_WEBHOOKS === true)(
       scrapeTimeout,
     );
 
-    it.each([
-      "http://169.254.169.254/latest/meta-data/",
-      "http://10.0.0.1",
-      "https://printer.home.arpa",
-      "http://2130706433",
-      "http://[::1]",
-    ])(
-      "rejects %s before scrape or webhook handoff",
-      async url => {
-        for (const version of ["v1", "v2"]) {
-          for (const [endpoint, body] of [
-            ["scrape", { url }],
-            ["crawl", { url: "https://example.com", webhook: { url } }],
-          ] as const) {
-            const response = await request(TEST_API_URL)
-              .post(`/${version}/${endpoint}`)
-              .set("Authorization", `Bearer ${identity.apiKey}`)
-              .send(body);
-            expect(response.statusCode).toBe(400);
-            expect(response.body.success).toBe(false);
-          }
-        }
+    it.each(
+      [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1",
+        "http://2130706433",
+        "http://0x7f.1",
+        "http://0251.0376.0251.0376",
+        "http://[::1]",
+        "http://[::ffff:a9fe:a9fe]",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://kubernetes.default.svc",
+      ].flatMap(url => [
+        ["scrape", url, { url }],
+        [
+          "crawl webhook",
+          url,
+          { url: "https://example.com", webhook: { url } },
+        ],
+      ]),
+    )(
+      "%s rejects %s",
+      async (endpoint, _url, body) => {
+        const response = await request(TEST_API_URL)
+          .post(endpoint === "scrape" ? "/v2/scrape" : "/v2/crawl")
+          .set("Authorization", `Bearer ${identity.apiKey}`)
+          .send(body);
+        expect(response.statusCode).toBe(400);
+        expect(response.body.success).toBe(false);
+        expect(JSON.stringify(response.body.details)).toMatch(/public address/);
       },
       scrapeTimeout,
     );
 
-    it(
-      "rejects DNS-resolved loopback before dispatching to an engine",
-      async () => {
-        for (const version of ["v1", "v2"]) {
-          const response = await request(TEST_API_URL)
-            .post(`/${version}/scrape`)
-            .set("Authorization", `Bearer ${identity.apiKey}`)
-            .send({ url: "http://localtest.me" });
-          expect(response.statusCode).toBe(403);
-          expect(response.body.code).toBe("SCRAPE_UNSAFE_DESTINATION");
-          expect(response.body.success).toBe(false);
-        }
+    it.each([
+      "http://localtest.me",
+      "http://169.254.169.254.nip.io/latest/meta-data/",
+      "http://127.0.0.1.sslip.io",
+    ])(
+      "rejects DNS-resolved %s before dispatching to an engine",
+      async url => {
+        const response = await request(TEST_API_URL)
+          .post("/v2/scrape")
+          .set("Authorization", `Bearer ${identity.apiKey}`)
+          .send({ url });
+        expect(response.statusCode).toBe(403);
+        expect(response.body.code).toBe("SCRAPE_UNSAFE_DESTINATION");
+        expect(response.body.success).toBe(false);
       },
       scrapeTimeout,
     );

@@ -1,14 +1,36 @@
 import dns from "node:dns";
+import type { LookupFunction } from "node:net";
 import IPAddr from "ipaddr.js";
-import { ErrorCodes, TransportableError } from "./error";
+import { TransportableError } from "./error";
+import type { ErrorCode } from "./error";
 
 export class InsecureConnectionError extends TransportableError {
+  static readonly codes: ReadonlyArray<ErrorCode> = [
+    "SCRAPE_UNSAFE_DESTINATION",
+  ];
+
   constructor() {
     super("SCRAPE_UNSAFE_DESTINATION", "Connection violated security rules.");
   }
 
+  get endsEngineLoop(): boolean {
+    return true;
+  }
+
+  get stopsCrawlRetry(): boolean {
+    return true;
+  }
+
+  get httpStatus(): number {
+    return 403;
+  }
+
+  serialize() {
+    return super.serialize();
+  }
+
   static deserialize(
-    _: ErrorCodes,
+    _: ErrorCode,
     data: ReturnType<typeof this.prototype.serialize>,
   ) {
     const error = new InsecureConnectionError();
@@ -188,10 +210,10 @@ export async function assertNoPrivateResolutionAll(
 /** Return the same validated addresses the transport must connect to. */
 export async function resolvePublicOutboundAddresses(
   value: string | URL,
-  resolve = (hostname: string) => dns.promises.lookup(hostname, { all: true }),
-): Promise<dns.LookupAddress[]> {
+  resolve: Resolve = defaultResolve,
+): Promise<Array<dns.LookupAddress>> {
   const url = assertSafeOutboundUrl(value);
-  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  const hostname = url.hostname.replaceAll(/^\[|\]$/g, "");
   if (IPAddr.isValid(hostname)) {
     return [
       {
@@ -212,26 +234,32 @@ export async function resolvePublicOutboundAddresses(
   return addresses;
 }
 
+export type LookupAll = (
+  hostname: string,
+  options: dns.LookupAllOptions,
+  callback: (
+    error: NodeJS.ErrnoException | null,
+    addresses: Array<dns.LookupAddress>,
+  ) => void,
+) => void;
+
+const lookupAll: LookupAll = (hostname, options, callback) =>
+  dns.lookup(hostname, options, callback);
+
 /** Validate the actual lookup result passed to Node's socket connector. Checking
  * all answers prevents dual-stack fallback from reaching a private address;
  * returning these same answers avoids a second, unvalidated DNS resolution.
  */
 export function createSafeLookup(
   allowPrivate: () => boolean,
-  resolve: typeof dns.lookup = dns.lookup,
-): typeof dns.lookup {
-  return ((
-    hostname: string,
-    options: dns.LookupOptions | number,
-    callback: (
-      error: NodeJS.ErrnoException | null,
-      address?: string | dns.LookupAddress[],
-      family?: number,
-    ) => void,
-  ) => {
-    const opts = typeof options === "number" ? { family: options } : options;
-    resolve(hostname, { ...opts, all: true }, (error, addresses) => {
-      if (error) return callback(error);
+  resolve: LookupAll = lookupAll,
+): LookupFunction {
+  return (hostname, options, callback) => {
+    resolve(hostname, { ...options, all: true }, (error, addresses) => {
+      if (error) {
+        callback(error, "");
+        return;
+      }
       if (
         !addresses.length ||
         (!allowPrivate() &&
@@ -239,12 +267,16 @@ export function createSafeLookup(
             ({ address }) => !IPAddr.isValid(address) || isIPPrivate(address),
           ))
       ) {
-        return callback(new InsecureConnectionError());
+        callback(new InsecureConnectionError(), "");
+        return;
       }
-      if (opts.all) callback(null, addresses);
-      else callback(null, addresses[0].address, addresses[0].family);
+      if (options.all) {
+        callback(null, addresses);
+      } else {
+        callback(null, addresses[0].address, addresses[0].family);
+      }
     });
-  }) as typeof dns.lookup;
+  };
 }
 
 // Cloud instance metadata services require one of these request headers.

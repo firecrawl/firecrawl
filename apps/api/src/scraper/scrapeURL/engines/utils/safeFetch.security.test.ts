@@ -7,8 +7,16 @@ const config = vi.hoisted(() => ({ ALLOW_LOCAL_WEBHOOKS: false }));
 vi.mock("../../../../config", () => ({ config }));
 vi.mock("node:dns", () => ({
   default: {
-    lookup: (_host: string, _options: unknown, callback: Function) =>
-      callback(null, [{ address: "127.0.0.1", family: 4 }]),
+    lookup: (
+      _host: string,
+      _options: unknown,
+      callback: (
+        error: Error | null,
+        addresses: Array<{ address: string; family: number }>,
+      ) => void,
+    ) => {
+      callback(null, [{ address: "127.0.0.1", family: 4 }]);
+    },
   },
 }));
 
@@ -26,8 +34,9 @@ beforeAll(async () => {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
-  if (!address || typeof address === "string")
+  if (!address || typeof address === "string") {
     throw new Error("Expected TCP server");
+  }
   url = `http://rebind.example:${address.port}/`;
 });
 
@@ -37,16 +46,19 @@ afterEach(() => {
 afterAll(async () => {
   await getSecureDispatcherNoCookies().close();
   server.closeAllConnections();
-  await new Promise<void>((resolve, reject) =>
-    server.close(error => (error ? reject(error) : resolve())),
-  );
+  await new Promise<void>((resolve, reject) => {
+    server.close(error => (error ? reject(error) : resolve()));
+  });
 });
 
 it("rejects a DNS-resolved private host before establishing a TCP connection", async () => {
   const error = await fetch(url, {
     dispatcher: getSecureDispatcherNoCookies(),
-  }).catch(e => e);
-  expect(error.cause).toBeInstanceOf(InsecureConnectionError);
+  }).catch((error_: unknown) => error_);
+  expect(error).toBeInstanceOf(TypeError);
+  expect(error instanceof TypeError && error.cause).toBeInstanceOf(
+    InsecureConnectionError,
+  );
   expect(connections).toBe(0);
 });
 

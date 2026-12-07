@@ -1,24 +1,27 @@
 import { z } from "zod";
-import { config } from "../../config";
 import { isSafeOutboundUrl } from "../../lib/outbound-url";
 
 const BLACKLISTED_WEBHOOK_HEADERS = ["x-firecrawl-signature"];
 
-export function createWebhookSchema<T extends [string, ...string[]]>(
+// Same environment variable config.ALLOW_LOCAL_WEBHOOKS parses. Read directly
+// so packages that only describe routes never load config.
+const allowLocalWebhooks = () =>
+  z.stringbool().safeParse(process.env.ALLOW_LOCAL_WEBHOOKS).data === true;
+
+export function createWebhookSchema<T extends [string, ...Array<string>]>(
   events: T,
 ) {
-  const blacklistedLower = BLACKLISTED_WEBHOOK_HEADERS.map(h =>
-    h.toLowerCase(),
+  const blacklistedLower = new Set(
+    BLACKLISTED_WEBHOOK_HEADERS.map(h => h.toLowerCase()),
   );
   return z.preprocess(
     x => (typeof x === "string" ? { url: x } : x),
     z
       .strictObject({
         url: z
-          .url()
+          .url({ abort: true })
           .refine(
-            value =>
-              isSafeOutboundUrl(value, config.ALLOW_LOCAL_WEBHOOKS === true),
+            value => isSafeOutboundUrl(value, allowLocalWebhooks()),
             "Webhook URL must use HTTP(S) and target a public address",
           ),
         headers: z.record(z.string(), z.string()).prefault({}),
@@ -28,7 +31,7 @@ export function createWebhookSchema<T extends [string, ...string[]]>(
       .refine(
         obj =>
           !Object.keys(obj.headers).some(key =>
-            blacklistedLower.includes(key.toLowerCase()),
+            blacklistedLower.has(key.toLowerCase()),
           ),
         `The following headers are not allowed: ${BLACKLISTED_WEBHOOK_HEADERS.join(", ")}`,
       ),

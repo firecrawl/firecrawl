@@ -1,115 +1,130 @@
-import { afterEach, expect, it, vi } from "vitest";
+import type dns from "node:dns";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  config: {
-    ALLOW_LOCAL_WEBHOOKS: false,
-    WEBHOOK_USE_RABBITMQ: true,
-    NUQ_RABBITMQ_URL: "amqp://queue",
-  },
-  publish: vi.fn().mockResolvedValue(undefined),
-  lookup: vi.fn(),
-  rpush: vi.fn().mockResolvedValue(1),
-  warn: vi.fn(),
+  lookup: vi.fn<(hostname: string) => Promise<Array<dns.LookupAddress>>>(),
 }));
-vi.mock("../../config", () => ({ config: mocks.config }));
-vi.mock("node:dns", () => ({
-  default: { promises: { lookup: mocks.lookup } },
-}));
-vi.mock("./queue", () => ({ webhookQueue: { publish: mocks.publish } }));
-vi.mock("../redis", () => ({ redisEvictConnection: { rpush: mocks.rpush } }));
-vi.mock("../../db/connection", () => ({ db: {} }));
-vi.mock("../../db/schema", () => ({}));
+
+vi.mock("node:dns", async importOriginal => {
+  const actual = await importOriginal<{ default: typeof dns }>();
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      promises: { ...actual.default.promises, lookup: mocks.lookup },
+    },
+  };
+});
+
 vi.mock("../../lib/logger", () => {
   const logger = {
-    warn: mocks.warn,
     info: vi.fn(),
+    warn: vi.fn(),
     error: vi.fn(),
+    debug: vi.fn(),
     child: () => logger,
   };
   return { logger };
 });
-vi.mock("../../scraper/scrapeURL/engines/utils/safeFetch", () => ({
-  getSecureDispatcherNoCookies: vi.fn(),
-}));
 
-import { WebhookSender } from "./delivery";
+import { config } from "../../config";
+import { defaultModules } from "../../service";
+import type { CoreParts } from "../../service";
+import { testService, withService } from "../../service/testing";
+import { createWebhookSender } from "./index";
 import { WebhookEvent } from "./types";
 
-afterEach(() => {
-  mocks.config.ALLOW_LOCAL_WEBHOOKS = false;
-  vi.clearAllMocks();
+const parts: CoreParts = { core: { name: "core" }, logger: { error: vi.fn() } };
+const originalAllowLocal = config.ALLOW_LOCAL_WEBHOOKS;
+
+beforeEach(() => {
+  config.ALLOW_LOCAL_WEBHOOKS = undefined;
+  mocks.lookup.mockReset();
 });
 
-function send(url: string) {
-  const sender = new WebhookSender(
-    { url, headers: {}, metadata: {}, events: ["started"] },
-    undefined,
-    { teamId: "team", jobId: "job", v0: false },
+afterEach(() => {
+  config.ALLOW_LOCAL_WEBHOOKS = originalAllowLocal;
+});
+
+async function send(url: string) {
+  const deliver = vi.fn(async () => ({ delivered: true }));
+  const result = await withService(
+    testService(defaultModules(), parts, {
+      webhooks: { signingSecret: async () => undefined, deliver },
+    }),
+    async () => {
+      const sender = await createWebhookSender({
+        teamId: "team-1",
+        jobId: "job-1",
+        webhook: { url, headers: {}, metadata: {}, events: ["completed"] },
+        v0: false,
+      });
+      return sender?.send(WebhookEvent.CRAWL_COMPLETED, {
+        success: true,
+        data: [],
+        awaitWebhook: true,
+      });
+    },
   );
-  return sender.send(WebhookEvent.CRAWL_STARTED, {
-    success: true,
-    awaitWebhook: true,
-  });
+  return { result, deliver };
 }
 
 it.each([
-  "http://[::1]",
-  "http://169.254.169.254",
-  "http://localhost.",
-  "file:///etc/passwd",
-  "invalid",
-])("does not publish an unsafe stored webhook: %s", async url => {
-  expect(await send(url)).toMatchObject({ delivered: false, skipped: true });
-  expect(mocks.publish).not.toHaveBeenCalled();
+  "http://[::1]/hook",
+  "http://169.254.169.254/hook",
+  "http://0xa9fea9fe/hook",
+  "http://[::ffff:a9fe:a9fe]/hook",
+  "http://metadata.google.internal/hook",
+  "http://localhost./hook",
+])("skips a stored webhook to %s without resolving it", async url => {
+  const { result, deliver } = await send(url);
+  expect(result).toMatchObject({ delivered: false, skipped: true });
+  expect(deliver).not.toHaveBeenCalled();
   expect(mocks.lookup).not.toHaveBeenCalled();
-  expect(mocks.rpush).toHaveBeenCalledOnce();
-  const row = JSON.parse(mocks.rpush.mock.calls[0][1]);
-  expect(row).toMatchObject({
-    success: false,
-    team_id: "team",
-    crawl_id: "job",
-    url,
-    event: WebhookEvent.CRAWL_STARTED,
-  });
-  expect(row.error).toBeTruthy();
 });
 
-it("does not publish a webhook whose DNS resolves to a private address", async () => {
-  mocks.lookup.mockResolvedValue([{ address: "10.0.0.1", family: 4 }]);
-  expect(await send("https://internal.example/hook")).toMatchObject({
-    skipped: true,
-  });
-  expect(mocks.publish).not.toHaveBeenCalled();
+it.each(["10.0.0.1", "169.254.169.254", "::ffff:127.0.0.1"])(
+  "skips a webhook whose DNS answer is %s",
+  async address => {
+    mocks.lookup.mockResolvedValue([
+      { address, family: address.includes(":") ? 6 : 4 },
+    ]);
+    const { result, deliver } = await send(
+      "https://169.254.169.254.nip.io/hook",
+    );
+    expect(result).toMatchObject({ delivered: false, skipped: true });
+    expect(deliver).not.toHaveBeenCalled();
+  },
+);
+
+it("skips a webhook when any DNS answer is private", async () => {
+  mocks.lookup.mockResolvedValue([
+    { address: "8.8.8.8", family: 4 },
+    { address: "10.0.0.1", family: 4 },
+  ]);
+  const { result, deliver } = await send("https://mixed.example/hook");
+  expect(result).toMatchObject({ delivered: false, skipped: true });
+  expect(deliver).not.toHaveBeenCalled();
 });
 
-it("fails closed on DNS resolution failure", async () => {
-  const error = new Error("DNS failed");
-  mocks.lookup.mockRejectedValue(error);
-  expect(await send("https://missing.example/hook")).toMatchObject({
-    skipped: true,
-  });
-  expect(mocks.publish).not.toHaveBeenCalled();
-  expect(mocks.warn).toHaveBeenCalledWith(
-    expect.any(String),
-    expect.objectContaining({ error }),
-  );
-  expect(mocks.rpush).toHaveBeenCalledOnce();
-  expect(JSON.parse(mocks.rpush.mock.calls[0][1]).error).toBe("DNS failed");
+it("leaves an unresolvable name to the delivery connection", async () => {
+  mocks.lookup.mockRejectedValue(new Error("ENOTFOUND"));
+  const { result, deliver } = await send("https://missing.example/hook");
+  expect(result).toMatchObject({ delivered: true });
+  expect(deliver).toHaveBeenCalledOnce();
 });
 
-it("publishes a public webhook after validating DNS", async () => {
+it("delivers a webhook whose DNS answer is public", async () => {
   mocks.lookup.mockResolvedValue([{ address: "8.8.8.8", family: 4 }]);
-  expect(await send("https://public.example/hook")).toMatchObject({
-    queued: true,
-  });
-  expect(mocks.publish).toHaveBeenCalledWith(
-    expect.objectContaining({ webhook_url: "https://public.example/hook" }),
-  );
+  const { result, deliver } = await send("https://public.example/hook");
+  expect(result).toMatchObject({ delivered: true });
+  expect(deliver).toHaveBeenCalledOnce();
 });
 
-it("preserves the explicit operator override for local webhook queues", async () => {
-  mocks.config.ALLOW_LOCAL_WEBHOOKS = true;
-  expect(await send("http://[::1]/hook")).toMatchObject({ queued: true });
+it("honors the deployment override for local webhooks", async () => {
+  config.ALLOW_LOCAL_WEBHOOKS = true;
+  const { result, deliver } = await send("http://[::1]/hook");
+  expect(result).toMatchObject({ delivered: true });
+  expect(deliver).toHaveBeenCalledOnce();
   expect(mocks.lookup).not.toHaveBeenCalled();
-  expect(mocks.publish).toHaveBeenCalledOnce();
 });

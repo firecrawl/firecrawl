@@ -74,9 +74,13 @@ evidence that these production decisions have been made for you.
 
 User-supplied scrape and webhook URLs must use HTTP or HTTPS. By default the
 API rejects loopback, private, link-local (including cloud metadata), and other
-non-public IP destinations. It validates DNS before scrape and webhook handoffs,
-and checks the actual DNS answers used for direct HTTP connections. Redirects
-through the API's secure dispatcher are checked again.
+non-public IP destinations, in any IP notation, plus hostnames under `localhost`,
+`.local`, `.internal`, `.svc` and similar private-network suffixes. It validates
+DNS before scrape and webhook handoffs and again for the final URL a scrape lands
+on, and checks the actual DNS answers used for direct HTTP connections. Redirects
+through the API's secure dispatcher are checked again. Cloud instance metadata
+request headers (such as `Metadata-Flavor` and `X-aws-ec2-metadata-token`) are
+removed from user-supplied scrape headers.
 
 `ALLOW_LOCAL_WEBHOOKS=true` is a deployment-level override. Despite its name,
 it permits local destinations for both webhooks and scraping, including the
@@ -85,11 +89,15 @@ Enable it only through administrator-controlled deployment configuration on an
 isolated, access-controlled instance; API request parameters cannot enable it.
 The override does not permit non-HTTP(S) URLs.
 
-For API HTTP requests through `PROXY_SERVER`, the default policy requires an
-HTTP(S) CONNECT proxy. Each tunnel targets a validated IP literal while the
+For API HTTP requests through an HTTP(S) `PROXY_SERVER`, while
+`ALLOW_LOCAL_WEBHOOKS` is unset, each CONNECT tunnel targets a validated IP
+literal while the
 original HTTP Host header and TLS server name are preserved. The proxy does
 not resolve the destination hostname again; private proxy servers themselves
-remain supported as operator-configured infrastructure.
+remain supported as operator-configured infrastructure. Other proxy schemes
+(such as SOCKS) resolve the destination themselves, so each request and
+redirect hop is checked against its DNS answers before it is handed to the
+proxy, but the connection is not pinned; prefer an HTTP(S) proxy.
 
 Remote scraping engines and webhook consumers must enforce their own destination
 policy on every connection and redirect. API-side DNS validation cannot pin the
@@ -110,27 +118,24 @@ other variables in the API container's environment.
 | --- | --- | --- |
 | `BULL_AUTH_KEY` | unset | Turns on the key-protected admin routes. Routes under `/admin/ops/` accept `Authorization: Bearer <BULL_AUTH_KEY>`. |
 | `BULL_AUTH_KEY_PREVIOUS` | unset | A second accepted bearer value, so callers can move to a new key without downtime. Clear it once every caller sends the new key. |
-| `BULL_AUTH_KEY_PATH_ROUTES` | `true` | Keeps the routes that take the key as a path segment, `/admin/<key>/...`, including the queue UI at `/admin/<key>/queues`. Set `false` once callers use `/admin/ops/` or the internal listener. |
+| `BULL_AUTH_KEY_PATH_ROUTES` | `false` | Set `true` to keep the old routes that take the key as a path segment, `/admin/<key>/...`, including the queue UI at `/admin/<key>/queues`, for callers not yet on `/admin/ops/` or the internal listener. |
 | `ADMIN_INTERNAL_PORT` | unset | Starts a second listener on this port that serves the routes below with no key. Never publish this port. |
 | `ADMIN_INTERNAL_HOST` | `localhost` | Address the internal listener binds to. Bind a wider address only behind a network policy that limits who can reach the port. |
 
 Header-authenticated routes: `GET /admin/ops/redis-health`,
-`POST /admin/ops/acuc-cache-clear`,
-`POST /admin/ops/ip-restriction-cache-clear`,
-`POST /admin/ops/key-restriction-cache-clear` and
-`POST /admin/ops/concurrency-queue-backfill`.
+`POST /admin/ops/concurrency-queue-backfill`, `GET /admin/ops/metrics`,
+`GET /admin/ops/nuq-metrics`, `GET /admin/ops/nuq-fdb-metrics`, and the queue
+UI at `/admin/ops/queues`. Each `/admin/<key>/...` route serves the same
+handler through the same key check.
 
 Internal listener routes, none of which need a key: the queue UI at
 `/admin/queues`; metrics at `GET /admin/metrics`, `GET /admin/nuq-metrics`,
-`GET /admin/nuq-fdb-metrics` and `GET /admin/index-queue-prometheus`; and
-`GET /admin/redis-health`, `GET /admin/feng-check`,
-`GET /admin/precrawl` (queues a precrawl run), `POST /admin/fsearch` (runs a
-search) and `POST /admin/crawl-monitor` (still requires an API key and credits).
-Anyone who can reach the port can use them.
+and `GET /admin/nuq-fdb-metrics`; and `GET /admin/redis-health`. Anyone who
+can reach the port can use them.
 
 The `firecrawl_admin_path_route_requests_total` metric counts requests to the
-`/admin/<key>/...` routes, so you can confirm nothing still uses them before
-turning them off.
+`/admin/<key>/...` routes by `route` and `caller` (never the key), so you can
+confirm nothing still uses them before turning them off.
 
 Stuck? Open a
 [self-host issue template](https://github.com/firecrawl/firecrawl/issues/new?template=self_host_issue.md)

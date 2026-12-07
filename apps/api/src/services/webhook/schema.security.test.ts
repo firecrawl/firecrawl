@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-const config = vi.hoisted(() => ({ ALLOW_LOCAL_WEBHOOKS: false }));
-vi.mock("../../config", () => ({ config }));
 import { webhookSchema } from "./schema";
 
 afterEach(() => {
-  config.ALLOW_LOCAL_WEBHOOKS = false;
+  vi.unstubAllEnvs();
 });
 
 describe("webhook destination validation", () => {
@@ -20,6 +18,9 @@ describe("webhook destination validation", () => {
     "http://169.254.169.254",
     "http://localhost.",
     "http://192.168.1.1",
+    "http://0xa9fea9fe",
+    "http://metadata.google.internal/computeMetadata/v1/",
+    "http://kubernetes.default.svc",
     "file:///etc/passwd",
   ])("rejects %s in both configuration formats", url => {
     expect(webhookSchema.safeParse(url).success).toBe(false);
@@ -29,11 +30,12 @@ describe("webhook destination validation", () => {
   it("only honors the deployment override, not a request field", () => {
     expect(
       webhookSchema.safeParse({
-        url: "http://127.0.0.1",
+        url: "https://example.com/hooks",
         ALLOW_LOCAL_WEBHOOKS: true,
       }).success,
     ).toBe(false);
-    config.ALLOW_LOCAL_WEBHOOKS = true;
+    expect(webhookSchema.safeParse("http://127.0.0.1").success).toBe(false);
+    vi.stubEnv("ALLOW_LOCAL_WEBHOOKS", "true");
     expect(webhookSchema.safeParse("http://127.0.0.1").success).toBe(true);
     expect(webhookSchema.safeParse("file:///etc/passwd").success).toBe(false);
   });
