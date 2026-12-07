@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   assertNoPrivateResolution,
+  assertNoPrivateResolutionAll,
   assertSafeOutboundDestination,
   assertSafeOutboundUrl,
   createSafeLookup,
@@ -72,6 +73,9 @@ describe("outbound destination policy", () => {
     "http://[64:ff9b::a9fe:a9fe]",
     "http://[2002:a9fe:a9fe::]",
     "http://[fd00:ec2::254]",
+    "http://[64:ff9b:1::a9fe:a9fe]",
+    "http://[fec0::1]",
+    "http://[3fff::1]",
     "http://localhost.",
     "http://api.localhost",
     "http://metadata.google.internal/computeMetadata/v1/",
@@ -229,5 +233,17 @@ describe("outbound destination policy", () => {
         "X-Custom": "kept",
       }),
     ).toEqual({ Accept: "text/html", "X-Custom": "kept" });
+  });
+
+  it("resolves each host once across several URLs", async () => {
+    const resolve = resolver().mockResolvedValue([
+      { address: "93.184.216.34", family: 4 },
+    ]);
+    await assertNoPrivateResolutionAll(
+      ["https://example.com/a", "https://example.com/b"],
+      false,
+      resolve,
+    );
+    expect(resolve).toHaveBeenCalledOnce();
   });
 });

@@ -4,7 +4,10 @@ import type { Logger } from "winston";
 import { config } from "../../config";
 import { logger as _logger } from "../../lib/logger";
 import { getSecureDispatcherNoCookies } from "../../scraper/scrapeURL/engines/utils/safeFetch";
-import { assertNoPrivateResolution } from "../../lib/outbound-url";
+import {
+  assertNoPrivateResolution,
+  stripMetadataRequestHeaders,
+} from "../../lib/outbound-url";
 import { service } from "../../service";
 import type {
   WebhookContext,
@@ -67,7 +70,10 @@ export class WebhookSender {
     secret: string | undefined,
     context: WebhookSenderContext,
   ) {
-    this.config = config;
+    this.config = {
+      ...config,
+      headers: stripMetadataRequestHeaders(config.headers ?? {}),
+    };
     this.secret = secret;
     this.context = context;
     this.logger = _logger.child({

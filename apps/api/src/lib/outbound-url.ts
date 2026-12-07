@@ -39,10 +39,28 @@ export class InsecureConnectionError extends TransportableError {
   }
 }
 
+// Not globally routable, though ipaddr.js labels them unicast: local-use
+// translation (RFC 8215), deprecated site-local, documentation (RFC 9637).
+const NON_GLOBAL_IPV6_PREFIXES = [
+  "64:ff9b:1::/48",
+  "fec0::/10",
+  "3fff::/20",
+].map(cidr => IPAddr.IPv6.parseCIDR(cidr));
+
 /** True for any address outside public unicast, IPv4-mapped IPv6 included. */
 export function isIPPrivate(address: string): boolean {
   const host = address.replaceAll(/^\[|\]$/g, "");
-  return IPAddr.isValid(host) && IPAddr.process(host).range() !== "unicast";
+  if (!IPAddr.isValid(host)) {
+    return false;
+  }
+  const ip = IPAddr.process(host);
+  if (ip.range() !== "unicast") {
+    return true;
+  }
+  return (
+    ip instanceof IPAddr.IPv6 &&
+    NON_GLOBAL_IPV6_PREFIXES.some(range => ip.match(range))
+  );
 }
 
 // Names that only resolve inside a private network or the local host.
@@ -169,6 +187,23 @@ export async function assertNoPrivateResolution(
     )
   ) {
     throw new InsecureConnectionError();
+  }
+}
+
+/** assertNoPrivateResolution over several URLs, resolving each host once. */
+export async function assertNoPrivateResolutionAll(
+  values: Iterable<string>,
+  allowPrivate = false,
+  resolve: Resolve = defaultResolve,
+): Promise<void> {
+  const seenHosts = new Set<string>();
+  for (const value of values) {
+    const url = assertSafeOutboundUrl(value, allowPrivate);
+    if (seenHosts.has(url.hostname)) {
+      continue;
+    }
+    seenHosts.add(url.hostname);
+    await assertNoPrivateResolution(url.href, allowPrivate, resolve);
   }
 }
 

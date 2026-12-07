@@ -3,6 +3,7 @@ import { z } from "zod";
 import { config } from "../../config";
 import {
   assertNoPrivateResolution,
+  assertNoPrivateResolutionAll,
   InsecureConnectionError,
   stripMetadataRequestHeaders,
 } from "../../lib/outbound-url";
@@ -1313,23 +1314,26 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
     meta.winnerEngine = result.engine;
     let engineResult: EngineScrapeResult = result.result;
 
+    // The fetch engine connects only to validated addresses; other engines
+    // open their own sockets, so their landed URL is re-checked even when it
+    // matches the request, before any hook sees the content.
+    if (
+      !meta.internalOptions.uploadedFile &&
+      result.engine !== "fetch" &&
+      engineResult.url
+    ) {
+      await assertNoPrivateResolution(
+        engineResult.url,
+        config.ALLOW_LOCAL_WEBHOOKS === true,
+      );
+    }
+
     const hooks = scrapeHooks();
     if (hooks?.has("scrape.fetched")) {
       engineResult = await hooks.transform(
         "scrape.fetched",
         engineResult,
         toScrapeMeta(meta),
-      );
-    }
-
-    if (
-      !meta.internalOptions.uploadedFile &&
-      engineResult.url &&
-      engineResult.url !== meta.url
-    ) {
-      await assertNoPrivateResolution(
-        engineResult.url,
-        config.ALLOW_LOCAL_WEBHOOKS === true,
       );
     }
 
@@ -1423,12 +1427,10 @@ export async function scrapeURL(
       // Engines must still enforce this at connection time.
       if (!internalOptions.uploadedFile) {
         try {
-          for (const target of new Set([url, rewriteUrl(url) ?? url])) {
-            await assertNoPrivateResolution(
-              target,
-              config.ALLOW_LOCAL_WEBHOOKS === true,
-            );
-          }
+          await assertNoPrivateResolutionAll(
+            [url, rewriteUrl(url) ?? url],
+            config.ALLOW_LOCAL_WEBHOOKS === true,
+          );
         } catch (error) {
           setSpanAttributes(span, {
             "scrape.success": false,
@@ -1501,15 +1503,10 @@ export async function scrapeURL(
           meta.abort.throwIfAborted();
           if (plan.url && plan.url !== meta.url) {
             const rewrittenUrl = rewriteUrl(plan.url);
-            for (const target of new Set([
-              plan.url,
-              rewrittenUrl ?? plan.url,
-            ])) {
-              await assertNoPrivateResolution(
-                target,
-                config.ALLOW_LOCAL_WEBHOOKS === true,
-              );
-            }
+            await assertNoPrivateResolutionAll(
+              [plan.url, rewrittenUrl ?? plan.url],
+              config.ALLOW_LOCAL_WEBHOOKS === true,
+            );
             meta.url = plan.url;
             meta.rewrittenUrl = rewrittenUrl;
           }

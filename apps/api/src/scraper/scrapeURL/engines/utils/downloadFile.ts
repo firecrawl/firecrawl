@@ -18,6 +18,7 @@ import type {
 } from "undici";
 import { getSecureDispatcher, TLS_CERT_ERROR_CODES } from "./safeFetch";
 import { logger } from "../../../../lib/logger";
+import { InsecureConnectionError } from "../../../../lib/outbound-url";
 
 /**
  * Matches undici ProxyAgent tunnel failures: the proxy's CONNECT response was
@@ -133,6 +134,11 @@ function mapUndiciError(
   skipTlsVerification: boolean,
   e: unknown,
 ): Error | null {
+  for (let cause: unknown = e; cause instanceof Error; cause = cause.cause) {
+    if (cause instanceof InsecureConnectionError) {
+      return cause;
+    }
+  }
   const errorName =
     typeof e === "object" &&
     e !== null &&
