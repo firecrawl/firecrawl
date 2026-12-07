@@ -285,10 +285,11 @@ async function searchControllerInner(
                 error: IMAGE_SEARCH_ZDR_MESSAGE,
               }
             : undefined;
-      if (
-        imagesRefusal &&
-        planned.sources.some(source => source.type === "images")
-      ) {
+      const imagesRequested = [
+        ...(req.body.sources ?? []),
+        ...planned.sources,
+      ].some(source => source.type === "images");
+      if (imagesRefusal && imagesRequested) {
         planned.sources = planned.sources.filter(
           source => source.type !== "images",
         );

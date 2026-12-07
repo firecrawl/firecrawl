@@ -415,7 +415,10 @@ describe("search lifecycle hooks", () => {
   });
 
   it("drops images from a zdr search with a warning and refuses an image-only one", async () => {
-    installHooks({ "search.plan": plan => plan });
+    const enterpriseRequest: Extension["request"] = {
+      search: { enterprise: z.array(z.string()).optional() },
+    };
+    installHooks({ "search.plan": plan => plan }, vi.fn(), enterpriseRequest);
     const mixed = await postSearch({
       query: "cats",
       sources: ["news", "images"],
@@ -429,6 +432,10 @@ describe("search lifecycle hooks", () => {
     expect(mocks.search.mock.calls[0]?.[0].type).toEqual(["news"]);
 
     mocks.search.mockClear();
+    mocks.billingAuthorize.mockResolvedValue({
+      ok: true,
+      handle: "reservation-handle",
+    });
     const imagesOnly = await postSearch({
       query: "cats",
       sources: ["images"],
@@ -437,6 +444,10 @@ describe("search lifecycle hooks", () => {
     expect(imagesOnly.status).toBe(400);
     expect(imagesOnly.body.code).toBe("ZDR_UNAVAILABLE");
     expect(mocks.search).not.toHaveBeenCalled();
+    expect(mocks.billingSettle).toHaveBeenCalledWith("reservation-handle", {
+      ok: false,
+    });
+    expect(mocks.billingCharge).not.toHaveBeenCalled();
 
     const anon = await postSearch({
       query: "cats",
@@ -445,6 +456,38 @@ describe("search lifecycle hooks", () => {
     });
     expect(anon.status).toBe(200);
     expect(mocks.search.mock.calls[0]?.[0].type).toEqual(["images"]);
+  });
+
+  it("warns a zdr search whose images were dropped by a routed plan", async () => {
+    installHooks(
+      {
+        "search.plan": (plan, info) => {
+          if (info.state) {
+            info.state.routedResults = [
+              {
+                url: "https://example.gov/a",
+                title: "Routed",
+                description: "Routed hit",
+              },
+            ];
+          }
+          return { ...plan, sources: [] };
+        },
+      },
+      vi.fn(),
+      { search: { enterprise: z.array(z.string()).optional() } },
+    );
+
+    const res = await postSearch({
+      query: "cats",
+      sources: ["web", "images"],
+      enterprise: ["zdr"],
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.warning).toContain(
+      "Image search is not available with zero data retention.",
+    );
   });
 
   it("omits charged when self-hosted and isolates search.finished observer errors", async () => {
