@@ -3,10 +3,8 @@ import { createHmac, randomUUID } from "node:crypto";
 import type { Logger } from "winston";
 import { config } from "../../config";
 import { logger as _logger } from "../../lib/logger";
-import {
-  getSecureDispatcherNoCookies,
-  isIPPrivate,
-} from "../../scraper/scrapeURL/engines/utils/safeFetch";
+import { getSecureDispatcherNoCookies } from "../../scraper/scrapeURL/engines/utils/safeFetch";
+import { assertNoPrivateResolution } from "../../lib/outbound-url";
 import { service } from "../../service";
 import type {
   WebhookContext,
@@ -136,9 +134,15 @@ export class WebhookSender {
     scrapeId?: string,
   ): Promise<Omit<WebhookSendResult, "attempted">> {
     const webhookHost = new URL(this.config.url).hostname;
-    if (isIPPrivate(webhookHost) && config.ALLOW_LOCAL_WEBHOOKS !== true) {
-      this.logger.warn("Aborting webhook call to private IP address", {
+    try {
+      await assertNoPrivateResolution(
+        this.config.url,
+        config.ALLOW_LOCAL_WEBHOOKS === true,
+      );
+    } catch (error: unknown) {
+      this.logger.warn("Aborting webhook call to unsafe destination", {
         webhookHost,
+        error,
       });
       return { delivered: false, skipped: true };
     }

@@ -44,6 +44,7 @@ import {
   ReservedCapacityUnavailableError,
   ExchangeRefusedError,
 } from "../scraper/scrapeURL/error";
+import { InsecureConnectionError } from "./outbound-url";
 import { z } from "zod";
 import { service } from "../service";
 import { jsonObjectSchema } from "./json-types";
@@ -68,6 +69,7 @@ export const coreErrors: Array<TransportableErrorClass> = [
   ScrapeRetryLimitError,
   ZDRViolationError,
   DNSResolutionError,
+  InsecureConnectionError,
   PDFInsufficientTimeError,
   PDFAntibotError,
   PDFFetchProxyError,

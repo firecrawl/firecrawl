@@ -2,6 +2,11 @@ import type { Logger } from "winston";
 import { z } from "zod";
 import { config } from "../../config";
 import {
+  assertNoPrivateResolution,
+  InsecureConnectionError,
+  stripMetadataRequestHeaders,
+} from "../../lib/outbound-url";
+import {
   withSpan,
   setSpanAttributes,
   recordSpanException,
@@ -1317,6 +1322,17 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
       );
     }
 
+    if (
+      !meta.internalOptions.uploadedFile &&
+      engineResult.url &&
+      engineResult.url !== meta.url
+    ) {
+      await assertNoPrivateResolution(
+        engineResult.url,
+        config.ALLOW_LOCAL_WEBHOOKS === true,
+      );
+    }
+
     const metadata: BuiltDocumentMetadata = {
       sourceURL: meta.internalOptions.unnormalizedSourceURL ?? meta.url,
       url: engineResult.url,
@@ -1399,6 +1415,40 @@ export async function scrapeURL(
   return withSpan(
     "scrape.pipeline",
     async span => {
+      if (options.headers) {
+        options.headers = stripMetadataRequestHeaders(options.headers);
+      }
+
+      // Covers discovered URLs and queued jobs that bypass request schemas.
+      // Engines must still enforce this at connection time.
+      if (!internalOptions.uploadedFile) {
+        try {
+          for (const target of new Set([url, rewriteUrl(url) ?? url])) {
+            await assertNoPrivateResolution(
+              target,
+              config.ALLOW_LOCAL_WEBHOOKS === true,
+            );
+          }
+        } catch (error) {
+          setSpanAttributes(span, {
+            "scrape.success": false,
+            "scrape.blocked_by_destination_policy": true,
+            "scrape.error_type": "InsecureConnectionError",
+          });
+          _logger.warn("Scrape destination rejected by policy", {
+            scrapeId: id,
+            host: URL.canParse(url) ? new URL(url).hostname : undefined,
+          });
+          return {
+            success: false,
+            error:
+              error instanceof InsecureConnectionError
+                ? error
+                : new InsecureConnectionError(),
+          };
+        }
+      }
+
       // ZDR always verifies TLS, for every engine, even when the request asks
       // to skip verification.
       const zeroDataRetention =
