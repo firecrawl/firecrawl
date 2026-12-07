@@ -65,8 +65,12 @@ const emptyNonMainFrames = [
   '[data-original-tag="iframe"][src*="youtube-nocookie.com/embed/"]',
 ];
 
+// CMS-declared main content containers: nothing inside them is stripped as non-main.
+const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
+
 const forceIncludeMainTags = [
   "#main",
+  ...mainContentRoots,
   ".swoogo-cols",
   ".swoogo-text",
   ".swoogo-table-div",
@@ -172,7 +176,11 @@ export const htmlTransform = async (
       .join("");
 
     excludeNonMainTags.forEach(tag => {
-      const elementsToRemove = soup(tag).filter(forceIncludeFilter);
+      const elementsToRemove = soup(tag)
+        .filter(forceIncludeFilter)
+        .filter(
+          (_, el) => soup(el).parents(mainContentRoots.join(",")).length === 0,
+        );
 
       elementsToRemove.remove();
     });

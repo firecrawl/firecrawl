@@ -86,6 +86,8 @@ var doc = await client.ScrapeAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 Console.WriteLine(doc.Video);
 ```
 
+To cap the rendition height, pass `new VideoFormat { MaxResolution = VideoFormat.Resolution480p }` in `Formats` instead of `"video"`. Leave `MaxResolution` null for best quality.
+
 ### Product Extraction
 
 Use the `product` format on product pages to get structured product extraction

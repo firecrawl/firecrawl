@@ -76,6 +76,8 @@ doc = client.scrape("https://www.youtube.com/watch?v=dQw4w9WgXcQ",
 puts doc.video
 ```
 
+To cap the resolution, pass `Firecrawl::Models::VideoFormat.new(max_resolution: "480p")` instead of `"video"`. Omit `max_resolution` for best quality.
+
 ### Product Extraction
 
 Use the `product` format on product pages to get structured product data

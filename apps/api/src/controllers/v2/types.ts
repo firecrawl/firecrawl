@@ -1357,7 +1357,6 @@ export type TeamFlags = {
   // POST /v2/search/:jobId/feedback returns 403 TEAM_OPTED_OUT when true.
   searchFeedbackOptOut?: boolean;
   menuBeta?: boolean;
-  labsSearch?: boolean;
   freshFeed?: boolean;
   freshFeedCreditsPerRecord?: number;
   freshFeedUpstream?: string;
@@ -2379,12 +2378,12 @@ export function getV2RequestSchemas(): RequestSchemas {
 }
 
 const ignoreInvalidURLsSchema = z.object({
-  ignoreInvalidURLs: z.literal(true),
+  ignoreInvalidURLs: z.literal(true).optional(),
 });
 
 /**
  * Parses a v2 batch scrape request body through the active service schemas,
- * skipping upfront URL validation when `ignoreInvalidURLs` is explicitly true.
+ * skipping upfront URL validation unless `ignoreInvalidURLs` is false.
  */
 export function parseBatchScrapeRequest(body: unknown): BatchScrapeRequest {
   const schemas = getV2RequestSchemas();

@@ -267,3 +267,30 @@ describe("executeSearch team plan class", () => {
     expect(mocks.search.mock.calls[0][0].teamPlanClass).toBeUndefined();
   });
 });
+
+describe("executeSearch request context", () => {
+  const webResult = {
+    url: "https://example.com/",
+    title: "Example",
+    description: "An example page.",
+  };
+
+  it("passes the request's context on the web search call", async () => {
+    mocks.search.mockResolvedValue({ web: [webResult] });
+    const ctx = { teamId: "team-1", zeroDataRetention: false };
+
+    await executeSearch(options([]), { ...context, ctx }, logger);
+
+    expect(mocks.search).toHaveBeenCalledTimes(1);
+    expect(mocks.search).toHaveBeenCalledWith(expect.objectContaining({ ctx }));
+  });
+
+  it("passes none when the caller has none", async () => {
+    mocks.search.mockResolvedValue({ web: [webResult] });
+
+    await executeSearch(options([]), context, logger);
+
+    expect(mocks.search).toHaveBeenCalledTimes(1);
+    expect(mocks.search.mock.calls[0][0].ctx).toBeUndefined();
+  });
+});

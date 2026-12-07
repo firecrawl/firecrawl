@@ -143,6 +143,7 @@ export type {
   PolicyContextResult,
   PolicyHttpContext,
   PolicyModule,
+  ScrapeUrlAdmitInput,
   PrepareUploadInput,
   PrepareUploadResult,
   QueueBackendOverride,

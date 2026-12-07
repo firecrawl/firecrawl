@@ -163,7 +163,9 @@ const defaultRequestParsers: DefaultRequestParsers = {
   parse: rawBody => service.schemas.parse.parse(rawBody),
   crawl: rawBody => service.schemas.crawl.parse(rawBody),
   batchScrape: rawBody =>
-    z.object({ ignoreInvalidURLs: z.literal(true) }).safeParse(rawBody).success
+    z
+      .object({ ignoreInvalidURLs: z.literal(true).optional() })
+      .safeParse(rawBody).success
       ? service.schemas.batchScrapeNoURLValidation.parse(rawBody)
       : service.schemas.batchScrape.parse(rawBody),
   map: rawBody => service.schemas.map.parse(rawBody),
