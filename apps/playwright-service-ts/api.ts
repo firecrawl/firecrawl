@@ -319,12 +319,14 @@ const scrapePage = async (
       // request.frame() can throw for navigations without a frame yet.
     }
   });
-  // A main-frame navigation refused by the route handler, or by the local
-  // proxy (which can fail the navigation or answer it with a plain 403),
-  // is a policy denial rather than an ordinary failure.
-  const assertNavigationNotDenied = () => {
+  // A main-frame navigation refused by the route handler is a policy denial.
+  // A host the local proxy refused for this context counts only when the
+  // navigation failed or got the proxy's plain-HTTP 403; a later refusal of a
+  // subresource on the same host does not taint a response that succeeded.
+  const assertNavigationNotDenied = (navigationFailed: boolean) => {
     const denied = navigationUrls.find((navigationUrl) => {
       if (securityState.blockedNavigationUrls.has(navigationUrl)) return true;
+      if (!navigationFailed) return false;
       try {
         return securityState.proxyDeniedHosts.has(
           new URL(navigationUrl).hostname.toLowerCase(),
@@ -344,10 +346,10 @@ const scrapePage = async (
   try {
     response = await page.goto(url, { waitUntil, timeout });
   } catch (error) {
-    assertNavigationNotDenied();
+    assertNavigationNotDenied(true);
     throw error;
   }
-  assertNavigationNotDenied();
+  assertNavigationNotDenied(!response || response.status() === 403);
 
   // The context route handler is called only for the first URL of a redirect
   // (per Playwright), so an HTTP 3xx to a private host is followed without a
@@ -366,6 +368,7 @@ const scrapePage = async (
     try {
       await page.waitForSelector(checkSelector, { timeout });
     } catch (error) {
+      assertNavigationNotDenied(true);
       throw new Error('Required selector not found');
     }
   }
