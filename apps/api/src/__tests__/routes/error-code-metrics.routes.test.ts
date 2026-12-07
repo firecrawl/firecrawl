@@ -8,7 +8,7 @@ import {
   markErrorForMetrics,
 } from "../../lib/http-metrics";
 import { requestTimingMiddleware } from "../../routes/shared";
-import { SiteError } from "../../scraper/scrapeURL/error";
+import { SiteError, SSLError } from "../../scraper/scrapeURL/error";
 import { coreParts, createService } from "../../service";
 import { replaceService } from "../../service/service";
 
@@ -53,7 +53,16 @@ async function recordedCodes(): Promise<Record<string, string>> {
 describe("http_request_errors_total code label", () => {
   beforeEach(() => {
     httpRequestErrorsTotal.reset();
-    replaceService(createService({}, coreParts()));
+    const parts = coreParts();
+    replaceService(
+      createService(
+        {},
+        {
+          ...parts,
+          core: { ...parts.core, errors: () => [SSLError, SiteError] },
+        },
+      ),
+    );
   });
 
   afterEach(() => {
