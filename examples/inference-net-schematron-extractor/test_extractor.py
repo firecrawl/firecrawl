@@ -58,6 +58,22 @@ def test_prepare_html_strips_noise_preserves_json_ld_and_caps_length():
     assert len(cleaned) == 90
 
 
+def test_prepare_html_strips_closing_tags_with_trailing_whitespace():
+    raw = (
+        '<script>evil()</script >'
+        '<style>body{color:red}</style \n>'
+        '<noscript>enable js</noscript\t>'
+        '<script type="application/ld+json">{"@type":"Product"}</script >'
+        "<main>Keep</main>"
+    )
+    cleaned = extractor.prepare_html_for_extraction(raw)
+    assert "evil()" not in cleaned
+    assert "color:red" not in cleaned
+    assert "enable js" not in cleaned
+    assert 'type="application/ld+json"' in cleaned
+    assert "<main>Keep</main>" in cleaned
+
+
 def test_validate_http_url_rejects_query_and_fragment_for_api_bases():
     with pytest.raises(ValueError, match="query parameters or fragments"):
         extractor.validate_http_url(

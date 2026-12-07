@@ -22,7 +22,7 @@ DEFAULT_MODEL = "inference-net/schematron-v2-turbo"
 DEFAULT_MAX_HTML_CHARS = 300_000
 
 _SCRIPT_TAG_RE = re.compile(
-    r"<script(?P<attrs>\b[^>]*)>.*?</script>",
+    r"<script(?P<attrs>\b[^>]*)>.*?</script\s*>",
     re.IGNORECASE | re.DOTALL,
 )
 _JSON_LD_TYPE_RE = re.compile(
@@ -30,7 +30,7 @@ _JSON_LD_TYPE_RE = re.compile(
     re.IGNORECASE,
 )
 _NOISE_TAG_RE = re.compile(
-    r"<(style|noscript)\b[^>]*>.*?</\1>|<!--.*?-->",
+    r"<(style|noscript)\b[^>]*>.*?</\1\s*>|<!--.*?-->",
     re.IGNORECASE | re.DOTALL,
 )
 _WHITESPACE_RE = re.compile(r"\n{3,}")
