@@ -21,5 +21,7 @@ it("checks DNS answers before handing a request to a SOCKS proxy", async () => {
     dispatcher: getSecureDispatcherNoCookies(),
   }).catch((e: unknown) => e);
   expect(error).toBeInstanceOf(TypeError);
-  expect((error as TypeError).cause).toBeInstanceOf(InsecureConnectionError);
+  expect(error).toMatchObject({
+    cause: expect.any(InsecureConnectionError),
+  });
 });
