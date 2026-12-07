@@ -139,20 +139,29 @@ fn escape_line_starts(paragraph: &str) -> String {
       out.push('\n');
     }
     let bytes = line.as_bytes();
-    let needs = match bytes.first() {
-      Some(b'#') => line.trim_start_matches('#').starts_with(' '),
-      Some(b'>') => true,
-      Some(b'-') | Some(b'+') => bytes.get(1) == Some(&b' '),
+    let escape_at = match bytes.first() {
+      Some(b'#') if line.trim_start_matches('#').starts_with(' ') => Some(0),
+      Some(b'>') => Some(0),
+      Some(b'-') | Some(b'+') | Some(b'*') if bytes.get(1) == Some(&b' ') => Some(0),
       Some(c) if c.is_ascii_digit() => {
         let digits = line.chars().take_while(|c| c.is_ascii_digit()).count();
-        matches!(bytes.get(digits), Some(b'.') | Some(b')')) && bytes.get(digits + 1) == Some(&b' ')
+        if matches!(bytes.get(digits), Some(b'.') | Some(b')'))
+          && bytes.get(digits + 1) == Some(&b' ')
+        {
+          Some(digits)
+        } else {
+          None
+        }
       }
-      _ => false,
+      _ => None,
     };
-    if needs {
+    if let Some(pos) = escape_at {
+      out.push_str(&line[..pos]);
       out.push('\\');
+      out.push_str(&line[pos..]);
+    } else {
+      out.push_str(line);
     }
-    out.push_str(line);
   }
   out
 }
@@ -914,11 +923,10 @@ mod tests {
 
   #[test]
   fn plain_text_that_looks_like_markdown_is_escaped() {
-    let out =
-      md("<p># not a heading</p><p>- not a list</p><p>1. not ordered</p><p>#hashtag stays</p>");
+    let out = md("<p># not a heading</p><p>- not a list</p><p>* not a list</p><p>1. not ordered</p><p>12) not ordered paren</p><p>#hashtag stays</p>");
     assert_eq!(
       out,
-      "\\# not a heading\n\n\\- not a list\n\n\\1. not ordered\n\n#hashtag stays"
+      "\\# not a heading\n\n\\- not a list\n\n\\* not a list\n\n1\\. not ordered\n\n12\\) not ordered paren\n\n#hashtag stays"
     );
   }
 
