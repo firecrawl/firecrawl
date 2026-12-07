@@ -132,21 +132,28 @@ export const ssrfPrepareRequest =
     allowLocal,
     upstreamProxyUrl,
     resolve,
+    onDenied,
   }: {
     allowLocal: boolean;
     upstreamProxyUrl?: string;
     resolve?: Resolver;
+    onDenied?: (hostname: string) => void;
   }): PrepareRequestFunction =>
   async ({ hostname }) => {
     if (allowLocal) return { upstreamProxyUrl };
 
-    const addresses = await resolvePublicAddresses(hostname, resolve);
-    if (!addresses) {
+    const host = await classifyHost(hostname, resolve);
+    if (host.kind === 'private') {
+      onDenied?.(hostname);
       throw new RequestError(
         'Blocked: target resolves to a private/internal address',
         403,
       );
     }
+    if (host.kind === 'unresolved') {
+      throw new RequestError('Target host could not be resolved', 502);
+    }
+    const addresses = host.addresses;
     // With an upstream proxy, proxy-chain uses dnsLookup for the proxy host,
     // and the upstream proxy resolves the target itself. That proxy must
     // enforce its own egress policy; this check is only a pre-check there.

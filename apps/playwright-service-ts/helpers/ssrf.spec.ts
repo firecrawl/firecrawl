@@ -270,3 +270,26 @@ test('classifyHost tells a failed lookup apart from a private answer', async () 
     kind: 'private',
   });
 });
+
+test('the proxy reports private denials and keeps lookup failures apart', async () => {
+  const denied: string[] = [];
+  const prepare = (resolve: () => Promise<LookupAddress[]>) =>
+    ssrfPrepareRequest({
+      allowLocal: false,
+      resolve,
+      onDenied: (host) => denied.push(host),
+    });
+  await assert.rejects(
+    prepare(async () => [{ address: '10.0.0.1', family: 4 }])({
+      hostname: 'private.test',
+    } as never),
+    (error: { statusCode?: number }) => error.statusCode === 403,
+  );
+  await assert.rejects(
+    prepare(async () => {
+      throw new Error('lookup failed');
+    })({ hostname: 'flaky.test' } as never),
+    (error: { statusCode?: number }) => error.statusCode === 502,
+  );
+  assert.deepEqual(denied, ['private.test']);
+});

@@ -95,6 +95,28 @@ const buildUpstreamProxyUrl = (): string | undefined => {
   return url.toString();
 };
 
+// Hosts the local proxy refused recently, so a navigation that failed on one
+// is reported as a denial without resolving the host again.
+const PROXY_DENIAL_TTL_MS = 60_000;
+const proxyDenials = new Map<string, number>();
+
+const recordProxyDenial = (hostname: string) => {
+  const now = Date.now();
+  for (const [host, at] of proxyDenials) {
+    if (now - at > PROXY_DENIAL_TTL_MS) proxyDenials.delete(host);
+  }
+  proxyDenials.set(hostname.toLowerCase(), now);
+};
+
+const wasDeniedByProxy = (urlString: string): boolean => {
+  try {
+    const at = proxyDenials.get(new URL(urlString).hostname.toLowerCase());
+    return at !== undefined && Date.now() - at <= PROXY_DENIAL_TTL_MS;
+  } catch {
+    return false;
+  }
+};
+
 const startSSRFProxy = async (): Promise<number> => {
   const server = new Server({
     port: 0,
@@ -102,6 +124,7 @@ const startSSRFProxy = async (): Promise<number> => {
     prepareRequestFunction: ssrfPrepareRequest({
       allowLocal: ALLOW_LOCAL_WEBHOOKS,
       upstreamProxyUrl: buildUpstreamProxyUrl(),
+      onDenied: recordProxyDenial,
     }),
   });
   await server.listen();
@@ -239,7 +262,10 @@ const createContext = async (
         await assertSafeTargetUrl(requestUrlString);
       } catch (error) {
         if (error instanceof InsecureConnectionError) {
-          if (request.isNavigationRequest()) {
+          if (
+            request.isNavigationRequest() &&
+            request.frame().parentFrame() === null
+          ) {
             securityState.blockedNavigationRequestUrl = requestUrlString;
           }
           console.warn(`Blocked request: ${requestUrlString}`);
@@ -309,12 +335,12 @@ const scrapePage = async (
     }
     // A redirect hop refused by the local proxy fails the navigation without
     // reaching the route handler; report it as a policy denial too.
-    for (const hop of navigationUrls) {
-      try {
-        await assertSafeTargetUrl(hop);
-      } catch (hopError) {
-        if (hopError instanceof InsecureConnectionError) throw hopError;
-      }
+    const deniedHop = navigationUrls.find(wasDeniedByProxy);
+    if (deniedHop) {
+      throw new InsecureConnectionError(
+        deniedHop,
+        'navigation to private/internal resource is not allowed',
+      );
     }
     throw error;
   }
@@ -360,6 +386,7 @@ const scrapePage = async (
     ) {
       content = (await response.body()).toString('utf8'); // TODO: determine real encoding
       landedUrl = response.url();
+      await assertSafeTargetUrl(landedUrl);
     }
   }
 
