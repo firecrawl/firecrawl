@@ -13,7 +13,7 @@ import { HttpClient } from "../utils/httpClient";
 import { ensureNoV1Options, ensureValidScrapeOptions } from "../utils/validation";
 import { normalizeAxiosError, throwForBadResponse, isRetryableError } from "../utils/errorHandler";
 import type { HttpClient as _Http } from "../utils/httpClient";
-import { fetchAllPages } from "../utils/pagination";
+import { capToMaxResults, fetchAllPages, reachedMaxResults } from "../utils/pagination";
 
 export type CrawlRequest = CrawlOptions & {
   url: string;
@@ -74,10 +74,11 @@ export async function getCrawlStatus(
       throwForBadResponse(res, "get crawl status");
     }
     const body = res.data;
-    const initialDocs = (body.data || []) as Document[];
+    const initialDocs = capToMaxResults((body.data || []) as Document[], pagination);
 
     const auto = pagination?.autoPaginate ?? true;
-    if (!auto || !body.next) {
+    const full = reachedMaxResults(initialDocs, pagination);
+    if (!auto || !body.next || full) {
       return {
         id: jobId,
         status: body.status,
@@ -85,7 +86,8 @@ export async function getCrawlStatus(
         total: body.total ?? 0,
         creditsUsed: body.creditsUsed,
         expiresAt: body.expiresAt,
-        next: body.next ?? null,
+        // Auto-pagination never hands back a cursor, including when maxResults stops it early.
+        next: auto ? null : (body.next ?? null),
         data: initialDocs,
       };
     }
