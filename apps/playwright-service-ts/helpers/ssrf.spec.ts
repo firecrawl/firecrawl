@@ -293,3 +293,25 @@ test('the proxy reports private denials and keeps lookup failures apart', async 
   );
   assert.deepEqual(denied, ['private.test']);
 });
+
+test('the proxy asks for the context token before classifying a host', async () => {
+  let lookups = 0;
+  const prepare = ssrfPrepareRequest({
+    allowLocal: false,
+    requireToken: true,
+    resolve: async () => {
+      lookups++;
+      return [{ address: PUBLIC_IP, family: 4 }];
+    },
+  });
+  assert.deepEqual(
+    await prepare({ hostname: 'example.test', username: '' } as never),
+    { requestAuthentication: true },
+  );
+  assert.equal(lookups, 0);
+  const result = await prepare({
+    hostname: 'example.test',
+    username: 'token',
+  } as never);
+  assert.ok('dnsLookup' in result);
+});

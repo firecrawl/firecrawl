@@ -133,18 +133,21 @@ export const ssrfPrepareRequest =
     upstreamProxyUrl,
     resolve,
     onDenied,
+    requireToken = false,
   }: {
     allowLocal: boolean;
     upstreamProxyUrl?: string;
     resolve?: Resolver;
-    onDenied?: (hostname: string) => void;
+    onDenied?: (hostname: string, token: string) => void;
+    requireToken?: boolean;
   }): PrepareRequestFunction =>
-  async ({ hostname }) => {
+  async ({ hostname, username }) => {
     if (allowLocal) return { upstreamProxyUrl };
+    if (requireToken && !username) return { requestAuthentication: true };
 
     const host = await classifyHost(hostname, resolve);
     if (host.kind === 'private') {
-      onDenied?.(hostname);
+      onDenied?.(hostname, username);
       throw new RequestError(
         'Blocked: target resolves to a private/internal address',
         403,

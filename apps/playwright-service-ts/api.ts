@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import express, { Request, Response } from 'express';
 import {
   chromium,
@@ -95,26 +96,12 @@ const buildUpstreamProxyUrl = (): string | undefined => {
   return url.toString();
 };
 
-// Hosts the local proxy refused recently, so a navigation that failed on one
-// is reported as a denial without resolving the host again.
-const PROXY_DENIAL_TTL_MS = 60_000;
-const proxyDenials = new Map<string, number>();
+// Each browser context authenticates to the local proxy with its own token,
+// so a proxy refusal is attributed to the context that caused it.
+const contextSecurityStates = new Map<string, ContextSecurityState>();
 
-const recordProxyDenial = (hostname: string) => {
-  const now = Date.now();
-  for (const [host, at] of proxyDenials) {
-    if (now - at > PROXY_DENIAL_TTL_MS) proxyDenials.delete(host);
-  }
-  proxyDenials.set(hostname.toLowerCase(), now);
-};
-
-const wasDeniedByProxy = (urlString: string): boolean => {
-  try {
-    const at = proxyDenials.get(new URL(urlString).hostname.toLowerCase());
-    return at !== undefined && Date.now() - at <= PROXY_DENIAL_TTL_MS;
-  } catch {
-    return false;
-  }
+const recordProxyDenial = (hostname: string, token: string) => {
+  contextSecurityStates.get(token)?.proxyDeniedHosts.add(hostname.toLowerCase());
 };
 
 const startSSRFProxy = async (): Promise<number> => {
@@ -125,6 +112,7 @@ const startSSRFProxy = async (): Promise<number> => {
       allowLocal: ALLOW_LOCAL_WEBHOOKS,
       upstreamProxyUrl: buildUpstreamProxyUrl(),
       onDenied: recordProxyDenial,
+      requireToken: true,
     }),
   });
   await server.listen();
@@ -134,7 +122,8 @@ const startSSRFProxy = async (): Promise<number> => {
 let ssrfProxyPort: number;
 
 type ContextSecurityState = {
-  blockedNavigationRequestUrl: string | null;
+  blockedNavigationUrls: Set<string>;
+  proxyDeniedHosts: Set<string>;
 };
 class Semaphore {
   private permits: number;
@@ -228,8 +217,10 @@ const createContext = async (
   const userAgent = userAgentOverride || new UserAgent().toString();
   const viewport = { width: 1280, height: 800 };
   const securityState: ContextSecurityState = {
-    blockedNavigationRequestUrl: null,
+    blockedNavigationUrls: new Set(),
+    proxyDeniedHosts: new Set(),
   };
+  const proxyToken = randomUUID();
 
   const contextOptions: any = {
     userAgent,
@@ -240,9 +231,13 @@ const createContext = async (
 
   contextOptions.proxy = {
     server: `http://127.0.0.1:${ssrfProxyPort}`,
+    username: proxyToken,
+    password: proxyToken,
   };
 
   const newContext = await browser.newContext(contextOptions);
+  contextSecurityStates.set(proxyToken, securityState);
+  newContext.on('close', () => contextSecurityStates.delete(proxyToken));
 
   if (BLOCK_MEDIA) {
     await newContext.route(
@@ -262,11 +257,8 @@ const createContext = async (
         await assertSafeTargetUrl(requestUrlString);
       } catch (error) {
         if (error instanceof InsecureConnectionError) {
-          if (
-            request.isNavigationRequest() &&
-            request.frame().parentFrame() === null
-          ) {
-            securityState.blockedNavigationRequestUrl = requestUrlString;
+          if (request.isNavigationRequest()) {
+            securityState.blockedNavigationUrls.add(requestUrlString);
           }
           console.warn(`Blocked request: ${requestUrlString}`);
           return route.abort('blockedbyclient');
@@ -319,31 +311,43 @@ const scrapePage = async (
   );
   const navigationUrls: string[] = [];
   page.on('request', (request) => {
-    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
-      navigationUrls.push(request.url());
+    try {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+        navigationUrls.push(request.url());
+      }
+    } catch {
+      // request.frame() can throw for navigations without a frame yet.
     }
   });
+  // A main-frame navigation refused by the route handler, or by the local
+  // proxy (which can fail the navigation or answer it with a plain 403),
+  // is a policy denial rather than an ordinary failure.
+  const assertNavigationNotDenied = () => {
+    const denied = navigationUrls.find((navigationUrl) => {
+      if (securityState.blockedNavigationUrls.has(navigationUrl)) return true;
+      try {
+        return securityState.proxyDeniedHosts.has(
+          new URL(navigationUrl).hostname.toLowerCase(),
+        );
+      } catch {
+        return false;
+      }
+    });
+    if (denied) {
+      throw new InsecureConnectionError(
+        denied,
+        'navigation to private/internal resource is not allowed',
+      );
+    }
+  };
   let response;
   try {
     response = await page.goto(url, { waitUntil, timeout });
   } catch (error) {
-    if (securityState.blockedNavigationRequestUrl) {
-      throw new InsecureConnectionError(
-        securityState.blockedNavigationRequestUrl,
-        'navigation to private/internal resource is not allowed',
-      );
-    }
-    // A redirect hop refused by the local proxy fails the navigation without
-    // reaching the route handler; report it as a policy denial too.
-    const deniedHop = navigationUrls.find(wasDeniedByProxy);
-    if (deniedHop) {
-      throw new InsecureConnectionError(
-        deniedHop,
-        'navigation to private/internal resource is not allowed',
-      );
-    }
+    assertNavigationNotDenied();
     throw error;
   }
+  assertNavigationNotDenied();
 
   // The context route handler is called only for the first URL of a redirect
   // (per Playwright), so an HTTP 3xx to a private host is followed without a
@@ -386,7 +390,7 @@ const scrapePage = async (
     ) {
       content = (await response.body()).toString('utf8'); // TODO: determine real encoding
       landedUrl = response.url();
-      await assertSafeTargetUrl(landedUrl);
+      await assertSafeTargetUrl(landedUrl, checkedHosts);
     }
   }
 
