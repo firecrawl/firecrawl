@@ -116,13 +116,27 @@ export const redisEvictConnection = createRedisClient(redisEvictURL, {
   commandTimeout: REDIS_EVICT_COMMAND_TIMEOUT_MS,
 });
 
+// Reconnects back off from 100ms to 1s apart, with up to 100ms of jitter. A
+// queued bulk command fails after 65 failed reconnects, about 55-60s, so it
+// outlasts a store restart.
+const REDIS_EVICT_BULK_MAX_RETRIES = 64;
+const REDIS_EVICT_BULK_MAX_RECONNECT_DELAY_MS = 1000;
+const REDIS_EVICT_BULK_CONNECT_TIMEOUT_MS = 2000;
+
 /**
  * Same store for writes and list pops that should wait out a reconnect rather
  * than fail. It has no command timeout: a pop the client gives up on is still
  * applied by the server, and its items are lost.
  */
 export const redisEvictBulkConnection = createRedisClient(redisEvictURL, {
-  maxRetriesPerRequest: 1,
+  maxRetriesPerRequest: REDIS_EVICT_BULK_MAX_RETRIES,
+  retryStrategy: times =>
+    Math.max(
+      100,
+      Math.min(times * 100, REDIS_EVICT_BULK_MAX_RECONNECT_DELAY_MS) -
+        Math.random() * 100,
+    ),
+  connectTimeout: REDIS_EVICT_BULK_CONNECT_TIMEOUT_MS,
 });
 
 /** Starts connecting the cache store client; reconnects stay automatic. */
