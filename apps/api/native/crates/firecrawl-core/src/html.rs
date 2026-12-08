@@ -12,13 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use kuchikiki::{
-  NodeRef, Selectors,
-  iter::{NodeEdge, NodeIterator},
-  parse_html,
-  traits::TendrilSink,
-};
-use nodesig::{SignatureMode, get_node_signature};
+use kuchikiki::{NodeRef, Selectors, iter::NodeIterator, parse_html, traits::TendrilSink};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -404,7 +398,6 @@ pub struct TransformHtmlOptions {
   #[serde(default)]
   pub exclude_tags: Vec<String>,
   pub only_main_content: bool,
-  pub omce_signatures: Option<Vec<String>>,
 }
 
 struct ImageSource {
@@ -501,51 +494,6 @@ pub fn transform_document(
   }
   while let Ok(x) = document.select_first("script") {
     x.as_node().detach();
-  }
-
-  // OMCE first
-  if opts.only_main_content {
-    if let Some(signatures) = opts.omce_signatures.as_ref() {
-      let mut nodes_to_drop: Vec<NodeRef> = Vec::new();
-
-      let modes = signatures
-        .iter()
-        .filter_map(|x| x.split(':').nth(1))
-        .map(|x| Into::<SignatureMode>::into(x.to_string()))
-        .collect::<HashSet<_>>();
-
-      for mode in modes {
-        let matcher = format!(":{}:", Into::<String>::into(mode));
-        let signatures = signatures
-          .iter()
-          .filter(|x| x.contains(&matcher))
-          .cloned()
-          .collect::<HashSet<_>>();
-
-        for edge in document.traverse() {
-          match edge {
-            NodeEdge::Start(_) => {}
-            NodeEdge::End(node) => {
-              if node.as_element().is_none() {
-                continue;
-              }
-              if node.text_contents().trim().is_empty() {
-                continue;
-              }
-
-              let signature = get_node_signature(&node, mode);
-              if signatures.contains(&signature) {
-                nodes_to_drop.push(node);
-              }
-            }
-          }
-        }
-      }
-
-      for node in nodes_to_drop {
-        node.detach();
-      }
-    }
   }
 
   for x in opts.exclude_tags.iter() {
@@ -1051,7 +999,6 @@ mod tests {
       include_tags: Vec::new(),
       exclude_tags: Vec::new(),
       only_main_content,
-      omce_signatures: None,
     })
     .expect("transform_html should succeed")
   }

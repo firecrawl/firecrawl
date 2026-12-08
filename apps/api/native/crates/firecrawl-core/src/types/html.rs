@@ -36,9 +36,6 @@ pub struct DeriveCoreHtmlRequest {
   pub include_tags: Vec<String>,
   #[serde(default)]
   pub exclude_tags: Vec<String>,
-  /// Optional node signatures to drop during HTML cleaning.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub drop_signatures: Option<Vec<String>>,
   pub need_metadata: bool,
   pub need_links: bool,
   pub need_images: bool,
