@@ -23,6 +23,8 @@ import {
 const ROOT = join(import.meta.dirname, "..");
 const SRC = join(ROOT, "src");
 const CONFIG_FILE = "src/config.ts";
+// Reads the keys its callers declare with defineEnv.
+const ENV_READER = "src/service/env.ts";
 
 function files(dir: string): Array<string> {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -93,7 +95,15 @@ for (const name of Object.keys(DEPENDENCIES)) {
 
 const HOLE = "\uE000";
 
-// A template literal's text with each substitution replaced by HOLE.
+function isConcatenation(node: ts.Node): node is ts.BinaryExpression {
+  return (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.PlusToken
+  );
+}
+
+// A literal's text with each substitution or non-literal operand of a
+// string concatenation replaced by HOLE.
 function literalText(node: ts.Node): string | undefined {
   if (ts.isStringLiteralLike(node)) {
     return node.text;
@@ -103,6 +113,19 @@ function literalText(node: ts.Node): string | undefined {
       node.head.text,
       ...node.templateSpans.map(span => span.literal.text),
     ].join(HOLE);
+  }
+  if (isConcatenation(node) && !isConcatenation(node.parent)) {
+    const parts: Array<string> = [];
+    const flatten = (part: ts.Node): void => {
+      if (isConcatenation(part)) {
+        flatten(part.left);
+        flatten(part.right);
+        return;
+      }
+      parts.push(literalText(part) ?? HOLE);
+    };
+    flatten(node);
+    return parts.join("");
   }
   return undefined;
 }
@@ -158,25 +181,51 @@ function isDocumentationLink(node: ts.Node, file: string): boolean {
   );
 }
 
-function envKeyOf(node: ts.Node, inConfig: boolean): string | undefined {
-  if (inConfig && ts.isPropertyAssignment(node)) {
+function isProcessEnv(node: ts.Node): boolean {
+  return node.getText() === "process.env";
+}
+
+// Env keys read or declared at node. undefined marks a read whose key is
+// not a literal.
+function envKeysOf(
+  node: ts.Node,
+  declaresEnv: boolean,
+): Array<string | undefined> {
+  if (declaresEnv && ts.isPropertyAssignment(node)) {
     return ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)
-      ? node.name.text
-      : undefined;
+      ? [node.name.text]
+      : [];
+  }
+  if (ts.isPropertyAccessExpression(node) && isProcessEnv(node.expression)) {
+    return [node.name.text];
+  }
+  if (ts.isElementAccessExpression(node) && isProcessEnv(node.expression)) {
+    return ts.isStringLiteralLike(node.argumentExpression)
+      ? [node.argumentExpression.text]
+      : [undefined];
   }
   if (
-    (ts.isPropertyAccessExpression(node) ||
-      ts.isElementAccessExpression(node)) &&
-    node.expression.getText() === "process.env"
+    ts.isObjectBindingPattern(node) &&
+    ts.isVariableDeclaration(node.parent) &&
+    node.parent.initializer !== undefined &&
+    isProcessEnv(node.parent.initializer)
   ) {
-    if (ts.isPropertyAccessExpression(node)) {
-      return node.name.text;
-    }
-    return ts.isStringLiteralLike(node.argumentExpression)
-      ? node.argumentExpression.text
-      : undefined;
+    return node.elements.map(element => {
+      if (element.dotDotDotToken !== undefined) {
+        return undefined;
+      }
+      const property = element.propertyName ?? element.name;
+      if (ts.isComputedPropertyName(property)) {
+        return ts.isStringLiteralLike(property.expression)
+          ? property.expression.text
+          : undefined;
+      }
+      return ts.isIdentifier(property) || ts.isStringLiteral(property)
+        ? property.text
+        : undefined;
+    });
   }
-  return undefined;
+  return [];
 }
 
 const ENV_KEY =
@@ -192,7 +241,16 @@ for (const path of files(SRC)) {
     ts.ScriptTarget.Latest,
     true,
   );
-  for (const node of nodes(source)) {
+  const all = nodes(source);
+  const declaresEnv =
+    file === CONFIG_FILE ||
+    all.some(
+      node =>
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "defineEnv",
+    );
+  for (const node of all) {
     if (isDocumentationLink(node, file)) {
       seenDocumentationFiles.add(file);
       continue;
@@ -206,11 +264,18 @@ for (const path of files(SRC)) {
         }
       }
     }
-    const envKey = envKeyOf(node, file === CONFIG_FILE);
-    if (envKey !== undefined && ENV_KEY.test(envKey)) {
-      seenEnvKeys.add(envKey);
-      if (!Object.hasOwn(ENV_KEYS, envKey)) {
-        problems.push(`${where(node)}: env key ${envKey} is not reviewed`);
+    for (const envKey of envKeysOf(node, declaresEnv)) {
+      if (envKey === undefined) {
+        if (file !== ENV_READER) {
+          problems.push(
+            `${where(node)}: reads an env key that is not a literal`,
+          );
+        }
+      } else if (ENV_KEY.test(envKey)) {
+        seenEnvKeys.add(envKey);
+        if (!Object.hasOwn(ENV_KEYS, envKey)) {
+          problems.push(`${where(node)}: env key ${envKey} is not reviewed`);
+        }
       }
     }
   }
