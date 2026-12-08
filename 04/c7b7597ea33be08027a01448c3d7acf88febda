@@ -1,0 +1,448 @@
+apps/api/src/__tests__/snips/v2/batch-scrape-origin.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-102
+.github/workflows/test-api-core.yml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 54
+.github/workflows/publish-dotnet-sdk.yml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 71-72,78-79,100,124,126-157,159
+apps/api/native/crates/firecrawl-kinded-macro/src/lib.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-316
+apps/php-sdk/tests/Unit/ChangeTrackingOriginTest.php
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 60-79
+apps/dot-net-sdk/Firecrawl.Tests/ModelsTests.cs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 510-524
+  s_6a7201d5c4fd9c::t_b062dec1c343b2 509
+apps/rust-sdk/README.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-5,64-75
+  s_6a7201d5c4fd9c::t_fe9e118d4e5b06 2,76-77
+apps/api/native/crates/firecrawl-core/src/types/kinded.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-260
+apps/api/src/__tests__/routes/error-code-metrics.routes.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-100
+apps/api/src/scraper/scrapeURL/transformers/query.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 396,407,432-438,474-480,505-511,543-549
+apps/api/native/deny.toml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-69
+apps/js-sdk/firecrawl/pnpm-workspace.yaml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 11-12,14,16
+apps/api/src/lib/error-serde.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 26,366-369
+  s_6a7201d5c4fd9c::t_376808a5066f5b 370-371
+apps/ruby-sdk/lib/firecrawl/models/product_profile.rb
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 29-30,36,53-54,59-61
+apps/api/.dockerignore
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 4-6
+apps/api/src/scraper/scrapeURL/error.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 56-91,290-296,344,360-364,529-537,541-543
+apps/api/src/scraper/scrapeURL/lib/jsonExtract.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 209
+apps/js-sdk/firecrawl/src/__tests__/unit/v2/product.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 162-189
+apps/java-sdk/src/test/java/com/firecrawl/ProductAvailabilityTest.java
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-115
+apps/php-sdk/src/Version.php
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 9
+apps/python-sdk/firecrawl/v2/types.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 301-304,308,769-780,791
+apps/api/native/crates/firecrawl-core/src/telemetry/properties.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-207
+apps/api/src/services/worker/team-semaphore.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 188,226-236,363-370
+apps/api/native/hegel.toml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-4
+apps/java-sdk/src/main/java/com/firecrawl/models/ProductVariant.java
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 4,16-21,31-43
+apps/python-sdk/firecrawl/__tests__/unit/v2/methods/test_video_format.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-52
+apps/api/src/search/scrape.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 22,196,206,208-209,213-221,227-228,243-244,257-310
+apps/python-sdk/firecrawl/v2/methods/aio/crawl.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 270-271,274-276
+apps/api/src/services/worker/nuq-router.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 7-10,216-221,225-232,643,734-735,739-742
+  s_6a7201d5c4fd9c::t_2079f3718bf754 743
+apps/rust-sdk/CHANGELOG.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-24
+apps/go-sdk/models.go
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 109,111,124-126
+apps/api/src/services/redis.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 2,6-10,13,105-117,119-131,135-171,173,182
+apps/go-sdk/origin_test.go
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 20-39
+apps/go-html-to-md-service/Dockerfile
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 2
+apps/js-sdk/firecrawl/src/v1/index.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 8,672
+apps/nuq-postgres/nuq.sql
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 278-288
+apps/python-sdk/firecrawl/__tests__/unit/v2/methods/test_product.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 87-128
+apps/go-sdk/options_test.go
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 67-88
+apps/api/native/crates/firecrawl-core/src/html.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-1150
+apps/api/src/service/index.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 146
+apps/local/Cargo.toml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 25-27,35
+apps/api/native/crates/firecrawl-core/src/telemetry/propagation.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-144
+apps/ruby-sdk/lib/firecrawl/models/query_format.rb
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 72-98
+apps/api/Dockerfile
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 2-5,15,36-50,57-73,89-92,112-126,136,142
+apps/api/src/exports/redis.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 5,9
+.github/workflows/test-server.yml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 114
+.github/workflows/native-rust.yml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-110
+apps/api/native/crates/firecrawl-core/examples/verify_telemetry.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-374
+apps/api/native/crates/firecrawl-core/src/parsers/pdf.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-77
+apps/api/src/controllers/v2/search.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 23,504-505
+  s_6a7201d5c4fd9c::t_d350a5a7db61ac 506-507
+apps/dot-net-sdk/Firecrawl/Models/VideoFormat.cs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-48
+apps/api/src/lib/error-serde.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 43,91
+apps/api/src/controllers/v2/request-schemas.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 136-146,188-201,362,394
+apps/api/src/scraper/scrapeURL/engines/utils/downloadFile.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 185-189,196-198,213,261
+apps/api/src/scraper/scrapeURL/lib/handoffFeatureFlags.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 7-8
+apps/dot-net-sdk/Firecrawl/Firecrawl.csproj
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 11,14
+apps/api/src/__tests__/snips/v2/crawl-child-origin.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-68
+apps/api/native/crates/firecrawl-core/src/napi_exports/logging.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-265
+apps/api/src/lib/error.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 51
+apps/api/src/service/core-parts.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 358
+apps/local/scripts/vendor-native.sh
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 2-3,7-8,12-84
+apps/api/native/crates/firecrawl-core/src/crawler.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-1390
+apps/api/src/lib/http-metrics.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-2,5,17-69
+  s_6a7201d5c4fd9c::t_c959605f086d9b 70
+apps/api/src/scraper/scrapeURL/transformers/query.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 218-220,358
+apps/go-sdk/version.go
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 12
+apps/go-sdk/product_availability_test.go
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-103
+apps/api/src/lib/error-traits.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 25,110,130,245-249,588-610
+  s_6a7201d5c4fd9c::t_5235a7f22715b3 611
+.github/workflows/docker-build.yml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 14
+apps/dot-net-sdk/Firecrawl/Models/ProductProfile.cs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 69-71,73-74,94-107
+  s_6a7201d5c4fd9c::t_1a8fab1da8a2e6 108
+apps/python-sdk/firecrawl/v2/utils/validation.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 6,469-480,652-653,677-678,729-730,762-763
+apps/api/native/crates/firecrawl-core/src/types/context.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-19
+apps/api/native/crates/firecrawl-kinded-macro/Cargo.toml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-18
+apps/api/src/lib/generic-ai.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 103
+apps/local/src/crawl.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 274-276
+apps/api/native/package.json
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 27,32-33,51
+apps/api/src/scraper/scrapeURL/engines/index.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 392-415
+apps/dot-net-sdk/Firecrawl.Tests/JobStatusPaginationTests.cs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-90
+apps/api/src/controllers/v2/crawl.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 151
+apps/python-sdk/firecrawl/v2/methods/batch.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 245-246,249-251
+apps/dot-net-sdk/Firecrawl/FirecrawlClient.cs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 173-174,182,184,276-277,285,287,824,846,888-891,912-915,954
+apps/api/src/controllers/__tests__/url-schema.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 52-64
+apps/api/native/crates/firecrawl-core/src/lib.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-13
+.github/workflows/test-local.yml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 9-10
+apps/api/native/rust-toolchain.toml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-4
+apps/api/src/lib/crawl-scope.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1
+apps/api/src/scraper/scrapeURL/transformers/promptInjectionGuard.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 29
+apps/js-sdk/firecrawl/src/v2/types.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 65-80,105,581-582
+apps/api/native/crates/firecrawl-core/src/napi_exports/mod.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-3
+apps/local/README.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-5,247,253
+apps/api/native/crates/firecrawl-core/src/types/parsers.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-137
+apps/php-sdk/README.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-5,131-139
+  s_6a7201d5c4fd9c::t_a6590ec684db1c 140-141
+apps/api/src/search/scrape.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 10-15,215,241,258,274-350
+apps/rust-sdk/Cargo.toml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3,8
+apps/api/native/crates/firecrawl-core/src/types/input.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-142
+apps/elixir-sdk/mix.exs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 16
+apps/api/src/lib/concurrency-limit.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 334,434
+apps/api/package.json
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 180
+apps/api/native/crates/firecrawl-core/src/telemetry/tests.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-250
+apps/js-sdk/firecrawl/src/__tests__/unit/v1/origin-version.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-39
+apps/api/native/crates/firecrawl-core/src/telemetry/zdr.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-235
+apps/api/native/crates/firecrawl-core/src/types/properties.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-320
+apps/api/src/lib/concurrency-queue-reconciler.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 24-25,137-139,141-168,171-173,175-181,183,187-190,192-202,204-205,207-215,218-226,230-233,236
+apps/python-sdk/setup.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 25,67
+apps/api/src/__tests__/snips/v2/crawl-enqueue-origin.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-230
+apps/api/src/controllers/v2/batch-scrape.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 320
+apps/api/src/services/worker/scrape-worker.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 51,1816-1829
+apps/api/src/controllers/v2/queue-status.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-6,84-89
+apps/test-site/pnpm-workspace.yaml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 11-12
+apps/api/native/crates/firecrawl-core/src/types/html.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-64
+apps/api/src/search/v2/index.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 4-14,23-26,28,69-83,222,269-300,335-478
+  s_6a7201d5c4fd9c::t_b52ffd09d7ccf2 479-480
+apps/php-sdk/composer.json
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 4
+apps/ruby-sdk/firecrawl-sdk.gemspec
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 11-15
+apps/api/src/search/v2/index.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-7,9,35,58-59,62,66,72-94,116
+apps/go-sdk/README.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-5,113
+  s_6a7201d5c4fd9c::t_30ba4de92dca35 114
+apps/api/native/crates/firecrawl-core/src/parsers/document.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-421
+apps/api/src/controllers/v2/scrape.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 23,358
+apps/php-sdk/src/Models/Product.php
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 88,93,96-97,122
+README.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 42,44,46,48-50,52,58,60-62,68,70-73,135,362,364,502-581,596
+.github/workflows/scrape-evals.yml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 21-22,24-33,38,46-48,54-55,57,61-71,104-105,107-116,121,129-131,137-138,140,144-154
+apps/api/src/lib/crawl-regex.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 6-8
+apps/api/src/scraper/scrapeURL/lib/__tests__/removeUnwantedElements.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-74
+apps/api/native/core-types.d.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-72
+apps/api/src/config.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 40-42
+apps/api/native/crates/firecrawl-core/src/types/error.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-213
+apps/api/src/service/modules.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 912-921
+  s_6a7201d5c4fd9c::t_ba6ed082339239 908-911
+apps/api/src/service/modules.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 567-575,587-592,749-751,835-836
+  s_6a7201d5c4fd9c::t_f375143949a5bc 837
+apps/dot-net-sdk/Firecrawl.Tests/ProductAvailabilityTests.cs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-97
+apps/api/src/scraper/scrapeURL/lib/promptInjectionGuard.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 12,209,218,233-234
+apps/api/src/services/queue-jobs.hooks.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 44-46,441-461
+  s_6a7201d5c4fd9c::t_a88605f7e67861 462
+.github/workflows/warm-ci-cache.yml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 79
+apps/java-sdk/src/main/java/com/firecrawl/models/ScrapeOptions.java
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 127
+apps/api/native/crates/firecrawl-core/src/telemetry/scope.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-85
+apps/api/src/scraper/scrapeURL/engines/index.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 21,427-438
+  s_6a7201d5c4fd9c::t_3990475ff06fe5 439-441
+apps/api/native/.gitignore
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 113-115
+apps/api/src/scraper/scrapeURL/lib/removeUnwantedElements.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 26,53,68-70,73,174-177,179-183
+apps/python-sdk/firecrawl/__tests__/unit/v2/methods/test_pagination.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 9,1004-1058
+  s_6a7201d5c4fd9c::t_bd5595210c6d4e 1059-1060
+apps/api/native/crates/firecrawl-core/src/types/ts_bindings.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-91
+apps/python-sdk/firecrawl/v2/methods/aio/batch.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 204-205,208-210
+apps/api/src/controllers/v2/types.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1270,2381,2386
+apps/go-sdk/options.go
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 72-102
+apps/api/src/services/redis.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-169
+apps/api/native/crates/firecrawl-core/src/telemetry/mod.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-242
+apps/api/src/service/http.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 166-168
+apps/js-sdk/firecrawl/src/__tests__/unit/v2/video-format.unit.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-44
+apps/local/build.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1,13
+apps/api/native/crates/firecrawl-core/src/napi_exports/wrappers.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-711
+apps/api/src/scraper/scrapeURL/engines/pdf/index.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 8,127-129
+apps/java-sdk/src/test/java/com/firecrawl/VideoFormatMockTest.java
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-79
+apps/api/native/src/lib.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1
+apps/ruby-sdk/test/firecrawl/client_test.rb
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 185-201,291,295-337,582-584,592
+apps/elixir-sdk/README.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-5
+apps/api/src/scraper/scrapeURL/hooks.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 532
+apps/api/native/crates/firecrawl-core/Cargo.toml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-82
+apps/api/native/crates/firecrawl-core/src/napi_exports/utils.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-5
+apps/api/src/service/llm-providers.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 38-39
+apps/api/src/search/execute.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 292,617,623
+apps/local/src/lib.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-4,6-7,11-16,18-32,34-35
+apps/rust-sdk/src/search.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 385-402
+  s_6a7201d5c4fd9c::t_2a368f806503ae 384
+apps/python-sdk/firecrawl/types.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 57-58,165-166
+apps/php-sdk/CHANGELOG.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 8-22
+apps/java-sdk/README.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-5,87,93,102,165-166,485,492
+apps/api/native/crates/firecrawl-core/examples/ts_bindings.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-10
+apps/api/src/controllers/v2/crawl-params-preview.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 110
+apps/api/src/routes/shared.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 14-15,22,472-482
+  s_6a7201d5c4fd9c::t_3ca7cc645af847 483
+apps/api/native/crates/firecrawl-core/src/parsers/mod.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-2
+apps/api/src/exports/telemetry.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 16
+apps/java-sdk/build.gradle.kts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 7,48
+apps/php-sdk/src/Models/ScrapeOptions.php
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 10,48,103,110,169
+apps/python-sdk/firecrawl/__init__.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 52
+apps/python-sdk/pyproject.toml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 8,55-56
+apps/elixir-sdk/openapi.json
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 10817-10818
+apps/python-sdk/README.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-5
+apps/ruby-sdk/lib/firecrawl/version.rb
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 4
+apps/ruby-sdk/README.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-5,79
+  s_6a7201d5c4fd9c::t_6978695233a72c 80
+apps/api/native/crates/firecrawl-core/src/types/mod.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-25
+apps/api/src/service/core-parts.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 121-147,149-156
+apps/php-sdk/src/Models/VideoFormat.php
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-58
+apps/php-sdk/tests/Unit/ModelsTest.php
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 23,211,216-254,516-529
+  s_6a7201d5c4fd9c::t_0355618c2d8436 530
+apps/api/pnpm-workspace.yaml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 80-81,116-118
+apps/api/src/lib/url-utils.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 42-45,69
+apps/js-sdk/firecrawl/README.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-5
+apps/python-sdk/firecrawl/v2/methods/crawl.py
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 343-344,347-349
+SELF_HOST.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 85
+apps/api/native/crates/firecrawl-core/src/xml.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-180
+apps/api/src/scraper/scrapeURL/transformers/llmExtract.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 30,59,573-574,649-655,658-662,1289,1454,1460,1504,1581,1587,1712,1714-1719,1820,1822-1827
+apps/java-sdk/src/main/java/com/firecrawl/client/FirecrawlClient.java
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 40
+apps/api/native/crates/firecrawl-core/src/telemetry/zdr_otel.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-389
+apps/rust-sdk/src/scrape.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 11,113-115,752-784,1044-1059
+  s_6a7201d5c4fd9c::t_ec75e0154db481 1060-1062
+apps/rust-sdk/src/types.rs
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 344-373,375,380,383-384,937-940,954-959,1547-1615
+  s_6a7201d5c4fd9c::t_b0a9a128d04191 1616
+apps/api/native/Cargo.toml
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-3,5,7-9,12,14-16,19,21-26,28-29,31,33,36-38,40,44,46,48-80,83-98
+apps/dot-net-sdk/README.md
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-5,89
+  s_6a7201d5c4fd9c::t_d33d5897bf60a5 90
+apps/java-sdk/src/main/java/com/firecrawl/models/ProductAvailability.java
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3,5,13-14,17-32,37
+apps/java-sdk/src/main/java/com/firecrawl/models/VideoFormat.java
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-59
+apps/js-sdk/firecrawl/package.json
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 3-4,50-51
+apps/api/src/search/execute.test.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 270-296
+apps/api/src/lib/job-metrics.ts
+  s_6a7201d5c4fd9c::t_3c34d2ea404c75 1-3,11-82
+apps/api/.env.example
+  s_6a7201d5c4fd9c::t_d73bebb4283ab0 41-42
+apps/api/native/Cargo.lock
+  s_6a7201d5c4fd9c::t_176250dbe057b7 91,102,127-143,150-172,179-184,251-256,273-274,333-341,348-357,382-391,490,531-551,651-656,716-717,719-723,732,736-737,742-744,747,749,751,754-755,757,761,763,768-788,796,808,810,815-820,929-939,971-982,984-1016,1036-1080,1090-1147,1315-1320,1327-1335,1380-1381,1383,1386-1393,1397-1398,1400,1402-1406,1410-1411,1413-1416,1419-1420,1422-1426,1429-1430,1432-1478,1484-1495,1574-1582,1605-1613,1624-1634,1723-1724,1726,1758-1763,1785-1861,1916-1917,1926-1927,1936,1946-1947,1963-1964,1966,1969-1970,1972,2022-2044,2221-2270,2292-2378,2389-2407,2416-2417,2419,2422-2435,2440,2442,2445,2449-2450,2506-2525,2578-2587,2612-2621,2628-2633,2642,2653-2654,2670-2696,2719-2727,2750-2758,2855-2940,2942-2945,2948-2959,2989-3003,3012-3014,3017,3021-3049,3101-3106,3109,3111,3156-3161,3168-3192,3215-3225,3258-3267,3284-3285,3290-3298,3305-3313,3373-3381,3391-3460,3605
+apps/api/pnpm-lock.yaml
+  s_6a7201d5c4fd9c::t_2e9452f3fbb5fd 41-42,60,223-224,2504-2505,3960-3961,3972-3973,5671,5855,6363,6967,7169,7171
+apps/js-sdk/firecrawl/pnpm-lock.yaml
+  s_6a7201d5c4fd9c::t_f467f8f647eb67 10-11,26,29,220-221,709-710,847-849,1232,1450,1452,1572,1574,1577,1588-1590,1623,1625,1725,1727,1862
+apps/local/Cargo.lock
+  s_6a7201d5c4fd9c::t_1bee3f34e9d1f1 709,904-923,936,984,986,1609,1613,1813-1814,1923-1924,1933-1934,1943,1953-1954,1971,1973,2490,2494-2495,2698,2709-2710,3080,3082,3262-3263
+apps/rust-sdk/Cargo.lock
+  s_6a7201d5c4fd9c::t_8e88825da6baa3 59,61,109,231,266,268,348,350,626,628,701,703,707,709,757,759,763,896,898,1117,1119,1152,1154,1357,1359,1362,1528,1530,1540,1545,1547,1551,1677,1679,1684,1823,1856-1861,1868,1879,1888,1918-1926,1949
+apps/test-site/pnpm-lock.yaml
+  s_6a7201d5c4fd9c::t_9f0bf412a61169 11,939-940,1976,2768,2771
+examples/scrape_and_analyze_airbnb_data_e2b/package-lock.json
+  s_6a7201d5c4fd9c::t_e96c7a7ac9d2e8 1312-1314
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "04c7b7597ea33be08027a01448c3d7acf88febda",
+  "prompts": {},
+  "sessions": {
+    "s_6a7201d5c4fd9c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cc25e5bc-9ab3-420e-8413-1c98a5787305",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Abimael Martell <1450169+abimaelmartell@users.noreply.github.com>"
+    }
+  }
+}
