@@ -16,6 +16,7 @@ vi.mock("./logger", () => ({
 }));
 
 import { checkVendor, evaluateVendor, VENDORS } from "./vendors";
+import type { RequestContext } from "../service/request-context";
 import type { VendorId } from "./vendors";
 
 async function checkCount(labels: Record<string, string>) {
@@ -98,6 +99,12 @@ describe("evaluateVendor", () => {
     }
   });
 
+  it("would deny an allowed third-party vendor for region under usOnly", () => {
+    expect(
+      evaluateVendor({ usOnly: true, allowedVendors: ["openai"] }, "openai"),
+    ).toEqual({ wouldDeny: true, reason: "region" });
+  });
+
   it("checks the allowed list before the region", () => {
     expect(
       evaluateVendor({ usOnly: true, allowedVendors: ["searxng"] }, "openai"),
@@ -154,12 +161,18 @@ describe("checkVendor", () => {
     const labels = { vendor: "openai", would_deny: "true", reason: "region" };
     const before = await checkCount(labels);
 
-    expect(checkVendor({ usOnly: true, teamId: "team-1" }, "openai")).toEqual({
+    const ctx: RequestContext = {
+      teamId: "team-1",
+      zeroDataRetention: false,
+      usOnly: true,
+    };
+    expect(checkVendor(ctx, "openai")).toEqual({
       wouldDeny: true,
       reason: "region",
     });
 
     expect(await checkCount(labels)).toBe(before + 1);
+    expect(mocks.warn).toHaveBeenCalledTimes(1);
     expect(mocks.warn.mock.calls[0][1]).toMatchObject({
       teamId: "team-1",
       vendor: "openai",

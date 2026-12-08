@@ -110,7 +110,11 @@ export function checkVendor(
       would_deny: String(evaluation.wouldDeny),
       reason: evaluation.reason ?? "none",
     });
-    if (evaluation.wouldDeny) {
+  } catch {
+    // The warn line below still runs when counting fails.
+  }
+  if (evaluation.wouldDeny) {
+    try {
       // Root logger with no request content, so the line is kept for every team.
       logger.warn("Request context would deny this vendor", {
         module: "vendors",
@@ -118,9 +122,9 @@ export function checkVendor(
         vendor,
         reason: evaluation.reason,
       });
+    } catch {
+      return evaluation;
     }
-  } catch {
-    return evaluation;
   }
   return evaluation;
 }
