@@ -58,7 +58,7 @@ const vendorCheckTotal = new Counter({
   labelNames: ["vendor", "would_deny", "reason"] as const,
 });
 
-/** Decides whether a request context would deny a vendor. Pure; operator-hosted vendors are never denied. */
+/** Decides whether a request context would deny a vendor. Pure; operator-hosted vendors skip both the allowed list and the region check, since the operator runs them. */
 export function evaluateVendor(
   ctx: { usOnly?: boolean; allowedVendors?: ReadonlyArray<string> },
   vendor: VendorId,
