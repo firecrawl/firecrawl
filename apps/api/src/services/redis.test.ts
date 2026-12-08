@@ -150,6 +150,51 @@ describe("redisEvictBulkConnection", () => {
     ]);
     expect(settled).toBe("pending");
   });
+
+  it("queues a command while the store restarts and runs it once back", async () => {
+    const probe = net.createServer();
+    await new Promise<void>(resolve => {
+      probe.listen(0, "127.0.0.1", resolve);
+    });
+    const address = probe.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("Expected a TCP address");
+    }
+    await new Promise<void>(resolve => {
+      probe.close(() => resolve());
+    });
+
+    const { redisEvictBulkConnection } = await loadRedis(
+      `redis://127.0.0.1:${address.port}`,
+    );
+    cleanups.push(() => redisEvictBulkConnection.disconnect());
+    const pop = redisEvictBulkConnection.lpop("queue", 10);
+
+    const sockets: Array<net.Socket> = [];
+    const server = net.createServer(socket => {
+      sockets.push(socket);
+      socket.on("data", data => {
+        socket.write(
+          data.toString().toLowerCase().includes("info")
+            ? "$0\r\n\r\n"
+            : "*-1\r\n",
+        );
+      });
+    });
+    cleanups.push(() => {
+      sockets.forEach(socket => socket.destroy());
+      server.close();
+    });
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, 2000);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(address.port, "127.0.0.1", resolve);
+    });
+
+    await expect(pop).resolves.toBeNull();
+  }, 15_000);
 });
 
 describe("redisCrawlStateConnection", () => {
