@@ -68,6 +68,9 @@ const emptyNonMainFrames = [
 // CMS-declared main content containers: nothing inside them is stripped as non-main.
 const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
 
+// Loading shells of the same platforms, stripped wherever they sit once a main content root exists.
+const mainContentRootShells = ["#divAjaxProgress", ".cp-Splash-wrapper"];
+
 const forceIncludeMainTags = [
   "#main",
   ...mainContentRoots,
@@ -171,6 +174,10 @@ export const htmlTransform = async (
   }
 
   if (scrapeOptions.onlyMainContent) {
+    if (soup(mainContentRoots.join(",")).length > 0) {
+      soup(mainContentRootShells.join(",")).remove();
+    }
+
     const forceIncludeFilter = forceIncludeMainTags
       .map(x => `:not(${x}):not(:has(${x}))`)
       .join("");

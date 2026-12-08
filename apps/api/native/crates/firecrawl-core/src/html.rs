@@ -378,6 +378,9 @@ const MAIN_CONTENT_ROOTS: [&str; 1] = ["[data-cprole=\"mainContentContainer\"]"]
 static MAIN_CONTENT_ROOT_SELECTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile(&MAIN_CONTENT_ROOTS.join(", ")).ok());
 
+// Loading shells of the same platforms, stripped wherever they sit once a main content root exists.
+const MAIN_CONTENT_ROOT_SHELLS: [&str; 2] = ["#divAjaxProgress", ".cp-Splash-wrapper"];
+
 const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
   "#main",
   "[data-cprole=\"mainContentContainer\"]",
@@ -555,6 +558,19 @@ pub fn transform_document(
   }
 
   if opts.only_main_content {
+    let has_main_root = document
+      .select(&MAIN_CONTENT_ROOTS.join(", "))
+      .is_ok_and(|mut roots| roots.next().is_some());
+    if has_main_root {
+      let shells: Vec<_> = document
+        .select(&MAIN_CONTENT_ROOT_SHELLS.join(", "))
+        .map_err(|_| "Failed to select loading shells")?
+        .collect();
+      for shell in shells {
+        shell.as_node().detach();
+      }
+    }
+
     for x in EXCLUDE_NON_MAIN_TAGS.iter() {
       let x: Vec<_> = document
         .select(x)
@@ -1146,5 +1162,42 @@ mod tests {
     assert!(main_only.contains("Department list"));
     assert!(!main_only.contains("Site navigation"));
     assert!(!main_only.contains("Footer quick links"));
+  }
+
+  #[test]
+  fn strips_civicplus_loading_shells_only_when_main_content_root_exists() {
+    let civicplus = r#"
+      <html>
+        <body>
+          <div id="divAjaxProgress" style="display: none;"><p>Ajax loading shell</p></div>
+          <div data-cprole="mainContentContainer" id="moduleContent">
+            <div class="cp-Splash-wrapper"><h2>Inner splash title</h2></div>
+            <div class="widget editor pageStyles"><p>Property tax editor content</p></div>
+          </div>
+          <div id="SplashMessageWrapper" class="cp-Splash-wrapper">
+            <div role="dialog" class="hidden cp-Splash"><h2>Splash loading title</h2></div>
+          </div>
+        </body>
+      </html>
+    "#;
+
+    let main_only = transform(civicplus, true);
+    assert!(main_only.contains("Property tax editor content"));
+    assert!(!main_only.contains("Ajax loading shell"));
+    assert!(!main_only.contains("Inner splash title"));
+    assert!(!main_only.contains("Splash loading title"));
+
+    let full = transform(civicplus, false);
+    assert!(full.contains("Ajax loading shell"));
+
+    let other = r#"
+      <html>
+        <body>
+          <main id="main"><p>Article body</p></main>
+          <div id="divAjaxProgress"><p>Unrelated progress text</p></div>
+        </body>
+      </html>
+    "#;
+    assert!(transform(other, true).contains("Unrelated progress text"));
   }
 }
