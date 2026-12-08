@@ -1,5 +1,6 @@
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { register } from "prom-client";
 import { coreLlmProviderNames } from "../service/llm-providers";
 import type {
   LlmModel,
@@ -37,6 +38,7 @@ async function loadFresh(
   }> = [],
 ) {
   vi.resetModules();
+  register.clear();
   const { createService, replaceService } =
     await import("../service/service.js");
   const genericAi = await import("./generic-ai.js");
