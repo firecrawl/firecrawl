@@ -170,10 +170,11 @@ SELECT cron.schedule('nuq_reindex_queue_scrape_failed_standalone',      '40 8 * 
 SELECT cron.schedule('nuq_reindex_queue_scrape_group_id',               '40 9 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_group_id_idx;$$);
 SELECT cron.schedule('nuq_reindex_queue_scrape_group_failed_listing',   '40 10 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_group_failed_listing_idx;$$);
 
--- Watchdog: cancel any nuq REINDEX CONCURRENTLY or concurrent invalid-index
--- drop that has been running > 18 min. Acts as the safety net since
--- statement_timeout cannot be set inline with CONCURRENTLY commands. Slots are
--- 20 min apart, so 1 min cadence + 18 min threshold caps runtime under 20 min.
+-- Watchdog: cancel stuck nuq REINDEX CONCURRENTLY (> 18 min) or concurrent
+-- invalid-index drops (> 5 min). Acts as the safety net since
+-- statement_timeout cannot be set inline with CONCURRENTLY commands. Reindex
+-- slots are 20 min apart (:00/:20/:40), and drop workers only start up to
+-- :11/:31/:51, so the 5 min cap guarantees drops finish before the next slot.
 SELECT cron.schedule('nuq_maintenance_watchdog', '* * * * *', $$
   SELECT pg_cancel_backend(pid)
   FROM pg_stat_activity
@@ -181,18 +182,24 @@ SELECT cron.schedule('nuq_maintenance_watchdog', '* * * * *', $$
     AND state <> 'idle'
     AND (backend_type = 'client backend' OR backend_type LIKE 'pg_cron%')
     AND (
-      query ILIKE 'REINDEX INDEX CONCURRENTLY nuq.%'
-      OR query ILIKE 'DROP INDEX CONCURRENTLY IF EXISTS nuq.%'
-    )
-    AND now() - query_start > interval '18 minutes';
+      (
+        query ILIKE 'REINDEX INDEX CONCURRENTLY nuq.%'
+        AND now() - query_start > interval '18 minutes'
+      )
+      OR (
+        query ILIKE 'DROP INDEX CONCURRENTLY IF EXISTS nuq.%'
+        AND now() - query_start > interval '5 minutes'
+      )
+    );
 $$);
 
 -- Invalid index sweeper: a cancelled or failed REINDEX INDEX CONCURRENTLY
 -- leaves behind an invalid _ccnew/_ccold index; if cancelled after the build
 -- phase it stays indisready=true and incurs write and autovacuum overhead
 -- forever. Because DROP INDEX CONCURRENTLY cannot run inside a transaction or
--- DO block, this even-minute sweeper schedules a single-statement odd-minute
--- worker job (never colliding with :00/:20/:40 reindex starts) to drop one
+-- DO block, this even-minute sweeper schedules a single-statement worker job
+-- on odd minutes in :01-:11, :21-:31, and :41-:51 (bounded to 5 min by the
+-- watchdog so it always finishes before :20/:40/:00 reindex slots) to drop one
 -- invalid artifact at a time using ShareUpdateExclusiveLock only, then
 -- unschedules the worker once clean.
 SELECT cron.schedule('nuq_cleanup_invalid_indexes', '*/2 * * * *', $$
@@ -216,7 +223,7 @@ SELECT cron.schedule('nuq_cleanup_invalid_indexes', '*/2 * * * *', $$
       FROM pg_stat_activity
       WHERE pid <> pg_backend_pid()
         AND state <> 'idle'
-        AND query ~* '^[[:space:]]*REINDEX[[:space:]]+'
+        AND query ~* '^[[:space:]]*REINDEX[[:space:]]+.*("?nuq"?([.]|[[:space:]]*;?[[:space:]]*$))'
     ) OR EXISTS (
       SELECT 1
       FROM pg_stat_progress_create_index p
@@ -248,7 +255,7 @@ SELECT cron.schedule('nuq_cleanup_invalid_indexes', '*/2 * * * *', $$
         WHERE jobname = 'nuq_drop_invalid_index_worker'
           AND command = v_drop_cmd
       ) THEN
-        PERFORM cron.schedule('nuq_drop_invalid_index_worker', '1-59/2 * * * *', v_drop_cmd);
+        PERFORM cron.schedule('nuq_drop_invalid_index_worker', '1-11/2,21-31/2,41-51/2 * * * *', v_drop_cmd);
       END IF;
     ELSE
       IF EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'nuq_drop_invalid_index_worker') THEN
