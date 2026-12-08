@@ -65,6 +65,37 @@ describe("isSameDomain", () => {
   });
 });
 
+describe("isSameDomain with multi-part public suffixes", () => {
+  it("should return false for different domains under the same multi-part suffix", () => {
+    expect(
+      isSameDomain("https://example.co.uk", "https://attacker.co.uk"),
+    ).toBe(false);
+    expect(
+      isSameDomain("https://shop.example.com.au", "https://other.com.au"),
+    ).toBe(false);
+  });
+
+  it("should return true for a subdomain under a multi-part suffix", () => {
+    expect(
+      isSameDomain("https://blog.example.co.uk", "https://www.example.co.uk"),
+    ).toBe(true);
+  });
+
+  it("should return false for different sites on a hosting suffix", () => {
+    expect(
+      isSameDomain("https://alice.github.io", "https://bob.github.io"),
+    ).toBe(false);
+  });
+
+  it("should compare IP addresses and localhost as whole hosts", () => {
+    expect(isSameDomain("http://10.0.1.1", "http://192.168.1.1")).toBe(false);
+    expect(isSameDomain("http://10.0.1.1/a", "http://10.0.1.1/b")).toBe(true);
+    expect(isSameDomain("http://localhost:3000", "http://localhost")).toBe(
+      true,
+    );
+  });
+});
+
 describe("isSameSubdomain", () => {
   it("should return false for a subdomain", () => {
     const result = isSameSubdomain(
@@ -209,5 +240,22 @@ describe("resolveRedirects", () => {
       resolveRedirects("http://example.com", undefined, "map-redirect"),
     ).resolves.toBe("https://www.example.org/");
     expect(undiciFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("isSameSubdomain with multi-part public suffixes", () => {
+  it("should return false for a subdomain and the root domain", () => {
+    expect(
+      isSameSubdomain("https://sub.example.co.uk", "https://example.co.uk"),
+    ).toBe(false);
+  });
+
+  it("should return true for the same subdomain", () => {
+    expect(
+      isSameSubdomain(
+        "https://sub.example.co.uk",
+        "https://www.sub.example.co.uk",
+      ),
+    ).toBe(true);
   });
 });

@@ -1,6 +1,7 @@
 import { fetch as undiciFetch } from "undici";
 import { getSecureDispatcher } from "../scraper/scrapeURL/engines/utils/safeFetch";
 import { loadMock } from "../scraper/scrapeURL/lib/mock";
+import { parseHostname } from "./url-utils";
 
 export const protocolIncluded = (url: string) => {
   // if :// not in the start of the url assume http (maybe https?)
@@ -62,6 +63,24 @@ export const checkUrl = (url: string) => {
 };
 
 /**
+ * Splits a hostname into its registrable domain and the subdomain in front of it,
+ * using the public suffix list. Taking the last two labels instead treats
+ * multi-part suffixes such as co.uk or com.au as the domain, which makes
+ * example.co.uk and attacker.co.uk look like the same site.
+ *
+ * IP addresses and hosts without a registrable domain (e.g. localhost) are
+ * compared as a whole.
+ */
+const splitHostname = (hostname: string) => {
+  const cleaned = cleanHostname(hostname);
+  const parsed = parseHostname(cleaned);
+  if (parsed.isIp || !parsed.domain) {
+    return { domain: cleaned, subdomain: "" };
+  }
+  return { domain: parsed.domain, subdomain: parsed.subdomain ?? "" };
+};
+
+/**
  * Same domain check
  * It checks if the domain of the url is the same as the base url
  * It accounts true for subdomains and www.subdomains
@@ -77,16 +96,10 @@ export function isSameDomain(url: string, baseUrl: string) {
     return false;
   }
 
-  const domain1 = cleanHostname(parsed1.urlObj.hostname)
-    .split(".")
-    .slice(-2)
-    .join(".");
-  const domain2 = cleanHostname(parsed2.urlObj.hostname)
-    .split(".")
-    .slice(-2)
-    .join(".");
+  const host1 = splitHostname(parsed1.urlObj.hostname);
+  const host2 = splitHostname(parsed2.urlObj.hostname);
 
-  return domain1 === domain2;
+  return host1.domain === host2.domain;
 }
 
 export function isSameSubdomain(url: string, baseUrl: string) {
@@ -97,26 +110,11 @@ export function isSameSubdomain(url: string, baseUrl: string) {
     return false;
   }
 
-  const domain1 = cleanHostname(parsed1.urlObj.hostname)
-    .split(".")
-    .slice(-2)
-    .join(".");
-  const domain2 = cleanHostname(parsed2.urlObj.hostname)
-    .split(".")
-    .slice(-2)
-    .join(".");
-
-  const subdomain1 = cleanHostname(parsed1.urlObj.hostname)
-    .split(".")
-    .slice(0, -2)
-    .join(".");
-  const subdomain2 = cleanHostname(parsed2.urlObj.hostname)
-    .split(".")
-    .slice(0, -2)
-    .join(".");
+  const host1 = splitHostname(parsed1.urlObj.hostname);
+  const host2 = splitHostname(parsed2.urlObj.hostname);
 
   // Check if the domains are the same and the subdomains are the same
-  return domain1 === domain2 && subdomain1 === subdomain2;
+  return host1.domain === host2.domain && host1.subdomain === host2.subdomain;
 }
 
 export const checkAndUpdateURLForMap = (
