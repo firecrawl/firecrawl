@@ -34,7 +34,10 @@ def _prepare(urls: List[str], *, options: Optional[ScrapeOptions] = None, **kwar
     if not urls:
         raise ValueError("URLs list cannot be empty")
 
-    validated_urls = validate_batch_urls([u.strip() if isinstance(u, str) else u for u in urls])
+    validated_urls = validate_batch_urls(
+        [u.strip() if isinstance(u, str) else u for u in urls],
+        ignore_invalid_urls=kwargs.get("ignore_invalid_urls") is True,
+    )
     payload: Dict[str, Any] = {"urls": validated_urls}
     if options:
         opts = prepare_scrape_options(options)
