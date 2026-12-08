@@ -13,6 +13,7 @@ export {
 export {
   getRoutePattern,
   httpRequestDurationSeconds,
+  markErrorForMetrics,
 } from "../lib/http-metrics";
 export { jobDurationSeconds } from "../lib/job-metrics";
 export { startNodeRuntimeMetrics } from "../lib/node-runtime-metrics";
