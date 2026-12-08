@@ -21,6 +21,7 @@ import sys
 from typing import Literal
 from urllib.parse import urlparse
 
+import requests
 from firecrawl import (
     Firecrawl,
     FirecrawlError,
@@ -121,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise  # these would fail every URL, so stop
             except (
                 FirecrawlError,
+                requests.RequestException,  # timeouts and resets the SDK's retries didn't clear
                 ValidationError,
             ) as exc:  # report one bad page, go on
                 failures += 1

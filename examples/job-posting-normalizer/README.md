@@ -28,15 +28,15 @@ Each line of `postings.jsonl` is one posting:
 ```json
 {"url": "...", "ats": "greenhouse", "title": "...", "company": "...",
  "locations": ["..."], "remote": "hybrid", "employment_type": "Internship",
- "pay": {"min": 0, "max": 0, "currency": "USD", "period": "hour"},
+ "pay": {"min": 18, "max": 22, "currency": "USD", "period": "hour"},
  "requirements": ["..."], "nice_to_haves": ["..."], "apply_url": "..."}
 ```
 
 ## Notes
 
-- `pay` is only filled when the posting states it. The prompt tells the model to leave
-  missing fields empty rather than guess, and Pydantic rejects output that doesn't fit
-  the schema.
+- The prompt asks the model to leave `pay` and other missing fields empty unless the
+  posting states them, rather than guess. The output isn't checked against the page;
+  Pydantic only rejects output that doesn't fit the schema.
 - `only_main_content=False` keeps sidebars, where many boards put pay and location.
 - `wait_for=2000` gives JavaScript-rendered boards (Ashby, Workday) time to load.
 - One bad page doesn't stop the run: it's reported on stderr and the script exits

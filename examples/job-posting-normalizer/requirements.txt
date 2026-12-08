@@ -1,2 +1,2 @@
-firecrawl-py>=4.0
+firecrawl-py>=4.60.0
 pydantic>=2.0
