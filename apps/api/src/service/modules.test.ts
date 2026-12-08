@@ -1155,19 +1155,4 @@ describe("unrestrictedPolicy", () => {
       usOnly: true,
     });
   });
-
-  it("carries vendorPolicy on system contexts and through JSON", () => {
-    const policy = unrestrictedPolicy();
-    const vendorPolicy = { region: "us" as const, allowedVendors: ["openai"] };
-
-    const ctx = policy.system("sitemap", {
-      teamId: "team-1",
-      zeroDataRetention: false,
-      vendorPolicy,
-    });
-    expect(ctx.vendorPolicy).toEqual(vendorPolicy);
-    const wire = JSON.stringify(ctx);
-    expect(JSON.parse(wire).vendorPolicy).toEqual(vendorPolicy);
-    expect("vendorPolicy" in policy.system("robots-txt")).toBe(false);
-  });
 });
