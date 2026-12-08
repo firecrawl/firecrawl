@@ -14,14 +14,6 @@ export interface BaseCaller {
 /** The sender of a request, as authentication identified it. `req.caller` holds it. */
 export interface Caller extends BaseCaller {}
 
-/** Which outside vendors a request's processing may use. An absent field sets no limit. */
-export type VendorPolicy = {
-  /** Vendors must serve this region. */
-  region?: "us";
-  /** Vendor ids the request may use. */
-  allowedVendors?: Array<string>;
-};
-
 /** Everything the service itself reads about the terms a request runs under. */
 export interface BaseRequestContext {
   teamId: string;
@@ -29,6 +21,8 @@ export interface BaseRequestContext {
   zeroDataRetention: boolean;
   /** Restrict outbound processing and providers to US regions. */
   usOnly?: boolean;
+  /** Vendor ids this request may use. Absent means no limit. */
+  allowedVendors?: Array<string>;
   /**
    * Settings a request can be accepted with. An absent flag is off and an
    * absent value means the service's default.
@@ -40,7 +34,6 @@ export interface BaseRequestContext {
   skipCountryCheck?: boolean;
   /** Serve from cached sources only without making outbound requests to target origins. */
   lockdown?: boolean;
-  vendorPolicy?: VendorPolicy;
 }
 
 /**
