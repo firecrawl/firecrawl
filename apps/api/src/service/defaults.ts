@@ -541,6 +541,9 @@ export function unrestrictedPolicy(): PolicyModule<BaseRequestContext> {
       if (parent?.usOnly) {
         ctx.usOnly = true;
       }
+      if (parent?.vendorPolicy !== undefined) {
+        ctx.vendorPolicy = parent.vendorPolicy;
+      }
       return ctx;
     },
     async context({ caller }) {
