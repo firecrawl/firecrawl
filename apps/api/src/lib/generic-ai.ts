@@ -6,6 +6,7 @@ import { createOllama } from "ollama-ai-provider-v2";
 import { withUsageTelemetry } from "./ai-usage-telemetry";
 import { UsOnlyUnavailableError } from "../scraper/scrapeURL/error";
 import { service } from "../service";
+import { checkVendor } from "./vendors";
 import type {
   LlmModel,
   LlmModelOptions,
@@ -57,6 +58,9 @@ export const coreLlmProviders: ReadonlyArray<LlmProvider> = Object.freeze([
       ) {
         throw usOnlyUnavailable(options?.feature);
       }
+      checkVendor(options?.ctx?.vendorPolicy, "openai", {
+        teamId: options?.ctx?.teamId ?? options?.teamId,
+      });
       const client = getOpenAIClient();
       return modelName.startsWith("o3-mini")
         ? client.chat(modelName)
@@ -73,6 +77,9 @@ export const coreLlmProviders: ReadonlyArray<LlmProvider> = Object.freeze([
       ) {
         throw usOnlyUnavailable(options?.feature);
       }
+      checkVendor(options?.ctx?.vendorPolicy, "ollama", {
+        teamId: options?.ctx?.teamId ?? options?.teamId,
+      });
       return getOllamaClient()(modelName);
     },
   },

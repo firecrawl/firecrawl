@@ -1,4 +1,5 @@
 import { config } from "../config";
+import { checkVendor } from "../lib/vendors";
 import type { SearchV2Response, WebSearchResult } from "../lib/entities";
 import { coreSearchProviderSpecs } from "../service/search-providers";
 import type {
@@ -28,6 +29,9 @@ const providerImplementations: Record<
     enabled: () => Boolean(config.SEARXNG_ENDPOINT),
     async search(query) {
       query.logger?.info("Using searxng search");
+      checkVendor(query.ctx?.vendorPolicy, "searxng", {
+        teamId: query.ctx?.teamId,
+      });
       if (query.legacy) {
         const legacyOptions: Parameters<typeof searxng_search_legacy>[1] = {
           num_results: query.numResults,
@@ -69,6 +73,9 @@ const providerImplementations: Record<
     enabled: () => true,
     async search(query) {
       query.logger?.info("Using DuckDuckGo search");
+      checkVendor(query.ctx?.vendorPolicy, "duckduckgo", {
+        teamId: query.ctx?.teamId,
+      });
       const raw = await ddgSearch(query.query, query.numResults, {
         tbs: query.tbs,
         lang: query.lang,

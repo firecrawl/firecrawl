@@ -6,6 +6,7 @@ import { config } from "../../../../config";
 import { EngineError } from "../../error";
 import { getRedisConnection } from "../../../../services/queue-service";
 import { redlock } from "../../../../services/redlock";
+import { checkVendor } from "../../../../lib/vendors";
 
 const WIKIMEDIA_AUTH_URL = "https://auth.enterprise.wikimedia.com/v1/login";
 const WIKIMEDIA_API_BASE = "https://api.enterprise.wikimedia.com/v2";
@@ -306,6 +307,9 @@ export async function scrapeURLWithWikipedia(
     projectIdentifier,
   });
 
+  checkVendor(meta.ctx.vendorPolicy, "wikimedia-enterprise", {
+    teamId: meta.ctx.teamId,
+  });
   const token = await getAccessToken(meta.logger);
 
   const apiUrl = `${WIKIMEDIA_API_BASE}/articles/${encodeURIComponent(articleName)}`;
