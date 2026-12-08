@@ -102,6 +102,25 @@ const lockdownFlagSchema = z.object({
   lockdown: z.literal(true),
 });
 
+function isForcedZdr(flags: TeamFlags | undefined): boolean {
+  return (
+    flags?.scrapeZDR === "forced" ||
+    flags?.forceZDR === true ||
+    forcedAllowZdrSchema.safeParse(flags).success
+  );
+}
+
+function isSafeModeLockdown(
+  flags: TeamFlags | undefined,
+  safeModeBypassed: boolean,
+): boolean {
+  return (
+    Boolean(flags?.safeMode) &&
+    !safeModeBypassed &&
+    flags?.safeModeConfig?.lockdown === true
+  );
+}
+
 export async function saveCrawl(id: string, crawl: StoredCrawl) {
   const { zeroDataRetention } = crawlContext(crawl);
   return await withSpan(
@@ -1080,18 +1099,16 @@ export function crawlToCrawler(
   const ctx = crawlContext(sc);
   const effectiveFlags = teamFlags ?? ctx.flags;
   const safeModeConfig = effectiveFlags?.safeModeConfig;
-  const safeModeActive =
-    Boolean(effectiveFlags?.safeMode) && !sc.internalOptions?.safeModeBypassed;
-  const forcedScrapeZdr =
-    effectiveFlags?.scrapeZDR === "forced" ||
-    effectiveFlags?.forceZDR === true ||
-    forcedAllowZdrSchema.safeParse(effectiveFlags).success;
+  const safeModeBypassed = Boolean(sc.internalOptions?.safeModeBypassed);
+  const safeModeActive = Boolean(effectiveFlags?.safeMode) && !safeModeBypassed;
 
+  // Flags read after the crawl started can turn these on, never off.
+  const forcedScrapeZdr = isForcedZdr(ctx.flags) || isForcedZdr(teamFlags);
   const lockdown =
-    ctx.lockdown !== undefined
-      ? ctx.lockdown
-      : lockdownFlagSchema.safeParse(sc.scrapeOptions).success ||
-        (safeModeActive && safeModeConfig?.lockdown === true);
+    (ctx.lockdown ??
+      (lockdownFlagSchema.safeParse(sc.scrapeOptions).success ||
+        isSafeModeLockdown(ctx.flags, safeModeBypassed))) ||
+    isSafeModeLockdown(teamFlags, safeModeBypassed);
 
   const ignoreRobotsTxt =
     ctx.ignoreRobotsTxt !== undefined
@@ -1103,7 +1120,8 @@ export function crawlToCrawler(
               (sc.crawlerOptions?.ignoreRobotsTxt ?? false)))
         : (sc.crawlerOptions?.ignoreRobotsTxt ?? false);
 
-  const zeroDataRetention = ctx.zeroDataRetention || forcedScrapeZdr;
+  const zeroDataRetention =
+    ctx.zeroDataRetention || forcedScrapeZdr || lockdown;
   const initialUrl = sc.originUrl ?? "";
 
   const crawler = new WebCrawler({
