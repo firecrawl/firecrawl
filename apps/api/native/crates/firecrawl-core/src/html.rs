@@ -974,8 +974,9 @@ pub fn post_process_markdown_text(markdown: &str) -> String {
   let mut link_open_count = 0usize;
   let mut trailing_backslashes = 0usize;
   let mut out = String::with_capacity(markdown.len());
+  let mut chars = markdown.chars().peekable();
 
-  for ch in markdown.chars() {
+  while let Some(ch) = chars.next() {
     match ch {
       '[' => {
         link_open_count += 1;
@@ -987,8 +988,19 @@ pub fn post_process_markdown_text(markdown: &str) -> String {
     }
 
     let inside_link_content = link_open_count > 0;
+    if inside_link_content && ch == '\r' && chars.peek() == Some(&'\n') {
+      chars.next();
+      if trailing_backslashes.is_multiple_of(2) {
+        out.push('\\');
+      }
+      out.push('\r');
+      out.push('\n');
+      trailing_backslashes = 0;
+      continue;
+    }
+
     if inside_link_content && ch == '\n' {
-      if trailing_backslashes % 2 == 0 {
+      if trailing_backslashes.is_multiple_of(2) {
         out.push('\\');
       }
       out.push('\n');
@@ -1185,5 +1197,12 @@ mod tests {
       post_process_markdown_text("outside\n[inside\nlink](https://example.com)\nafter"),
       "outside\n[inside\\\nlink](https://example.com)\nafter"
     );
+
+    assert_eq!(
+      post_process_markdown_text("[a\r\nb](https://example.com)"),
+      "[a\\\r\nb](https://example.com)"
+    );
+    let crlf_escaped = "[a\\\r\nb](https://example.com)";
+    assert_eq!(post_process_markdown_text(crlf_escaped), crlf_escaped);
   }
 }
