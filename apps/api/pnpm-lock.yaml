@@ -207,9 +207,6 @@ importers:
       typescript:
         specifier: npm:@typescript/typescript6@6.0.2
         version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@7.0.2
-        version: typescript@7.0.2
       undici:
         specifier: 7.30.5
         version: 7.30.5
@@ -298,6 +295,9 @@ importers:
       tsx:
         specifier: ^4.20.3
         version: 4.20.3
+      typescript-7:
+        specifier: npm:typescript@7.0.2
+        version: typescript@7.0.2
       undici-types:
         specifier: ^7.16.0
         version: 7.16.0
