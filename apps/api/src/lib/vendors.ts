@@ -46,12 +46,12 @@ export const VENDORS = {
 
 export type VendorId = keyof typeof VENDORS;
 
-type VendorPolicy = {
+export type VendorPolicy = {
   region?: VendorRegion;
-  allowedVendors?: Array<string>;
+  allowedVendors?: ReadonlyArray<string>;
 };
 
-type VendorEvaluation = {
+export type VendorEvaluation = {
   wouldDeny: boolean;
   reason?: "not_allowed" | "region";
 };
@@ -60,7 +60,7 @@ type VendorEvaluation = {
 const vendorCheckTotal = new Counter({
   name: "firecrawl_vendor_check_total",
   help: "Vendor policy checks by vendor and whether the policy would deny the call",
-  labelNames: ["vendor", "would_deny", "reason"],
+  labelNames: ["vendor", "would_deny", "reason"] as const,
 });
 
 /** Decides whether a policy would deny a vendor. Pure; ids in allowedVendors that are not in VENDORS are ignored. */
@@ -68,10 +68,9 @@ export function evaluateVendor(
   policy: VendorPolicy | undefined,
   vendor: VendorId,
 ): VendorEvaluation {
-  if (policy?.allowedVendors !== undefined) {
-    const known = policy.allowedVendors.filter(id =>
-      Object.hasOwn(VENDORS, id),
-    );
+  const allowed = policy?.allowedVendors;
+  if (allowed) {
+    const known = allowed.filter(id => Object.hasOwn(VENDORS, id));
     if (!known.includes(vendor)) {
       return { wouldDeny: true, reason: "not_allowed" };
     }
@@ -96,15 +95,20 @@ export function checkVendor(
   vendor: VendorId,
   meta?: { teamId?: string },
 ): VendorEvaluation {
+  let evaluation: VendorEvaluation;
   try {
-    const evaluation = evaluateVendor(policy, vendor);
+    evaluation = evaluateVendor(policy, vendor);
+  } catch {
+    return { wouldDeny: false };
+  }
+  try {
     vendorCheckTotal.inc({
       vendor,
       would_deny: String(evaluation.wouldDeny),
       reason: evaluation.reason ?? "none",
     });
     if (evaluation.wouldDeny) {
-      // The root logger, because the zeroDataRetention filter drops lines from tagged child loggers.
+      // Root logger with no request content, so the line is kept for every team.
       logger.warn("Vendor policy would deny this vendor", {
         module: "vendors",
         teamId: meta?.teamId,
@@ -112,8 +116,8 @@ export function checkVendor(
         reason: evaluation.reason,
       });
     }
-    return evaluation;
   } catch {
-    return { wouldDeny: false };
+    return evaluation;
   }
+  return evaluation;
 }
