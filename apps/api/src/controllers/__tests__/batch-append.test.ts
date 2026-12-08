@@ -1,3 +1,6 @@
+import express from "express";
+import type { ErrorRequestHandler } from "express";
+import request from "supertest";
 import { vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -7,9 +10,7 @@ const mocks = vi.hoisted(() => ({
   addCrawlJobs: vi.fn(),
   lockURLs: vi.fn(),
   finishCrawlKickoff: vi.fn(),
-  resolveThreatProtection: vi.fn(),
-  billTeam: vi.fn(),
-  logRequest: vi.fn(),
+  isBlocked: vi.fn(() => false),
 }));
 
 // Keep the test at the controller boundary: remote policy, billing, and queue
@@ -29,98 +30,47 @@ vi.mock("../../services/worker/nuq-router", () => ({
 vi.mock("../../services/queue-jobs", () => ({
   addScrapeJobs: mocks.addScrapeJobs,
 }));
-vi.mock("../../lib/threat-protection/request", () => ({
-  resolveThreatProtection: mocks.resolveThreatProtection,
-  checkUrlsAgainstThreatPolicy: vi.fn(),
+vi.mock("../../service", () => ({
+  service: { modules: { blocklist: { isBlocked: mocks.isBlocked } } },
+  finalizeResponse: vi.fn(
+    (_req: unknown, _kind: unknown, payload: unknown) => payload,
+  ),
 }));
-vi.mock("../../services/billing/credit_billing", () => ({
-  billTeam: mocks.billTeam,
-}));
-vi.mock("../../services/logging/log_job", () => ({
-  logRequest: mocks.logRequest,
-}));
-vi.mock("../../lib/job-priority", () => ({
-  getJobPriority: vi.fn().mockResolvedValue(20),
-}));
-vi.mock("../../lib/permissions", () => ({
-  checkPermissions: vi.fn(() => ({})),
-}));
-vi.mock("../../lib/safe-mode", () => ({ resolveSafeMode: vi.fn(() => ({})) }));
-vi.mock("../../lib/key-restriction", () => ({
-  checkKeyFormatRestriction: vi.fn().mockResolvedValue({ allowed: true }),
-  actionTypesOf: vi.fn(() => []),
-  formatTypesOf: vi.fn(() => []),
-}));
-vi.mock("../../scraper/WebScraper/utils/blocklist", () => ({
-  isUrlBlocked: vi.fn(() => false),
-}));
-vi.mock("../../lib/zdr-helpers", () => ({
-  getScrapeZDR: vi.fn(() => "allowed"),
-}));
-vi.mock("../../lib/agent-interop", () => ({
-  isAgentInteropSecretValid: vi.fn(() => true),
-}));
-vi.mock("../../lib/scrape-billing", () => ({
-  calculateThreatScanCredits: vi.fn(() => 0),
-}));
-vi.mock("../../lib/siem-logging", () => ({
-  emitRejectedScrapeActivityEvents: vi.fn(),
-}));
-vi.mock("../../lib/request-credits-store", () => ({
-  requestCreditsShards: vi.fn(() => 1),
-  initializeRequestCredits: vi.fn().mockResolvedValue(undefined),
-  AGENT_REQUEST_CREDITS_SHARDS: 1,
-}));
+vi.mock("../../lib/limits", () => ({ resolveJobPriority: vi.fn() }));
 vi.mock("../../services/webhook", () => ({
   createWebhookSender: vi.fn(),
   WebhookEvent: { BATCH_SCRAPE_STARTED: "batch_scrape.started" },
 }));
 
-// Validation itself has separate schema suites. Both controllers receive a
-// valid parsed request with the same fields as an HTTP batch append.
-vi.mock("../v1/types", () => ({
-  batchScrapeRequestSchema: { parse: (body: unknown) => body },
-  batchScrapeRequestSchemaNoURLValidation: { parse: (body: unknown) => body },
-  url: { parse: (url: string) => url },
-}));
-vi.mock("../v2/types", () => ({
-  batchScrapeRequestSchema: { parse: (body: unknown) => body },
-  batchScrapeRequestSchemaNoURLValidation: { parse: (body: unknown) => body },
-  URL: { parse: (url: string) => url },
-  fromV1ScrapeOptions: (body: unknown) => ({
-    scrapeOptions: body,
-    internalOptions: {},
-  }),
-}));
-
-import { batchScrapeController as v1 } from "../v1/batch-scrape";
-import { batchScrapeController as v2 } from "../v2/batch-scrape";
+import { batchScrapeController as controller } from "../v2/batch-scrape";
 import { GroupNotActiveError } from "../../services/worker/nuq-group-error";
 
 const TEAM_ID = "11111111-1111-4111-8111-111111111111";
 const BATCH_ID = "22222222-2222-4222-8222-222222222222";
 
-function request() {
-  return {
-    body: {
+const app = express();
+app.use(express.json());
+app.post("/batch", (req, res, next) => {
+  void controller(
+    Object.assign(req, { auth: { team_id: TEAM_ID } }),
+    res,
+  ).catch(next);
+});
+const onError = vi.fn<(error: unknown) => void>();
+const handleError: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
+  onError(error);
+  res.sendStatus(500);
+};
+app.use(handleError);
+
+function append() {
+  return request(app)
+    .post("/batch")
+    .send({
       appendToId: BATCH_ID,
       urls: ["https://example.com/new"],
       formats: ["markdown"],
-    },
-    auth: { team_id: TEAM_ID },
-    acuc: { flags: {} },
-    protocol: "http",
-    host: "localhost",
-    get: vi.fn(),
-    headers: {},
-  } as any;
-}
-
-function response() {
-  const res: any = { status: vi.fn(), json: vi.fn() };
-  res.status.mockReturnValue(res);
-  res.json.mockReturnValue(res);
-  return res;
+    });
 }
 
 beforeEach(() => {
@@ -133,10 +83,6 @@ beforeEach(() => {
     internalOptions: {},
   });
   mocks.getGroup.mockReset().mockResolvedValue({ status: "active" });
-  mocks.resolveThreatProtection.mockResolvedValue({
-    policy: null,
-    orgConfig: null,
-  });
 });
 
 function expectNoJobs() {
@@ -146,25 +92,19 @@ function expectNoJobs() {
   expect(mocks.finishCrawlKickoff).not.toHaveBeenCalled();
 }
 
-describe.each([
-  ["v1", v1],
-  ["v2", v2],
-] as const)("%s batch append lifecycle", (_version, controller) => {
+describe("v2 batch append lifecycle", () => {
   it.each(["completed", "cancelled"])(
-    "rejects a %s group before policy/billing work",
+    "rejects a %s group before checking URL policy",
     async status => {
       mocks.getGroup.mockResolvedValue({ status });
-      const res = response();
-      await controller(request(), res);
-      expect(res.status).toHaveBeenCalledWith(409);
-      expect(res.json).toHaveBeenCalledWith({
+      const res = await append();
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
         success: false,
         error: expect.stringMatching(/new batch/i),
       });
       expectNoJobs();
-      expect(mocks.resolveThreatProtection).not.toHaveBeenCalled();
-      expect(mocks.billTeam).not.toHaveBeenCalled();
-      expect(mocks.logRequest).not.toHaveBeenCalled();
+      expect(mocks.isBlocked).not.toHaveBeenCalled();
     },
   );
 
@@ -174,9 +114,8 @@ describe.each([
       cancelled: true,
       internalOptions: {},
     });
-    const res = response();
-    await controller(request(), res);
-    expect(res.status).toHaveBeenCalledWith(409);
+    const res = await append();
+    expect(res.status).toBe(409);
     expectNoJobs();
   });
 
@@ -184,16 +123,14 @@ describe.each([
     mocks.getGroup
       .mockResolvedValueOnce({ status: "active" })
       .mockResolvedValue({ status: "completed" });
-    const res = response();
-    await controller(request(), res);
-    expect(res.status).toHaveBeenCalledWith(409);
+    const res = await append();
+    expect(res.status).toBe(409);
     expectNoJobs();
   });
 
   it("still appends to an active batch", async () => {
-    const res = response();
-    await controller(request(), res);
-    expect(res.status).toHaveBeenCalledWith(200);
+    const res = await append();
+    expect(res.status).toBe(200);
     expect(mocks.addScrapeJobs).toHaveBeenCalledOnce();
     expect(mocks.addScrapeJobs.mock.calls[0][0][0].data).toMatchObject({
       crawl_id: BATCH_ID,
@@ -208,10 +145,9 @@ describe.each([
     mocks.addScrapeJobs.mockRejectedValueOnce(
       new GroupNotActiveError(BATCH_ID),
     );
-    const res = response();
-    await controller(request(), res);
-    expect(res.status).toHaveBeenCalledWith(409);
-    expect(res.json).toHaveBeenCalledWith({
+    const res = await append();
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({
       success: false,
       error: expect.stringMatching(/new batch/i),
     });
@@ -220,26 +156,32 @@ describe.each([
   it("propagates unrelated enqueue failures", async () => {
     const error = new Error("queue unavailable");
     mocks.addScrapeJobs.mockRejectedValueOnce(error);
-    await expect(controller(request(), response())).rejects.toBe(error);
+    await append().expect(500);
+    expect(onError).toHaveBeenCalledWith(error);
   });
 
   it.each(["missing crawl", "missing group", "another team", "crawl target"])(
     "returns 404 for %s without enqueueing",
     async reason => {
-      if (reason === "missing crawl") mocks.getCrawl.mockResolvedValue(null);
-      if (reason === "missing group") mocks.getGroup.mockResolvedValue(null);
-      if (reason === "another team")
+      if (reason === "missing crawl") {
+        mocks.getCrawl.mockResolvedValue(null);
+      }
+      if (reason === "missing group") {
+        mocks.getGroup.mockResolvedValue(null);
+      }
+      if (reason === "another team") {
         mocks.getCrawl.mockResolvedValue({ team_id: "another-team" });
-      if (reason === "crawl target")
+      }
+      if (reason === "crawl target") {
         mocks.getCrawl.mockResolvedValue({
           team_id: TEAM_ID,
           crawlerOptions: {},
         });
-      const res = response();
-      await controller(request(), res);
-      expect(res.status).toHaveBeenCalledWith(404);
+      }
+      const res = await append();
+      expect(res.status).toBe(404);
       expectNoJobs();
-      expect(mocks.resolveThreatProtection).not.toHaveBeenCalled();
+      expect(mocks.isBlocked).not.toHaveBeenCalled();
     },
   );
 });

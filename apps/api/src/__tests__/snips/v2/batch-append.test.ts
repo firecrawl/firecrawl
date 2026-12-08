@@ -1,13 +1,14 @@
+import { setTimeout as delay } from "node:timers/promises";
 import request from "supertest";
 import {
   ALLOW_TEST_SUITE_WEBSITE,
   idmux,
-  type Identity,
   scrapeTimeout,
   TEST_API_URL,
   TEST_SUITE_WEBSITE,
   testIf,
 } from "../lib";
+import type { Identity } from "../lib";
 
 let identity: Identity;
 
@@ -19,12 +20,12 @@ beforeAll(async () => {
   });
 });
 
-describe.each(["v1", "v2"])("%s completed batch append", version => {
+describe("v2 completed batch append", () => {
   testIf(ALLOW_TEST_SUITE_WEBSITE)(
     "completes a new batch and rejects terminal append without adding documents",
     async () => {
       const source = `${TEST_SUITE_WEBSITE}/?appendSource=${crypto.randomUUID()}`;
-      const endpoint = `/${version}/batch/scrape`;
+      const endpoint = "/v2/batch/scrape";
       const start = await request(TEST_API_URL)
         .post(endpoint)
         .set("Authorization", `Bearer ${identity.apiKey}`)
@@ -41,8 +42,10 @@ describe.each(["v1", "v2"])("%s completed batch append", version => {
           .set("Authorization", `Bearer ${identity.apiKey}`);
         expect(result.statusCode).toBe(200);
         status = result.body;
-        if (status.status !== "scraping") break;
-        await new Promise(resolve => setTimeout(resolve, 250));
+        if (status.status !== "scraping") {
+          break;
+        }
+        await delay(250);
       } while (Date.now() < deadline);
 
       expect(status.status).toBe("completed");

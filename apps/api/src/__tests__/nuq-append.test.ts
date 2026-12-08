@@ -1,7 +1,10 @@
-import { randomUUID } from "crypto";
-import { readFileSync } from "fs";
-import { join } from "path";
-import { Pool, type PoolClient } from "pg";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Pool } from "pg";
+import type { PoolClient, QueryResult } from "pg";
+import { baseScrapeOptions } from "../controllers/v2/types";
+import type { ScrapeJobSingleUrls } from "../types";
 import { config } from "../config";
 import { GroupNotActiveError } from "../services/worker/nuq-group-error";
 
@@ -20,9 +23,25 @@ const finishSQL = schema.match(
   /cron\.schedule\('nuq_group_crawl_finished', '15 seconds', \$\$([\s\S]*?)\$\$\);/,
 )![1];
 
+function job(groupId: string, backlogged = false) {
+  return {
+    id: randomUUID(),
+    data: {
+      mode: "single_urls",
+      url: "https://example.com",
+      team_id: randomUUID(),
+      zeroDataRetention: false,
+      apiKeyId: null,
+      origin: "test",
+      scrapeOptions: baseScrapeOptions.parse({}),
+    } satisfies ScrapeJobSingleUrls,
+    options: { groupId, backlogged, requireActiveGroup: true },
+  };
+}
+
 describeIf("batch append PostgreSQL admission", () => {
   const pool = new Pool({ connectionString: config.NUQ_DATABASE_URL });
-  const groups: string[] = [];
+  const groups: Array<string> = [];
 
   afterEach(async () => {
     for (const table of [
@@ -58,18 +77,6 @@ describeIf("batch append PostgreSQL admission", () => {
     return id;
   }
 
-  function job(groupId: string, backlogged = false) {
-    return {
-      id: randomUUID(),
-      data: {
-        mode: "single_urls",
-        url: "https://example.com",
-        team_id: randomUUID(),
-      } as any,
-      options: { groupId, backlogged, requireActiveGroup: true },
-    };
-  }
-
   test.each(["completed", "cancelled", null])(
     "rejects a %s group without inserting jobs",
     async status => {
@@ -93,24 +100,27 @@ describeIf("batch append PostgreSQL admission", () => {
 
   test("preserves terminal rejection when rollback fails and discards the client", async () => {
     const id = randomUUID();
-    const client = {
-      query: vi
-        .fn()
-        .mockResolvedValueOnce({})
-        .mockResolvedValueOnce({ rowCount: 0 })
-        .mockRejectedValueOnce(new Error("connection lost during rollback")),
-      release: vi.fn(),
-    };
+    const client = await pool.connect();
+    const release = vi.spyOn(client, "release");
+    const sqlClient: {
+      query(sql: string, values?: Array<unknown>): Promise<QueryResult>;
+    } = client;
+    const query = sqlClient.query.bind(sqlClient);
+    vi.spyOn(sqlClient, "query").mockImplementation((sql, values) => {
+      if (sql === "ROLLBACK") {
+        throw new Error("connection lost during rollback");
+      }
+      return query(sql, values);
+    });
+    const connector: { connect(): Promise<PoolClient> } = Pool.prototype;
     const connect = vi
-      .spyOn(Pool.prototype, "connect")
-      .mockImplementationOnce(() =>
-        Promise.resolve(client as unknown as PoolClient),
-      );
+      .spyOn(connector, "connect")
+      .mockResolvedValueOnce(client);
     try {
       await expect(scrapeQueue.addJobs([job(id)])).rejects.toBeInstanceOf(
         GroupNotActiveError,
       );
-      expect(client.release).toHaveBeenCalledWith(true);
+      expect(release).toHaveBeenCalledWith(true);
     } finally {
       connect.mockRestore();
     }
@@ -121,7 +131,7 @@ describeIf("batch append PostgreSQL admission", () => {
     const finisher = await pool.connect();
     const finisherPID = (await finisher.query("SELECT pg_backend_pid() AS pid"))
       .rows[0].pid;
-    let result: Promise<any> | undefined;
+    let result: Promise<unknown> | undefined;
     try {
       await finisher.query("BEGIN");
       await finisher.query(
@@ -130,7 +140,7 @@ describeIf("batch append PostgreSQL admission", () => {
       );
       result = scrapeQueue.addJobs([job(id)]).then(
         value => ({ value }),
-        error => ({ error }),
+        (error: unknown) => ({ error }),
       );
       await expect
         .poll(
@@ -157,18 +167,23 @@ describeIf("batch append PostgreSQL admission", () => {
 
   test("a stale finisher cannot complete a group after append commits", async () => {
     const id = await group();
+    // An empty group becomes eligible for completion after its creation grace.
+    await pool.query(
+      "UPDATE nuq.group_crawl SET created_at = now() - interval '2 minutes' WHERE id = $1",
+      [id],
+    );
     const appended = job(id);
     const suffix = appended.id.replaceAll("-", "");
     const trigger = `pause_append_${suffix}`;
-    const key = parseInt(suffix.slice(0, 7), 16);
+    const key = Number.parseInt(suffix.slice(0, 7), 16);
     const blocker = await pool.connect();
     const finisher = await pool.connect();
     const blockerPID = (await blocker.query("SELECT pg_backend_pid() AS pid"))
       .rows[0].pid;
     const finisherPID = (await finisher.query("SELECT pg_backend_pid() AS pid"))
       .rows[0].pid;
-    let adding: Promise<any> | undefined;
-    let finishing: Promise<any> | undefined;
+    let adding: Promise<unknown> | undefined;
+    let finishing: Promise<unknown> | undefined;
     try {
       await pool.query(
         `CREATE FUNCTION nuq.${trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(${key}); RETURN NEW; END $$`,
@@ -197,7 +212,7 @@ describeIf("batch append PostgreSQL admission", () => {
       await expect
         .poll(
           async () => {
-            const result = await pool.query(
+            const result = await pool.query<{ count: number }>(
               "SELECT cardinality(pg_blocking_pids($1)) AS count",
               [finisherPID],
             );

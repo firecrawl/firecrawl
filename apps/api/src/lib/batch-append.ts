@@ -1,4 +1,5 @@
-import { getCrawl, type StoredCrawl } from "./crawl-redis";
+import { getCrawl } from "./crawl-redis";
+import type { StoredCrawl } from "./crawl-redis";
 import { crawlGroup } from "../services/worker/nuq-router";
 
 type AppendCheck =
@@ -15,7 +16,7 @@ export async function validateBatchAppend(
 ): Promise<AppendCheck> {
   const crawl = await getCrawl(id);
   // Crawls carry their own billing and scope; only batches accept appends.
-  if (!crawl || crawl.team_id !== teamId || crawl.crawlerOptions != null) {
+  if (!crawl || crawl.team_id !== teamId || crawl.crawlerOptions) {
     return { status: 404, error: "Job not found" };
   }
 
