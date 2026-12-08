@@ -96,6 +96,11 @@ export const DEPENDENCIES = {
   zod: ["not a vendor", "local schema validation"],
 } as const satisfies Reviewed;
 
+/** Dependencies that only tests may import. */
+export const TEST_ONLY_DEPENDENCIES: ReadonlySet<string> = new Set([
+  "@ai-sdk/xai",
+]);
+
 /** Hosts in string and template literals under src/. *.<domain> covers subdomains. */
 export const HOSTS = {
   "api.enterprise.wikimedia.com": [
@@ -133,6 +138,11 @@ export const DOCUMENTATION_KEYS = {
 
 /** Env keys in src/config.ts or process.env that look like a credential or service address. */
 export const ENV_KEYS = {
+  BULL_AUTH_KEY_PATH_ROUTES: ["not a vendor", "local queue admin UI auth"],
+  BULL_AUTH_KEY_PREVIOUS: ["not a vendor", "local queue admin UI auth"],
+  NUQ_DATABASE_URL_LISTEN: ["not a vendor", "operator's Postgres"],
+  POSTGRES_USER: ["not a vendor", "operator's Postgres"],
+  PROXY_SERVER: ["not a vendor", "operator's proxy"],
   ADMIN_INTERNAL_HOST: ["not a vendor", "bind address of the admin server"],
   BULL_AUTH_KEY: ["not a vendor", "local queue admin UI auth"],
   FIRECRAWL_APP_HOST: ["not a vendor", "this API's own address"],

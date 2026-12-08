@@ -17,6 +17,7 @@ import {
   ENV_KEYS,
   HOSTS,
   NOT_A_VENDOR,
+  TEST_ONLY_DEPENDENCIES,
   VENDORS,
 } from "./reviewed-vendors.mts";
 
@@ -32,8 +33,8 @@ function files(dir: string): Array<string> {
     if (entry.isDirectory()) {
       return entry.name === "__tests__" ? [] : files(path);
     }
-    return /\.(ts|mts|cts)$/.test(entry.name) &&
-      !/\.test\.|\.d\.ts$/.test(entry.name)
+    return /\.[mc]?[jt]s$/.test(entry.name) &&
+      !/\.(?:test|d)\.[mc]?[jt]s$/.test(entry.name)
       ? [path]
       : [];
   });
@@ -58,11 +59,13 @@ function where(node: ts.Node): string {
 const problems: Array<string> = [];
 
 const vendorIds = new Set<string>([NOT_A_VENDOR, ...VENDORS]);
+const usedVendorIds = new Set<string>();
 function checkReviewed(
   list: string,
   entries: Readonly<Record<string, readonly [string, string]>>,
 ): void {
   for (const [name, [vendor, reason]] of Object.entries(entries)) {
+    usedVendorIds.add(vendor);
     if (!vendorIds.has(vendor)) {
       problems.push(`${list}["${name}"]: ${vendor} is not in VENDORS`);
     }
@@ -74,6 +77,11 @@ function checkReviewed(
 checkReviewed("DEPENDENCIES", DEPENDENCIES);
 checkReviewed("HOSTS", HOSTS);
 checkReviewed("ENV_KEYS", ENV_KEYS);
+for (const vendor of VENDORS) {
+  if (!usedVendorIds.has(vendor)) {
+    problems.push(`VENDORS: ${vendor} has no reviewed entry`);
+  }
+}
 
 const dependencies = z.record(z.string(), z.string()).optional();
 const pkg = z
@@ -90,6 +98,13 @@ for (const name of runtimeDependencies) {
 for (const name of Object.keys(DEPENDENCIES)) {
   if (!runtimeDependencies.has(name)) {
     problems.push(`DEPENDENCIES["${name}"]: not a runtime dependency`);
+  }
+}
+for (const name of TEST_ONLY_DEPENDENCIES) {
+  if (!runtimeDependencies.has(name)) {
+    problems.push(
+      `TEST_ONLY_DEPENDENCIES: ${name} is not a runtime dependency`,
+    );
   }
 }
 
@@ -144,13 +159,14 @@ function isReviewedHost(host: string): boolean {
 // as *<suffix>.
 function hostsIn(text: string): Array<string> {
   return [
-    ...text.matchAll(/(?:\b(?:https?|wss?)|\uE000):\/\/[^\s"'`<>]+/g),
+    ...text.matchAll(/(?:\b(?:https?|wss?)|\uE000):\/\/[^\s"'`<>(),;[\]{}]+/gi),
   ].flatMap(([url]) => {
     const authority = url.slice(url.indexOf("://") + 3).split(/[/?#]/)[0];
     const host = authority
       .slice(authority.lastIndexOf("@") + 1)
       .replace(/:[\d\uE000]*$/, "")
-      .replace(/\uE000$/, "")
+      .replace(/\uE000+$/, "")
+      .replace(/\.$/, "")
       .toLowerCase();
     if (!host.includes(HOLE)) {
       const parsed = URL.parse(`https://${host}`)?.hostname;
@@ -179,6 +195,34 @@ function isDocumentationLink(node: ts.Node, file: string): boolean {
     (ts.isIdentifier(parent.name) || ts.isStringLiteral(parent.name)) &&
     parent.name.text === documentationKeys.get(file)
   );
+}
+
+function packageOf(specifier: string): string {
+  return specifier
+    .split("/")
+    .slice(0, specifier.startsWith("@") ? 2 : 1)
+    .join("/");
+}
+
+function importedPackage(node: ts.Node): string | undefined {
+  if (
+    (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+    node.moduleSpecifier !== undefined &&
+    ts.isStringLiteral(node.moduleSpecifier)
+  ) {
+    return packageOf(node.moduleSpecifier.text);
+  }
+  if (
+    ts.isCallExpression(node) &&
+    (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node.expression) &&
+        node.expression.text === "require")) &&
+    node.arguments[0] !== undefined &&
+    ts.isStringLiteralLike(node.arguments[0])
+  ) {
+    return packageOf(node.arguments[0].text);
+  }
+  return undefined;
 }
 
 function isProcessEnv(node: ts.Node): boolean {
@@ -229,12 +273,12 @@ function envKeysOf(
 }
 
 const ENV_KEY =
-  /^[A-Z][A-Z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD|USERNAME|URL|URI|HOST|ENDPOINT)$/;
+  /^[A-Z][A-Z0-9_]*_(?:KEYS?|TOKENS?|SECRETS?|PASS|PASSWORD|USER|USERNAME|CREDENTIALS?|URLS?|URIS?|DSN|HOSTS?|HOSTNAME|SERVER|ENDPOINTS?)(?:_[A-Z0-9]+)*$/;
 const seenHosts = new Set<string>();
 const seenEnvKeys = new Set<string>();
 const seenDocumentationFiles = new Set<string>();
 for (const path of files(SRC)) {
-  const file = relative(ROOT, path);
+  const file = relative(ROOT, path).replaceAll("\\", "/");
   const source = ts.createSourceFile(
     file,
     readFileSync(path, "utf8"),
@@ -263,6 +307,10 @@ for (const path of files(SRC)) {
           problems.push(`${where(node)}: host ${host} is not reviewed`);
         }
       }
+    }
+    const imported = importedPackage(node);
+    if (imported !== undefined && TEST_ONLY_DEPENDENCIES.has(imported)) {
+      problems.push(`${where(node)}: ${imported} is reviewed for tests only`);
     }
     for (const envKey of envKeysOf(node, declaresEnv)) {
       if (envKey === undefined) {
