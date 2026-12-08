@@ -282,6 +282,13 @@ export class ExchangeRefusedError extends TransportableError {
   }
 }
 
+function isProxyErrorCode(errorCode: string): boolean {
+  return (
+    errorCode === "ERR_TUNNEL_CONNECTION_FAILED" ||
+    errorCode === "ERR_PROXY_CONNECTION_FAILED"
+  );
+}
+
 export class SiteError extends TransportableError {
   static readonly codes: ReadonlyArray<ErrorCode> = ["SCRAPE_SITE_ERROR"];
 
@@ -329,9 +336,7 @@ export class SiteError extends TransportableError {
       ],
     ]);
 
-    const isProxyError =
-      errorCode === "ERR_TUNNEL_CONNECTION_FAILED" ||
-      errorCode === "ERR_PROXY_CONNECTION_FAILED";
+    const isProxyError = isProxyErrorCode(errorCode);
 
     const explanation =
       errorExplanations.get(errorCode) ||
@@ -345,6 +350,11 @@ export class SiteError extends TransportableError {
       "SCRAPE_SITE_ERROR",
       `The URL failed to load in the browser with error code "${errorCode}". ${explanation} ${followUp}`,
     );
+  }
+
+  /** True when the proxy failed, not the site. */
+  get isProxyError(): boolean {
+    return isProxyErrorCode(this.errorCode);
   }
 
   serialize() {

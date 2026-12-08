@@ -18,6 +18,7 @@ import { hasFormatOfType } from "../../../lib/format-utils";
 import type { PdfMetadata } from "./pdf/types";
 import { AgentIndexOnlyError, NoCachedDataError } from "../error";
 import { hasCustomRequestContext } from "../lib/request-context";
+import { FILE_FEATURE_FLAGS } from "../lib/handoffFeatureFlags";
 import { service } from "../../../service";
 import type {
   Engine as RegisteredEngine,
@@ -420,6 +421,21 @@ async function selectFallbackList(
     );
     if (stealthCapable.length > 0) {
       selectedEngines = stealthCapable;
+    }
+  }
+
+  // A file flag means the URL is known to serve that file type. An engine
+  // that cannot parse it would only rediscover the type and ask for the same
+  // flag again, so it must not outrank the parser.
+  const fileFlags = [...meta.featureFlags].filter(flag =>
+    FILE_FEATURE_FLAGS.has(flag),
+  );
+  if (fileFlags.length > 0) {
+    const fileCapable = selectedEngines.filter(x =>
+      fileFlags.some(flag => !x.unsupportedFeatures.has(flag)),
+    );
+    if (fileCapable.length > 0) {
+      selectedEngines = fileCapable;
     }
   }
 
