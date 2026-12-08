@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AgentInteropStatus } from "./types";
 
 function softOptional<T extends z.ZodType>(schema: T) {
   return schema.optional().catch(undefined);
@@ -16,11 +17,18 @@ const agentInteropBodySchema = z.object({
 
 export type AgentInteropPayload = z.infer<typeof agentInteropSchema>;
 
-/** Extracts the internal `__agentInterop` payload from a request body. */
-export function readAgentInterop(
-  body: unknown,
-): AgentInteropPayload | undefined {
-  const parsed = agentInteropBodySchema.safeParse(body);
+/**
+ * Extracts the internal `__agentInterop` payload from a request body, only
+ * when authMiddleware marked the caller as a trusted agent interop request.
+ */
+export function readAgentInterop(req: {
+  body: unknown;
+  auth?: { agentInterop?: AgentInteropStatus };
+}): AgentInteropPayload | undefined {
+  if (req.auth?.agentInterop !== "trusted") {
+    return undefined;
+  }
+  const parsed = agentInteropBodySchema.safeParse(req.body);
   return parsed.success ? parsed.data.__agentInterop : undefined;
 }
 
