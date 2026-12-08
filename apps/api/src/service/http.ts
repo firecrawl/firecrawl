@@ -65,10 +65,11 @@ export function rejectRequest(
   res: Response,
   kind: RequestKind,
   refusal: Refusal,
+  teamId?: string,
 ): void {
   service.hooks.observe("request.rejected", {
     kind,
-    teamId: req.ctx?.teamId ?? req.caller?.teamId,
+    teamId: teamId ?? req.ctx?.teamId ?? req.caller?.teamId,
     refusal,
   });
   sendRefusal(res, refusal);
@@ -89,9 +90,12 @@ export function authenticate(
       .then(() => service.modules.auth.authenticate(req, route))
       .then(result => {
         if (!result.ok) {
+          if (result.teamId && req.requestTiming) {
+            req.requestTiming.teamId = result.teamId;
+          }
           const requestKind = requestKindForPath(req.path);
           if (requestKind) {
-            rejectRequest(req, res, requestKind, result.refusal);
+            rejectRequest(req, res, requestKind, result.refusal, result.teamId);
           } else {
             sendRefusal(res, result.refusal);
           }

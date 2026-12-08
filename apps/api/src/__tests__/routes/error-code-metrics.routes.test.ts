@@ -7,10 +7,16 @@ import {
   httpRequestErrorsTotal,
   markErrorForMetrics,
 } from "../../lib/http-metrics";
-import { requestTimingMiddleware } from "../../routes/shared";
-import { SiteError, SSLError } from "../../scraper/scrapeURL/error";
+import { authMiddleware, requestTimingMiddleware } from "../../routes/shared";
+import {
+  NoEnginesLeftError,
+  SiteError,
+  SSLError,
+} from "../../scraper/scrapeURL/error";
 import { coreParts, createService } from "../../service";
+import type { HttpRequestCompleted } from "../../service";
 import { replaceService } from "../../service/service";
+import { RateLimiterMode } from "../../types";
 
 function appUnderTest() {
   const app = express();
@@ -95,6 +101,98 @@ describe("http_request_errors_total code label", () => {
       series("/proxy", "500", "SCRAPE_SITE_ERROR_PROXY"),
       series("/site", "500", "SCRAPE_SITE_ERROR"),
       series("/unregistered", "500", "other"),
+    ]);
+  });
+
+  it("emits request.completed with non-sensitive metadata across 2xx, 429 auth refusals, and 5xx", async () => {
+    const events: Array<HttpRequestCompleted> = [];
+    const parts = coreParts();
+    replaceService(
+      createService(
+        {
+          modules: {
+            auth: {
+              authenticate: async req => {
+                if (req.headers["x-rate-limited"] === "1") {
+                  return {
+                    ok: false,
+                    teamId: "team-429",
+                    refusal: {
+                      status: 429,
+                      body: { success: false, error: "Rate limit exceeded" },
+                    },
+                  };
+                }
+                return {
+                  ok: true,
+                  caller: { teamId: "team-ok" },
+                };
+              },
+            },
+          },
+          extensions: [
+            {
+              name: "http-observer",
+              hooks: {
+                "request.completed": event => {
+                  events.push(event);
+                },
+              },
+            },
+          ],
+        },
+        {
+          ...parts,
+          core: { ...parts.core, errors: () => [NoEnginesLeftError] },
+        },
+      ),
+    );
+
+    const app = express();
+    const v2 = express.Router();
+    v2.use(requestTimingMiddleware("v2"));
+    v2.post("/scrape", authMiddleware(RateLimiterMode.Scrape), (_req, res) =>
+      res.status(200).json({ success: true }),
+    );
+    v2.post("/fail", authMiddleware(RateLimiterMode.Scrape), (_req, res) =>
+      res.status(500).json({
+        success: false,
+        code: "SCRAPE_ALL_ENGINES_FAILED",
+      }),
+    );
+    app.use("/v2", v2);
+
+    await request(app).post("/v2/scrape").expect(200);
+    await request(app)
+      .post("/v2/scrape")
+      .set("x-rate-limited", "1")
+      .expect(429);
+    await request(app).post("/v2/fail").expect(500);
+
+    expect(events).toEqual([
+      {
+        teamId: "team-ok",
+        route: "/scrape",
+        method: "POST",
+        statusCode: 200,
+        durationSeconds: expect.any(Number),
+      },
+      {
+        teamId: "team-429",
+        route: "/scrape",
+        method: "POST",
+        statusCode: 429,
+        durationSeconds: expect.any(Number),
+        errorCode: "none",
+      },
+      {
+        teamId: "team-ok",
+        route: "/fail",
+        method: "POST",
+        statusCode: 500,
+        durationSeconds: expect.any(Number),
+        errorCode: "SCRAPE_ALL_ENGINES_FAILED",
+      },
     ]);
   });
 });
