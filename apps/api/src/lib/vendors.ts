@@ -16,7 +16,7 @@ export const VENDORS = {
     id: "openai",
     name: "OpenAI-compatible API",
     hostedBy: "third-party",
-    regions: "any",
+    regions: [],
   },
   ollama: {
     id: "ollama",
@@ -28,13 +28,13 @@ export const VENDORS = {
     id: "wikimedia-enterprise",
     name: "Wikimedia Enterprise",
     hostedBy: "third-party",
-    regions: "any",
+    regions: [],
   },
   duckduckgo: {
     id: "duckduckgo",
     name: "DuckDuckGo",
     hostedBy: "third-party",
-    regions: "any",
+    regions: [],
   },
   searxng: {
     id: "searxng",
