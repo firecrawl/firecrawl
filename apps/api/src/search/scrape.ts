@@ -262,7 +262,8 @@ export async function getItemsToScrape(
     return [];
   }
 
-  const forcedScrapeZdr = hasForcedScrapeZdr(context?.ctx?.flags ?? flags);
+  const forcedScrapeZdr =
+    hasForcedScrapeZdr(context?.ctx?.flags) || hasForcedScrapeZdr(flags);
   const blockZeroDataRetention =
     (context?.ctx?.zeroDataRetention ?? false) ||
     context?.ctx?.lockdown === true ||
@@ -341,7 +342,8 @@ export async function scrapeSearchResults(
     parentCtx.zeroDataRetention ||
     parentCtx.lockdown === true ||
     Boolean(options.zeroDataRetention) ||
-    hasForcedScrapeZdr(parentCtx.flags ?? flags);
+    hasForcedScrapeZdr(parentCtx.flags) ||
+    hasForcedScrapeZdr(flags);
   const childCtx: RequestContext =
     childZeroDataRetention === parentCtx.zeroDataRetention
       ? parentCtx

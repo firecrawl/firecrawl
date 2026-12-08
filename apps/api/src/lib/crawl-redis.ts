@@ -1099,9 +1099,8 @@ export function crawlToCrawler(
   const ctx = crawlContext(sc);
   const effectiveFlags = teamFlags ?? ctx.flags;
   const safeModeConfig = effectiveFlags?.safeModeConfig;
-  const safeModeActive =
-    Boolean(effectiveFlags?.safeMode) && !sc.internalOptions?.safeModeBypassed;
   const safeModeBypassed = Boolean(sc.internalOptions?.safeModeBypassed);
+  const safeModeActive = Boolean(effectiveFlags?.safeMode) && !safeModeBypassed;
 
   // Flags read after the crawl started can turn these on, never off.
   const forcedScrapeZdr = isForcedZdr(ctx.flags) || isForcedZdr(teamFlags);
