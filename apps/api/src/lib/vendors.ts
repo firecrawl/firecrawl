@@ -46,11 +46,6 @@ export const VENDORS = {
 
 export type VendorId = keyof typeof VENDORS;
 
-export type VendorPolicy = {
-  region?: VendorRegion;
-  allowedVendors?: ReadonlyArray<string>;
-};
-
 export type VendorEvaluation = {
   wouldDeny: boolean;
   reason?: "not_allowed" | "region";
@@ -59,29 +54,29 @@ export type VendorEvaluation = {
 // Fixed labels only: never put team IDs or request data here.
 const vendorCheckTotal = new Counter({
   name: "firecrawl_vendor_check_total",
-  help: "Vendor policy checks by vendor and whether the policy would deny the call",
+  help: "Vendor checks by vendor and whether the request context would deny the call",
   labelNames: ["vendor", "would_deny", "reason"] as const,
 });
 
-/** Decides whether a policy would deny a vendor. Pure; ids in allowedVendors that are not in VENDORS are ignored. */
+/** Decides whether a request context would deny a vendor. Pure; operator-hosted vendors are never denied. */
 export function evaluateVendor(
-  policy: VendorPolicy | undefined,
+  ctx: { usOnly?: boolean; allowedVendors?: ReadonlyArray<string> },
   vendor: VendorId,
 ): VendorEvaluation {
-  const allowed = policy?.allowedVendors;
-  if (allowed) {
-    const known = allowed.filter(id => Object.hasOwn(VENDORS, id));
-    if (!known.includes(vendor)) {
-      return { wouldDeny: true, reason: "not_allowed" };
-    }
+  const entry: Vendor = VENDORS[vendor];
+  if (entry.hostedBy === "operator") {
+    return { wouldDeny: false };
   }
 
-  const entry: Vendor = VENDORS[vendor];
+  const allowed = ctx.allowedVendors;
+  if (allowed && !allowed.includes(vendor)) {
+    return { wouldDeny: true, reason: "not_allowed" };
+  }
+
   if (
-    policy?.region !== undefined &&
-    entry.hostedBy === "third-party" &&
+    ctx.usOnly === true &&
     entry.regions !== "any" &&
-    !entry.regions.includes(policy.region)
+    !entry.regions.includes("us")
   ) {
     return { wouldDeny: true, reason: "region" };
   }
@@ -89,15 +84,18 @@ export function evaluateVendor(
   return { wouldDeny: false };
 }
 
-/** Evaluates the policy, counts the result and logs a would-deny. Never throws and never blocks the call. */
+/** Evaluates the context, counts the result and logs a would-deny. Never throws and never blocks the call. */
 export function checkVendor(
-  policy: VendorPolicy | undefined,
+  ctx: {
+    usOnly?: boolean;
+    allowedVendors?: ReadonlyArray<string>;
+    teamId?: string;
+  },
   vendor: VendorId,
-  meta?: { teamId?: string },
 ): VendorEvaluation {
   let evaluation: VendorEvaluation;
   try {
-    evaluation = evaluateVendor(policy, vendor);
+    evaluation = evaluateVendor(ctx, vendor);
   } catch {
     try {
       vendorCheckTotal.inc({ vendor, would_deny: "false", reason: "error" });
@@ -114,9 +112,9 @@ export function checkVendor(
     });
     if (evaluation.wouldDeny) {
       // Root logger with no request content, so the line is kept for every team.
-      logger.warn("Vendor policy would deny this vendor", {
+      logger.warn("Request context would deny this vendor", {
         module: "vendors",
-        teamId: meta?.teamId,
+        teamId: ctx.teamId,
         vendor,
         reason: evaluation.reason,
       });

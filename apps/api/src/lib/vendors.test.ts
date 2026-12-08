@@ -16,7 +16,7 @@ vi.mock("./logger", () => ({
 }));
 
 import { checkVendor, evaluateVendor, VENDORS } from "./vendors";
-import type { VendorId, VendorPolicy } from "./vendors";
+import type { VendorId } from "./vendors";
 
 async function checkCount(labels: Record<string, string>) {
   const metric = (await register.getMetricsAsJSON()).find(
@@ -60,11 +60,14 @@ describe("evaluateVendor", () => {
     "duckduckgo",
     "searxng",
   ];
+  const thirdParty = ["openai", "wikimedia-enterprise", "duckduckgo"] as const;
 
-  it("allows every vendor without a policy or an allowed list", () => {
+  it("allows every vendor without usOnly or an allowed list", () => {
     for (const vendor of vendors) {
-      expect(evaluateVendor(undefined, vendor)).toEqual({ wouldDeny: false });
       expect(evaluateVendor({}, vendor)).toEqual({ wouldDeny: false });
+      expect(evaluateVendor({ usOnly: false }, vendor)).toEqual({
+        wouldDeny: false,
+      });
     }
   });
 
@@ -74,36 +77,21 @@ describe("evaluateVendor", () => {
     ).toEqual({ wouldDeny: false });
   });
 
-  it("would deny a vendor missing from the allowed list", () => {
-    expect(evaluateVendor({ allowedVendors: ["searxng"] }, "openai")).toEqual({
-      wouldDeny: true,
-      reason: "not_allowed",
-    });
-    expect(evaluateVendor({ allowedVendors: [] }, "ollama")).toEqual({
-      wouldDeny: true,
-      reason: "not_allowed",
-    });
-  });
-
-  it("ignores unknown ids in the allowed list", () => {
-    expect(
-      evaluateVendor(
-        { allowedVendors: ["unknown-vendor", "openai"] },
-        "openai",
-      ),
-    ).toEqual({ wouldDeny: false });
+  it("would deny a third-party vendor missing from the allowed list", () => {
+    for (const vendor of thirdParty) {
+      expect(evaluateVendor({ allowedVendors: [] }, vendor)).toEqual({
+        wouldDeny: true,
+        reason: "not_allowed",
+      });
+    }
     expect(
       evaluateVendor({ allowedVendors: ["unknown-vendor"] }, "openai"),
     ).toEqual({ wouldDeny: true, reason: "not_allowed" });
   });
 
-  it("would deny third-party vendors with no known region", () => {
-    for (const vendor of [
-      "openai",
-      "wikimedia-enterprise",
-      "duckduckgo",
-    ] as const) {
-      expect(evaluateVendor({ region: "us" }, vendor)).toEqual({
+  it("would deny third-party vendors with no known region under usOnly", () => {
+    for (const vendor of thirdParty) {
+      expect(evaluateVendor({ usOnly: true }, vendor)).toEqual({
         wouldDeny: true,
         reason: "region",
       });
@@ -112,23 +100,16 @@ describe("evaluateVendor", () => {
 
   it("checks the allowed list before the region", () => {
     expect(
-      evaluateVendor({ region: "us", allowedVendors: ["searxng"] }, "openai"),
+      evaluateVendor({ usOnly: true, allowedVendors: ["searxng"] }, "openai"),
     ).toEqual({ wouldDeny: true, reason: "not_allowed" });
   });
 
-  it("never denies operator-hosted vendors for region", () => {
-    expect(evaluateVendor({ region: "us" }, "ollama").reason).not.toBe(
-      "region",
-    );
-    expect(evaluateVendor({ region: "us" }, "searxng").reason).not.toBe(
-      "region",
-    );
-    expect(
-      evaluateVendor(
-        { region: "us", allowedVendors: ["ollama", "searxng"] },
-        "ollama",
-      ),
-    ).toEqual({ wouldDeny: false });
+  it("never denies operator-hosted vendors", () => {
+    for (const vendor of ["ollama", "searxng"] as const) {
+      expect(
+        evaluateVendor({ usOnly: true, allowedVendors: [] }, vendor),
+      ).toEqual({ wouldDeny: false });
+    }
   });
 });
 
@@ -137,7 +118,7 @@ describe("checkVendor", () => {
     const labels = { vendor: "searxng", would_deny: "false", reason: "none" };
     const before = await checkCount(labels);
 
-    expect(checkVendor(undefined, "searxng", { teamId: "team-1" })).toEqual({
+    expect(checkVendor({ teamId: "team-1" }, "searxng")).toEqual({
       wouldDeny: false,
     });
 
@@ -145,7 +126,7 @@ describe("checkVendor", () => {
     expect(mocks.warn).not.toHaveBeenCalled();
   });
 
-  it("counts and logs a would-deny without blocking", async () => {
+  it("counts and logs a not_allowed would-deny without blocking", async () => {
     const labels = {
       vendor: "duckduckgo",
       would_deny: "true",
@@ -154,9 +135,10 @@ describe("checkVendor", () => {
     const before = await checkCount(labels);
 
     expect(
-      checkVendor({ allowedVendors: ["searxng"] }, "duckduckgo", {
-        teamId: "team-1",
-      }),
+      checkVendor(
+        { allowedVendors: ["openai"], teamId: "team-1" },
+        "duckduckgo",
+      ),
     ).toEqual({ wouldDeny: true, reason: "not_allowed" });
 
     expect(await checkCount(labels)).toBe(before + 1);
@@ -168,13 +150,27 @@ describe("checkVendor", () => {
     });
   });
 
-  it("logs a would-deny without a team id", () => {
-    const policy: VendorPolicy = { allowedVendors: ["ollama"] };
+  it("counts and logs a region would-deny", async () => {
+    const labels = { vendor: "openai", would_deny: "true", reason: "region" };
+    const before = await checkCount(labels);
 
-    expect(checkVendor(policy, "wikimedia-enterprise")).toEqual({
+    expect(checkVendor({ usOnly: true, teamId: "team-1" }, "openai")).toEqual({
       wouldDeny: true,
-      reason: "not_allowed",
+      reason: "region",
     });
+
+    expect(await checkCount(labels)).toBe(before + 1);
+    expect(mocks.warn.mock.calls[0][1]).toMatchObject({
+      teamId: "team-1",
+      vendor: "openai",
+      reason: "region",
+    });
+  });
+
+  it("logs a would-deny without a team id", () => {
+    expect(
+      checkVendor({ allowedVendors: ["ollama"] }, "wikimedia-enterprise"),
+    ).toEqual({ wouldDeny: true, reason: "not_allowed" });
     expect(mocks.warn).toHaveBeenCalledTimes(1);
     expect(mocks.warn.mock.calls[0][1]).toMatchObject({
       vendor: "wikimedia-enterprise",
@@ -188,7 +184,7 @@ describe("checkVendor", () => {
     });
 
     expect(
-      checkVendor({ allowedVendors: [] }, "openai", { teamId: "team-1" }),
+      checkVendor({ allowedVendors: [], teamId: "team-1" }, "openai"),
     ).toEqual({ wouldDeny: true, reason: "not_allowed" });
   });
 });
