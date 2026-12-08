@@ -100,6 +100,7 @@ export function getModel(
     registered.model(modelName, {
       ctx: options?.ctx,
       teamFlags: options?.teamFlags,
+      teamId: options?.teamId,
       feature: options?.feature,
     }),
   );

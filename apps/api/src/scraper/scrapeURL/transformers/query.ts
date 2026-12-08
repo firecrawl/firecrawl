@@ -215,7 +215,9 @@ ${escapePromptTags(indexedLines)}
   const modelName = directQuoteModel.id;
   const start = Date.now();
   try {
-    const model = getModel(modelName, directQuoteModel.provider);
+    const model = getModel(modelName, directQuoteModel.provider, {
+      ctx: meta.ctx,
+    });
     const result = await generateText({
       model,
       system: querySystemPrompt,
@@ -353,7 +355,7 @@ ${escapePromptTags(fitted.text)}
   for (const { name, provider } of modelChain) {
     const start = Date.now();
     try {
-      const model = getModel(name, provider);
+      const model = getModel(name, provider, { ctx: meta.ctx });
       const { prompt: queryPrompt, trimmed } = await promptFor(name);
       const result = await generateText({
         model,

@@ -11,13 +11,15 @@ import { requestContext } from "../lib/request-context";
 import { logger } from "../lib/logger";
 import {
   httpRequestDurationSeconds,
+  httpRequestErrorsTotal,
+  getErrorMetricCode,
   getRoutePattern,
 } from "../lib/http-metrics";
 import { z } from "zod";
 import { UNSUPPORTED_SITE_MESSAGE } from "../lib/strings";
 import { lookup as lookupGeoIp } from "geoip-country";
 import { claimIdempotencyKey } from "../lib/idempotency";
-import { service } from "../service";
+import { installedService, service } from "../service";
 import type { AuthRoute, BillingOperation, Caller } from "../service";
 import {
   rejectRequest,
@@ -466,6 +468,18 @@ export function requestTimingMiddleware(version: string) {
       httpRequestDurationSeconds
         .labels(version, req.method, route, status)
         .observe(durationSeconds);
+
+      if (res.statusCode >= 400) {
+        const code = getErrorMetricCode(
+          res,
+          body,
+          candidate =>
+            installedService()?.errors.classFor(candidate) !== undefined,
+        );
+        httpRequestErrorsTotal
+          .labels(version, req.method, route, status, code)
+          .inc();
+      }
 
       // Only log for successful responses to avoid duplicate error logs
       if (!failureResponseBodySchema.safeParse(body).success) {

@@ -1,6 +1,8 @@
 # Firecrawl Java SDK
 
-Java SDK for [Firecrawl](https://firecrawl.dev), the context API for AI agents. Search, scrape, parse, crawl, map, and interact with the web, and run Agent and Monitor jobs.
+[Firecrawl](https://firecrawl.dev) is the knowledge infrastructure to make your agents smarter. It connects your agents to the web, and to Alexandria, our library of everything else. On the web, your agent can search, read any page and act on it. In Alexandria, it calls data providers for company filings, court records, research papers and more, and gets the answer from the source. It's one account and one key, and it works in the tools you already use.
+
+This is the Java SDK. Use it to search, scrape, parse, crawl, map and interact with the web, run Agent and Monitor jobs, and use Firecrawl Alexandria data providers through Agent runs. Alexandria is available on Firecrawl Cloud.
 
 ## Prerequisites
 
@@ -82,13 +84,13 @@ Before using the Java SDK, ensure you have the following installed:
 ### Gradle (Kotlin DSL)
 
 ```kotlin
-implementation("com.firecrawl:firecrawl-java:1.18.9")
+implementation("com.firecrawl:firecrawl-java:1.20.0")
 ```
 
 ### Gradle (Groovy)
 
 ```groovy
-implementation 'com.firecrawl:firecrawl-java:1.18.9'
+implementation 'com.firecrawl:firecrawl-java:1.20.0'
 ```
 
 ### Maven
@@ -97,7 +99,7 @@ implementation 'com.firecrawl:firecrawl-java:1.18.9'
 <dependency>
     <groupId>com.firecrawl</groupId>
     <artifactId>firecrawl-java</artifactId>
-    <version>1.18.9</version>
+    <version>1.20.0</version>
 </dependency>
 ```
 
@@ -159,6 +161,8 @@ Document doc = client.scrape("https://www.youtube.com/watch?v=dQw4w9WgXcQ",
 
 System.out.println(doc.getVideo());
 ```
+
+To cap the rendition height, pass `VideoFormat.builder().maxResolution(VideoFormat.MaxResolution.P480).build()` in `formats` instead of `"video"`. Leave `maxResolution` unset for best quality.
 
 ### Parse Uploaded Files
 
@@ -478,14 +482,14 @@ gradle build
 
 ```bash
 gradle jar
-# Output: build/libs/firecrawl-java-1.18.9.jar
+# Output: build/libs/firecrawl-java-1.20.0.jar
 ```
 
 ### Install Locally
 
 ```bash
 gradle publishToMavenLocal
-# Now available as: com.firecrawl:firecrawl-java:1.18.9 in local Maven repository
+# Now available as: com.firecrawl:firecrawl-java:1.20.0 in local Maven repository
 ```
 
 ## Running Tests

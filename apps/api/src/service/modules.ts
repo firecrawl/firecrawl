@@ -564,6 +564,15 @@ export type PolicyContextResult<
   | { ok: true; ctx: X; headers?: Record<string, string> }
   | { ok: false; refusal: Refusal };
 
+/** Input passed to `PolicyModule.admitScrapeUrl` for URLs discovered during a request. */
+export interface ScrapeUrlAdmitInput {
+  url: string;
+  ctx: RequestContext;
+  origin?: string | null;
+  record?: boolean;
+  scrapeOptions?: ScrapeOptions;
+}
+
 /**
  * Request admission and context construction. The type parameter keeps
  * `unrestrictedPolicy()` typed on `BaseRequestContext`, so widening
@@ -575,6 +584,12 @@ export interface PolicyModule<X extends BaseRequestContext = RequestContext> {
   system(purpose: SystemContextPurpose, parent?: RequestContext): X;
   /** Optional context resolver for auxiliary routes outside the six request kinds. */
   context?(input: PolicyContextInput): Promise<PolicyContextResult<X>>;
+  /**
+   * Optional per-URL check for URLs discovered during a request (such as search
+   * results scheduled for scraping). When omitted, callers fall back to
+   * `service.modules.blocklist.isBlocked`.
+   */
+  admitScrapeUrl?(input: ScrapeUrlAdmitInput): Promise<boolean> | boolean;
 }
 
 /**
@@ -731,7 +746,9 @@ export function freezeModules(modules: Modules): Readonly<Modules> {
     policy === null ||
     typeof policy.admit !== "function" ||
     typeof policy.system !== "function" ||
-    (policy.context !== undefined && typeof policy.context !== "function")
+    (policy.context !== undefined && typeof policy.context !== "function") ||
+    (policy.admitScrapeUrl !== undefined &&
+      typeof policy.admitScrapeUrl !== "function")
   ) {
     throw new Error("Invalid policy module");
   }
@@ -814,6 +831,9 @@ export function freezeModules(modules: Modules): Readonly<Modules> {
   };
   if (policy.context !== undefined) {
     policySlot.context = policy.context.bind(policy);
+  }
+  if (policy.admitScrapeUrl !== undefined) {
+    policySlot.admitScrapeUrl = policy.admitScrapeUrl.bind(policy);
   }
   const frozenPolicy: PolicyModule = Object.freeze(policySlot);
 

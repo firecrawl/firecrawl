@@ -22,6 +22,7 @@ import {
   ProxySelectionError,
   RemoveFeatureError,
   ReservedCapacityUnavailableError,
+  SearchModeUnavailableError,
   SiteBlockNoRetryError,
   SiteError,
   SiteRestrictionError,
@@ -106,7 +107,7 @@ describe("behavioral error traits", () => {
     });
   });
 
-  it("marks all 21 engine-loop-terminal errors and excludes non-terminal errors", () => {
+  it("marks all 22 engine-loop-terminal errors and excludes non-terminal errors", () => {
     const terminalErrors: Array<Error> = [
       new AddFeatureError(["stealthProxy"]),
       new RemoveFeatureError(["pdf"]),
@@ -126,6 +127,7 @@ describe("behavioral error traits", () => {
       new NoCachedDataError(),
       new AgentIndexOnlyError(),
       new UsOnlyUnavailableError("us-only"),
+      new SearchModeUnavailableError(),
       new ReservedCapacityUnavailableError(),
       new ExchangeRefusedError("THIRD_PARTY_DATA_NOT_FOUND", "missing"),
     ];
@@ -239,6 +241,11 @@ describe("HTTP response metadata", () => {
         label: "UsOnlyUnavailableError",
         error: new UsOnlyUnavailableError("us-only refusal"),
         expected: { status: 403, code: "US_ONLY_UNAVAILABLE" },
+      },
+      {
+        label: "SearchModeUnavailableError",
+        error: new SearchModeUnavailableError(),
+        expected: { status: 503, code: "SEARCH_MODE_UNAVAILABLE" },
       },
       {
         label: "ReservedCapacityUnavailableError",
@@ -576,5 +583,29 @@ describe("scrapeLog diagnostics metadata", () => {
         }),
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("UnsupportedFileError message", () => {
+  it("names the size limit instead of the file type when the file is too large", () => {
+    const error = new UnsupportedFileError("File exceeds size limit of 50 MiB");
+    expect(error.code).toBe("SCRAPE_UNSUPPORTED_FILE_ERROR");
+    expect(error.message).toBe(
+      "The file at this URL is too large for Firecrawl to process: File exceeds size limit of 50 MiB.",
+    );
+    expect(getErrorHttpResponse(error)?.status).toBe(422);
+    const revived = UnsupportedFileError.deserialize(
+      "SCRAPE_UNSUPPORTED_FILE_ERROR",
+      error.serialize(),
+    );
+    expect(getErrorHttpResponse(revived)?.status).toBe(422);
+  });
+
+  it("keeps the file type message for unsupported types", () => {
+    const error = new UnsupportedFileError("application/zip");
+    expect(error.message).toContain(
+      "The URL returned a file type that Firecrawl cannot process: application/zip.",
+    );
+    expect(getErrorHttpResponse(error)).toBeUndefined();
   });
 });

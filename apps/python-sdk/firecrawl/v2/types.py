@@ -298,11 +298,14 @@ class ProductPrice(BaseModel):
 
 
 class ProductAvailability(BaseModel):
-    """Availability information for a product or variant."""
+    """Availability information for a product or variant.
+
+    ``in_stock`` is None when the page doesn't state stock.
+    """
 
     model_config = {"extra": "allow", "populate_by_name": True}
 
-    in_stock: bool = Field(alias="inStock")
+    in_stock: Optional[bool] = Field(default=None, alias="inStock")
     text: Optional[str] = None
 
 
@@ -763,6 +766,18 @@ class QueryFormat(Format):
     mode: Optional[Literal["freeform", "directQuote"]] = None
 
 
+VideoMaxResolution = Literal[
+    "144p", "240p", "360p", "480p", "720p", "1080p", "1440p", "2160p"
+]
+
+
+class VideoFormat(Format):
+    """Configuration for video format. max_resolution caps the rendition height; omit it for best quality."""
+
+    type: Literal["video"] = "video"
+    max_resolution: Optional[VideoMaxResolution] = None
+
+
 FormatOption = Union[
     Dict[str, Any],
     FormatString,
@@ -773,6 +788,7 @@ FormatOption = Union[
     QuestionFormat,
     HighlightsFormat,
     QueryFormat,
+    VideoFormat,
     Format,
 ]
 
