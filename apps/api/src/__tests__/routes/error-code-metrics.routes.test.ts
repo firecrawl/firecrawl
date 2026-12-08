@@ -169,30 +169,30 @@ describe("http_request_errors_total code label", () => {
       .expect(429);
     await request(app).post("/v2/fail").expect(500);
 
-    expect(events).toHaveLength(3);
-    expect(events[0]).toMatchObject({
-      teamId: "team-ok",
-      route: "/scrape",
-      method: "POST",
-      statusCode: 200,
-    });
-    expect(events[0].errorCode).toBeUndefined();
-    expect(typeof events[0].durationSeconds).toBe("number");
-
-    expect(events[1]).toMatchObject({
-      teamId: "team-429",
-      route: "/scrape",
-      method: "POST",
-      statusCode: 429,
-      errorCode: "none",
-    });
-
-    expect(events[2]).toMatchObject({
-      teamId: "team-ok",
-      route: "/fail",
-      method: "POST",
-      statusCode: 500,
-      errorCode: "SCRAPE_ALL_ENGINES_FAILED",
-    });
+    expect(events).toEqual([
+      {
+        teamId: "team-ok",
+        route: "/scrape",
+        method: "POST",
+        statusCode: 200,
+        durationSeconds: expect.any(Number),
+      },
+      {
+        teamId: "team-429",
+        route: "/scrape",
+        method: "POST",
+        statusCode: 429,
+        durationSeconds: expect.any(Number),
+        errorCode: "none",
+      },
+      {
+        teamId: "team-ok",
+        route: "/fail",
+        method: "POST",
+        statusCode: 500,
+        durationSeconds: expect.any(Number),
+        errorCode: "SCRAPE_ALL_ENGINES_FAILED",
+      },
+    ]);
   });
 });
