@@ -20,7 +20,12 @@ import { UNSUPPORTED_SITE_MESSAGE } from "../lib/strings";
 import { lookup as lookupGeoIp } from "geoip-country";
 import { claimIdempotencyKey } from "../lib/idempotency";
 import { installedService, service } from "../service";
-import type { AuthRoute, BillingOperation, Caller } from "../service";
+import type {
+  AuthRoute,
+  BillingOperation,
+  Caller,
+  HttpRequestCompleted,
+} from "../service";
 import {
   rejectRequest,
   requestKindForPath,
@@ -492,14 +497,19 @@ export function requestTimingMiddleware(version: string) {
           req.caller?.teamId ??
           req.ctx?.teamId ??
           req.requestTiming?.teamId;
-        activeService.hooks.observe("request.completed", {
-          ...(teamId ? { teamId } : {}),
+        const completedEvent: HttpRequestCompleted = {
           route,
           method: req.method,
           statusCode: res.statusCode,
           durationSeconds,
-          ...(errorCode !== undefined ? { errorCode } : {}),
-        });
+        };
+        if (teamId) {
+          completedEvent.teamId = teamId;
+        }
+        if (errorCode !== undefined) {
+          completedEvent.errorCode = errorCode;
+        }
+        activeService.hooks.observe("request.completed", completedEvent);
       }
 
       // Only log for successful responses to avoid duplicate error logs
