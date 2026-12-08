@@ -307,9 +307,7 @@ export async function scrapeURLWithWikipedia(
     projectIdentifier,
   });
 
-  checkVendor(meta.ctx.vendorPolicy, "wikimedia-enterprise", {
-    teamId: meta.ctx.teamId,
-  });
+  checkVendor(meta.ctx, "wikimedia-enterprise");
   const token = await getAccessToken(meta.logger);
 
   const apiUrl = `${WIKIMEDIA_API_BASE}/articles/${encodeURIComponent(articleName)}`;

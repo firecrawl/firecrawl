@@ -29,9 +29,7 @@ const providerImplementations: Record<
     enabled: () => Boolean(config.SEARXNG_ENDPOINT),
     async search(query) {
       query.logger?.info("Using searxng search");
-      checkVendor(query.ctx?.vendorPolicy, "searxng", {
-        teamId: query.ctx?.teamId,
-      });
+      checkVendor(query.ctx ?? {}, "searxng");
       if (query.legacy) {
         const legacyOptions: Parameters<typeof searxng_search_legacy>[1] = {
           num_results: query.numResults,
@@ -73,9 +71,7 @@ const providerImplementations: Record<
     enabled: () => true,
     async search(query) {
       query.logger?.info("Using DuckDuckGo search");
-      checkVendor(query.ctx?.vendorPolicy, "duckduckgo", {
-        teamId: query.ctx?.teamId,
-      });
+      checkVendor(query.ctx ?? {}, "duckduckgo");
       const raw = await ddgSearch(query.query, query.numResults, {
         tbs: query.tbs,
         lang: query.lang,
