@@ -65,9 +65,6 @@ describe("evaluateVendor", () => {
     for (const vendor of vendors) {
       expect(evaluateVendor(undefined, vendor)).toEqual({ wouldDeny: false });
       expect(evaluateVendor({}, vendor)).toEqual({ wouldDeny: false });
-      expect(evaluateVendor({ region: "us" }, vendor)).toEqual({
-        wouldDeny: false,
-      });
     }
   });
 
@@ -100,6 +97,25 @@ describe("evaluateVendor", () => {
     ).toEqual({ wouldDeny: true, reason: "not_allowed" });
   });
 
+  it("would deny third-party vendors with no known region", () => {
+    for (const vendor of [
+      "openai",
+      "wikimedia-enterprise",
+      "duckduckgo",
+    ] as const) {
+      expect(evaluateVendor({ region: "us" }, vendor)).toEqual({
+        wouldDeny: true,
+        reason: "region",
+      });
+    }
+  });
+
+  it("checks the allowed list before the region", () => {
+    expect(
+      evaluateVendor({ region: "us", allowedVendors: ["searxng"] }, "openai"),
+    ).toEqual({ wouldDeny: true, reason: "not_allowed" });
+  });
+
   it("never denies operator-hosted vendors for region", () => {
     expect(evaluateVendor({ region: "us" }, "ollama").reason).not.toBe(
       "region",
@@ -107,6 +123,12 @@ describe("evaluateVendor", () => {
     expect(evaluateVendor({ region: "us" }, "searxng").reason).not.toBe(
       "region",
     );
+    expect(
+      evaluateVendor(
+        { region: "us", allowedVendors: ["ollama", "searxng"] },
+        "ollama",
+      ),
+    ).toEqual({ wouldDeny: false });
   });
 });
 
