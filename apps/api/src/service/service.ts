@@ -555,6 +555,8 @@ export function run(
     throw new Error("A service is already installed in this process");
   }
   assertEnv();
+  // TODO: remove once the Node runtime bundles an undici with the
+  // GHSA-h5rf-4xrf-76mc fix.
   // Only Node's bundled direct agent is swapped. Any other dispatcher (Node's
   // env proxy, or one set up with the pinned undici) is kept as configured.
   const dispatcher = getGlobalDispatcher();
