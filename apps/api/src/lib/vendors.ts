@@ -99,6 +99,11 @@ export function checkVendor(
   try {
     evaluation = evaluateVendor(policy, vendor);
   } catch {
+    try {
+      vendorCheckTotal.inc({ vendor, would_deny: "false", reason: "error" });
+    } catch {
+      return { wouldDeny: false };
+    }
     return { wouldDeny: false };
   }
   try {
