@@ -71,7 +71,16 @@ const providerImplementations: Record<
     enabled: () => true,
     async search(query) {
       query.logger?.info("Using DuckDuckGo search");
-      checkVendor(query.ctx ?? {}, "duckduckgo");
+      checkVendor(
+        {
+          ...query.ctx,
+          usOnly:
+            query.usOnly === true ||
+            query.ctx?.usOnly === true ||
+            query.ctx?.flags?.usOnly === true,
+        },
+        "duckduckgo",
+      );
       const raw = await ddgSearch(query.query, query.numResults, {
         tbs: query.tbs,
         lang: query.lang,

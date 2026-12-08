@@ -53,7 +53,17 @@ function withVendorCheck(
   options: LlmModelOptions | undefined,
 ): LlmModel {
   const check = () =>
-    checkVendor(options?.ctx ?? { teamId: options?.teamId }, vendor);
+    checkVendor(
+      {
+        ...options?.ctx,
+        teamId: options?.ctx?.teamId ?? options?.teamId,
+        usOnly:
+          options?.ctx?.usOnly === true ||
+          options?.ctx?.flags?.usOnly === true ||
+          options?.teamFlags?.usOnly === true,
+      },
+      vendor,
+    );
   return wrapLanguageModel({
     model,
     middleware: {
