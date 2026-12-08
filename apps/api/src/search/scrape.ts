@@ -65,6 +65,7 @@ interface ScrapeSearchOptions {
 
 type SearchScrapeOptions = ScrapeOptions & {
   maxAge?: number;
+  lockdown?: boolean;
 };
 
 async function scrapeSearchResultDirect(
@@ -109,6 +110,9 @@ async function scrapeSearchResultDirect(
       ...options.scrapeOptions,
       maxAge: 3 * 24 * 60 * 60 * 1000, // 3 days
     };
+    if (ctx.lockdown === true) {
+      scrapeOptions.lockdown = true;
+    }
 
     const job: NuQJob<ScrapeJobData> = {
       id: jobId,
@@ -261,6 +265,7 @@ export async function getItemsToScrape(
   const forcedScrapeZdr = hasForcedScrapeZdr(context?.ctx?.flags ?? flags);
   const blockZeroDataRetention =
     (context?.ctx?.zeroDataRetention ?? false) ||
+    context?.ctx?.lockdown === true ||
     context?.zeroDataRetention === true ||
     forcedScrapeZdr;
   const blockCtx = context?.ctx
@@ -334,6 +339,7 @@ export async function scrapeSearchResults(
     });
   const childZeroDataRetention =
     parentCtx.zeroDataRetention ||
+    parentCtx.lockdown === true ||
     Boolean(options.zeroDataRetention) ||
     hasForcedScrapeZdr(parentCtx.flags ?? flags);
   const childCtx: RequestContext =
