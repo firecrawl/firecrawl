@@ -909,10 +909,8 @@ async function scrapeURLLoopIterInner(
       !isCacheEngine(engine)
     ) {
       meta.logger.info(
-        "Scrape via " +
-          engine +
-          " got a transient server error. Trying the next engine.",
-        { statusCode: engineResult.statusCode },
+        "Scrape got a transient server error. Trying the next engine.",
+        { engine, statusCode: engineResult.statusCode },
       );
       throw new EngineTransientStatusError(engine, engineResult);
     }
@@ -1309,7 +1307,9 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
       if (
         transientResult === null ||
         error instanceof AddFeatureError ||
-        error instanceof RemoveFeatureError
+        error instanceof RemoveFeatureError ||
+        error instanceof ScrapeJobTimeoutError ||
+        error instanceof AbortManagerThrownError
       ) {
         throw error;
       }
