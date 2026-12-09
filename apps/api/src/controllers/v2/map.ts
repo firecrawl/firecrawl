@@ -12,7 +12,7 @@ import type {} from "../../lib/billing-state";
 import { finalizeResponse, service } from "../../service";
 import type { RequestContext, ResponsePayload } from "../../service";
 import { logger as _logger } from "../../lib/logger";
-import { MapTimeoutError } from "../../lib/error";
+import { MapTimeoutError, UnsupportedSiteError } from "../../lib/error";
 import type { MapResult } from "../../lib/map-utils";
 import { getMapResults } from "../../lib/map-utils";
 import { v7 as uuidv7 } from "uuid";
@@ -119,6 +119,13 @@ export async function mapController(
   } catch (error) {
     if (error instanceof MapTimeoutError) {
       return res.status(408).json({
+        success: false,
+        code: error.code,
+        error: error.message,
+        jobId: mapId,
+      });
+    } else if (error instanceof UnsupportedSiteError) {
+      return res.status(403).json({
         success: false,
         code: error.code,
         error: error.message,
