@@ -167,6 +167,10 @@ export const ERROR_CODE_FAULT_DOMAIN: Readonly<Record<ErrorCode, FaultDomain>> =
     zdr_retention_misconfigured: "platform_error",
   });
 
+const CORE_FAULT_DOMAIN_MAP: ReadonlyMap<string, FaultDomain> = new Map(
+  Object.entries(ERROR_CODE_FAULT_DOMAIN),
+);
+
 function lookupFaultDomain(
   errorCode: string | undefined,
   extraDomains?: Readonly<Record<string, FaultDomain>>,
@@ -174,8 +178,9 @@ function lookupFaultDomain(
   if (!errorCode) {
     return undefined;
   }
-  if (Object.hasOwn(ERROR_CODE_FAULT_DOMAIN, errorCode)) {
-    return ERROR_CODE_FAULT_DOMAIN[errorCode as ErrorCode];
+  const coreDomain = CORE_FAULT_DOMAIN_MAP.get(errorCode);
+  if (coreDomain !== undefined) {
+    return coreDomain;
   }
   if (extraDomains && Object.hasOwn(extraDomains, errorCode)) {
     return extraDomains[errorCode];
