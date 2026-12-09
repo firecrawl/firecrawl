@@ -10,11 +10,13 @@ final class SearchData
      * @param list<array<string, mixed>> $web
      * @param list<array<string, mixed>> $news
      * @param list<array<string, mixed>> $images
+     * @param list<array<string, mixed>> $additionalResults
      */
     public function __construct(
         private readonly array $web = [],
         private readonly array $news = [],
         private readonly array $images = [],
+        private readonly array $additionalResults = [],
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -23,11 +25,13 @@ final class SearchData
         $web = $data['web'] ?? [];
         $news = $data['news'] ?? [];
         $images = $data['images'] ?? [];
+        $additionalResults = $data['additionalResults'] ?? [];
 
         return new self(
             web: is_array($web) ? $web : [],
             news: is_array($news) ? $news : [],
             images: is_array($images) ? $images : [],
+            additionalResults: is_array($additionalResults) ? $additionalResults : [],
         );
     }
 
@@ -47,5 +51,11 @@ final class SearchData
     public function getImages(): array
     {
         return $this->images;
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function getAdditionalResults(): array
+    {
+        return $this->additionalResults;
     }
 }

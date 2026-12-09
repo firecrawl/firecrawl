@@ -131,6 +131,33 @@ public class ImageSearchHit
 /// <summary>
 /// Web search results.
 /// </summary>
+/// <summary>
+/// Represents a supplemental structured search enrichment record.
+/// </summary>
+public class SearchAdditionalResult
+{
+    [JsonPropertyName("type")]
+    public string? Type { get; set; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    [JsonPropertyName("title")]
+    public string? Title { get; set; }
+
+    [JsonPropertyName("summary")]
+    public string? Summary { get; set; }
+
+    [JsonPropertyName("attribution")]
+    public string? Attribution { get; set; }
+
+    [JsonPropertyName("asOf")]
+    public string? AsOf { get; set; }
+
+    [JsonPropertyName("data")]
+    public Dictionary<string, object>? Data { get; set; }
+}
+
 public class SearchData
 {
     [JsonPropertyName("web")]
@@ -141,4 +168,7 @@ public class SearchData
 
     [JsonPropertyName("images")]
     public List<ImageSearchHit>? Images { get; set; }
+
+    [JsonPropertyName("additionalResults")]
+    public List<SearchAdditionalResult>? AdditionalResults { get; set; }
 }
