@@ -291,6 +291,8 @@ macro_rules! export_oss_napi {
       #[serde(default)]
       pub exclude_tags: Vec<String>,
       pub only_main_content: bool,
+      #[serde(default)]
+      pub preserve_section_headers: Option<bool>,
     }
 
     #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -504,6 +506,7 @@ macro_rules! export_oss_napi {
         include_tags: opts.include_tags,
         exclude_tags: opts.exclude_tags,
         only_main_content: opts.only_main_content,
+        preserve_section_headers: opts.preserve_section_headers.unwrap_or(false),
       })
       .await
     }

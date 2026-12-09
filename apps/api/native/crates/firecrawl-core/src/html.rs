@@ -377,6 +377,12 @@ const MAIN_CONTENT_ROOTS: [&str; 1] = ["[data-cprole=\"mainContentContainer\"]"]
 static MAIN_CONTENT_ROOT_SELECTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile(&MAIN_CONTENT_ROOTS.join(", ")).ok());
 
+// Headers inside main or article are section headers, not site-wide banners.
+const HEADER_NON_MAIN_SELECTORS: [&str; 3] = ["header", ".header", "#header"];
+
+static HEADER_CONTENT_ANCESTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile("main, article").ok());
+
 const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
   "#main",
   "[data-cprole=\"mainContentContainer\"]",
@@ -403,6 +409,8 @@ pub struct TransformHtmlOptions {
   #[serde(default)]
   pub exclude_tags: Vec<String>,
   pub only_main_content: bool,
+  #[serde(default)]
+  pub preserve_section_headers: bool,
 }
 
 struct ImageSource {
@@ -509,15 +517,21 @@ pub fn transform_document(
 
   if opts.only_main_content {
     for x in EXCLUDE_NON_MAIN_TAGS.iter() {
-      let x: Vec<_> = document
+      let is_header_selector =
+        opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
+      let matches: Vec<_> = document
         .select(x)
         .map_err(|_| "Failed to select tags")?
         .collect();
-      for tag in x {
+      for tag in matches {
         if tag.as_node().ancestors().elements().any(|a| {
           MAIN_CONTENT_ROOT_SELECTORS
             .as_ref()
             .is_some_and(|s| s.matches(&a))
+            || (is_header_selector
+              && HEADER_CONTENT_ANCESTORS
+                .as_ref()
+                .is_some_and(|s| s.matches(&a)))
         }) {
           continue;
         }
@@ -1016,12 +1030,21 @@ mod tests {
   use super::*;
 
   fn transform(html: &str, only_main_content: bool) -> String {
+    transform_with_section_headers(html, only_main_content, false)
+  }
+
+  fn transform_with_section_headers(
+    html: &str,
+    only_main_content: bool,
+    preserve_section_headers: bool,
+  ) -> String {
     transform_html(TransformHtmlOptions {
       html: html.to_string(),
       url: "https://example.com".to_string(),
       include_tags: Vec::new(),
       exclude_tags: Vec::new(),
       only_main_content,
+      preserve_section_headers,
     })
     .expect("transform_html should succeed")
   }
@@ -1153,6 +1176,51 @@ mod tests {
     );
     let crlf_escaped = "[a\\\r\nb](https://example.com)";
     assert_eq!(post_process_markdown_text(crlf_escaped), crlf_escaped);
+  }
+
+  #[test]
+  fn preserves_headers_inside_main_and_article_while_stripping_top_level_headers() {
+    let html = r#"
+      <html>
+        <body>
+          <header><h1>Site Banner</h1></header>
+          <div class="header"><p>Topbar class header</p></div>
+          <main>
+            <header id="header"><h1>Main Page Title</h1></header>
+            <div class="header"><h2>Section Header</h2></div>
+            <nav><a href="/a">In-main nav</a></nav>
+            <div class="breadcrumbs">Home / Docs</div>
+            <div class="ad">In-main ad</div>
+            <p>Main body</p>
+          </main>
+          <article>
+            <header><h1>Article Title</h1></header>
+            <div class="share">Share links</div>
+            <p>Article body</p>
+          </article>
+        </body>
+      </html>
+    "#;
+
+    let preserved = transform_with_section_headers(html, true, true);
+    assert!(preserved.contains("Main Page Title"));
+    assert!(preserved.contains("Section Header"));
+    assert!(preserved.contains("Article Title"));
+    assert!(preserved.contains("Main body"));
+    assert!(preserved.contains("Article body"));
+    assert!(!preserved.contains("Site Banner"));
+    assert!(!preserved.contains("Topbar class header"));
+    assert!(!preserved.contains("In-main nav"));
+    assert!(!preserved.contains("Home / Docs"));
+    assert!(!preserved.contains("In-main ad"));
+    assert!(!preserved.contains("Share links"));
+
+    let legacy = transform_with_section_headers(html, true, false);
+    assert!(!legacy.contains("Main Page Title"));
+    assert!(!legacy.contains("Section Header"));
+    assert!(!legacy.contains("Article Title"));
+    assert!(legacy.contains("Main body"));
+    assert!(legacy.contains("Article body"));
   }
 
   #[test]
