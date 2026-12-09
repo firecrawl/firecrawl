@@ -181,7 +181,7 @@ fn server_entry(binary: &Path, public_only: bool) -> Value {
 
 const REDACTED: &str = "***";
 
-/// Whether a flag or `NAME=value` name looks like it carries a secret.
+/// Whether a flag name looks like it carries a secret.
 fn is_secret_name(name: &str) -> bool {
   let name = name.to_ascii_lowercase();
   ["key", "token", "secret", "password", "auth"]
@@ -207,57 +207,58 @@ fn redact_url(raw: &str) -> String {
   }
 }
 
-/// For `NAME=value` and header-style `Name: value` arguments whose name looks
-/// secret (`FIRECRAWL_API_KEY=...`, `Authorization: Bearer ...`), the name and
-/// the separator to print before the masked value.
-fn secret_assignment(arg: &str) -> Option<(&str, &'static str)> {
-  let (name, sep) = match (arg.find('='), arg.find(':')) {
-    (Some(e), Some(c)) if c < e => (&arg[..c], ": "),
-    (Some(e), _) => (&arg[..e], "="),
-    (None, Some(c)) => (&arg[..c], ": "),
-    (None, None) => return None,
-  };
-  is_secret_name(name).then_some((name.trim(), sep))
+/// Whether an argument is safe to print as is. This is an allowlist: only
+/// flags, package names, paths and similar plain words pass. Anything with
+/// `:`, `=`, quotes or whitespace (headers, `NAME=value`, `Bearer ...`),
+/// anything containing a Firecrawl key (`fc-...`), and long letter-and-digit
+/// runs that look like tokens are masked instead.
+fn is_plain_arg(arg: &str) -> bool {
+  let allowed = |c: char| c.is_ascii_alphanumeric() || "@._/-+".contains(c);
+  if arg.is_empty() || !arg.chars().all(allowed) || arg.contains("fc-") {
+    return false;
+  }
+  let looks_like_token = arg.len() >= 24
+    && !arg.contains(['/', '.'])
+    && arg.chars().any(|c| c.is_ascii_digit())
+    && arg.chars().any(|c| c.is_ascii_alphabetic());
+  !looks_like_token
 }
 
-/// Mask whitespace-separated tokens that look like credentials: anything
-/// containing a Firecrawl key (`fc-...`), and the word after `Bearer` or
-/// `Basic`.
-fn mask_tokens(arg: &str) -> String {
-  let mut after_scheme = false;
-  arg
-    .split(' ')
-    .map(|word| {
-      let secret = after_scheme && !word.is_empty() || word.contains("fc-");
-      after_scheme = matches!(word.to_ascii_lowercase().as_str(), "bearer" | "basic");
-      if secret {
-        REDACTED
+/// One argument as it is safe to print.
+fn describe_arg(arg: &str, after_secret_flag: bool) -> String {
+  if after_secret_flag {
+    return REDACTED.to_string();
+  }
+  if arg.contains("://") && !arg.contains(char::is_whitespace) {
+    return redact_url(arg);
+  }
+  // `--flag=value`: keep a plain flag name, show the value only when it is
+  // plain too and the flag does not look secret.
+  if let Some((flag, value)) = arg.split_once('=') {
+    if flag.starts_with('-') && is_plain_arg(flag) {
+      let value = if !is_secret_name(flag) && is_plain_arg(value) {
+        value
       } else {
-        word
-      }
-    })
-    .collect::<Vec<_>>()
-    .join(" ")
+        REDACTED
+      };
+      return format!("{flag}={value}");
+    }
+  }
+  if is_plain_arg(arg) {
+    arg.to_string()
+  } else {
+    REDACTED.to_string()
+  }
 }
 
-/// A command line with anything that may be a secret masked: Firecrawl API
-/// keys (`fc-...`), values after secret-looking flags, `NAME=value` pairs
-/// with a secret-looking name, and URL paths.
+/// A command line that is safe to print: see `describe_arg`. Values after
+/// secret-looking flags (`--api-key X`) are masked too.
 fn describe_command(command: &str, args: &[&str]) -> String {
   let mut parts = vec![command.to_string()];
   let mut prev: Option<&str> = None;
   for arg in args {
     let after_secret_flag = prev.is_some_and(|p| p.starts_with('-') && is_secret_name(p));
-    let shown = if after_secret_flag {
-      REDACTED.to_string()
-    } else if arg.contains("://") {
-      redact_url(arg)
-    } else if let Some((name, sep)) = secret_assignment(arg) {
-      format!("{name}{sep}{REDACTED}")
-    } else {
-      mask_tokens(arg)
-    };
-    parts.push(shown);
+    parts.push(describe_arg(arg, after_secret_flag));
     prev = Some(arg);
   }
   parts.join(" ")
@@ -838,33 +839,44 @@ mod tests {
     let shown = describe_json_entry(&args);
     assert_eq!(
       shown,
-      "npx -y firecrawl-mcp --api-key *** FIRECRAWL_API_KEY=*** *** --token=***"
+      "npx -y firecrawl-mcp --api-key *** *** *** --token=***"
     );
     for secret in ["abc123", "fc-1", "fc-raw", "t0k", "fc-env"] {
       assert!(!shown.contains(secret), "{shown}");
     }
 
-    // Keys inside header-style arguments, wherever they appear.
+    // Anything that is not a plain word is masked: headers (any name, any
+    // whitespace), cookies, `--flag=Name:value`, bearer tokens, key-like runs.
     let headers = json!({
       "command": "npx",
       "args": [
         "mcp-remote",
         "--header",
         "Authorization: Bearer fc-hdr1",
-        "--header",
-        "X-Api-Key:fc-hdr2",
-        "Authorization: Bearer plain-token",
-        "x-fc-key fc-hdr3",
-        "--note",
-        "token is Bearer abc.def",
+        "--header=X-Api-Key:hdr2secret",
+        "Cookie: session=cookie1",
+        "Authorization:\tBearer  tab-token",
+        "x-fc-key",
+        "sk1234567890abcdefghijklmnop",
+        "--port=3000",
+        "--transport",
+        "stdio",
+        "@scope/pkg@1.2.3",
+        "./bin/server.js",
       ]
     });
     let shown = describe_json_entry(&headers);
     assert_eq!(
       shown,
-      "npx mcp-remote --header Authorization: *** --header X-Api-Key: *** Authorization: *** *** *** --note token is Bearer ***"
+      "npx mcp-remote --header *** --header=*** *** *** *** *** --port=3000 --transport stdio @scope/pkg@1.2.3 ./bin/server.js"
     );
-    for secret in ["fc-hdr1", "fc-hdr2", "fc-hdr3", "plain-token", "abc.def"] {
+    for secret in [
+      "fc-hdr1",
+      "hdr2secret",
+      "cookie1",
+      "tab-token",
+      "sk1234567890",
+    ] {
       assert!(!shown.contains(secret), "{shown}");
     }
 
