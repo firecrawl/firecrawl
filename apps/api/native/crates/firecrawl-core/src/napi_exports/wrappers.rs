@@ -80,6 +80,22 @@ pub async fn transform_html(opts: TransformHtmlOptions) -> Result<String> {
   res.map_err(to_napi_err)
 }
 
+pub async fn transform_html_checked(
+  opts: TransformHtmlOptions,
+  fallback: bool,
+) -> Result<crate::html::TransformHtmlChecked> {
+  let res = task::spawn_blocking(move || crate::html::transform_html_checked(opts, fallback))
+    .await
+    .map_err(|e| {
+      Error::new(
+        Status::GenericFailure,
+        format!("transform_html_checked join error: {e}"),
+      )
+    })?;
+
+  res.map_err(to_napi_err)
+}
+
 pub async fn get_inner_json(html: String) -> Result<String> {
   let res = task::spawn_blocking(move || crate::html::get_inner_json(&html))
     .await
@@ -297,6 +313,19 @@ macro_rules! export_oss_napi {
       pub strip_permalinks_and_boilerplate: Option<bool>,
     }
 
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[napi_derive::napi(object)]
+    pub struct TransformHtmlCheckedResult {
+      pub html: String,
+      pub main_content_misfired: bool,
+      pub text_before_chars: u32,
+      pub text_after_chars: u32,
+      pub retention_percent: u32,
+      pub baseline_html_len: u32,
+      pub fallback_html_len: Option<u32>,
+      pub fallback_text_chars: Option<u32>,
+    }
+
     #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
     #[napi_derive::napi(object)]
     pub struct AttributeSelector {
@@ -512,6 +541,42 @@ macro_rules! export_oss_napi {
         strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate.unwrap_or(false),
       })
       .await
+    }
+
+    /// Transform HTML and report whether class/id main-content rules stripped
+    /// most substantive body text, optionally retrying with tag/attribute rules.
+    #[napi_derive::napi]
+    pub async fn transform_html_checked(
+      opts: TransformHtmlOptions,
+      fallback: bool,
+    ) -> napi::Result<TransformHtmlCheckedResult> {
+      let res = $crate::napi_exports::wrappers::transform_html_checked(
+        $crate::html::TransformHtmlOptions {
+          html: opts.html,
+          url: opts.url,
+          include_tags: opts.include_tags,
+          exclude_tags: opts.exclude_tags,
+          only_main_content: opts.only_main_content,
+          preserve_section_headers: opts.preserve_section_headers.unwrap_or(false),
+          strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate.unwrap_or(false),
+        },
+        fallback,
+      )
+      .await?;
+      Ok(TransformHtmlCheckedResult {
+        html: res.html,
+        main_content_misfired: res.main_content_misfired,
+        text_before_chars: u32::try_from(res.text_before_chars).unwrap_or(u32::MAX),
+        text_after_chars: u32::try_from(res.text_after_chars).unwrap_or(u32::MAX),
+        retention_percent: u32::try_from(res.retention_percent).unwrap_or(u32::MAX),
+        baseline_html_len: u32::try_from(res.baseline_html_len).unwrap_or(u32::MAX),
+        fallback_html_len: res
+          .fallback_html_len
+          .map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
+        fallback_text_chars: res
+          .fallback_text_chars
+          .map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
+      })
     }
 
     /// Extract inner text content from HTML body.

@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use kuchikiki::{
-  NodeRef, Selectors,
+  ElementData, NodeDataRef, NodeRef, Selectors,
   iter::{NodeEdge, NodeIterator},
   parse_html,
   traits::TendrilSink,
@@ -403,6 +403,43 @@ const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
 static FORCE_INCLUDE_SELECTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile(&FORCE_INCLUDE_MAIN_TAGS.join(", ")).ok());
 
+/// Minimum substantive body text length required before judging a misfire.
+const MISFIRE_MIN_TEXT_CHARS: usize = 2_000;
+
+/// Misfire threshold: kept substantive text below this percent of pre-clean text.
+const MISFIRE_MAX_KEPT_PERCENT: usize = 35;
+
+/// Landmark roles stripped alongside tag/attribute rules during misfire fallback.
+const MISFIRE_FALLBACK_EXCLUDES: [&str; 3] =
+  ["[role=navigation]", "[role=banner]", "[role=contentinfo]"];
+
+/// Non-content class/id selectors that stay excluded in fallback and text counts.
+const ALWAYS_NON_MAIN_CLASS_SELECTORS: [&str; 8] = [
+  ".ad",
+  ".ads",
+  ".advert",
+  "#ad",
+  ".cookie",
+  "#cookie",
+  ".fc-decoration",
+  ".grecaptcha-badge",
+];
+
+static ALWAYS_NON_MAIN_CLASS_SELECTOR_LIST: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile(&ALWAYS_NON_MAIN_CLASS_SELECTORS.join(", ")).ok());
+
+#[derive(Debug)]
+pub struct TransformHtmlChecked {
+  pub html: String,
+  pub main_content_misfired: bool,
+  pub text_before_chars: usize,
+  pub text_after_chars: usize,
+  pub retention_percent: usize,
+  pub baseline_html_len: usize,
+  pub fallback_html_len: Option<usize>,
+  pub fallback_text_chars: Option<usize>,
+}
+
 static BOILERPLATE_PROTECTED_DESCENDANTS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile("main, article, h1").ok());
 
@@ -768,6 +805,228 @@ fn limit_nesting_depth(document: &NodeRef) {
   }
 }
 
+fn collapsed_char_count(s: &str) -> usize {
+  let mut count = 0usize;
+  let mut in_ws = true;
+  let mut pending_space = false;
+  for ch in s.chars() {
+    if ch.is_whitespace() {
+      if !in_ws {
+        pending_space = true;
+        in_ws = true;
+      }
+    } else {
+      if pending_space {
+        count += 1;
+        pending_space = false;
+      }
+      count += 1;
+      in_ws = false;
+    }
+  }
+  count
+}
+
+fn has_hidden_inline_style(style: &str) -> bool {
+  for decl in style.split(';') {
+    let Some((prop, val)) = decl.split_once(':') else {
+      continue;
+    };
+    let prop = prop.trim();
+    let val = val.trim();
+    let val = val
+      .len()
+      .checked_sub(10)
+      .filter(|&i| val.is_char_boundary(i) && val[i..].eq_ignore_ascii_case("!important"))
+      .map(|i| val[..i].trim())
+      .unwrap_or(val);
+    if (prop.eq_ignore_ascii_case("display") && val.eq_ignore_ascii_case("none"))
+      || (prop.eq_ignore_ascii_case("visibility") && val.eq_ignore_ascii_case("hidden"))
+    {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_non_main_iframe_src(src: &str) -> bool {
+  src.contains("google.com/recaptcha/")
+    || src.contains("recaptcha.net/recaptcha/")
+    || src.contains("hcaptcha.com")
+    || src.contains("challenges.cloudflare.com")
+    || src.contains("player.vimeo.com/")
+    || src.contains("youtube.com/embed/")
+    || src.contains("youtube-nocookie.com/embed/")
+}
+
+fn has_force_include_main(node: &NodeRef) -> bool {
+  FORCE_INCLUDE_SELECTORS.as_ref().is_some_and(|s| {
+    node
+      .inclusive_descendants()
+      .elements()
+      .any(|el| s.matches(&el))
+  })
+}
+
+fn compile_exclude_selectors(exclude_tags: &[String]) -> Vec<Selectors> {
+  if exclude_tags.is_empty() {
+    return Vec::new();
+  }
+  if let Ok(joined) = Selectors::compile(&exclude_tags.join(", ")) {
+    return vec![joined];
+  }
+  exclude_tags
+    .iter()
+    .filter_map(|s| Selectors::compile(s).ok())
+    .collect()
+}
+
+fn is_skipped_for_text_count(
+  node: &NodeRef,
+  el_ref: &NodeDataRef<ElementData>,
+  in_main_content_root: bool,
+  in_content_ancestor: bool,
+  preserve_section_headers: bool,
+  caller_excluded: &[Selectors],
+) -> bool {
+  let tag = el_ref.name.local.as_ref();
+  if matches!(
+    tag,
+    "head" | "meta" | "noscript" | "style" | "script" | "template" | "svg" | "title" | "canvas"
+  ) {
+    return true;
+  }
+
+  if caller_excluded.iter().any(|s| s.matches(el_ref)) {
+    return true;
+  }
+
+  let (is_hidden, is_chrome_attr, is_non_main_frame) = {
+    let attrs = el_ref.attributes.borrow();
+    let hidden = attrs.get("hidden").is_some()
+      || attrs
+        .get("aria-hidden")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+      || attrs.get("style").is_some_and(has_hidden_inline_style);
+    let chrome_attr = attrs.get("role").is_some_and(|r| {
+      let r = r.trim();
+      r.eq_ignore_ascii_case("navigation")
+        || r.eq_ignore_ascii_case("banner")
+        || r.eq_ignore_ascii_case("contentinfo")
+    }) || attrs
+      .get("aria-label")
+      .is_some_and(|v| v.trim().eq_ignore_ascii_case("cookie consent"));
+    let non_main_frame = attrs.get("data-original-tag") == Some("iframe")
+      && attrs.get("src").is_some_and(is_non_main_iframe_src);
+    (hidden, chrome_attr, non_main_frame)
+  };
+
+  if is_hidden || is_non_main_frame {
+    return true;
+  }
+
+  if !in_main_content_root {
+    let is_always_non_main_class = ALWAYS_NON_MAIN_CLASS_SELECTOR_LIST
+      .as_ref()
+      .is_some_and(|s| s.matches(el_ref));
+    let is_structural_chrome = matches!(tag, "footer" | "nav" | "aside")
+      || (tag == "header" && !(preserve_section_headers && in_content_ancestor))
+      || is_chrome_attr
+      || is_always_non_main_class;
+    if is_structural_chrome && !has_force_include_main(node) {
+      return true;
+    }
+  }
+
+  false
+}
+
+/// Counts visible, non-link body text outside semantic page furniture, hidden
+/// elements, and caller exclusions in a single non-mutating tree walk.
+fn substantive_text_chars(
+  document: &NodeRef,
+  exclude_tags: &[String],
+  preserve_section_headers: bool,
+) -> usize {
+  let caller_excluded = compile_exclude_selectors(exclude_tags);
+  let mut total = 0usize;
+  let mut skip_depth = 0usize;
+  let mut interactive_depth = 0usize;
+  let mut content_ancestor_depth = 0usize;
+  let mut main_content_root_depth = 0usize;
+
+  for edge in document.traverse() {
+    match edge {
+      NodeEdge::Start(node) => {
+        if let Some(el_ref) = node.clone().into_element_ref() {
+          if skip_depth > 0 {
+            skip_depth += 1;
+            continue;
+          }
+          if is_skipped_for_text_count(
+            &node,
+            &el_ref,
+            main_content_root_depth > 0,
+            content_ancestor_depth > 0,
+            preserve_section_headers,
+            &caller_excluded,
+          ) {
+            skip_depth = 1;
+            continue;
+          }
+          let tag = el_ref.name.local.as_ref();
+          if matches!(
+            tag,
+            "a" | "button" | "select" | "option" | "textarea" | "input"
+          ) {
+            interactive_depth += 1;
+          }
+          if matches!(tag, "main" | "article") {
+            content_ancestor_depth += 1;
+          }
+          if MAIN_CONTENT_ROOT_SELECTORS
+            .as_ref()
+            .is_some_and(|s| s.matches(&el_ref))
+          {
+            main_content_root_depth += 1;
+          }
+        } else if skip_depth == 0 && interactive_depth == 0 {
+          if let Some(text) = node.as_text() {
+            total += collapsed_char_count(&text.borrow());
+          }
+        }
+      }
+      NodeEdge::End(node) => {
+        let Some(el_ref) = node.into_element_ref() else {
+          continue;
+        };
+        if skip_depth > 0 {
+          skip_depth -= 1;
+          continue;
+        }
+        let tag = el_ref.name.local.as_ref();
+        if matches!(
+          tag,
+          "a" | "button" | "select" | "option" | "textarea" | "input"
+        ) {
+          interactive_depth -= 1;
+        }
+        if matches!(tag, "main" | "article") {
+          content_ancestor_depth -= 1;
+        }
+        if MAIN_CONTENT_ROOT_SELECTORS
+          .as_ref()
+          .is_some_and(|s| s.matches(&el_ref))
+        {
+          main_content_root_depth -= 1;
+        }
+      }
+    }
+  }
+
+  total
+}
+
 /// Transform and clean HTML content based on provided options.
 pub fn transform_html(
   opts: TransformHtmlOptions,
@@ -776,11 +1035,93 @@ pub fn transform_html(
   Ok(transform_document(document, &opts)?.to_string())
 }
 
+/// Like `transform_html`, and reports whether class/id main-content rules
+/// stripped most of a long page's substantive body text. With `fallback`,
+/// retries using only tag and attribute rules plus landmark role exclusions.
+pub fn transform_html_checked(
+  opts: TransformHtmlOptions,
+  fallback: bool,
+) -> Result<TransformHtmlChecked, Box<dyn std::error::Error + Send + Sync>> {
+  let document = parse_html().one(opts.html.as_ref()).document_node;
+  let check = opts.only_main_content && opts.include_tags.is_empty();
+  let text_before_chars = if check {
+    substantive_text_chars(&document, &opts.exclude_tags, opts.preserve_section_headers)
+  } else {
+    0
+  };
+  let cleaned = transform_document(document, &opts)?;
+  let text_after_chars = if check {
+    substantive_text_chars(&cleaned, &[], opts.preserve_section_headers)
+  } else {
+    0
+  };
+  let retention_percent = text_after_chars
+    .saturating_mul(100)
+    .checked_div(text_before_chars)
+    .map_or(100, |p| p.min(100));
+  let main_content_misfired = check
+    && text_before_chars >= MISFIRE_MIN_TEXT_CHARS
+    && text_after_chars.saturating_mul(100)
+      < text_before_chars.saturating_mul(MISFIRE_MAX_KEPT_PERCENT);
+
+  let baseline_html = cleaned.to_string();
+  let baseline_html_len = baseline_html.len();
+
+  if !(main_content_misfired && fallback) {
+    return Ok(TransformHtmlChecked {
+      html: baseline_html,
+      main_content_misfired,
+      text_before_chars,
+      text_after_chars,
+      retention_percent,
+      baseline_html_len,
+      fallback_html_len: None,
+      fallback_text_chars: None,
+    });
+  }
+
+  let again = parse_html().one(opts.html.as_ref()).document_node;
+  let redone = transform_document_with(again, &opts, false)?;
+  let fallback_text_chars = substantive_text_chars(&redone, &[], opts.preserve_section_headers);
+  if fallback_text_chars <= text_after_chars {
+    return Ok(TransformHtmlChecked {
+      html: baseline_html,
+      main_content_misfired: false,
+      text_before_chars,
+      text_after_chars,
+      retention_percent,
+      baseline_html_len,
+      fallback_html_len: None,
+      fallback_text_chars: None,
+    });
+  }
+  let fallback_html = redone.to_string();
+  let fallback_html_len = fallback_html.len();
+  Ok(TransformHtmlChecked {
+    html: fallback_html,
+    main_content_misfired: true,
+    text_before_chars,
+    text_after_chars,
+    retention_percent,
+    baseline_html_len,
+    fallback_html_len: Some(fallback_html_len),
+    fallback_text_chars: Some(fallback_text_chars),
+  })
+}
+
 /// Clean an already-parsed document with the same rules as `transform_html`,
 /// without parsing it again. `opts.html` is ignored.
 pub fn transform_document(
+  document: NodeRef,
+  opts: &TransformHtmlOptions,
+) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
+  transform_document_with(document, opts, true)
+}
+
+fn transform_document_with(
   mut document: NodeRef,
   opts: &TransformHtmlOptions,
+  class_rules: bool,
 ) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
   limit_nesting_depth(&document);
 
@@ -831,7 +1172,18 @@ pub fn transform_document(
   }
 
   if opts.only_main_content {
-    for x in EXCLUDE_NON_MAIN_TAGS.iter() {
+    let extra_excludes: &[&str] = if class_rules {
+      &[]
+    } else {
+      &MISFIRE_FALLBACK_EXCLUDES
+    };
+    for x in EXCLUDE_NON_MAIN_TAGS.iter().chain(extra_excludes.iter()) {
+      if !class_rules
+        && (x.starts_with('.') || x.starts_with('#'))
+        && !ALWAYS_NON_MAIN_CLASS_SELECTORS.contains(x)
+      {
+        continue;
+      }
       let is_header_selector =
         opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
       let matches: Vec<_> = document
@@ -1716,5 +2068,189 @@ mod tests {
     let full = transform_with_options(html, false, false, true);
     assert!(full.contains("Documentation Index"));
     assert!(full.contains("Skip to main content"));
+  }
+
+  fn checked(html: &str, fallback: bool) -> TransformHtmlChecked {
+    transform_html_checked(
+      TransformHtmlOptions {
+        html: html.to_string(),
+        url: "https://example.com".to_string(),
+        include_tags: Vec::new(),
+        exclude_tags: Vec::new(),
+        only_main_content: true,
+        preserve_section_headers: false,
+        strip_permalinks_and_boilerplate: false,
+      },
+      fallback,
+    )
+    .expect("transform_html_checked should succeed")
+  }
+
+  fn article_in_widget(paragraphs: usize) -> String {
+    let body =
+      "<p>Article paragraph with enough words to count as real prose here.</p>".repeat(paragraphs);
+    format!(
+      r#"<html><body>
+        <header><nav><a href="/">Home</a></nav></header>
+        <main><article class="widget">{body}<aside class="sidebar"><p>Related</p></aside></article></main>
+        <footer><p>Footer text</p></footer>
+      </body></html>"#
+    )
+  }
+
+  #[test]
+  fn reports_and_redoes_paragraph_misfire_with_metrics() {
+    let html = article_in_widget(40);
+
+    let shadow = checked(&html, false);
+    assert!(shadow.main_content_misfired);
+    assert!(shadow.text_before_chars >= MISFIRE_MIN_TEXT_CHARS);
+    assert_eq!(shadow.text_after_chars, 0);
+    assert_eq!(shadow.retention_percent, 0);
+    assert!(shadow.fallback_html_len.is_none());
+    assert_eq!(shadow.html, transform(&html, true));
+
+    let enforced = checked(&html, true);
+    assert!(enforced.main_content_misfired);
+    assert!(enforced.html.contains("Article paragraph"));
+    assert!(!enforced.html.contains("Home"));
+    assert!(!enforced.html.contains("Footer text"));
+    assert!(!enforced.html.contains("Related"));
+    assert!(enforced.fallback_html_len.unwrap() > enforced.baseline_html_len);
+    assert!(enforced.fallback_text_chars.unwrap() >= MISFIRE_MIN_TEXT_CHARS);
+  }
+
+  #[test]
+  fn catches_non_paragraph_misfires_across_tables_modals_docs_and_text_layers() {
+    let table_rows =
+      "<tr><th>Item</th><td>Quarterly metric description with concrete details and figures.</td><td>42.5</td></tr>"
+        .repeat(40);
+    let table_html = format!(
+      r#"<html><body>
+        <header><a href="/">Top</a></header>
+        <div class="widget"><table>{table_rows}</table></div>
+        <footer><p>Footer</p></footer>
+      </body></html>"#
+    );
+    let table_res = checked(&table_html, true);
+    assert!(table_res.main_content_misfired);
+    assert!(table_res.html.contains("Quarterly metric description"));
+    assert!(!table_res.html.contains("Footer"));
+
+    let statute_lines =
+      "SECTION 101. Regulatory compliance and reporting obligations for covered entities.\n"
+        .repeat(40);
+    let modal_html = format!(
+      r#"<html><body>
+        <header><a href="/">Portal</a></header>
+        <div class="modal"><div class="modal-body"><pre>{statute_lines}</pre></div></div>
+        <div role="dialog" aria-hidden="true"><p>Hidden alert</p></div>
+        <footer>Footer</footer>
+      </body></html>"#
+    );
+    let modal_res = checked(&modal_html, true);
+    assert!(modal_res.main_content_misfired);
+    assert!(modal_res.html.contains("SECTION 101"));
+    assert!(!modal_res.html.contains("Hidden alert"));
+
+    let nav_links = r#"<li><a href="/doc">Sidebar Documentation Link</a></li>"#.repeat(120);
+    let dl_items =
+      "<dt>maxRetries</dt><dd>Maximum retry count when an upstream service returns a transient status.</dd>"
+        .repeat(40);
+    let docs_html = format!(
+      r#"<html><body>
+        <nav><ul>{nav_links}</ul></nav>
+        <div class="navigation"><dl>{dl_items}</dl></div>
+        <div role="navigation"><a href="/extra">Landmark Nav</a></div>
+      </body></html>"#
+    );
+    let docs_res = checked(&docs_html, true);
+    assert!(docs_res.main_content_misfired);
+    assert!(docs_res.html.contains("Maximum retry count"));
+    assert!(!docs_res.html.contains("Sidebar Documentation Link"));
+    assert!(!docs_res.html.contains("Landmark Nav"));
+
+    let spans =
+      "<span>Architectural overview of distributed request scheduling and backpressure.</span>"
+        .repeat(40);
+    let pdfjs_html = format!(
+      r#"<html><body>
+        <div id="toolbar"><button>Zoom In</button></div>
+        <div class="overlay"><div class="page"><div class="textLayer">{spans}</div></div></div>
+      </body></html>"#
+    );
+    let pdfjs_res = checked(&pdfjs_html, true);
+    assert!(pdfjs_res.main_content_misfired);
+    assert!(pdfjs_res.html.contains("Architectural overview"));
+  }
+
+  #[test]
+  fn avoids_false_positives_on_chrome_heavy_pages_hidden_modals_and_caller_excludes() {
+    let menu_links =
+      r#"<li><a href="/cat">Mega Menu Navigation Category Item</a></li>"#.repeat(150);
+    let footer_links = r#"<li><a href="/legal">Footer Legal Directory Link</a></li>"#.repeat(80);
+    let chrome_heavy = format!(
+      r#"<html><body>
+        <aside><p>{}</p></aside>
+        <div class="cookie"><p>{}</p></div>
+        <div class="menu"><ul>{menu_links}</ul></div>
+        <div class="modal" style="display: none"><p>{}</p></div>
+        <div role="dialog" aria-hidden="true"><p>{}</p></div>
+        <main><h1>Welcome</h1><p>Short landing summary.</p></main>
+        <div class="footer"><ul>{footer_links}</ul></div>
+      </body></html>"#,
+      "Related sidebar paragraph prose. ".repeat(80),
+      "Cookie policy consent banner text. ".repeat(80),
+      "Hidden modal cookie settings description. ".repeat(80),
+      "Unsupported browser dialog text. ".repeat(80),
+    );
+    let chrome_res = checked(&chrome_heavy, true);
+    assert!(!chrome_res.main_content_misfired);
+    assert_eq!(chrome_res.html, transform(&chrome_heavy, true));
+
+    let caller_excluded = transform_html_checked(
+      TransformHtmlOptions {
+        html: article_in_widget(40).replace(r#"class="widget""#, r#"class="story""#),
+        url: "https://example.com".to_string(),
+        include_tags: Vec::new(),
+        exclude_tags: vec![".story".to_string()],
+        only_main_content: true,
+        preserve_section_headers: false,
+        strip_permalinks_and_boilerplate: false,
+      },
+      true,
+    )
+    .expect("transform_html_checked should succeed");
+    assert!(!caller_excluded.main_content_misfired);
+    assert!(!caller_excluded.html.contains("Article paragraph"));
+  }
+
+  #[test]
+  fn preserves_base_href_resolution_when_exclude_tags_contains_base() {
+    let body = "<p>Article paragraph with enough words to count as real prose here.</p>".repeat(40);
+    let html = format!(
+      r#"<html><head><base href="https://cdn.example.com/docs/"></head><body>
+        <article class="widget"><a href="guide.html">Guide</a>{body}</article>
+      </body></html>"#
+    );
+    let res = transform_html_checked(
+      TransformHtmlOptions {
+        html,
+        url: "https://example.com/page".to_string(),
+        include_tags: Vec::new(),
+        exclude_tags: vec!["base".to_string()],
+        only_main_content: true,
+        preserve_section_headers: false,
+        strip_permalinks_and_boilerplate: false,
+      },
+      true,
+    )
+    .expect("transform_html_checked should succeed");
+    assert!(res.main_content_misfired);
+    assert!(
+      res
+        .html
+        .contains(r#"href="https://cdn.example.com/docs/guide.html""#)
+    );
   }
 }
