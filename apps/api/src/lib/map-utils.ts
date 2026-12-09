@@ -16,6 +16,7 @@ import {
 } from "./validateUrl";
 import { performCosineSimilarityV2 } from "./map-cosine";
 import type { Logger } from "winston";
+import { UnsupportedSiteError } from "./error";
 import { requestContext } from "./request-context";
 import type { HookPoints, MapState } from "../service/hooks";
 import type { RequestContext } from "../service/request-context";
@@ -65,7 +66,7 @@ interface MapScrapeOptionsInput {
   headers?: Record<string, string>;
 }
 
-function applyMapScope(
+export function applyMapScope(
   documents: Array<MapDocument>,
   baseUrl: string,
   {
@@ -96,12 +97,13 @@ function applyMapScope(
   if (filterByPath && !allowExternalLinks) {
     try {
       const urlObj = new URL(baseUrl);
-      const urlPath = urlObj.pathname;
-      if (urlPath && urlPath !== "/" && urlPath.length > 1) {
+      const basePath = urlObj.pathname.replace(/\/+$/, "");
+      if (basePath.length > 0) {
         scoped = scoped.filter(x => {
           try {
             const linkObj = new URL(x.url);
-            return linkObj.pathname.startsWith(urlPath);
+            const linkPath = linkObj.pathname.replace(/\/+$/, "");
+            return linkPath === basePath || linkPath.startsWith(`${basePath}/`);
           } catch {
             return false;
           }
@@ -286,6 +288,17 @@ export async function applyMapCollectHook(
   });
 }
 
+function isSameCanonicalUrl(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return false;
+  }
+}
+
 export async function getMapResults({
   url,
   search,
@@ -294,6 +307,7 @@ export async function getMapResults({
   crawlerOptions = {},
   teamId,
   orgId,
+  origin,
   allowExternalLinks,
   abort = new AbortController().signal,
   mock,
@@ -335,21 +349,6 @@ export async function getMapResults({
   const functionStartTime = Date.now();
 
   const indexOnly = ctx?.lockdown === true;
-
-  const resolvedUrl = indexOnly
-    ? url
-    : await resolveRedirects(url, abort, mock);
-
-  // If the resolved URL is on a different domain, replace the hostname
-  if (!isSameDomain(url, resolvedUrl)) {
-    const urlObj = new URL(url);
-    urlObj.hostname = new URL(resolvedUrl).hostname;
-
-    url = urlObj.toString();
-  }
-
-  const id = providedId ?? uuidv7();
-  let mapResults: Array<MapDocument> = [];
   const zeroDataRetention =
     ctx?.zeroDataRetention === true || requestZeroDataRetention || indexOnly;
 
@@ -361,6 +360,39 @@ export async function getMapResults({
         flags: flags ?? undefined,
         orgId: orgId ?? null,
       });
+
+  const originalUrl = url;
+  const resolvedUrl = indexOnly
+    ? url
+    : await resolveRedirects(url, abort, mock);
+
+  const blocklist = installedService()?.modules.blocklist;
+  if (
+    blocklist &&
+    !isSameCanonicalUrl(originalUrl, resolvedUrl) &&
+    blocklist.isBlocked(resolvedUrl, mapCtx, { origin: origin ?? null })
+  ) {
+    throw new UnsupportedSiteError();
+  }
+
+  // If the resolved URL is on a different domain, replace the hostname
+  if (!isSameDomain(url, resolvedUrl)) {
+    const urlObj = new URL(url);
+    urlObj.hostname = new URL(resolvedUrl).hostname;
+
+    url = urlObj.toString();
+
+    if (
+      blocklist &&
+      !isSameCanonicalUrl(url, resolvedUrl) &&
+      blocklist.isBlocked(url, mapCtx, { origin: origin ?? null })
+    ) {
+      throw new UnsupportedSiteError();
+    }
+  }
+
+  const id = providedId ?? uuidv7();
+  let mapResults: Array<MapDocument> = [];
 
   const rawScrapeOptions: MapScrapeOptionsInput = {};
   if (location) {

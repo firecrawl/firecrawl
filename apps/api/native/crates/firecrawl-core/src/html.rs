@@ -18,7 +18,6 @@ use kuchikiki::{
   parse_html,
   traits::TendrilSink,
 };
-use nodesig::{SignatureMode, get_node_signature};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -378,6 +377,12 @@ const MAIN_CONTENT_ROOTS: [&str; 1] = ["[data-cprole=\"mainContentContainer\"]"]
 static MAIN_CONTENT_ROOT_SELECTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile(&MAIN_CONTENT_ROOTS.join(", ")).ok());
 
+// Headers inside main or article are section headers, not site-wide banners.
+const HEADER_NON_MAIN_SELECTORS: [&str; 3] = ["header", ".header", "#header"];
+
+static HEADER_CONTENT_ANCESTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile("main, article").ok());
+
 const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
   "#main",
   "[data-cprole=\"mainContentContainer\"]",
@@ -404,7 +409,8 @@ pub struct TransformHtmlOptions {
   #[serde(default)]
   pub exclude_tags: Vec<String>,
   pub only_main_content: bool,
-  pub omce_signatures: Option<Vec<String>>,
+  #[serde(default)]
+  pub preserve_section_headers: bool,
 }
 
 struct ImageSource {
@@ -503,51 +509,6 @@ pub fn transform_document(
     x.as_node().detach();
   }
 
-  // OMCE first
-  if opts.only_main_content {
-    if let Some(signatures) = opts.omce_signatures.as_ref() {
-      let mut nodes_to_drop: Vec<NodeRef> = Vec::new();
-
-      let modes = signatures
-        .iter()
-        .filter_map(|x| x.split(':').nth(1))
-        .map(|x| Into::<SignatureMode>::into(x.to_string()))
-        .collect::<HashSet<_>>();
-
-      for mode in modes {
-        let matcher = format!(":{}:", Into::<String>::into(mode));
-        let signatures = signatures
-          .iter()
-          .filter(|x| x.contains(&matcher))
-          .cloned()
-          .collect::<HashSet<_>>();
-
-        for edge in document.traverse() {
-          match edge {
-            NodeEdge::Start(_) => {}
-            NodeEdge::End(node) => {
-              if node.as_element().is_none() {
-                continue;
-              }
-              if node.text_contents().trim().is_empty() {
-                continue;
-              }
-
-              let signature = get_node_signature(&node, mode);
-              if signatures.contains(&signature) {
-                nodes_to_drop.push(node);
-              }
-            }
-          }
-        }
-      }
-
-      for node in nodes_to_drop {
-        node.detach();
-      }
-    }
-  }
-
   for x in opts.exclude_tags.iter() {
     while let Ok(x) = document.select_first(x) {
       x.as_node().detach();
@@ -556,15 +517,21 @@ pub fn transform_document(
 
   if opts.only_main_content {
     for x in EXCLUDE_NON_MAIN_TAGS.iter() {
-      let x: Vec<_> = document
+      let is_header_selector =
+        opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
+      let matches: Vec<_> = document
         .select(x)
         .map_err(|_| "Failed to select tags")?
         .collect();
-      for tag in x {
+      for tag in matches {
         if tag.as_node().ancestors().elements().any(|a| {
           MAIN_CONTENT_ROOT_SELECTORS
             .as_ref()
             .is_some_and(|s| s.matches(&a))
+            || (is_header_selector
+              && HEADER_CONTENT_ANCESTORS
+                .as_ref()
+                .is_some_and(|s| s.matches(&a)))
         }) {
           continue;
         }
@@ -972,9 +939,11 @@ pub fn extract_images(
 /// The synchronous body of `post_process_markdown`.
 pub fn post_process_markdown_text(markdown: &str) -> String {
   let mut link_open_count = 0usize;
+  let mut trailing_backslashes = 0usize;
   let mut out = String::with_capacity(markdown.len());
+  let mut chars = markdown.chars().peekable();
 
-  for ch in markdown.chars() {
+  while let Some(ch) = chars.next() {
     match ch {
       '[' => {
         link_open_count += 1;
@@ -986,11 +955,30 @@ pub fn post_process_markdown_text(markdown: &str) -> String {
     }
 
     let inside_link_content = link_open_count > 0;
+    if inside_link_content && ch == '\r' && chars.peek() == Some(&'\n') {
+      chars.next();
+      if trailing_backslashes.is_multiple_of(2) {
+        out.push('\\');
+      }
+      out.push('\r');
+      out.push('\n');
+      trailing_backslashes = 0;
+      continue;
+    }
+
     if inside_link_content && ch == '\n' {
-      out.push('\\');
+      if trailing_backslashes.is_multiple_of(2) {
+        out.push('\\');
+      }
       out.push('\n');
     } else {
       out.push(ch);
+    }
+
+    if ch == '\\' {
+      trailing_backslashes += 1;
+    } else {
+      trailing_backslashes = 0;
     }
   }
 
@@ -999,42 +987,39 @@ pub fn post_process_markdown_text(markdown: &str) -> String {
 
 fn remove_skip_to_content_links(input: &str) -> String {
   const LABEL: &str = "Skip to Content";
+  const PREFIX_LEN: usize = 1 + LABEL.len() + 3; // "[Skip to Content](#"
   let bytes = input.as_bytes();
   let len = bytes.len();
   let mut out = String::with_capacity(len);
   let mut i = 0;
 
-  'outer: while i < len {
-    if bytes[i] == b'[' {
-      let label_start = i + 1;
-      let label_end = label_start + LABEL.len();
+  while i < len {
+    let Some(rel_open) = input[i..].find('[') else {
+      out.push_str(&input[i..]);
+      break;
+    };
 
-      if label_end <= len && bytes[label_start..label_end].iter().all(|b| b.is_ascii()) {
-        let label_slice = &input[label_start..label_end];
-
-        if label_slice.eq_ignore_ascii_case(LABEL)
-          && label_end + 3 <= len
-          && bytes[label_end] == b']'
-          && bytes[label_end + 1] == b'('
-          && bytes[label_end + 2] == b'#'
-        {
-          let mut j = label_end + 3;
-
-          while j < len {
-            let ch = input[j..].chars().next().unwrap();
-            if ch == ')' {
-              i = j + ch.len_utf8();
-              continue 'outer;
-            }
-            j += ch.len_utf8();
-          }
-        }
-      }
+    let start = i + rel_open;
+    if start > i {
+      out.push_str(&input[i..start]);
     }
 
-    let ch = input[i..].chars().next().unwrap();
-    out.push(ch);
-    i += ch.len_utf8();
+    if start + PREFIX_LEN <= len
+      && bytes[start + 1..start + 1 + LABEL.len()].eq_ignore_ascii_case(LABEL.as_bytes())
+      && &bytes[start + 1 + LABEL.len()..start + PREFIX_LEN] == b"](#"
+    {
+      if let Some(rel_close) = input[start + PREFIX_LEN..].find(')') {
+        i = start + PREFIX_LEN + rel_close + 1;
+        continue;
+      }
+      // No closing ')' exists in the remainder of the input, so no later
+      // skip-to-content marker can be closed either.
+      out.push_str(&input[start..]);
+      break;
+    }
+
+    out.push('[');
+    i = start + 1;
   }
 
   out
@@ -1045,13 +1030,21 @@ mod tests {
   use super::*;
 
   fn transform(html: &str, only_main_content: bool) -> String {
+    transform_with_section_headers(html, only_main_content, false)
+  }
+
+  fn transform_with_section_headers(
+    html: &str,
+    only_main_content: bool,
+    preserve_section_headers: bool,
+  ) -> String {
     transform_html(TransformHtmlOptions {
       html: html.to_string(),
       url: "https://example.com".to_string(),
       include_tags: Vec::new(),
       exclude_tags: Vec::new(),
       only_main_content,
-      omce_signatures: None,
+      preserve_section_headers,
     })
     .expect("transform_html should succeed")
   }
@@ -1146,5 +1139,135 @@ mod tests {
     assert!(main_only.contains("Department list"));
     assert!(!main_only.contains("Site navigation"));
     assert!(!main_only.contains("Footer quick links"));
+  }
+
+  #[test]
+  fn escapes_unescaped_newlines_in_links_without_double_escaping() {
+    assert_eq!(
+      post_process_markdown_text("[a\nb](https://example.com)"),
+      "[a\\\nb](https://example.com)"
+    );
+
+    let single_escaped = "[Title with `/api`\\\nsubtitle](https://example.com/api)";
+    assert_eq!(post_process_markdown_text(single_escaped), single_escaped);
+
+    let blank_line_escaped = "[Heading\\\n\\\nDescription](https://example.com/card)";
+    assert_eq!(
+      post_process_markdown_text(blank_line_escaped),
+      blank_line_escaped
+    );
+
+    assert_eq!(
+      post_process_markdown_text("[literal\\\\\nnext](https://example.com)"),
+      "[literal\\\\\\\nnext](https://example.com)"
+    );
+
+    let once = post_process_markdown_text("[line 1\n\nline 2](https://example.com)");
+    assert_eq!(post_process_markdown_text(&once), once);
+
+    assert_eq!(
+      post_process_markdown_text("outside\n[inside\nlink](https://example.com)\nafter"),
+      "outside\n[inside\\\nlink](https://example.com)\nafter"
+    );
+
+    assert_eq!(
+      post_process_markdown_text("[a\r\nb](https://example.com)"),
+      "[a\\\r\nb](https://example.com)"
+    );
+    let crlf_escaped = "[a\\\r\nb](https://example.com)";
+    assert_eq!(post_process_markdown_text(crlf_escaped), crlf_escaped);
+  }
+
+  #[test]
+  fn preserves_headers_inside_main_and_article_while_stripping_top_level_headers() {
+    let html = r#"
+      <html>
+        <body>
+          <header><h1>Site Banner</h1></header>
+          <div class="header"><p>Topbar class header</p></div>
+          <main>
+            <header id="header"><h1>Main Page Title</h1></header>
+            <div class="header"><h2>Section Header</h2></div>
+            <nav><a href="/a">In-main nav</a></nav>
+            <div class="breadcrumbs">Home / Docs</div>
+            <div class="ad">In-main ad</div>
+            <p>Main body</p>
+          </main>
+          <article>
+            <header><h1>Article Title</h1></header>
+            <div class="share">Share links</div>
+            <p>Article body</p>
+          </article>
+        </body>
+      </html>
+    "#;
+
+    let preserved = transform_with_section_headers(html, true, true);
+    assert!(preserved.contains("Main Page Title"));
+    assert!(preserved.contains("Section Header"));
+    assert!(preserved.contains("Article Title"));
+    assert!(preserved.contains("Main body"));
+    assert!(preserved.contains("Article body"));
+    assert!(!preserved.contains("Site Banner"));
+    assert!(!preserved.contains("Topbar class header"));
+    assert!(!preserved.contains("In-main nav"));
+    assert!(!preserved.contains("Home / Docs"));
+    assert!(!preserved.contains("In-main ad"));
+    assert!(!preserved.contains("Share links"));
+
+    let legacy = transform_with_section_headers(html, true, false);
+    assert!(!legacy.contains("Main Page Title"));
+    assert!(!legacy.contains("Section Header"));
+    assert!(!legacy.contains("Article Title"));
+    assert!(legacy.contains("Main body"));
+    assert!(legacy.contains("Article body"));
+  }
+
+  #[test]
+  fn removes_skip_to_content_links_and_preserves_unclosed_markers() {
+    assert_eq!(
+      remove_skip_to_content_links("[Skip to Content](#main)Hello"),
+      "Hello"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("Before [skip to content](#sec-1) mid [SKIP TO CONTENT](#) end"),
+      "Before  mid  end"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("café [Skip to Content](#héllo) 🌍 [Keep](https://example.com)"),
+      "café  🌍 [Keep](https://example.com)"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("[Skip to Content](https://example.com)"),
+      "[Skip to Content](https://example.com)"
+    );
+    assert_eq!(
+      remove_skip_to_content_links(
+        "start [Skip to Content](#a) keep [Skip to Content](#unclosed [Skip to Content](#also-unclosed"
+      ),
+      "start  keep [Skip to Content](#unclosed [Skip to Content](#also-unclosed"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("[Skip to Content](#first [Skip to Content](#second) tail"),
+      " tail"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("[éééééééééé](#main)"),
+      "[éééééééééé](#main)"
+    );
+  }
+
+  #[test]
+  fn handles_many_unclosed_skip_to_content_markers_in_linear_time() {
+    let input = "[Skip to Content](#".repeat(50_000);
+    let start = std::time::Instant::now();
+    let out = post_process_markdown_text(&input);
+    let elapsed = start.elapsed();
+
+    assert_eq!(out, input);
+    assert!(
+      elapsed < std::time::Duration::from_secs(2),
+      "post_process_markdown_text took too long ({elapsed:?}) on repeated unclosed markers"
+    );
   }
 }

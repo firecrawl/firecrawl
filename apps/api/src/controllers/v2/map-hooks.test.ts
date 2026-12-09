@@ -3,7 +3,11 @@ import type { Response } from "express";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { resolveRedirects as resolveRedirectsFn } from "../../lib/validateUrl";
-import type { BillingModule } from "../../service/modules";
+import { resolveRedirects } from "../../lib/validateUrl";
+import type { BillingModule, BlocklistModule } from "../../service/modules";
+import { UnsupportedSiteError } from "../../lib/error";
+import { UNSUPPORTED_SITE_MESSAGE } from "../../lib/strings";
+import { noBlocklist } from "../../service/defaults";
 
 const mocks = vi.hoisted(() => {
   const crawler = {
@@ -60,6 +64,7 @@ import type { MapResponse } from "./types";
 function installHooks(
   hooks?: HookHandlers | Array<HookHandlers>,
   report = vi.fn(),
+  blocklist?: BlocklistModule,
 ) {
   const extensions = hooks
     ? (Array.isArray(hooks) ? hooks : [hooks]).map((h, i) => ({
@@ -75,6 +80,7 @@ function installHooks(
             authorize: async () => ({ ok: true }),
             charge: mocks.billingCharge,
           },
+          blocklist: blocklist ?? noBlocklist(),
         },
         extensions,
       },
@@ -127,6 +133,7 @@ describe("map lifecycle hooks", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     replaceService(undefined);
+    vi.mocked(resolveRedirects).mockImplementation(async (url: string) => url);
     mocks.crawler.tryGetSitemap.mockResolvedValue(0);
   });
 
@@ -427,5 +434,167 @@ describe("map lifecycle hooks", () => {
       },
     );
     expect(direct).toEqual([{ url: "https://example.com/docs/a", title: "A" }]);
+  });
+
+  it("refuses cross-domain redirects to blocked hosts before fetching robots or sitemaps", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://blocked.example/landing",
+    );
+    const isBlocked = vi.fn((url: string) => url.includes("blocked.example"));
+    const collectSpy = vi.fn((urls: Array<string>) => urls);
+    const finishedSpy = vi.fn();
+
+    installHooks(
+      {
+        "map.collect": collectSpy,
+        "map.finished": finishedSpy,
+      },
+      vi.fn(),
+      { ...noBlocklist(), isBlocked },
+    );
+
+    const { status, body } = await postMap({
+      url: "https://redirect.example/start",
+      origin: "api",
+    });
+
+    expect(status).toBe(403);
+    expect(body).toEqual({
+      success: false,
+      code: "UNSUPPORTED_SITE",
+      error: UNSUPPORTED_SITE_MESSAGE,
+      jobId: expect.any(String),
+    });
+    expect(isBlocked).toHaveBeenCalledWith(
+      "https://blocked.example/landing",
+      expect.objectContaining({
+        teamId: "team-map-1",
+        orgId: "org-1",
+        zeroDataRetention: false,
+      }),
+      { origin: "api" },
+    );
+    expect(mocks.crawler.getRobotsTxt).not.toHaveBeenCalled();
+    expect(mocks.crawler.tryGetSitemap).not.toHaveBeenCalled();
+    expect(collectSpy).not.toHaveBeenCalled();
+    expect(finishedSpy).not.toHaveBeenCalled();
+    expect(mocks.billingCharge).not.toHaveBeenCalled();
+  });
+
+  it("checks both the resolved URL and the hostname-rewritten URL against the blocklist", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://blocked.example/exempt",
+    );
+    const isBlocked = vi.fn(
+      (url: string) =>
+        url.includes("blocked.example") && !url.includes("/exempt"),
+    );
+
+    installHooks(undefined, vi.fn(), { ...noBlocklist(), isBlocked });
+
+    await expect(
+      getMapResults({
+        url: "https://redirect.example/private",
+        limit: 5,
+        teamId: "team-map-1",
+        orgId: "org-1",
+        origin: "sdk",
+        flags: null,
+        crawlerOptions: { sitemap: "include" },
+      }),
+    ).rejects.toBeInstanceOf(UnsupportedSiteError);
+
+    expect(isBlocked).toHaveBeenNthCalledWith(
+      1,
+      "https://blocked.example/exempt",
+      expect.objectContaining({ teamId: "team-map-1", orgId: "org-1" }),
+      { origin: "sdk" },
+    );
+    expect(isBlocked).toHaveBeenNthCalledWith(
+      2,
+      "https://blocked.example/private",
+      expect.objectContaining({ teamId: "team-map-1", orgId: "org-1" }),
+      { origin: "sdk" },
+    );
+    expect(mocks.crawler.getRobotsTxt).not.toHaveBeenCalled();
+    expect(mocks.crawler.tryGetSitemap).not.toHaveBeenCalled();
+  });
+
+  it("allows redirects to non-blocked hosts and maps the redirected host", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://target.example/home",
+    );
+    const isBlocked = vi.fn((url: string) => url.includes("blocked.example"));
+    mocks.crawler.tryGetSitemap.mockImplementation(
+      async (cb: (urls: Array<string>) => void) => {
+        cb(["https://target.example/docs/page"]);
+        return 1;
+      },
+    );
+
+    installHooks(undefined, vi.fn(), { ...noBlocklist(), isBlocked });
+
+    const { status, body } = await postMap({
+      url: "https://redirect.example/docs",
+      sitemap: "include",
+    });
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.links).toEqual([{ url: "https://target.example/docs/page" }]);
+    expect(isBlocked).toHaveBeenCalledWith(
+      "https://target.example/home",
+      expect.objectContaining({ teamId: "team-map-1", orgId: "org-1" }),
+      { origin: "api" },
+    );
+    expect(mocks.crawler.getRobotsTxt).toHaveBeenCalledTimes(1);
+    expect(mocks.crawler.tryGetSitemap).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses same-domain redirects when the resolved URL is blocked", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://blocked.example.com/restricted",
+    );
+    const isBlocked = vi.fn((url: string) =>
+      url.includes("blocked.example.com"),
+    );
+
+    installHooks(undefined, vi.fn(), { ...noBlocklist(), isBlocked });
+
+    await expect(
+      getMapResults({
+        url: "https://example.com/start",
+        limit: 5,
+        teamId: "team-map-1",
+        orgId: "org-1",
+        flags: null,
+        crawlerOptions: { sitemap: "include" },
+      }),
+    ).rejects.toBeInstanceOf(UnsupportedSiteError);
+
+    expect(isBlocked).toHaveBeenCalledTimes(1);
+    expect(isBlocked).toHaveBeenCalledWith(
+      "https://blocked.example.com/restricted",
+      expect.objectContaining({ teamId: "team-map-1", orgId: "org-1" }),
+      { origin: null },
+    );
+    expect(mocks.crawler.getRobotsTxt).not.toHaveBeenCalled();
+    expect(mocks.crawler.tryGetSitemap).not.toHaveBeenCalled();
+  });
+
+  it("skips post-redirect blocklist check when resolvedUrl only differs by canonical root slash", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce("https://example.com/");
+    const isBlocked = vi.fn(() => false);
+
+    installHooks(undefined, vi.fn(), { ...noBlocklist(), isBlocked });
+
+    const { status, body } = await postMap({
+      url: "https://example.com",
+      sitemap: "skip",
+    });
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(isBlocked).not.toHaveBeenCalled();
   });
 });

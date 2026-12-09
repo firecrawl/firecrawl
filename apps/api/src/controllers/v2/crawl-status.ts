@@ -79,6 +79,27 @@ function readCrawlEntireDomain(crawlerOptions: unknown): boolean {
 }
 
 const JOB_STORE_READ_CONCURRENCY = 20;
+const DEFAULT_CRAWL_STATUS_LIMIT = 100;
+const MAX_CRAWL_STATUS_LIMIT = 100;
+const CRAWL_STATUS_BYTES_LIMIT = 10_485_760; // 10 MiB in bytes
+const STORED_JOB_READ_BATCH_SIZE = 10;
+const NON_NEGATIVE_INT_RE = /^\d+$/;
+
+function parseNonNegativeIntQueryParam(
+  value: unknown,
+): { ok: true; value: number | undefined } | { ok: false } {
+  if (value === undefined) {
+    return { ok: true, value: undefined };
+  }
+  if (typeof value !== "string" || !NON_NEGATIVE_INT_RE.test(value)) {
+    return { ok: false };
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) {
+    return { ok: false };
+  }
+  return { ok: true, value: parsed };
+}
 
 async function readStoredJobs(
   ids: ReadonlyArray<string>,
@@ -277,14 +298,31 @@ export async function crawlStatusController(
     });
   }
 
-  const start =
-    typeof req.query.skip === "string"
-      ? Number.parseInt(req.query.skip, 10)
-      : 0;
-  const end =
-    typeof req.query.limit === "string"
-      ? start + Number.parseInt(req.query.limit, 10) - 1
-      : undefined;
+  const parsedSkip = parseNonNegativeIntQueryParam(req.query.skip);
+  if (
+    !parsedSkip.ok ||
+    (parsedSkip.value !== undefined &&
+      parsedSkip.value > Number.MAX_SAFE_INTEGER - MAX_CRAWL_STATUS_LIMIT)
+  ) {
+    return res.status(400).json({
+      success: false,
+      error: "Invalid skip parameter: must be a non-negative integer",
+    });
+  }
+
+  const parsedLimit = parseNonNegativeIntQueryParam(req.query.limit);
+  if (!parsedLimit.ok) {
+    return res.status(400).json({
+      success: false,
+      error: "Invalid limit parameter: must be a non-negative integer",
+    });
+  }
+
+  const start = parsedSkip.value ?? 0;
+  const pageSize =
+    parsedLimit.value !== undefined
+      ? Math.min(parsedLimit.value, MAX_CRAWL_STATUS_LIMIT)
+      : DEFAULT_CRAWL_STATUS_LIMIT;
 
   const group = await crawlGroup.getGroup(req.params.jobId);
   const groupAnyJob = await scrapeQueue.getGroupAnyJob(
@@ -358,36 +396,25 @@ export async function crawlStatusController(
     });
   }
 
-  const pageSize = end !== undefined ? end - start + 1 : 100;
-  const doneJobs = await scrapeQueue.getGroupJobs(
-    req.params.jobId,
-    "completed",
-    pageSize,
-    start,
-    logger.child({ zeroDataRetention }),
-  );
+  const doneJobs =
+    pageSize === 0
+      ? []
+      : await scrapeQueue.getGroupJobs(
+          req.params.jobId,
+          "completed",
+          pageSize,
+          start,
+          logger.child({ zeroDataRetention }),
+        );
 
   const scrapes: Array<Document> = [];
   let iteratedOver = 0;
   let bytes = 0;
-  const bytesLimit = 10_485_760; // 10 MiB in bytes
 
-  const missingIds = doneJobs
-    .filter(x => x.returnvalue === null || x.returnvalue === undefined)
-    .map(x => x.id);
-  const storedById = await readStoredJobs(missingIds);
-  const scrapeBlobs = doneJobs.map(
-    x =>
-      [
-        x.id,
-        extractDocument(storedById.get(x.id)?.document, x.returnvalue),
-      ] as const,
-  );
-
-  for (const [id, scrape] of scrapeBlobs) {
+  const appendScrape = (id: string, scrape: Document | null) => {
     if (scrape) {
       scrapes.push(scrape);
-      bytes += JSON.stringify(scrape).length;
+      bytes += Buffer.byteLength(JSON.stringify(scrape), "utf8");
     } else {
       logger.warn("Job was considered done, but returnvalue is undefined!", {
         jobId: id,
@@ -395,32 +422,65 @@ export async function crawlStatusController(
         zeroDataRetention,
       });
     }
-
     iteratedOver++;
+  };
 
-    if (bytes > bytesLimit) {
-      break;
+  let index = 0;
+  while (index < doneJobs.length && bytes < CRAWL_STATUS_BYTES_LIMIT) {
+    const job = doneJobs[index];
+    if (job.returnvalue !== null && job.returnvalue !== undefined) {
+      appendScrape(job.id, extractDocument(undefined, job.returnvalue));
+      index++;
+      continue;
+    }
+
+    const batchJobs: typeof doneJobs = [];
+    while (
+      index < doneJobs.length &&
+      batchJobs.length < STORED_JOB_READ_BATCH_SIZE &&
+      (doneJobs[index].returnvalue === null ||
+        doneJobs[index].returnvalue === undefined)
+    ) {
+      batchJobs.push(doneJobs[index]);
+      index++;
+    }
+
+    const storedById = await readStoredJobs(batchJobs.map(x => x.id));
+    for (const batchJob of batchJobs) {
+      appendScrape(
+        batchJob.id,
+        extractDocument(
+          storedById.get(batchJob.id)?.document,
+          batchJob.returnvalue,
+        ),
+      );
+      if (bytes >= CRAWL_STATUS_BYTES_LIMIT) {
+        break;
+      }
     }
   }
 
-  if (bytes > bytesLimit && scrapes.length !== 1) {
+  if (bytes > CRAWL_STATUS_BYTES_LIMIT && scrapes.length !== 1) {
     scrapes.splice(scrapes.length - 1, 1);
     iteratedOver--;
   }
 
+  const limitQuery =
+    parsedLimit.value !== undefined ? `&limit=${pageSize}` : "";
   const outputBulkB = {
     data: scrapes,
     // Only completed documents are paged, so a finished job's cursor ends after
     // its last one. `completed` is read before this page, so a full or
     // size-capped page keeps the cursor for jobs that finished meanwhile.
     next:
-      outputBulkA.status === "scraping" ||
-      (outputBulkA.completed ?? 0) > start + iteratedOver ||
-      doneJobs.length > iteratedOver ||
-      (outputBulkA.status !== "completed" &&
-        doneJobs.length > 0 &&
-        doneJobs.length === pageSize)
-        ? `${req.protocol}://${req.host}/v2/${isBatch ? "batch/scrape" : "crawl"}/${req.params.jobId}?skip=${start + iteratedOver}${req.query.limit ? `&limit=${req.query.limit}` : ""}`
+      pageSize > 0 &&
+      (outputBulkA.status === "scraping" ||
+        (outputBulkA.completed ?? 0) > start + iteratedOver ||
+        doneJobs.length > iteratedOver ||
+        (outputBulkA.status !== "completed" &&
+          doneJobs.length > 0 &&
+          doneJobs.length === pageSize))
+        ? `${req.protocol}://${req.host}/v2/${isBatch ? "batch/scrape" : "crawl"}/${req.params.jobId}?skip=${start + iteratedOver}${limitQuery}`
         : undefined,
   };
 

@@ -210,7 +210,7 @@ export async function getLinksFromSitemap(
             response.success &&
             response.document.metadata.statusCode === 404
           ) {
-            logger.warn("Sitemap not found", { sitemapUrl }); // should probably index 404 sitemaps
+            logger.debug("Sitemap not found", { sitemapUrl });
             return 0;
           }
 

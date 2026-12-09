@@ -150,6 +150,20 @@ pub fn validate_regexes(patterns: Vec<String>) -> Vec<RegexValidationError> {
   crate::crawler::validate_regexes(patterns)
 }
 
+pub async fn match_path_patterns(
+  patterns: Vec<String>,
+  targets: Vec<String>,
+) -> Result<Vec<Option<u32>>> {
+  task::spawn_blocking(move || crate::crawler::match_path_patterns(patterns, targets))
+    .await
+    .map_err(|e| {
+      Error::new(
+        Status::GenericFailure,
+        format!("match_path_patterns join error: {e}"),
+      )
+    })
+}
+
 pub async fn filter_url(data: FilterUrlCall) -> Result<FilterUrlResult> {
   let res = task::spawn_blocking(move || crate::crawler::filter_url(data))
     .await
@@ -277,7 +291,8 @@ macro_rules! export_oss_napi {
       #[serde(default)]
       pub exclude_tags: Vec<String>,
       pub only_main_content: bool,
-      pub omce_signatures: Option<Vec<String>>,
+      #[serde(default)]
+      pub preserve_section_headers: Option<bool>,
     }
 
     #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -325,6 +340,7 @@ macro_rules! export_oss_napi {
     pub struct FilterLinksResult {
       pub links: Vec<String>,
       pub denial_reasons: std::collections::HashMap<String, String>,
+      pub matched_exclude_indices: std::collections::HashMap<String, u32>,
     }
 
     #[derive(Debug, Clone, serde::Serialize)]
@@ -490,7 +506,7 @@ macro_rules! export_oss_napi {
         include_tags: opts.include_tags,
         exclude_tags: opts.exclude_tags,
         only_main_content: opts.only_main_content,
-        omce_signatures: opts.omce_signatures,
+        preserve_section_headers: opts.preserve_section_headers.unwrap_or(false),
       })
       .await
     }
@@ -570,6 +586,7 @@ macro_rules! export_oss_napi {
       Ok(FilterLinksResult {
         links: res.links,
         denial_reasons: res.denial_reasons,
+        matched_exclude_indices: res.matched_exclude_indices,
       })
     }
 
@@ -586,6 +603,17 @@ macro_rules! export_oss_napi {
           error: e.error,
         })
         .collect()
+    }
+
+    /// Match each target string against path regex patterns using the same
+    /// linear-time engine as `filter_links`, returning the first matching
+    /// pattern index per target (or null when no pattern matches).
+    #[napi_derive::napi]
+    pub async fn match_path_patterns(
+      patterns: Vec<String>,
+      targets: Vec<String>,
+    ) -> napi::Result<Vec<Option<u32>>> {
+      $crate::napi_exports::wrappers::match_path_patterns(patterns, targets).await
     }
 
     /// Filter a single URL based on crawling rules and constraints.
