@@ -21,12 +21,13 @@ const mocks = vi.hoisted(() => {
   return {
     crawler,
     billingCharge: vi.fn<BillingModule["charge"]>(async () => undefined),
+    loggerInfo: vi.fn(),
   };
 });
 
 vi.mock("../../lib/logger", () => ({
   logger: {
-    info: vi.fn(),
+    info: mocks.loggerInfo,
     warn: vi.fn(),
     error: vi.fn(),
     debug: vi.fn(),
@@ -48,7 +49,6 @@ vi.mock("../../lib/validateUrl", async importOriginal => {
   };
 });
 
-import { logger } from "../../lib/logger";
 import { jsonRecordSchema } from "../../lib/json-types";
 import type { JsonObject } from "../../lib/json-types";
 import {
@@ -634,9 +634,9 @@ describe("map lifecycle hooks", () => {
         { url: "https://es.example.com/changes/a" },
       ]);
 
-      const shadowCalls = vi
-        .mocked(logger.info)
-        .mock.calls.filter(c => c[0] === "map_subpath_exact_host_shadow");
+      const shadowCalls = mocks.loggerInfo.mock.calls.filter(
+        c => c[0] === "map_subpath_exact_host_shadow",
+      );
       expect(shadowCalls).toHaveLength(1);
       expect(shadowCalls[0]?.[1]).toEqual({
         canonicalLog: "map_subpath_exact_host_shadow",
@@ -728,9 +728,9 @@ describe("map lifecycle hooks", () => {
         sitemap: "skip",
       });
 
-      const shadowCalls = vi
-        .mocked(logger.info)
-        .mock.calls.filter(c => c[0] === "map_subpath_exact_host_shadow");
+      const shadowCalls = mocks.loggerInfo.mock.calls.filter(
+        c => c[0] === "map_subpath_exact_host_shadow",
+      );
       expect(shadowCalls).toHaveLength(0);
     });
 
@@ -758,9 +758,9 @@ describe("map lifecycle hooks", () => {
         { url: "https://example.com/changes/a" },
         { url: "https://es.example.com/changes/a" },
       ]);
-      const shadowCalls = vi
-        .mocked(logger.info)
-        .mock.calls.filter(c => c[0] === "map_subpath_exact_host_shadow");
+      const shadowCalls = mocks.loggerInfo.mock.calls.filter(
+        c => c[0] === "map_subpath_exact_host_shadow",
+      );
       expect(shadowCalls).toHaveLength(1);
 
       process.env.MAP_SUBPATH_EXACT_HOST_MODE = "enforce";
