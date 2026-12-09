@@ -1160,10 +1160,8 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
                     : [];
                   if (fallbackEngines.length > 0) {
                     meta.logger.warn(
-                      "Engine " +
-                        error.engine +
-                        " hit a site block; running the engines a fallback hook added.",
-                      { error: error.error },
+                      "Engine hit a site block; running the engines a fallback hook added.",
+                      { engine: error.engine, error: error.error },
                     );
                     if (enginePromises.length === 0) {
                       break;
