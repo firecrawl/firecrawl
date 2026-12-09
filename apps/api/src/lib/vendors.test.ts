@@ -94,6 +94,12 @@ describe("evaluateVendor", () => {
     expect(
       evaluateVendor({ allowedVendors: ["unknown-vendor"] }, "openai"),
     ).toEqual({ wouldDeny: true, reason: "not_allowed" });
+    expect(
+      evaluateVendor(
+        { allowedVendors: ["unknown-vendor", "openai"] },
+        "openai",
+      ),
+    ).toEqual({ wouldDeny: false });
   });
 
   it("would deny third-party vendors without a US region under usOnly", () => {
