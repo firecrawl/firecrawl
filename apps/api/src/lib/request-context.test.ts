@@ -292,3 +292,17 @@ describe("contextAllowedVendors", () => {
     expect(contextAllowedVendors(ctx(), null)).toBeUndefined();
   });
 });
+
+describe("requestContext dataPolicy", () => {
+  it("copies a resolved data policy and omits an absent one", () => {
+    const dataPolicy = { region: "us" as const };
+    expect(
+      requestContext({ teamId: "team", zeroDataRetention: false, dataPolicy })
+        .dataPolicy,
+    ).toBe(dataPolicy);
+    expect(
+      "dataPolicy" in
+        requestContext({ teamId: "team", zeroDataRetention: false }),
+    ).toBe(false);
+  });
+});

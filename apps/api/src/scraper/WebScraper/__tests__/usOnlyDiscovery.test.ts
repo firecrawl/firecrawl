@@ -182,20 +182,18 @@ describe("crawl discovery for US-only teams", () => {
     const crawler = crawlToCrawler("crawl-1", crawl, null);
     expect(crawler.usOnly).toBe(true);
     await crawler.getRobotsTxt();
-    await expect(
-      scrapeSitemap({
-        url: "https://example.com/sitemap.xml",
-        maxAge: 0,
-        zeroDataRetention: false,
-        usOnly: crawler.usOnly,
-        dataPolicy: crawler.dataPolicy,
-        location: undefined,
-        crawlId: "crawl-1",
-      }),
-    ).rejects.toThrow();
-    expect(internalOptionsSent().map(options => options?.ctx)).toEqual([
+    await crawler.tryGetSitemap(() => {}, true, true);
+    const sent = internalOptionsSent().map(options => options?.ctx);
+    expect(sent[0]).toEqual(
       expect.objectContaining({ teamId: "robots-txt", dataPolicy }),
-      expect.objectContaining({ teamId: "sitemap", dataPolicy }),
-    ]);
+    );
+    expect(sent.slice(1)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ teamId: "sitemap", dataPolicy }),
+      ]),
+    );
+    for (const sentCtx of sent) {
+      expect(sentCtx?.dataPolicy).toEqual(dataPolicy);
+    }
   });
 });

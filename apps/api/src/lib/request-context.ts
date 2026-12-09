@@ -47,6 +47,7 @@ export function requestContext(facts: {
   billing?: BillingMetadata;
   concurrencyLimit?: number;
   rateLimitMultiplier?: number;
+  dataPolicy?: DataPolicy;
 }): RequestContext {
   const ctx: RequestContext = {
     teamId: facts.teamId,
@@ -61,6 +62,9 @@ export function requestContext(facts: {
   }
   if (facts.rateLimitMultiplier !== undefined) {
     ctx.rateLimitMultiplier = facts.rateLimitMultiplier;
+  }
+  if (facts.dataPolicy !== undefined) {
+    ctx.dataPolicy = facts.dataPolicy;
   }
   return ctx;
 }
