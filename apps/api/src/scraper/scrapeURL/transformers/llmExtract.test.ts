@@ -493,3 +493,28 @@ describe("performLLMExtract empty-result handling", () => {
     );
   });
 });
+
+describe("selectModelForSchema (#6273)", () => {
+  it("never defaults to a model OpenAI has dated for shutdown", async () => {
+    const { selectModelForSchema } = await import("./llmExtract");
+    const recursive = {
+      type: "object",
+      properties: { child: { $ref: "#/definitions/node" } },
+      definitions: { node: { type: "object" } },
+    };
+    const cases = [
+      selectModelForSchema(undefined),
+      selectModelForSchema({ type: "object", properties: {} }),
+      selectModelForSchema(recursive),
+    ];
+    for (const { modelName } of cases) {
+      // gpt-4o-mini and gpt-4.1 snapshots shut down January 14, 2027.
+      expect(["gpt-4o-mini", "gpt-4.1"]).not.toContain(modelName);
+      const { modelPriceByName } = await import("./llmExtract");
+      expect(
+        modelPriceByName.has(modelName),
+        `${modelName} must be priced in model-prices.ts so cost tracking works`,
+      ).toBe(true);
+    }
+  });
+});

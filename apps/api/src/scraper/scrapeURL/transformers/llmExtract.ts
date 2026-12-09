@@ -89,24 +89,29 @@ function detectRecursiveSchema(schema: unknown): boolean {
   return hasRefs || hasDefs;
 }
 
-function selectModelForSchema(schema?: unknown) {
+// Default extraction models (#6273): gpt-4o-mini and gpt-4.1 snapshots are
+// dated for shutdown on January 14, 2027 per OpenAI's deprecations page;
+// their listed successor is gpt-6-luna, which also prices cheaper.
+const DEFAULT_EXTRACT_MODEL = "gpt-6-luna";
+
+export function selectModelForSchema(schema?: unknown) {
   if (!schema) {
-    return { modelName: "gpt-4o-mini", reason: "no_schema" };
+    return { modelName: DEFAULT_EXTRACT_MODEL, reason: "no_schema" };
   }
 
   const isRecursive = detectRecursiveSchema(schema);
 
   if (isRecursive) {
-    logger.info(`Model: gpt-4.1 | hasRef: true`);
+    logger.info(`Model: ${DEFAULT_EXTRACT_MODEL} | hasRef: true`);
     return {
-      modelName: "gpt-4.1",
+      modelName: DEFAULT_EXTRACT_MODEL,
       reason: "recursive_schema_detected",
     };
   }
 
-  logger.info(`Model: gpt-4o-mini | hasRef: false`);
+  logger.info(`Model: ${DEFAULT_EXTRACT_MODEL} | hasRef: false`);
   return {
-    modelName: "gpt-4o-mini",
+    modelName: DEFAULT_EXTRACT_MODEL,
     reason: "simple_schema",
   };
 }
