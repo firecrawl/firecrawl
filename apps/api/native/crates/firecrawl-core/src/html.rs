@@ -2301,7 +2301,7 @@ mod tests {
   fn handles_nested_chrome_and_force_include_in_single_pass() {
     let body = "<p>Main body prose inside deeply nested chrome wrapper.</p>".repeat(50);
     let nested_with_main = format!(
-      "{}<main>{body}</main>{}",
+      "{}<main id="main">{body}</main>{}",
       "<nav>".repeat(120),
       "</nav>".repeat(120),
     );
@@ -2317,14 +2317,14 @@ mod tests {
     );
     let chrome_only = checked(&nested_chrome_only, true);
     assert!(!chrome_only.main_content_misfired);
-    assert!(chrome_only.text_before_chars < 50);
+    assert!(chrome_only.text_before_chars > 0 && chrome_only.text_before_chars < 50);
 
     let sibling_aside_in_rescued_nav = format!(
-      r#"<html><body><nav><aside><p>{}</p></aside><main><p>Short main.</p></main></nav></body></html>"#,
+      r#"<html><body><nav><aside><p>{}</p></aside><main id="main"><p>Short main.</p></main></nav></body></html>"#,
       "Sidebar prose that must still be excluded. ".repeat(80),
     );
     let sibling_res = checked(&sibling_aside_in_rescued_nav, true);
     assert!(!sibling_res.main_content_misfired);
-    assert!(sibling_res.text_before_chars < 50);
+    assert!(sibling_res.text_before_chars > 0 && sibling_res.text_before_chars < 50);
   }
 }
