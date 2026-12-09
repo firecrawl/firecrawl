@@ -61,7 +61,7 @@ const vendorCheckTotal = new Counter({
 });
 
 /** Decides whether a resolved region and vendor list would deny a vendor. Pure; operator-hosted vendors skip both the allowed list and the region check, since the operator runs them. */
-export function evaluateVendor(
+function evaluateVendor(
   limits: { usOnly?: boolean; allowedVendors?: ReadonlyArray<string> },
   vendor: VendorId,
 ): VendorEvaluation {
