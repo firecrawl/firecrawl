@@ -1,7 +1,7 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
     "name": "firecrawl/firecrawl-sdk",
-    "description": "PHP SDK for Firecrawl: search, scrape, parse, crawl, map, and interact with the web, run Agent and Monitor jobs, and manage browser sessions, with Laravel support",
+    "description": "PHP SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape and interact with the web from PHP, with Laravel support.",
     "license": "MIT",
     "type": "library",
     "keywords": [

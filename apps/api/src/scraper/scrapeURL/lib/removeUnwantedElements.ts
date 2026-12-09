@@ -23,6 +23,7 @@ const excludeNonMainTags = [
   ".aside",
   "#sidebar",
   ".modal",
+  ".modal-container",
   ".popup",
   "#modal",
   ".overlay",
@@ -49,6 +50,7 @@ const excludeNonMainTags = [
   ".cookie",
   "#cookie",
   '[aria-label="Cookie consent" i]',
+  '[role="dialog"][aria-hidden="true"]',
   ".grecaptcha-badge",
   '[data-original-tag="iframe"][src*="google.com/recaptcha/"]',
   '[data-original-tag="iframe"][src*="recaptcha.net/recaptcha/"]',
@@ -63,8 +65,12 @@ const emptyNonMainFrames = [
   '[data-original-tag="iframe"][src*="youtube-nocookie.com/embed/"]',
 ];
 
+// CMS-declared main content containers: nothing inside them is stripped as non-main.
+const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
+
 const forceIncludeMainTags = [
   "#main",
+  ...mainContentRoots,
   ".swoogo-cols",
   ".swoogo-text",
   ".swoogo-table-div",
@@ -83,13 +89,7 @@ export const htmlTransform = async (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
-  dropSignatures?: Array<string>,
 ) => {
-  const omceSignatures: Array<string> | undefined =
-    dropSignatures && dropSignatures.length > 0
-      ? [...dropSignatures]
-      : undefined;
-
   try {
     return await transformHtml({
       html,
@@ -101,7 +101,6 @@ export const htmlTransform = async (
         .map(x => x.trim())
         .filter(x => x.length !== 0),
       onlyMainContent: scrapeOptions.onlyMainContent,
-      omceSignatures,
     });
   } catch (error: unknown) {
     logger.warn("Failed to call html-transformer! Falling back to cheerio...", {
@@ -165,10 +164,16 @@ export const htmlTransform = async (
   }
 
   if (scrapeOptions.onlyMainContent) {
+    const forceIncludeFilter = forceIncludeMainTags
+      .map(x => `:not(${x}):not(:has(${x}))`)
+      .join("");
+
     excludeNonMainTags.forEach(tag => {
-      const elementsToRemove = soup(tag).filter(
-        forceIncludeMainTags.map(x => ":not(:has(" + x + "))").join(""),
-      );
+      const elementsToRemove = soup(tag)
+        .filter(forceIncludeFilter)
+        .filter(
+          (_, el) => soup(el).parents(mainContentRoots.join(",")).length === 0,
+        );
 
       elementsToRemove.remove();
     });

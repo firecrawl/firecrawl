@@ -48,6 +48,7 @@ import { hasFormatOfType } from "../../lib/format-utils";
 import { createWebhookSender, WebhookEvent } from "../webhook/index";
 import { startWebScraperPipeline } from "../../main/runWebScraper";
 import { crawlContext, jobContext } from "../../lib/request-context";
+import { recordScrapeJobFinished } from "../../lib/job-metrics";
 import type {} from "../../lib/billing-state";
 import { service } from "../../service";
 import type { RequestContext } from "../../service";
@@ -1809,10 +1810,20 @@ async function processJobWithTracing(
             throw result.error;
           }
         } else {
-          const result = await processJob({
-            ...job,
-            data: job.data,
-          });
+          let result: ProcessJobResult;
+          try {
+            result = await processJob({
+              ...job,
+              data: job.data,
+            });
+          } catch (error: unknown) {
+            recordScrapeJobFinished(job.data.scrapeOptions, error);
+            throw error;
+          }
+          recordScrapeJobFinished(
+            job.data.scrapeOptions,
+            result.success ? undefined : result.error,
+          );
           if (result.success) {
             try {
               if (job.data.team_id) {

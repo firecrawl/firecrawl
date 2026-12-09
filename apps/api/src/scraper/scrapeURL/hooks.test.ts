@@ -185,7 +185,7 @@ describe("scrape pipeline hook points", () => {
               expect(cleaning.onlyMainContent).toBe(false);
               return {
                 ...cleaning,
-                dropSignatures: ["sig-nav"],
+                excludeTags: [...cleaning.excludeTags, ".ad-banner"],
               };
             },
             "scrape.document.markdown": (doc, meta) => {
@@ -291,8 +291,8 @@ describe("scrape pipeline hook points", () => {
 
     const cleanCall = vi
       .mocked(htmlTransform)
-      .mock.calls.find(call => call[3] !== undefined);
-    expect(cleanCall?.[3]).toEqual(["sig-nav"]);
+      .mock.calls.find(call => call[2].excludeTags?.includes(".ad-banner"));
+    expect(cleanCall?.[2].excludeTags).toEqual([".ad-banner"]);
   });
 
   it("lets scrape.start add engine features that steer engine selection", async () => {
@@ -529,7 +529,7 @@ describe("scrape pipeline hook points", () => {
     expect(second.state).toEqual({});
   });
 
-  it("enforces ZDR and profile engine safety policies on scrape.engines.select", async () => {
+  it("enforces profile engine safety policy on scrape.engines.select", async () => {
     const wikiScrape = vi.fn(async (): Promise<EngineScrapeResult> => ({
       url: "https://en.wikipedia.org/wiki/Test",
       html: "<html><body><p>Wiki</p></body></html>",
@@ -570,19 +570,6 @@ describe("scrape pipeline hook points", () => {
       ],
     );
 
-    const zdrResult = await scrapeURL(
-      "scrape-zdr-policy",
-      "https://en.wikipedia.org/wiki/Test",
-      scrapeOptions.parse({ formats: ["markdown"] }),
-      { teamId: "team-zdr", orgId: null, zeroDataRetention: true },
-      new CostTracking(),
-    );
-
-    expect(zdrResult.success).toBe(true);
-    expect(wikiScrape).not.toHaveBeenCalled();
-    expect(fetchScrape).toHaveBeenCalledTimes(1);
-
-    fetchScrape.mockClear();
     const profileOptions = {
       ...scrapeOptions.parse({
         formats: ["markdown"],

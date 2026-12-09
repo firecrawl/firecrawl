@@ -50,6 +50,42 @@ export class UsOnlyUnavailableError extends TransportableError {
   }
 }
 
+/** A search whose enterprise modes no enabled search provider declares support for. */
+export class SearchModeUnavailableError extends TransportableError {
+  static readonly codes: ReadonlyArray<ErrorCode> = ["SEARCH_MODE_UNAVAILABLE"];
+
+  constructor(
+    message = "Search with this data retention mode is temporarily unavailable.",
+  ) {
+    super("SEARCH_MODE_UNAVAILABLE", message);
+  }
+
+  get endsEngineLoop(): boolean {
+    return true;
+  }
+
+  get propagateFromExtraction(): boolean {
+    return true;
+  }
+
+  get httpStatus(): number {
+    return 503;
+  }
+
+  get retryAfterSeconds(): number {
+    return 60;
+  }
+
+  static deserialize(
+    _: ErrorCode,
+    data: ReturnType<typeof this.prototype.serialize>,
+  ) {
+    const x = new SearchModeUnavailableError(data.message);
+    x.stack = data.stack;
+    return x;
+  }
+}
+
 /** Parsing the team's reserved capacity restriction rules out, because the PDF service could not run, or did not confirm running, it there. */
 export class ReservedCapacityUnavailableError extends TransportableError {
   static readonly codes: ReadonlyArray<ErrorCode> = [
@@ -246,6 +282,13 @@ export class ExchangeRefusedError extends TransportableError {
   }
 }
 
+function isProxyErrorCode(errorCode: string): boolean {
+  return (
+    errorCode === "ERR_TUNNEL_CONNECTION_FAILED" ||
+    errorCode === "ERR_PROXY_CONNECTION_FAILED"
+  );
+}
+
 export class SiteError extends TransportableError {
   static readonly codes: ReadonlyArray<ErrorCode> = ["SCRAPE_SITE_ERROR"];
 
@@ -293,9 +336,7 @@ export class SiteError extends TransportableError {
       ],
     ]);
 
-    const isProxyError =
-      errorCode === "ERR_TUNNEL_CONNECTION_FAILED" ||
-      errorCode === "ERR_PROXY_CONNECTION_FAILED";
+    const isProxyError = isProxyErrorCode(errorCode);
 
     const explanation =
       errorExplanations.get(errorCode) ||
@@ -309,6 +350,11 @@ export class SiteError extends TransportableError {
       "SCRAPE_SITE_ERROR",
       `The URL failed to load in the browser with error code "${errorCode}". ${explanation} ${followUp}`,
     );
+  }
+
+  /** True when the proxy failed, not the site. */
+  get isProxyError(): boolean {
+    return isProxyErrorCode(this.errorCode);
   }
 
   serialize() {
@@ -475,10 +521,21 @@ export class UnsupportedFileError extends TransportableError {
     return true;
   }
 
+  // A size refusal is final for this file, so callers should not retry it.
+  get httpStatus(): number | undefined {
+    return this.isSizeLimit ? 422 : undefined;
+  }
+
+  private get isSizeLimit(): boolean {
+    return this.reason.startsWith("File exceeds size limit");
+  }
+
   constructor(public reason: string) {
     super(
       "SCRAPE_UNSUPPORTED_FILE_ERROR",
-      `The URL returned a file type that Firecrawl cannot process: ${reason}. Firecrawl supports HTML web pages, PDFs, and common document formats. Raster images (PNG, JPEG, JPEG 2000, TIFF, GIF, BMP, WebP, AVIF) are OCR'd when the parsers option includes "image" (the default), where image parsing is available. Other binary files like videos, executables, archives, and other image formats are not supported. If you expected this URL to return a web page, the server may be misconfigured or returning the wrong content type.`,
+      reason.startsWith("File exceeds size limit")
+        ? `The file at this URL is too large for Firecrawl to process: ${reason}.`
+        : `The URL returned a file type that Firecrawl cannot process: ${reason}. Firecrawl supports HTML web pages, PDFs, and common document formats. Raster images (PNG, JPEG, JPEG 2000, TIFF, GIF, BMP, WebP, AVIF) are OCR'd when the parsers option includes "image" (the default), where image parsing is available. Other binary files like videos, executables, archives, and other image formats are not supported. If you expected this URL to return a web page, the server may be misconfigured or returning the wrong content type.`,
     );
   }
 
