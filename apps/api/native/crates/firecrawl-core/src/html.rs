@@ -1173,6 +1173,10 @@ fn transform_document_with(
     &Url::parse(&opts.url)?,
   )?)?;
 
+  while let Ok(x) = document.select_first("template") {
+    x.as_node().detach();
+  }
+
   if !opts.include_tags.is_empty() {
     let new_document = parse_html().one("<div></div>").document_node;
     let root = new_document
@@ -1205,9 +1209,6 @@ fn transform_document_with(
     x.as_node().detach();
   }
   while let Ok(x) = document.select_first("script") {
-    x.as_node().detach();
-  }
-  while let Ok(x) = document.select_first("template") {
     x.as_node().detach();
   }
 
@@ -2346,5 +2347,20 @@ mod tests {
       assert!(!out.contains("settings"));
       assert!(!out.contains("Inert template markup"));
     }
+
+    let included = transform_html(TransformHtmlOptions {
+      html: html.to_string(),
+      url: "https://example.com".to_string(),
+      include_tags: vec!["p".to_string(), "template".to_string()],
+      exclude_tags: Vec::new(),
+      only_main_content: false,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+    })
+    .expect("transform_html should succeed");
+    assert!(included.contains("Visible body content."));
+    assert!(!included.contains("<template"));
+    assert!(!included.contains("settings"));
+    assert!(!included.contains("Inert template markup"));
   }
 }

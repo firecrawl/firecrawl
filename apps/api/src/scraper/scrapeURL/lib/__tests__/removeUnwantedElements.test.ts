@@ -88,6 +88,16 @@ describe("htmlTransform cheerio fallback", () => {
       expect(out).not.toContain("settings");
       expect(out).not.toContain("Inert template markup");
     }
+
+    const included = await htmlTransform(html, "https://example.com", {
+      ...baseOptions,
+      onlyMainContent: false,
+      includeTags: ["p", "template"],
+    });
+    expect(included).toContain("Visible guide body");
+    expect(included).not.toContain("<template");
+    expect(included).not.toContain("settings");
+    expect(included).not.toContain("Inert template markup");
   });
 
   it("preserves force-included elements whether matched on self or descendants", async () => {
