@@ -80,6 +80,22 @@ pub async fn transform_html(opts: TransformHtmlOptions) -> Result<String> {
   res.map_err(to_napi_err)
 }
 
+pub async fn transform_html_checked(
+  opts: TransformHtmlOptions,
+  fallback: bool,
+) -> Result<crate::html::TransformHtmlChecked> {
+  let res = task::spawn_blocking(move || crate::html::transform_html_checked(opts, fallback))
+    .await
+    .map_err(|e| {
+      Error::new(
+        Status::GenericFailure,
+        format!("transform_html_checked join error: {e}"),
+      )
+    })?;
+
+  res.map_err(to_napi_err)
+}
+
 pub async fn get_inner_json(html: String) -> Result<String> {
   let res = task::spawn_blocking(move || crate::html::get_inner_json(&html))
     .await
@@ -293,6 +309,13 @@ macro_rules! export_oss_napi {
       pub only_main_content: bool,
       #[serde(default)]
       pub preserve_section_headers: Option<bool>,
+    }
+
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[napi_derive::napi(object)]
+    pub struct TransformHtmlCheckedResult {
+      pub html: String,
+      pub main_content_misfired: bool,
     }
 
     #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -509,6 +532,32 @@ macro_rules! export_oss_napi {
         preserve_section_headers: opts.preserve_section_headers.unwrap_or(false),
       })
       .await
+    }
+
+    /// Transform HTML like `transformHtml`, and report whether the main-content
+    /// rules stripped most of a long page's paragraphs. With `fallback`, such a
+    /// page is redone keeping everything except semantic page furniture.
+    #[napi_derive::napi]
+    pub async fn transform_html_checked(
+      opts: TransformHtmlOptions,
+      fallback: bool,
+    ) -> napi::Result<TransformHtmlCheckedResult> {
+      let res = $crate::napi_exports::wrappers::transform_html_checked(
+        $crate::html::TransformHtmlOptions {
+          html: opts.html,
+          url: opts.url,
+          include_tags: opts.include_tags,
+          exclude_tags: opts.exclude_tags,
+          only_main_content: opts.only_main_content,
+          preserve_section_headers: opts.preserve_section_headers.unwrap_or(false),
+        },
+        fallback,
+      )
+      .await?;
+      Ok(TransformHtmlCheckedResult {
+        html: res.html,
+        main_content_misfired: res.main_content_misfired,
+      })
     }
 
     /// Extract inner text content from HTML body.

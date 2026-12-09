@@ -461,6 +461,82 @@ pub fn transform_html(
   Ok(transform_document(document, &opts)?.to_string())
 }
 
+/// Long-page prose floor for judging whether the main-content rules misfired.
+const MISFIRE_MIN_PROSE_CHARS: usize = 2_000;
+
+/// The main-content rules misfired when they keep less than this share (in
+/// percent) of a long page's paragraph text.
+const MISFIRE_MAX_KEPT_PERCENT: usize = 35;
+
+/// Semantic page furniture still dropped when a misfired page is redone
+/// without the class-based main-content rules.
+const MISFIRE_FALLBACK_EXCLUDES: [&str; 7] = [
+  "header",
+  "footer",
+  "nav",
+  "aside",
+  "[role=navigation]",
+  "[role=banner]",
+  "[role=contentinfo]",
+];
+
+#[derive(Debug)]
+pub struct TransformHtmlChecked {
+  pub html: String,
+  pub main_content_misfired: bool,
+}
+
+fn paragraph_chars(document: &NodeRef) -> usize {
+  match document.select("p") {
+    Ok(ps) => ps.map(|p| p.text_contents().trim().len()).sum(),
+    Err(_) => 0,
+  }
+}
+
+/// Like `transform_html`, and also reports whether the main-content rules
+/// stripped most of a long page's paragraphs (an article body inside a
+/// `.widget`, say). With `fallback` set, such a page is redone keeping
+/// everything except the semantic page furniture.
+pub fn transform_html_checked(
+  opts: TransformHtmlOptions,
+  fallback: bool,
+) -> Result<TransformHtmlChecked, Box<dyn std::error::Error + Send + Sync>> {
+  let document = parse_html().one(opts.html.as_ref()).document_node;
+  let check = opts.only_main_content && opts.include_tags.is_empty();
+  let prose_before = if check { paragraph_chars(&document) } else { 0 };
+  let cleaned = transform_document(document, &opts)?;
+  let main_content_misfired = check
+    && prose_before >= MISFIRE_MIN_PROSE_CHARS
+    && paragraph_chars(&cleaned).saturating_mul(100)
+      < prose_before.saturating_mul(MISFIRE_MAX_KEPT_PERCENT);
+
+  if !(main_content_misfired && fallback) {
+    return Ok(TransformHtmlChecked {
+      html: cleaned.to_string(),
+      main_content_misfired,
+    });
+  }
+
+  let mut exclude_tags = opts.exclude_tags.clone();
+  exclude_tags.extend(MISFIRE_FALLBACK_EXCLUDES.iter().map(|x| x.to_string()));
+  let again = parse_html().one(opts.html.as_ref()).document_node;
+  let redone = transform_document(
+    again,
+    &TransformHtmlOptions {
+      html: String::new(),
+      url: opts.url.clone(),
+      include_tags: Vec::new(),
+      exclude_tags,
+      only_main_content: false,
+      preserve_section_headers: opts.preserve_section_headers,
+    },
+  )?;
+  Ok(TransformHtmlChecked {
+    html: redone.to_string(),
+    main_content_misfired,
+  })
+}
+
 /// Clean an already-parsed document with the same rules as `transform_html`,
 /// without parsing it again. `opts.html` is ignored.
 pub fn transform_document(
@@ -1047,6 +1123,63 @@ mod tests {
       preserve_section_headers,
     })
     .expect("transform_html should succeed")
+  }
+
+  fn article_in_widget(paragraphs: usize) -> String {
+    let body =
+      "<p>Article paragraph with enough words to count as real prose here.</p>".repeat(paragraphs);
+    format!(
+      r#"<html><body>
+        <header><nav><a href="/">Home</a></nav></header>
+        <main><article class="widget">{body}<aside class="sidebar"><p>Related</p></aside></article></main>
+        <footer><p>Footer text</p></footer>
+      </body></html>"#
+    )
+  }
+
+  fn checked(html: &str, fallback: bool) -> TransformHtmlChecked {
+    transform_html_checked(
+      TransformHtmlOptions {
+        html: html.to_string(),
+        url: "https://example.com".to_string(),
+        include_tags: Vec::new(),
+        exclude_tags: Vec::new(),
+        only_main_content: true,
+        preserve_section_headers: false,
+      },
+      fallback,
+    )
+    .expect("transform_html_checked should succeed")
+  }
+
+  #[test]
+  fn reports_and_redoes_a_misfired_main_content_pass() {
+    let html = article_in_widget(40);
+
+    let report = checked(&html, false);
+    assert!(report.main_content_misfired);
+    assert!(!report.html.contains("Article paragraph"));
+    assert_eq!(report.html, transform(&html, true));
+
+    let redone = checked(&html, true);
+    assert!(redone.main_content_misfired);
+    assert!(redone.html.contains("Article paragraph"));
+    assert!(!redone.html.contains("Home"));
+    assert!(!redone.html.contains("Footer text"));
+    assert!(!redone.html.contains("Related"));
+  }
+
+  #[test]
+  fn leaves_short_pages_and_kept_content_alone() {
+    let short = article_in_widget(2);
+    let report = checked(&short, true);
+    assert!(!report.main_content_misfired);
+    assert_eq!(report.html, transform(&short, true));
+
+    let kept = article_in_widget(40).replace(r#"class="widget""#, "");
+    let report = checked(&kept, true);
+    assert!(!report.main_content_misfired);
+    assert_eq!(report.html, transform(&kept, true));
   }
 
   #[test]

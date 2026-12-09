@@ -3,8 +3,9 @@
 import type { AnyNode, Cheerio } from "cheerio";
 import { load } from "cheerio"; // rustified
 import type { ScrapeOptions } from "../../../controllers/v2/types";
-import { transformHtml } from "@mendable/firecrawl-rs";
+import { transformHtml, transformHtmlChecked } from "@mendable/firecrawl-rs";
 import { logger } from "../../../lib/logger";
+import { config } from "../../../config";
 
 const excludeNonMainTags = [
   "header",
@@ -239,9 +240,10 @@ const transformHtmlSingle = async (
   scrapeOptions: ScrapeOptions,
   preserveSectionHeaders: boolean,
   suppressFallbackWarn = false,
+  checkMisfire = true,
 ): Promise<string> => {
   try {
-    return await transformHtml({
+    const opts = {
       html,
       url,
       includeTags: (scrapeOptions.includeTags ?? [])
@@ -252,7 +254,21 @@ const transformHtmlSingle = async (
         .filter(x => x.length !== 0),
       onlyMainContent: scrapeOptions.onlyMainContent,
       preserveSectionHeaders,
-    });
+    };
+    const mode = config.ONLY_MAIN_CONTENT_MISFIRE_FALLBACK;
+    if (!opts.onlyMainContent || !checkMisfire || mode === "off") {
+      return await transformHtml(opts);
+    }
+    const result = await transformHtmlChecked(opts, mode === "enforce");
+    if (result.mainContentMisfired) {
+      logger.info("Main content rules stripped most of the page's prose", {
+        module: "scrapeURL",
+        method: "htmlTransform",
+        event: "only_main_content_misfire",
+        mode,
+      });
+    }
+    return result.html;
   } catch (error: unknown) {
     if (!suppressFallbackWarn) {
       logger.warn(
@@ -282,6 +298,7 @@ const runSectionHeadersShadow = async (
     scrapeOptions,
     true,
     true,
+    false,
   );
   const shadowDurationMs =
     Math.round((performance.now() - startedAt) * 100) / 100;
