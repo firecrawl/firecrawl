@@ -181,14 +181,6 @@ fn server_entry(binary: &Path, public_only: bool) -> Value {
 
 const REDACTED: &str = "***";
 
-/// Whether a flag name looks like it carries a secret.
-fn is_secret_name(name: &str) -> bool {
-  let name = name.to_ascii_lowercase();
-  ["key", "token", "secret", "password", "auth"]
-    .iter()
-    .any(|w| name.contains(w))
-}
-
 /// Only the scheme and host of a URL: hosted MCP URLs can carry the API key
 /// in their path or query.
 fn redact_url(raw: &str) -> String {
@@ -229,40 +221,23 @@ fn is_firecrawl_package(arg: &str) -> bool {
     })
 }
 
-/// Whether a flag name is safe to print: a plain `-x` / `--some-flag`.
-fn is_plain_flag(flag: &str) -> bool {
-  flag.starts_with('-')
-    && flag.len() <= 40
-    && flag
-      .chars()
-      .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
+/// Arguments printed as they are. Comparison is exact, so only these fixed
+/// words (and the Firecrawl package names) can ever appear in the output.
+const SHOWN_ARGS: &[&str] = &["-y", "--yes", "mcp", "--public-only"];
 
-/// A command line that is safe to print. Argument values are never shown,
-/// because no rule can tell a token from an ordinary value: only the command,
-/// plain flag names (`--header`, `--port=***`), the Firecrawl MCP package name
-/// and the `mcp` subcommand of Firecrawl Local itself. Everything else, and
-/// anything right after a secret-looking flag, becomes `***`.
+/// A command line that is safe to print. Only the command and fixed, known
+/// words are shown: the Firecrawl MCP package name, `-y`/`--yes`, and
+/// Firecrawl Local's own `mcp` / `--public-only`. Every other argument, flags
+/// included, is masked, because no rule on its shape can tell a secret from
+/// an ordinary value. Runs of masked arguments collapse into one `***`.
 fn describe_command(command: &str, args: &[&str]) -> String {
-  let local = is_local_command(command);
-  let mut prev_secret_flag = false;
   let mut parts = vec![command.to_string()];
   for arg in args {
-    let shown = if prev_secret_flag {
-      REDACTED.to_string()
-    } else if arg.starts_with('-') {
-      match arg.split_once('=') {
-        Some((name, _)) if is_plain_flag(name) => format!("{name}={REDACTED}"),
-        None if is_plain_flag(arg) => arg.to_string(),
-        _ => REDACTED.to_string(),
-      }
-    } else if is_firecrawl_package(arg) || (local && *arg == "mcp") {
-      arg.to_string()
-    } else {
-      REDACTED.to_string()
-    };
-    prev_secret_flag = arg.starts_with('-') && !arg.contains('=') && is_secret_name(arg);
-    parts.push(shown);
+    if SHOWN_ARGS.contains(arg) || is_firecrawl_package(arg) {
+      parts.push(arg.to_string());
+    } else if parts.last().map(String::as_str) != Some(REDACTED) {
+      parts.push(REDACTED.to_string());
+    }
   }
   parts.join(" ")
 }
@@ -840,17 +815,14 @@ mod tests {
       "env": { "FIRECRAWL_API_KEY": "fc-env" }
     });
     let shown = describe_json_entry(&args);
-    assert_eq!(
-      shown,
-      "npx -y firecrawl-mcp --api-key *** *** *** --token=***"
-    );
+    assert_eq!(shown, "npx -y firecrawl-mcp ***");
     for secret in ["abc123", "fc-1", "fc-raw", "t0k", "fc-env"] {
       assert!(!shown.contains(secret), "{shown}");
     }
 
     // Argument values are never printed, whatever they look like: headers,
     // cookies, `--flag=Name:value`, bearer tokens with odd whitespace, short
-    // tokens and JWTs. Only flag names and the runner's package survive.
+    // tokens and JWTs.
     let tricky = json!({
       "command": "npx",
       "args": [
@@ -868,10 +840,7 @@ mod tests {
       ]
     });
     let shown = describe_json_entry(&tricky);
-    assert_eq!(
-      shown,
-      "npx *** --header *** --header=*** *** *** *** *** --port=*** --transport ***"
-    );
+    assert_eq!(shown, "npx ***");
     for secret in [
       "fc-hdr1",
       "hdr2secret",
@@ -885,16 +854,20 @@ mod tests {
 
     // Positional values other than the Firecrawl package are never shown.
     let direct = json!({ "command": "/opt/server", "args": ["shorttok", "--verbose"] });
-    assert_eq!(describe_json_entry(&direct), "/opt/server *** --verbose");
+    assert_eq!(describe_json_entry(&direct), "/opt/server ***");
 
-    // Everything after a secret flag is masked, even a value starting with `-`.
-    let dash = json!({ "command": "npx", "args": ["--api-key", "-s3cret", "firecrawl-mcp"] });
-    assert_eq!(
-      describe_json_entry(&dash),
-      "npx --api-key *** firecrawl-mcp"
+    // Flags are masked too: a dash-prefixed value is indistinguishable from
+    // a flag (`--header -fc-abc123`).
+    let dash = json!({
+      "command": "npx",
+      "args": ["--api-key", "-s3cret", "--header", "-fc-abc123", "-y", "firecrawl-mcp"]
+    });
+    let shown = describe_json_entry(&dash);
+    assert_eq!(shown, "npx *** -y firecrawl-mcp");
+    assert!(
+      !shown.contains("s3cret") && !shown.contains("fc-abc"),
+      "{shown}"
     );
-    let flag_first = json!({ "command": "npx", "args": ["--api-key", "firecrawl-mcp"] });
-    assert_eq!(describe_json_entry(&flag_first), "npx --api-key ***");
 
     // Runner options that take a value do not leak it, and the real package
     // is still shown, wherever it sits and whichever runner is used.
@@ -904,7 +877,7 @@ mod tests {
     });
     assert_eq!(
       describe_json_entry(&prefix),
-      "npx --prefix *** @mendable/firecrawl-mcp@3.2.1"
+      "npx *** @mendable/firecrawl-mcp@3.2.1"
     );
     let pipx = json!({ "command": "pipx", "args": ["run", "firecrawl-mcp"] });
     assert_eq!(describe_json_entry(&pipx), "pipx *** firecrawl-mcp");
