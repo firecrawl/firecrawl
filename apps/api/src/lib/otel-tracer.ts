@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { SpanKind } from "@opentelemetry/api";
 import {
   context,
@@ -56,6 +57,10 @@ const ZERO_DATA_RETENTION_CONTEXT_KEY = createContextKey(
   "firecrawl.zero_data_retention",
 );
 
+// Tracks ZDR independently of the OTel context manager so isZeroDataRetentionActive
+// still works when log export is enabled without a registered TracerProvider.
+const zdrAsyncStorage = new AsyncLocalStorage<boolean>();
+
 export function withZeroDataRetention<T>(
   zeroDataRetention: boolean | undefined,
   fn: () => T,
@@ -64,9 +69,11 @@ export function withZeroDataRetention<T>(
     return fn();
   }
 
-  return context.with(
-    context.active().setValue(ZERO_DATA_RETENTION_CONTEXT_KEY, true),
-    fn,
+  return zdrAsyncStorage.run(true, () =>
+    context.with(
+      context.active().setValue(ZERO_DATA_RETENTION_CONTEXT_KEY, true),
+      fn,
+    ),
   );
 }
 
@@ -80,7 +87,10 @@ function isZeroDataRetentionContext(ctx: Context): boolean {
  * the AI SDK's `experimental_telemetry`.
  */
 export function isZeroDataRetentionActive(): boolean {
-  return isZeroDataRetentionContext(context.active());
+  return (
+    zdrAsyncStorage.getStore() === true ||
+    isZeroDataRetentionContext(context.active())
+  );
 }
 
 // Traces flagged ZDR after their root span started (a `*.zero_data_retention`

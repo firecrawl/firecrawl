@@ -172,15 +172,15 @@ const configSchema = z.object({
 
   // System & Observability
   USE_GO_MARKDOWN_PARSER: z.stringbool().optional(),
-  SENTRY_ENVIRONMENT: z.string().default("production"),
 
-  // OpenTelemetry. Tracing is off unless an OTLP endpoint is set; spans are then
-  // exported over http/protobuf, sampled per OTEL_TRACES_SAMPLER (default
-  // parentbased_always_on), and the SDK honors the standard
-  // OTEL_EXPORTER_OTLP_* / OTEL_BSP_* / OTEL_RESOURCE_ATTRIBUTES variables.
-  // Zero-data-retention spans are never exported (see otel-tracer).
+  // OpenTelemetry. Tracing and exception log export stay off unless an OTLP
+  // endpoint is set; records are exported over http/protobuf and the SDK honors
+  // the standard OTEL_EXPORTER_OTLP_* / OTEL_BSP_* / OTEL_RESOURCE_ATTRIBUTES
+  // variables. Zero-data-retention spans are never exported (see otel-tracer)
+  // and ZDR exception logs are redacted (see otel-errors).
   OTEL_EXPORTER_OTLP_ENDPOINT: emptyStringAsUndefined(z.string().url()),
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: emptyStringAsUndefined(z.string().url()),
+  OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: emptyStringAsUndefined(z.string().url()),
   OTEL_SERVICE_NAME: emptyStringAsUndefined(z.string()),
   OTEL_TRACES_SAMPLER: emptyStringAsUndefined(z.string()),
   OTEL_TRACES_SAMPLER_ARG: emptyStringAsUndefined(z.string()),
