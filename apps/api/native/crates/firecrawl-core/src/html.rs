@@ -486,6 +486,30 @@ fn paragraph_chars(document: &NodeRef) -> usize {
   }
 }
 
+/// Paragraph text outside the caller's `exclude_tags`, without changing the document.
+fn paragraph_chars_kept(document: &NodeRef, exclude_tags: &[String]) -> usize {
+  let excluded = if exclude_tags.is_empty() {
+    None
+  } else {
+    Selectors::compile(&exclude_tags.join(", ")).ok()
+  };
+  let Some(excluded) = excluded else {
+    return paragraph_chars(document);
+  };
+  match document.select("p") {
+    Ok(ps) => ps
+      .filter(|p| {
+        !p.as_node()
+          .inclusive_ancestors()
+          .elements()
+          .any(|a| excluded.matches(&a))
+      })
+      .map(|p| p.text_contents().trim().chars().count())
+      .sum(),
+    Err(_) => 0,
+  }
+}
+
 fn remove_excluded(document: &NodeRef, exclude_tags: &[String]) {
   for x in exclude_tags.iter() {
     while let Ok(x) = document.select_first(x) {
@@ -505,8 +529,7 @@ pub fn transform_html_checked(
   let document = parse_html().one(opts.html.as_ref()).document_node;
   let check = opts.only_main_content && opts.include_tags.is_empty();
   let prose_before = if check {
-    remove_excluded(&document, &opts.exclude_tags);
-    paragraph_chars(&document)
+    paragraph_chars_kept(&document, &opts.exclude_tags)
   } else {
     0
   };
