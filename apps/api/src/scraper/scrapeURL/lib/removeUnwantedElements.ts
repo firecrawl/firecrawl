@@ -409,7 +409,7 @@ const transformHtmlCheerio = (
     soup = load(newRoot.html() ?? "");
   }
 
-  soup("script, style, noscript, meta, head").remove();
+  soup("script, style, noscript, meta, head, template").remove();
 
   if (
     scrapeOptions.excludeTags &&

@@ -1207,6 +1207,9 @@ fn transform_document_with(
   while let Ok(x) = document.select_first("script") {
     x.as_node().detach();
   }
+  while let Ok(x) = document.select_first("template") {
+    x.as_node().detach();
+  }
 
   for x in opts.exclude_tags.iter() {
     while let Ok(x) = document.select_first(x) {
@@ -2326,5 +2329,22 @@ mod tests {
     let sibling_res = checked(&sibling_aside_in_rescued_nav, true);
     assert!(!sibling_res.main_content_misfired);
     assert!(sibling_res.text_before_chars > 0 && sibling_res.text_before_chars < 50);
+  }
+
+  #[test]
+  fn strips_inert_template_elements() {
+    let html = r#"<html><body>
+      <main><h1>Documentation</h1><p>Visible body content.</p></main>
+      <template id="app-config">{"settings":{"theme":"light"}}</template>
+      <template><p>Inert template markup</p></template>
+    </body></html>"#;
+
+    for only_main in [true, false] {
+      let out = transform(html, only_main);
+      assert!(out.contains("Visible body content."));
+      assert!(!out.contains("<template"));
+      assert!(!out.contains("settings"));
+      assert!(!out.contains("Inert template markup"));
+    }
   }
 }
