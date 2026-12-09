@@ -203,27 +203,30 @@ function enrichContextWithTeam(
 }
 
 /** Child scrapes of a crawl run at least as restricted as its crawler. */
-function withCrawlerRestrictions<
-  T extends {
-    ctx?: RequestContext;
-    scrapeOptions: object;
-    zeroDataRetention?: boolean;
-  },
->(data: T, crawler: WebCrawler): T {
+function withCrawlerRestrictions(
+  data: ScrapeJobSingleUrls,
+  crawler: WebCrawler,
+): ScrapeJobSingleUrls {
   const zeroDataRetention =
-    data.zeroDataRetention === true || crawler.zeroDataRetention;
-  const out: T = { ...data, zeroDataRetention };
+    data.zeroDataRetention === true ||
+    data.ctx?.zeroDataRetention === true ||
+    data.internalOptions?.zeroDataRetention === true ||
+    crawler.zeroDataRetention === true;
+  const out: ScrapeJobSingleUrls = { ...data, zeroDataRetention };
   if (data.ctx) {
-    out.ctx = {
-      ...data.ctx,
-      zeroDataRetention: data.ctx.zeroDataRetention || zeroDataRetention,
-    };
+    out.ctx = { ...data.ctx, zeroDataRetention };
     if (crawler.lockdown) {
       out.ctx.lockdown = true;
     }
   }
+  if (data.internalOptions) {
+    out.internalOptions = { ...data.internalOptions, zeroDataRetention };
+  }
   if (crawler.lockdown) {
-    out.scrapeOptions = { ...data.scrapeOptions, lockdown: true };
+    const scrapeOptions: ScrapeJobSingleUrls["scrapeOptions"] & {
+      lockdown?: boolean;
+    } = { ...data.scrapeOptions, lockdown: true };
+    out.scrapeOptions = scrapeOptions;
   }
   return out;
 }
@@ -1331,6 +1334,7 @@ async function addKickoffSitemapJob(
   sitemapUrl: string,
   sourceJob: NuQJob<ScrapeJobKickoff | ScrapeJobKickoffSitemap>,
   sc: StoredCrawl,
+  crawler: WebCrawler,
   logger: Logger,
 ) {
   // TEMP: max 20 sitemaps per crawl
@@ -1362,7 +1366,9 @@ async function addKickoffSitemapJob(
       ctx: sourceJob.data.ctx,
       team_id: sourceJob.data.team_id,
       zeroDataRetention:
-        sourceJob.data.zeroDataRetention || (sc.zeroDataRetention ?? false),
+        sourceJob.data.zeroDataRetention ||
+        (sc.zeroDataRetention ?? false) ||
+        crawler.zeroDataRetention === true,
       sitemapUrl,
       origin: sourceJob.data.origin,
       integration: sourceJob.data.integration,
@@ -1472,9 +1478,9 @@ async function processKickoffJob(
       }
     }
 
-    if (!scCrawlerOptions?.ignoreSitemap) {
+    if (!scCrawlerOptions?.ignoreSitemap && !crawler.lockdown) {
       if (job.data.url.endsWith(".xml") || job.data.url.endsWith(".xml.gz")) {
-        await addKickoffSitemapJob(job.data.url, job, sc, logger);
+        await addKickoffSitemapJob(job.data.url, job, sc, crawler, logger);
       } else {
         const urlObj = new URL(job.data.url);
 
@@ -1504,7 +1510,7 @@ async function processKickoffJob(
         }
 
         for (const attempt of new Set(attempts)) {
-          await addKickoffSitemapJob(attempt, job, sc, logger);
+          await addKickoffSitemapJob(attempt, job, sc, crawler, logger);
         }
       }
     }
@@ -1650,7 +1656,8 @@ async function processKickoffSitemapJob(
     const results = await scrapeSitemap({
       url: job.data.sitemapUrl,
       maxAge: 48 * 60 * 60 * 1000,
-      zeroDataRetention: ctx.zeroDataRetention || crawler.zeroDataRetention,
+      zeroDataRetention:
+        ctx.zeroDataRetention || crawler.zeroDataRetention === true,
       usOnly: crawler.usOnly,
       location: job.data.location,
       crawlId: job.data.crawl_id,
@@ -1743,7 +1750,7 @@ async function processKickoffSitemapJob(
       });
 
       for (const sitemap of results.sitemaps) {
-        await addKickoffSitemapJob(sitemap.href, job, sc, logger);
+        await addKickoffSitemapJob(sitemap.href, job, sc, crawler, logger);
       }
 
       logger.debug("Done queueing sitemap jobs!");
