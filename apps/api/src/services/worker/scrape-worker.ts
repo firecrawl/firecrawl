@@ -202,6 +202,35 @@ function enrichContextWithTeam(
   return enriched;
 }
 
+/** Child scrapes of a crawl run at least as restricted as its crawler. */
+function withCrawlerRestrictions(
+  data: ScrapeJobSingleUrls,
+  crawler: WebCrawler,
+): ScrapeJobSingleUrls {
+  const zeroDataRetention =
+    data.zeroDataRetention === true ||
+    data.ctx?.zeroDataRetention === true ||
+    data.internalOptions?.zeroDataRetention === true ||
+    crawler.zeroDataRetention === true;
+  const out: ScrapeJobSingleUrls = { ...data, zeroDataRetention };
+  if (data.ctx) {
+    out.ctx = { ...data.ctx, zeroDataRetention };
+    if (crawler.lockdown) {
+      out.ctx.lockdown = true;
+    }
+  }
+  if (data.internalOptions) {
+    out.internalOptions = { ...data.internalOptions, zeroDataRetention };
+  }
+  if (crawler.lockdown) {
+    const scrapeOptions: ScrapeJobSingleUrls["scrapeOptions"] & {
+      lockdown?: boolean;
+    } = { ...data.scrapeOptions, lockdown: true };
+    out.scrapeOptions = scrapeOptions;
+  }
+  return out;
+}
+
 type CrawlLinksHookInfo = {
   id: string;
   ctx: RequestContext;
@@ -721,37 +750,40 @@ async function processJob(
                 );
 
                 await addScrapeJob(
-                  {
-                    url: link,
-                    mode: "single_urls",
-                    ctx: job.data.ctx,
-                    team_id: sc.team_id,
-                    scrapeOptions: getV2RequestSchemas().scrapeOptions.parse(
-                      sc.scrapeOptions,
-                    ),
-                    internalOptions: sc.internalOptions,
-                    crawlerOptions: {
-                      ...scCrawlerOptions,
-                      currentDiscoveryDepth:
-                        (job.data.crawlerOptions?.currentDiscoveryDepth ?? 0) +
-                        1,
+                  withCrawlerRestrictions(
+                    {
+                      url: link,
+                      mode: "single_urls" as const,
+                      ctx: job.data.ctx,
+                      team_id: sc.team_id,
+                      scrapeOptions: getV2RequestSchemas().scrapeOptions.parse(
+                        sc.scrapeOptions,
+                      ),
+                      internalOptions: sc.internalOptions,
+                      crawlerOptions: {
+                        ...scCrawlerOptions,
+                        currentDiscoveryDepth:
+                          (job.data.crawlerOptions?.currentDiscoveryDepth ??
+                            0) + 1,
+                      },
+                      origin: job.data.origin,
+                      integration: job.data.integration,
+                      crawl_id: job.data.crawl_id,
+                      requestId: job.data.requestId,
+                      billing: job.data.billing,
+                      webhook: job.data.webhook,
+                      v1: job.data.v1,
+                      zeroDataRetention: job.data.zeroDataRetention,
+                      apiKeyId: job.data.apiKeyId,
+                      monitoring: job.data.monitoring
+                        ? {
+                            ...job.data.monitoring,
+                            source: "discovered" as const,
+                          }
+                        : undefined,
                     },
-                    origin: job.data.origin,
-                    integration: job.data.integration,
-                    crawl_id: job.data.crawl_id,
-                    requestId: job.data.requestId,
-                    billing: job.data.billing,
-                    webhook: job.data.webhook,
-                    v1: job.data.v1,
-                    zeroDataRetention: job.data.zeroDataRetention,
-                    apiKeyId: job.data.apiKeyId,
-                    monitoring: job.data.monitoring
-                      ? {
-                          ...job.data.monitoring,
-                          source: "discovered" as const,
-                        }
-                      : undefined,
-                  },
+                    crawler,
+                  ),
                   jobId,
                   jobPriority,
                 );
@@ -1304,6 +1336,7 @@ async function addKickoffSitemapJob(
   sitemapUrl: string,
   sourceJob: NuQJob<ScrapeJobKickoff | ScrapeJobKickoffSitemap>,
   sc: StoredCrawl,
+  crawler: WebCrawler,
   logger: Logger,
 ) {
   // TEMP: max 20 sitemaps per crawl
@@ -1328,14 +1361,19 @@ async function addKickoffSitemapJob(
     return;
   }
 
+  const zeroDataRetention =
+    sourceJob.data.zeroDataRetention ||
+    (sc.zeroDataRetention ?? false) ||
+    crawler.zeroDataRetention === true;
   const jobId = uuidv7();
   await _addScrapeJobToBullMQ(
     {
       mode: "kickoff_sitemap" as const,
-      ctx: sourceJob.data.ctx,
+      ctx: sourceJob.data.ctx
+        ? { ...sourceJob.data.ctx, zeroDataRetention }
+        : undefined,
       team_id: sourceJob.data.team_id,
-      zeroDataRetention:
-        sourceJob.data.zeroDataRetention || (sc.zeroDataRetention ?? false),
+      zeroDataRetention,
       sitemapUrl,
       origin: sourceJob.data.origin,
       integration: sourceJob.data.integration,
@@ -1395,30 +1433,33 @@ async function processKickoffJob(
     const jobId = uuidv7();
     logger.debug("Adding scrape job to Redis...", { jobId });
     await addScrapeJob(
-      {
-        url: job.data.url,
-        mode: "single_urls",
-        ctx: job.data.ctx,
-        team_id: job.data.team_id,
-        crawlerOptions: job.data.crawlerOptions,
-        scrapeOptions: getV2RequestSchemas().scrapeOptions.parse(
-          job.data.scrapeOptions,
-        ),
-        internalOptions: sc.internalOptions,
-        origin: job.data.origin,
-        integration: job.data.integration,
-        crawl_id: job.data.crawl_id,
-        requestId: job.data.requestId,
-        billing: job.data.billing,
-        webhook: job.data.webhook,
-        v1: job.data.v1,
-        isCrawlSourceScrape: true,
-        zeroDataRetention: job.data.zeroDataRetention,
-        apiKeyId: job.data.apiKeyId,
-        monitoring: job.data.monitoring
-          ? { ...job.data.monitoring, source: "discovered" as const }
-          : undefined,
-      },
+      withCrawlerRestrictions(
+        {
+          url: job.data.url,
+          mode: "single_urls" as const,
+          ctx: job.data.ctx,
+          team_id: job.data.team_id,
+          crawlerOptions: job.data.crawlerOptions,
+          scrapeOptions: getV2RequestSchemas().scrapeOptions.parse(
+            job.data.scrapeOptions,
+          ),
+          internalOptions: sc.internalOptions,
+          origin: job.data.origin,
+          integration: job.data.integration,
+          crawl_id: job.data.crawl_id,
+          requestId: job.data.requestId,
+          billing: job.data.billing,
+          webhook: job.data.webhook,
+          v1: job.data.v1,
+          isCrawlSourceScrape: true,
+          zeroDataRetention: job.data.zeroDataRetention,
+          apiKeyId: job.data.apiKeyId,
+          monitoring: job.data.monitoring
+            ? { ...job.data.monitoring, source: "discovered" as const }
+            : undefined,
+        },
+        crawler,
+      ),
       jobId,
       await resolveJobPriority(kickoffCtx, 15, error => {
         logger.error("Failed to determine job priority", { error });
@@ -1442,9 +1483,9 @@ async function processKickoffJob(
       }
     }
 
-    if (!scCrawlerOptions?.ignoreSitemap) {
+    if (!scCrawlerOptions?.ignoreSitemap && !crawler.lockdown) {
       if (job.data.url.endsWith(".xml") || job.data.url.endsWith(".xml.gz")) {
-        await addKickoffSitemapJob(job.data.url, job, sc, logger);
+        await addKickoffSitemapJob(job.data.url, job, sc, crawler, logger);
       } else {
         const urlObj = new URL(job.data.url);
 
@@ -1474,7 +1515,7 @@ async function processKickoffJob(
         }
 
         for (const attempt of new Set(attempts)) {
-          await addKickoffSitemapJob(attempt, job, sc, logger);
+          await addKickoffSitemapJob(attempt, job, sc, crawler, logger);
         }
       }
     }
@@ -1516,28 +1557,31 @@ async function processKickoffJob(
         const uuid = uuidv7();
         return {
           jobId: uuid,
-          data: {
-            url,
-            mode: "single_urls" as const,
-            ctx: job.data.ctx,
-            team_id: job.data.team_id,
-            crawlerOptions: job.data.crawlerOptions,
-            scrapeOptions: job.data.scrapeOptions,
-            internalOptions: sc.internalOptions,
-            origin: job.data.origin,
-            integration: job.data.integration,
-            crawl_id: job.data.crawl_id,
-            requestId: job.data.requestId,
-            billing: job.data.billing,
-            sitemapped: true,
-            webhook: job.data.webhook,
-            v1: job.data.v1,
-            zeroDataRetention: job.data.zeroDataRetention,
-            apiKeyId: job.data.apiKeyId,
-            monitoring: job.data.monitoring
-              ? { ...job.data.monitoring, source: "discovered" as const }
-              : undefined,
-          },
+          data: withCrawlerRestrictions(
+            {
+              url,
+              mode: "single_urls" as const,
+              ctx: job.data.ctx,
+              team_id: job.data.team_id,
+              crawlerOptions: job.data.crawlerOptions,
+              scrapeOptions: job.data.scrapeOptions,
+              internalOptions: sc.internalOptions,
+              origin: job.data.origin,
+              integration: job.data.integration,
+              crawl_id: job.data.crawl_id,
+              requestId: job.data.requestId,
+              billing: job.data.billing,
+              sitemapped: true,
+              webhook: job.data.webhook,
+              v1: job.data.v1,
+              zeroDataRetention: job.data.zeroDataRetention,
+              apiKeyId: job.data.apiKeyId,
+              monitoring: job.data.monitoring
+                ? { ...job.data.monitoring, source: "discovered" as const }
+                : undefined,
+            },
+            crawler,
+          ),
           priority: jobPriority,
         };
       });
@@ -1630,11 +1674,15 @@ async function processKickoffSitemapJob(
       sc,
       team?.flags ?? ctx.flags ?? null,
     );
+    if (crawler.lockdown) {
+      return { success: true };
+    }
 
     const results = await scrapeSitemap({
       url: job.data.sitemapUrl,
       maxAge: 48 * 60 * 60 * 1000,
-      zeroDataRetention: ctx.zeroDataRetention,
+      zeroDataRetention:
+        ctx.zeroDataRetention || crawler.zeroDataRetention === true,
       usOnly: crawler.usOnly,
       location: job.data.location,
       crawlId: job.data.crawl_id,
@@ -1683,29 +1731,32 @@ async function processKickoffSitemapJob(
       });
 
       const jobs = passingURLs.map(url => ({
-        data: {
-          url,
-          mode: "single_urls" as const,
-          ctx: job.data.ctx,
-          team_id: job.data.team_id,
-          crawlerOptions: scCrawlerOptions,
-          scrapeOptions: sc.scrapeOptions,
-          internalOptions: sc.internalOptions,
-          origin: job.data.origin,
-          integration: job.data.integration,
-          crawl_id: job.data.crawl_id,
-          requestId: job.data.requestId,
-          billing: job.data.billing,
-          sitemapped: true,
-          webhook: job.data.webhook,
-          v1: job.data.v1,
-          zeroDataRetention:
-            job.data.zeroDataRetention || (sc.zeroDataRetention ?? false),
-          apiKeyId: job.data.apiKeyId,
-          monitoring: job.data.monitoring
-            ? { ...job.data.monitoring, source: "discovered" as const }
-            : undefined,
-        } satisfies ScrapeJobSingleUrls,
+        data: withCrawlerRestrictions(
+          {
+            url,
+            mode: "single_urls" as const,
+            ctx: job.data.ctx,
+            team_id: job.data.team_id,
+            crawlerOptions: scCrawlerOptions,
+            scrapeOptions: sc.scrapeOptions,
+            internalOptions: sc.internalOptions,
+            origin: job.data.origin,
+            integration: job.data.integration,
+            crawl_id: job.data.crawl_id,
+            requestId: job.data.requestId,
+            billing: job.data.billing,
+            sitemapped: true,
+            webhook: job.data.webhook,
+            v1: job.data.v1,
+            zeroDataRetention:
+              job.data.zeroDataRetention || (sc.zeroDataRetention ?? false),
+            apiKeyId: job.data.apiKeyId,
+            monitoring: job.data.monitoring
+              ? { ...job.data.monitoring, source: "discovered" as const }
+              : undefined,
+          } satisfies ScrapeJobSingleUrls,
+          crawler,
+        ),
         jobId: uuidv7(),
         priority: jobPriority,
       }));
@@ -1739,7 +1790,7 @@ async function processKickoffSitemapJob(
         });
 
         for (const sitemap of results.sitemaps) {
-          await addKickoffSitemapJob(sitemap.href, job, sc, logger);
+          await addKickoffSitemapJob(sitemap.href, job, sc, crawler, logger);
         }
 
         logger.debug("Done queueing sitemap jobs!");

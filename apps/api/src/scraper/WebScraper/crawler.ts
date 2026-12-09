@@ -100,13 +100,13 @@ export class WebCrawler {
   private sitemapsHit: Set<string> = new Set();
   private maxDiscoveryDepth: number | undefined;
   private currentDiscoveryDepth: number;
-  private zeroDataRetention: boolean;
+  public readonly zeroDataRetention: boolean;
   public readonly usOnly: boolean;
   private location?: ScrapeOptions["location"];
   private headers?: Record<string, string>;
   private robotsUserAgent?: string;
   // Safe Mode lockdown: no outbound discovery to the target (robots/sitemap).
-  private lockdown: boolean = false;
+  public readonly lockdown: boolean = false;
 
   constructor({
     jobId,

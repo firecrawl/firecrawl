@@ -1129,7 +1129,8 @@ export function crawlToCrawler(
       ? undefined
       : (ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent);
 
-  const zeroDataRetention = ctx.zeroDataRetention || forcedScrapeZdr;
+  const zeroDataRetention =
+    ctx.zeroDataRetention || forcedScrapeZdr || lockdown;
   const initialUrl = sc.originUrl ?? "";
 
   const crawler = new WebCrawler({
