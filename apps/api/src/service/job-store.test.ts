@@ -709,4 +709,58 @@ describe("crawlStatusController and helpers with jobStore", () => {
       },
     );
   });
+
+  it("stops reading externally stored documents when accumulated bytes reach the exact 10 MiB boundary", async () => {
+    const templateDoc = {
+      markdown: "",
+      metadata: {
+        sourceURL: "https://example.com/exact",
+        statusCode: 200,
+        proxyUsed: "basic" as const,
+      },
+    };
+    const overhead = JSON.stringify(templateDoc).length;
+    const exactDoc = {
+      ...templateDoc,
+      markdown: "x".repeat(10_485_760 - overhead),
+    };
+    expect(JSON.stringify(exactDoc).length).toBe(10_485_760);
+
+    mocks.getCrawl.mockResolvedValue({
+      team_id: TEAM_ID,
+      cancelled: false,
+      createdAt: 1_700_000_000_000,
+    });
+    mocks.getGroup.mockResolvedValue({ status: "completed" });
+    mocks.getGroupNumericStats.mockResolvedValue({ completed: 2, active: 0 });
+    mocks.getGroupJobs.mockResolvedValue([
+      { id: "inline-exact", status: "completed", returnvalue: exactDoc },
+      { id: "external-next", status: "completed", returnvalue: null },
+    ]);
+
+    const readMany = vi.fn(async () => new Map<string, StoredJob>());
+    const customStore: JobStoreModule = {
+      ...queueJobStore(),
+      storesResultsExternally: () => true,
+      readMany,
+      usage: vi.fn(async () => 2),
+    };
+
+    await withService(
+      testService(defaultModules(), parts, { jobStore: customStore }),
+      async () => {
+        const out = await requestCrawlStatus(JOB_ID, TEAM_ID);
+
+        expect(out.status).toBe(200);
+        expect(readMany).not.toHaveBeenCalled();
+        expect(out.body).toMatchObject({
+          status: "completed",
+          next: expect.stringMatching(
+            new RegExp(`/v2/crawl/${JOB_ID}\\?skip=1$`),
+          ),
+          data: [exactDoc],
+        });
+      },
+    );
+  });
 });

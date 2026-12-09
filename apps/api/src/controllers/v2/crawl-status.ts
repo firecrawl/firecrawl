@@ -426,7 +426,7 @@ export async function crawlStatusController(
   };
 
   let index = 0;
-  while (index < doneJobs.length && bytes <= CRAWL_STATUS_BYTES_LIMIT) {
+  while (index < doneJobs.length && bytes < CRAWL_STATUS_BYTES_LIMIT) {
     const job = doneJobs[index];
     if (job.returnvalue !== null && job.returnvalue !== undefined) {
       appendScrape(job.id, extractDocument(undefined, job.returnvalue));
@@ -454,7 +454,7 @@ export async function crawlStatusController(
           batchJob.returnvalue,
         ),
       );
-      if (bytes > CRAWL_STATUS_BYTES_LIMIT) {
+      if (bytes >= CRAWL_STATUS_BYTES_LIMIT) {
         break;
       }
     }
@@ -473,12 +473,13 @@ export async function crawlStatusController(
     // its last one. `completed` is read before this page, so a full or
     // size-capped page keeps the cursor for jobs that finished meanwhile.
     next:
-      outputBulkA.status === "scraping" ||
-      (outputBulkA.completed ?? 0) > start + iteratedOver ||
-      doneJobs.length > iteratedOver ||
-      (outputBulkA.status !== "completed" &&
-        doneJobs.length > 0 &&
-        doneJobs.length === pageSize)
+      pageSize > 0 &&
+      (outputBulkA.status === "scraping" ||
+        (outputBulkA.completed ?? 0) > start + iteratedOver ||
+        doneJobs.length > iteratedOver ||
+        (outputBulkA.status !== "completed" &&
+          doneJobs.length > 0 &&
+          doneJobs.length === pageSize))
         ? `${req.protocol}://${req.host}/v2/${isBatch ? "batch/scrape" : "crawl"}/${req.params.jobId}?skip=${start + iteratedOver}${limitQuery}`
         : undefined,
   };

@@ -300,16 +300,23 @@ describe("crawl status next cursor", () => {
     );
   });
 
-  it("handles limit=0 without querying getGroupJobs", async () => {
+  it("handles limit=0 without querying getGroupJobs or emitting a looping next cursor", async () => {
     mockCrawl({ cancelled: false, groupStatus: "completed", completed: 2 });
     mocks.getGroupJobs.mockClear();
 
-    const response = await getStatusResponse({ limit: "0" });
-    expect(response.status).toBe(200);
-    expect(response.body.data).toEqual([]);
+    const completed = await getStatusResponse({ limit: "0" });
+    expect(completed.status).toBe(200);
+    expect(completed.body.data).toEqual([]);
     expect(mocks.getGroupJobs).not.toHaveBeenCalled();
-    expect(response.body.next).toBe(
-      `http://localhost/v2/crawl/${JOB_ID}?skip=0&limit=0`,
-    );
+    expect(completed.body.next).toBeUndefined();
+
+    mockCrawl({ cancelled: false, groupStatus: "active", completed: 2 });
+    mocks.getGroupJobs.mockClear();
+
+    const scraping = await getStatusResponse({ limit: "0" });
+    expect(scraping.status).toBe(200);
+    expect(scraping.body.data).toEqual([]);
+    expect(mocks.getGroupJobs).not.toHaveBeenCalled();
+    expect(scraping.body.next).toBeUndefined();
   });
 });
