@@ -176,14 +176,24 @@ describe("otel-errors", () => {
     expect(records[0].attributes.zdr).toBe(true);
   });
 
-  it("sanitizeErrorText strips connection strings, quoted secrets with spaces, and preserves local paths", () => {
+  it("sanitizeErrorText strips connection strings, quoted secrets, Stripe keys, and short Bearer tokens", () => {
     expect(
       sanitizeErrorText(
-        'connect failed postgres://user:pass@db.internal:5432/prod password="super secret phrase" at (/app/dist/db.js:12:4)',
+        'connect failed postgres://user:pass@db.internal:5432/prod password="super secret phrase" sk_live_1234567890abcdef Bearer abc at (/app/dist/db.js:12:4)',
       ),
     ).toBe(
-      "connect failed [redacted:url] password=[redacted] at (/app/dist/db.js:12:4)",
+      "connect failed [redacted:url] password=[redacted] [redacted:key] Bearer [redacted] at (/app/dist/db.js:12:4)",
     );
+  });
+
+  it("handles non-Error unstringifiable values without throwing", async () => {
+    const nullProto = Object.create(null) as unknown;
+    expect(() =>
+      recordError(nullProto, { source: "worker", worker: "nuq-worker" }),
+    ).not.toThrow();
+    const records = await exportedRecords();
+    expect(records).toHaveLength(1);
+    expect(records[0].body).toBe("[unstringifiable]");
   });
 
   it("installProcessErrorHandlers records unhandledRejection with zdr: true and invokes onFatal", async () => {

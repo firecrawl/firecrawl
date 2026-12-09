@@ -81,11 +81,11 @@ export function createLoggerProvider(
 
 const URL_PATTERN =
   /\b(?:https?|wss?|rediss?|postgres(?:ql)?|amqps?|mongodb(?:\+srv)?|ftps?):\/\/[^\s"'<>\])]+/gi;
-const AUTH_SCHEME_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
+const AUTH_SCHEME_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
 const JWT_PATTERN =
   /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
 const KNOWN_KEY_PATTERN =
-  /\b(?:fc-[A-Za-z0-9_-]{8,}|sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{12,}|pk_(?:live|test)_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,})\b/g;
+  /\b(?:fc-[A-Za-z0-9_-]{8,}|sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{12,}|sk_(?:live|test)_[A-Za-z0-9]{12,}|pk_(?:live|test)_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,})\b/g;
 const KV_SECRET_PATTERN =
   /(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|x-api-key|secret|password|passwd|token)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s"',;)\]&}]+)/gi;
 
@@ -107,7 +107,8 @@ export function sanitizeErrorText(input: string): string {
 export function recordError(error: unknown, context: ErrorContext): void {
   const isZdr = context.zdr === true || isZeroDataRetentionActive();
   const type = typeOf(error);
-  const rawMessage = error instanceof Error ? error.message : String(error);
+  const rawMessage =
+    error instanceof Error ? error.message : safeToString(error);
   const body = isZdr ? ZDR_REDACTED : sanitizeErrorText(rawMessage);
   const stacktrace = isZdr ? redactedStack(error) : sanitizedStack(error);
 
@@ -171,7 +172,7 @@ function sanitizedStack(error: unknown): string {
         ? err instanceof Error
           ? (err.stack ?? "")
           : ""
-        : `Caused by: ${err instanceof Error ? (err.stack ?? String(err)) : String(err)}`;
+        : `Caused by: ${err instanceof Error ? (err.stack ?? safeToString(err)) : safeToString(err)}`;
     if (entry) {
       parts.push(entry);
     }
@@ -195,6 +196,14 @@ function redactedStack(error: unknown): string {
     }
   }
   return parts.join("\n");
+}
+
+function safeToString(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return "[unstringifiable]";
+  }
 }
 
 function typeOf(error: unknown): string {
