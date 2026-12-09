@@ -525,6 +525,7 @@ class FirecrawlClient:
         query: str,
         *,
         sources: Optional[List[SourceOption]] = None,
+        enrichment: Optional[bool] = None,
         domain_tools: Optional[bool] = None,
         tool_detail: Optional[Literal["compact", "summary", "full"]] = None,
         categories: Optional[List[CategoryOption]] = None,
@@ -568,6 +569,7 @@ class FirecrawlClient:
         request = SearchRequest(
             query=query,
             sources=sources,
+            enrichment=enrichment,
             domain_tools=domain_tools,
             tool_detail=tool_detail,
             categories=categories,

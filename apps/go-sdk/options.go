@@ -199,6 +199,7 @@ type MapOptions struct {
 type SearchOptions struct {
 	DomainTools       *bool          `json:"domainTools,omitempty"`
 	Sources           []interface{}  `json:"sources,omitempty"`
+	Enrichment        *bool          `json:"enrichment,omitempty"`
 	Categories        []interface{}  `json:"categories,omitempty"`
 	IncludeDomains    []string       `json:"includeDomains,omitempty"`
 	ExcludeDomains    []string       `json:"excludeDomains,omitempty"`
