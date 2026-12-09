@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { InternalOptions } from "../scraper/scrapeURL";
 import type { ScrapeOptions, TeamFlags } from "../controllers/v2/types";
-import type { RequestContext } from "../service/request-context";
+import type { DataPolicy, RequestContext } from "../service/request-context";
 import type { WebhookConfig } from "../services/webhook/types";
 import type { JobCrawlerOptions } from "../types";
 import { WebCrawler } from "../scraper/WebScraper/crawler";
@@ -12,7 +12,7 @@ import { logger as _logger } from "./logger";
 import { getAdjustedMaxDepth } from "../scraper/WebScraper/utils/maxDepthUtils";
 import type { Logger } from "winston";
 import { withSpan, setSpanAttributes } from "./otel-tracer";
-import { crawlContext } from "./request-context";
+import { contextUsOnly, crawlContext } from "./request-context";
 import {
   firstPipelineError,
   reportPipelineError,
@@ -1060,10 +1060,31 @@ export async function lockURLsIndividually(
   jobs: Array<{ id: string; url: string }>,
 ) {
   const out: typeof jobs = [];
+  if (jobs.length === 0) {
+    return out;
+  }
+
+  const limit = sc.crawlerOptions?.limit;
+  const redis = typeof limit === "number" ? await crawlStateStore(id) : null;
+  let remainingLimit =
+    typeof limit === "number" && redis
+      ? limit - (await redis.scard("crawl:" + id + ":visited_unique"))
+      : Infinity;
+  if (remainingLimit <= 0) {
+    return out;
+  }
 
   for (const job of jobs) {
+    if (remainingLimit <= 0 && typeof limit === "number" && redis) {
+      remainingLimit =
+        limit - (await redis.scard("crawl:" + id + ":visited_unique"));
+      if (remainingLimit <= 0) {
+        break;
+      }
+    }
     if (await lockURL(id, sc, job.url)) {
       out.push(job);
+      remainingLimit--;
     }
   }
 
@@ -1076,6 +1097,7 @@ export function crawlToCrawler(
   teamFlags?: TeamFlags,
   newBase?: string,
   crawlerOptions?: StoredCrawlerOptions | null,
+  teamDataPolicy?: DataPolicy,
 ): WebCrawler {
   const ctx = crawlContext(sc);
   const effectiveFlags = teamFlags ?? ctx.flags;
@@ -1103,7 +1125,13 @@ export function crawlToCrawler(
               (sc.crawlerOptions?.ignoreRobotsTxt ?? false)))
         : (sc.crawlerOptions?.ignoreRobotsTxt ?? false);
 
-  const zeroDataRetention = ctx.zeroDataRetention || forcedScrapeZdr;
+  const robotsUserAgent =
+    effectiveFlags && effectiveFlags.customRobotsAgent !== "allowed"
+      ? undefined
+      : (ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent);
+
+  const zeroDataRetention =
+    ctx.zeroDataRetention || forcedScrapeZdr || lockdown;
   const initialUrl = sc.originUrl ?? "";
 
   const crawler = new WebCrawler({
@@ -1132,13 +1160,14 @@ export function crawlToCrawler(
     maxDiscoveryDepth: sc.crawlerOptions?.maxDiscoveryDepth,
     currentDiscoveryDepth: crawlerOptions?.currentDiscoveryDepth ?? 0,
     zeroDataRetention,
-    usOnly:
-      ctx.usOnly === true ||
-      ctx.flags?.usOnly === true ||
-      teamFlags?.usOnly === true,
+    usOnly: contextUsOnly(ctx, {
+      flags: teamFlags,
+      dataPolicy: teamDataPolicy,
+    }),
+    dataPolicy: teamDataPolicy ?? ctx.dataPolicy,
     location: sc.scrapeOptions?.location,
     headers: sc.scrapeOptions?.headers,
-    robotsUserAgent: ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent,
+    robotsUserAgent,
     lockdown,
   });
 

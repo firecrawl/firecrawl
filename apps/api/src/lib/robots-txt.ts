@@ -8,7 +8,7 @@ import {
 } from "../controllers/v2/types";
 import { scrapeURL } from "../scraper/scrapeURL";
 import type { Engine } from "../scraper/scrapeURL/engines";
-import type { RequestContext } from "../service/request-context";
+import type { DataPolicy, RequestContext } from "../service/request-context";
 import { installedService } from "../service/service";
 import { CostTracking } from "./cost-tracking";
 
@@ -34,6 +34,7 @@ export async function fetchRobotsTxt(
     url,
     zeroDataRetention,
     usOnly,
+    dataPolicy,
     location,
     headers,
     skipCache,
@@ -42,6 +43,7 @@ export async function fetchRobotsTxt(
     url: string;
     zeroDataRetention: boolean;
     usOnly?: boolean;
+    dataPolicy?: DataPolicy;
     skipTlsVerification?: boolean;
     location?: ScrapeOptions["location"];
     headers?: Record<string, string>;
@@ -61,6 +63,9 @@ export async function fetchRobotsTxt(
   };
   if (usOnly) {
     parentCtx.usOnly = true;
+  }
+  if (dataPolicy !== undefined) {
+    parentCtx.dataPolicy = dataPolicy;
   }
   const systemCtx =
     installedService()?.modules.policy.system("robots-txt", parentCtx) ??

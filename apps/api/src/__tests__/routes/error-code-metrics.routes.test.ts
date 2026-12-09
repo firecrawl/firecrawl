@@ -42,6 +42,9 @@ function appUnderTest() {
     markErrorForMetrics(res, error);
     return res.status(500).json({ success: false, code: error.code });
   });
+  v2.post("/safe-mode", (_req, res) =>
+    res.status(403).json({ success: false, code: "SAFE_MODE_BLOCKED" }),
+  );
   app.use("/v2", v2);
   return app;
 }
@@ -90,6 +93,7 @@ describe("http_request_errors_total code label", () => {
       "unregistered",
       "no-code",
       "proxy",
+      "safe-mode",
       "site",
     ]) {
       await request(app).post(`/v2/${path}`);
@@ -99,6 +103,7 @@ describe("http_request_errors_total code label", () => {
       series("/known", "500", "SCRAPE_SSL_ERROR"),
       series("/no-code", "400", "none"),
       series("/proxy", "500", "SCRAPE_SITE_ERROR_PROXY"),
+      series("/safe-mode", "403", "SAFE_MODE_BLOCKED"),
       series("/site", "500", "SCRAPE_SITE_ERROR"),
       series("/unregistered", "500", "other"),
     ]);
@@ -160,6 +165,12 @@ describe("http_request_errors_total code label", () => {
         code: "SCRAPE_ALL_ENGINES_FAILED",
       }),
     );
+    v2.post("/safe-mode", authMiddleware(RateLimiterMode.Scrape), (_req, res) =>
+      res.status(403).json({
+        success: false,
+        code: "SAFE_MODE_BLOCKED",
+      }),
+    );
     app.use("/v2", v2);
 
     await request(app).post("/v2/scrape").expect(200);
@@ -168,6 +179,7 @@ describe("http_request_errors_total code label", () => {
       .set("x-rate-limited", "1")
       .expect(429);
     await request(app).post("/v2/fail").expect(500);
+    await request(app).post("/v2/safe-mode").expect(403);
 
     expect(events).toEqual([
       {
@@ -192,6 +204,14 @@ describe("http_request_errors_total code label", () => {
         statusCode: 500,
         durationSeconds: expect.any(Number),
         errorCode: "SCRAPE_ALL_ENGINES_FAILED",
+      },
+      {
+        teamId: "team-ok",
+        route: "/safe-mode",
+        method: "POST",
+        statusCode: 403,
+        durationSeconds: expect.any(Number),
+        errorCode: "SAFE_MODE_BLOCKED",
       },
     ]);
   });

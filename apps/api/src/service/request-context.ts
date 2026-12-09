@@ -14,6 +14,14 @@ export interface BaseCaller {
 /** The sender of a request, as authentication identified it. `req.caller` holds it. */
 export interface Caller extends BaseCaller {}
 
+/** The team's data policy, as far as the service enforces it. Absent means no limits. */
+export interface DataPolicy {
+  /** "us" keeps processing and providers in US regions. Absent or "any" is no limit. */
+  readonly region?: "any" | "us";
+  /** Vendor ids this team may use. Absent means no limit; an empty list allows none. */
+  readonly allowedVendors?: ReadonlyArray<string>;
+}
+
 /** Everything the service itself reads about the terms a request runs under. */
 export interface BaseRequestContext {
   teamId: string;
@@ -21,6 +29,7 @@ export interface BaseRequestContext {
   zeroDataRetention: boolean;
   /** Restrict outbound processing and providers to US regions. */
   usOnly?: boolean;
+  dataPolicy?: DataPolicy;
   /**
    * Settings a request can be accepted with. An absent flag is off and an
    * absent value means the service's default.

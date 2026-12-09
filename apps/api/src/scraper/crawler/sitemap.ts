@@ -3,7 +3,7 @@ import type { ScrapeOptions } from "../../controllers/v2/types";
 import { getV2RequestSchemas, scrapeOptions } from "../../controllers/v2/types";
 import { logger as _logger } from "../../lib/logger";
 import type { Engine } from "../scrapeURL/engines";
-import type { RequestContext } from "../../service/request-context";
+import type { DataPolicy, RequestContext } from "../../service/request-context";
 import { installedService } from "../../service/service";
 import { scrapeURL } from "../scrapeURL";
 import { CostTracking } from "../../lib/cost-tracking";
@@ -21,6 +21,7 @@ type SitemapScrapeOptions = {
   maxAge: number;
   zeroDataRetention: boolean;
   usOnly?: boolean;
+  dataPolicy?: DataPolicy;
   location: ScrapeOptions["location"];
   crawlId: string;
   logger?: Logger;
@@ -73,6 +74,9 @@ async function getSitemapXML(options: SitemapScrapeOptions): Promise<string> {
   };
   if (options.usOnly) {
     parentCtx.usOnly = true;
+  }
+  if (options.dataPolicy !== undefined) {
+    parentCtx.dataPolicy = options.dataPolicy;
   }
   const systemCtx =
     installedService()?.modules.policy.system("sitemap", parentCtx) ??

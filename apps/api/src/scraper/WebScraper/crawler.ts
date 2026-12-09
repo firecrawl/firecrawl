@@ -1,4 +1,3 @@
-import { AxiosError } from "axios";
 import { config } from "../../config";
 import { load } from "cheerio"; // rustified
 import { URL } from "node:url";
@@ -16,7 +15,12 @@ import {
 } from "../../lib/robots-txt";
 import { ScrapeJobTimeoutError } from "../../lib/error";
 import type { ScrapeOptions } from "../../controllers/v2/types";
-import { filterLinks, filterUrl } from "@mendable/firecrawl-rs";
+import type { DataPolicy } from "../../service/request-context";
+import {
+  filterLinks,
+  filterUrl,
+  matchPathPatterns,
+} from "@mendable/firecrawl-rs";
 import { extractBaseDomain } from "../../lib/url-utils";
 import {
   describeCrawlScope,
@@ -97,13 +101,14 @@ export class WebCrawler {
   private sitemapsHit: Set<string> = new Set();
   private maxDiscoveryDepth: number | undefined;
   private currentDiscoveryDepth: number;
-  private zeroDataRetention: boolean;
+  public readonly zeroDataRetention: boolean;
   public readonly usOnly: boolean;
+  public readonly dataPolicy?: DataPolicy;
   private location?: ScrapeOptions["location"];
   private headers?: Record<string, string>;
   private robotsUserAgent?: string;
   // Safe Mode lockdown: no outbound discovery to the target (robots/sitemap).
-  private lockdown: boolean = false;
+  public readonly lockdown: boolean = false;
 
   constructor({
     jobId,
@@ -124,6 +129,7 @@ export class WebCrawler {
     currentDiscoveryDepth,
     zeroDataRetention,
     usOnly,
+    dataPolicy,
     location,
     headers,
     robotsUserAgent,
@@ -147,6 +153,7 @@ export class WebCrawler {
     currentDiscoveryDepth?: number;
     zeroDataRetention?: boolean;
     usOnly?: boolean;
+    dataPolicy?: DataPolicy;
     location?: ScrapeOptions["location"];
     headers?: Record<string, string>;
     robotsUserAgent?: string;
@@ -172,6 +179,7 @@ export class WebCrawler {
     this.regexOnFullURL = regexOnFullURL ?? false;
     this.zeroDataRetention = zeroDataRetention ?? false;
     this.usOnly = usOnly ?? false;
+    this.dataPolicy = dataPolicy;
     this.logger = _logger.child({
       crawlId: this.jobId,
       module: "WebCrawler",
@@ -265,13 +273,13 @@ export class WebCrawler {
             break;
           }
           case "EXCLUDE_PATTERN": {
-            const matchingExclude = this.excludes.find(p => {
-              try {
-                return new RegExp(p).test(excincPath);
-              } catch {
-                return false;
-              }
-            });
+            const matchedIdx =
+              res.matchedExcludeIndices &&
+              Object.hasOwn(res.matchedExcludeIndices, key)
+                ? res.matchedExcludeIndices[key]
+                : undefined;
+            const matchingExclude =
+              matchedIdx !== undefined ? this.excludes[matchedIdx] : undefined;
             fancyDenialReasons.set(
               key,
               `This URL's path ("${excincPath}") matches the exclude pattern "${matchingExclude ?? "(unknown)"}" you provided in the excludePaths parameter. URLs matching excludePaths are intentionally skipped during crawling. If this URL should be crawled, adjust your excludePaths patterns.`,
@@ -336,147 +344,186 @@ export class WebCrawler {
     }
 
     const scope = getCrawlScope(this.initialUrl);
+    let baseDomain: string;
+    try {
+      baseDomain = new URL(this.baseUrl).hostname.replace(/^www\./, "").trim();
+    } catch {
+      baseDomain = "";
+    }
+    const nonWebProtocols = [
+      "mailto:",
+      "tel:",
+      "telnet:",
+      "ftp:",
+      "ftps:",
+      "ssh:",
+      "file:",
+    ];
 
-    const filteredLinks = sitemapLinks
-      .filter(link => {
-        let url: URL;
-        try {
-          url = new URL(link.trim(), this.baseUrl);
-        } catch (error: unknown) {
-          this.logger.debug(`Error processing link: ${link}`, {
-            link,
-            error,
-            method: "filterLinks",
-          });
-          return false;
-        }
-        const path = url.pathname;
+    const candidates: Array<{
+      link: string;
+      excludeTarget: string;
+      includeTarget: string;
+    }> = [];
+    for (const link of sitemapLinks) {
+      let url: URL;
+      try {
+        url = new URL(link.trim(), this.baseUrl);
+      } catch (error: unknown) {
+        this.logger.debug(`Error processing link: ${link}`, {
+          link,
+          error,
+          method: "filterLinks",
+        });
+        continue;
+      }
+      const path = url.pathname;
+      const urlStr = url.toString();
 
-        const urlStr = url.toString();
-        const nonWebProtocols = [
-          "mailto:",
-          "tel:",
-          "telnet:",
-          "ftp:",
-          "ftps:",
-          "ssh:",
-          "file:",
-        ];
-        if (nonWebProtocols.some(protocol => urlStr.startsWith(protocol))) {
-          if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
-            this.logger.debug(`${link} NON-WEB PROTOCOL FAIL`);
-          }
-          denialReasons.set(link, DenialReason.NON_WEB_PROTOCOL);
-          return false;
-        }
-
-        const depth = getURLDepth(url.toString());
-
-        // Check if the link exceeds the maximum depth allowed
-        if (depth > maxDepth) {
-          if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
-            this.logger.debug(`${link} DEPTH FAIL`);
-          }
-          denialReasons.set(
-            link,
-            `This URL exceeds the maximum crawl depth you configured. The URL's depth is ${depth}, but maxDepth is set to ${maxDepth}. To crawl this URL, increase the maxDepth value in your crawl request.`,
-          );
-          return false;
-        }
-
-        const excincPath = this.regexOnFullURL ? link : path;
-
-        // Check if the link should be excluded
-        if (this.excludes.length > 0 && this.excludes[0] !== "") {
-          const matchingPattern = this.excludes.find(excludePattern =>
-            new RegExp(excludePattern).test(excincPath),
-          );
-          if (matchingPattern) {
-            if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
-              this.logger.debug(`${link} EXCLUDE FAIL`);
-            }
-            denialReasons.set(
-              link,
-              `This URL's path ("${excincPath}") matches the exclude pattern "${matchingPattern}" you provided in the excludePaths parameter. URLs matching excludePaths are intentionally skipped during crawling. If this URL should be crawled, adjust your excludePaths patterns.`,
-            );
-            return false;
-          }
-        }
-
-        // Check if the link matches the include patterns, if any are specified
-        if (this.includes.length > 0 && this.includes[0] !== "") {
-          if (
-            !this.includes.some(includePattern =>
-              new RegExp(includePattern).test(excincPath),
-            )
-          ) {
-            if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
-              this.logger.debug(`${link} INCLUDE FAIL`);
-            }
-            denialReasons.set(
-              link,
-              `This URL's path ("${excincPath}") does not match any of the regex patterns you provided in the includePaths parameter: [${this.includes.map(p => `"${p}"`).join(", ")}]. When includePaths is specified, only URLs matching at least one pattern are crawled. If this URL should be crawled, add a matching pattern to includePaths or remove the includePaths restriction.`,
-            );
-            return false;
-          }
-        }
-
-        let normalizedLink: URL;
-        try {
-          normalizedLink = new URL(link);
-        } catch {
-          if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
-            this.logger.debug(`${link} URL PARSE FAIL`);
-          }
-          return false;
-        }
-
-        if (!this.allowBackwardCrawling) {
-          if (!isWithinCrawlScope(normalizedLink.pathname, scope)) {
-            if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
-              this.logger.debug(
-                `${link} BACKWARDS FAIL ${normalizedLink.pathname} ${describeCrawlScope(scope)}`,
-              );
-            }
-            denialReasons.set(
-              link,
-              `This URL's path ("${normalizedLink.pathname}") is outside the initial URL's path hierarchy ("${describeCrawlScope(scope)}"), and backward crawling is disabled. By default, Firecrawl only crawls URLs that are 'below' or 'within' the starting URL path. To crawl this URL, either set allowBackwardCrawling: true or set crawlEntireDomain: true to crawl the entire domain.`,
-            );
-            return false;
-          }
-        }
-
-        // Check if the link is disallowed by robots.txt
-        if (!skipRobots && !this.isRobotsAllowed(link)) {
-          this.logger.debug(`Link disallowed by robots.txt: ${link}`, {
-            method: "filterLinks",
-            link,
-          });
-          if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
-            this.logger.debug(`${link} ROBOTS FAIL`);
-          }
-          denialReasons.set(link, DenialReason.ROBOTS_TXT);
-          return false;
-        }
-
-        if (this.isFile(link)) {
-          if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
-            this.logger.debug(`${link} FILE FAIL`);
-          }
-          const extension = link.split("?")[0].split(".").pop()?.toLowerCase();
-          denialReasons.set(
-            link,
-            `This URL points to a file with extension ".${extension}" that Firecrawl does not crawl. Firecrawl automatically skips non-document file extensions like .png, .jpg, .mp4, .zip, .css, .js, etc. to focus on web pages with textual content.`,
-          );
-          return false;
-        }
-
+      if (nonWebProtocols.some(protocol => urlStr.startsWith(protocol))) {
         if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
-          this.logger.debug(`${link} OK`);
+          this.logger.debug(`${link} NON-WEB PROTOCOL FAIL`);
         }
-        return true;
-      })
-      .slice(0, limit);
+        denialReasons.set(link, DenialReason.NON_WEB_PROTOCOL);
+        continue;
+      }
+
+      const depth = getURLDepth(urlStr);
+
+      // Check if the link exceeds the maximum depth allowed
+      if (depth > maxDepth) {
+        if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
+          this.logger.debug(`${link} DEPTH FAIL`);
+        }
+        denialReasons.set(
+          link,
+          `This URL exceeds the maximum crawl depth you configured. The URL's depth is ${depth}, but maxDepth is set to ${maxDepth}. To crawl this URL, increase the maxDepth value in your crawl request.`,
+        );
+        continue;
+      }
+
+      const isInternal =
+        url.hostname.replace(/^www\./, "").trim() === baseDomain;
+      const includeTarget = this.regexOnFullURL ? urlStr : path;
+      const excludeTarget = this.regexOnFullURL || !isInternal ? urlStr : path;
+
+      candidates.push({
+        link,
+        excludeTarget,
+        includeTarget,
+      });
+    }
+
+    const hasExcludes = this.excludes.length > 0 && this.excludes[0] !== "";
+    const hasIncludes = this.includes.length > 0 && this.includes[0] !== "";
+
+    const excludeMatches =
+      hasExcludes && candidates.length > 0
+        ? await matchPathPatterns(
+            this.excludes,
+            candidates.map(c => c.excludeTarget),
+          )
+        : null;
+    const includeMatches =
+      hasIncludes && candidates.length > 0
+        ? await matchPathPatterns(
+            this.includes,
+            candidates.map(c => c.includeTarget),
+          )
+        : null;
+
+    const filteredLinks: Array<string> = [];
+    for (let index = 0; index < candidates.length; index++) {
+      const { link, excludeTarget, includeTarget } = candidates[index];
+
+      // Check if the link should be excluded
+      if (excludeMatches !== null) {
+        const matchedIdx = excludeMatches[index];
+        if (matchedIdx !== null && matchedIdx !== undefined) {
+          const matchingPattern = this.excludes[matchedIdx];
+          if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
+            this.logger.debug(`${link} EXCLUDE FAIL`);
+          }
+          denialReasons.set(
+            link,
+            `This URL's path ("${excludeTarget}") matches the exclude pattern "${matchingPattern}" you provided in the excludePaths parameter. URLs matching excludePaths are intentionally skipped during crawling. If this URL should be crawled, adjust your excludePaths patterns.`,
+          );
+          continue;
+        }
+      }
+
+      // Check if the link matches the include patterns, if any are specified
+      if (includeMatches !== null) {
+        const matchedIdx = includeMatches[index];
+        if (matchedIdx === null || matchedIdx === undefined) {
+          if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
+            this.logger.debug(`${link} INCLUDE FAIL`);
+          }
+          denialReasons.set(
+            link,
+            `This URL's path ("${includeTarget}") does not match any of the regex patterns you provided in the includePaths parameter: [${this.includes.map(p => `"${p}"`).join(", ")}]. When includePaths is specified, only URLs matching at least one pattern are crawled. If this URL should be crawled, add a matching pattern to includePaths or remove the includePaths restriction.`,
+          );
+          continue;
+        }
+      }
+
+      let normalizedLink: URL;
+      try {
+        normalizedLink = new URL(link);
+      } catch {
+        if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
+          this.logger.debug(`${link} URL PARSE FAIL`);
+        }
+        continue;
+      }
+
+      if (!this.allowBackwardCrawling) {
+        if (!isWithinCrawlScope(normalizedLink.pathname, scope)) {
+          if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
+            this.logger.debug(
+              `${link} BACKWARDS FAIL ${normalizedLink.pathname} ${describeCrawlScope(scope)}`,
+            );
+          }
+          denialReasons.set(
+            link,
+            `This URL's path ("${normalizedLink.pathname}") is outside the initial URL's path hierarchy ("${describeCrawlScope(scope)}"), and backward crawling is disabled. By default, Firecrawl only crawls URLs that are 'below' or 'within' the starting URL path. To crawl this URL, either set allowBackwardCrawling: true or set crawlEntireDomain: true to crawl the entire domain.`,
+          );
+          continue;
+        }
+      }
+
+      // Check if the link is disallowed by robots.txt
+      if (!skipRobots && !this.isRobotsAllowed(link)) {
+        this.logger.debug(`Link disallowed by robots.txt: ${link}`, {
+          method: "filterLinks",
+          link,
+        });
+        if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
+          this.logger.debug(`${link} ROBOTS FAIL`);
+        }
+        denialReasons.set(link, DenialReason.ROBOTS_TXT);
+        continue;
+      }
+
+      if (this.isFile(link)) {
+        if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
+          this.logger.debug(`${link} FILE FAIL`);
+        }
+        const extension = link.split("?")[0].split(".").pop()?.toLowerCase();
+        denialReasons.set(
+          link,
+          `This URL points to a file with extension ".${extension}" that Firecrawl does not crawl. Firecrawl automatically skips non-document file extensions like .png, .jpg, .mp4, .zip, .css, .js, etc. to focus on web pages with textual content.`,
+        );
+        continue;
+      }
+
+      if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
+        this.logger.debug(`${link} OK`);
+      }
+      if (filteredLinks.length < limit) {
+        filteredLinks.push(link);
+      }
+    }
 
     return {
       links: filteredLinks,
@@ -508,6 +555,7 @@ export class WebCrawler {
         zeroDataRetention: this.zeroDataRetention,
         location: this.location,
         usOnly: this.usOnly,
+        dataPolicy: this.dataPolicy,
         skipTlsVerification,
       };
       if (this.robotsUserAgent) {
@@ -915,11 +963,12 @@ export class WebCrawler {
     mock?: string,
     maxAge?: number,
   ): Promise<number> {
-    const sitemapUrl =
+    const isExplicitSitemap =
       url.toLowerCase().endsWith(".xml") ||
-      url.toLowerCase().endsWith(".xml.gz")
-        ? url
-        : `${url}${url.endsWith("/") ? "" : "/"}sitemap.xml`;
+      url.toLowerCase().endsWith(".xml.gz");
+    const sitemapUrl = isExplicitSitemap
+      ? url
+      : `${url}${url.endsWith("/") ? "" : "/"}sitemap.xml`;
 
     this.logger.debug("Trying to fetch sitemap links", {
       method: "tryFetchSitemapLinks",
@@ -930,50 +979,69 @@ export class WebCrawler {
       isGzUrl: url.endsWith(".xml.gz"),
     });
 
-    let sitemapCount: number = 0;
-
-    // Try to get sitemap from the provided URL first
-    try {
-      sitemapCount = await getLinksFromSitemap(
-        {
-          sitemapUrl,
-          urlsHandler,
-          mode: "fire-engine",
-          maxAge,
-          zeroDataRetention: this.zeroDataRetention,
-          location: this.location,
-          usOnly: this.usOnly,
-          headers: this.headers,
-        },
-        this.logger,
-        this.jobId,
-        this.sitemapsHit,
-        abort,
-        mock,
-      );
-    } catch (error: unknown) {
-      if (error instanceof ScrapeJobTimeoutError) {
-        throw error;
-      } else {
-        this.logger.debug(`Failed to fetch sitemap from ${sitemapUrl}`, {
+    const fetchSitemap = async (
+      targetSitemapUrl: string,
+      handler: (urls: Array<string>) => void | Promise<void> = urlsHandler,
+    ): Promise<number> => {
+      try {
+        return await getLinksFromSitemap(
+          {
+            sitemapUrl: targetSitemapUrl,
+            urlsHandler: handler,
+            mode: "fire-engine",
+            maxAge,
+            zeroDataRetention: this.zeroDataRetention,
+            location: this.location,
+            usOnly: this.usOnly,
+            dataPolicy: this.dataPolicy,
+            headers: this.headers,
+          },
+          this.logger,
+          this.jobId,
+          this.sitemapsHit,
+          abort,
+          mock,
+        );
+      } catch (error: unknown) {
+        if (error instanceof ScrapeJobTimeoutError) {
+          throw error;
+        }
+        this.logger.debug("Failed to fetch sitemap", {
           method: "tryFetchSitemapLinks",
-          sitemapUrl,
+          sitemapUrl: targetSitemapUrl,
           error,
         });
+        return 0;
+      }
+    };
+
+    let sitemapCount = await fetchSitemap(sitemapUrl);
+
+    let urlObj: URL | null = null;
+    try {
+      urlObj = new URL(url);
+    } catch {
+      // Invalid URL; skip origin and main-domain fallbacks
+    }
+
+    if (urlObj && !isExplicitSitemap && !abort?.aborted) {
+      const originSitemapUrl = `${urlObj.origin}/sitemap.xml`;
+      if (originSitemapUrl !== sitemapUrl) {
+        sitemapCount += await fetchSitemap(originSitemapUrl);
+      }
+      if (sitemapCount === 0 && !abort?.aborted) {
+        sitemapCount += await fetchSitemap(
+          `${urlObj.origin}/sitemap-index.xml`,
+        );
       }
     }
 
     // If this is a subdomain, also try to get sitemap from the main domain
-    try {
-      const urlObj = new URL(url);
+    if (urlObj && !abort?.aborted) {
       const hostname = urlObj.hostname;
-
-      // Skip subdomain logic for IP addresses (IPv4 or IPv6)
       const isIPv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
       const isIPv6 = hostname.includes(":");
-      if (isIPv4 || isIPv6) {
-        // IP addresses don't have subdomains, skip this logic
-      } else {
+      if (!isIPv4 && !isIPv6) {
         // Resolve the registrable domain via the public suffix list rather than
         // taking the last two labels: multi-part suffixes (co.uk, co.il, co.jp,
         // com.au) have three labels, so slicing produced the bare suffix and we
@@ -988,121 +1056,45 @@ export class WebCrawler {
           mainDomain !== hostname &&
           hostname !== `www.${mainDomain}`
         ) {
-          const mainDomainUrl = `${urlObj.protocol}//${mainDomain}`;
-          const mainDomainSitemapUrl = `${mainDomainUrl}/sitemap.xml`;
-
-          try {
-            // Get all links from the main domain's sitemap
-            sitemapCount += await getLinksFromSitemap(
-              {
-                sitemapUrl: mainDomainSitemapUrl,
-                urlsHandler(urls) {
-                  return urlsHandler(
-                    urls.filter(link => {
-                      try {
-                        const linkUrl = new URL(link);
-                        // Match on a DNS-label boundary so sibling hosts that
-                        // share a suffix of the final label are excluded while
-                        // real child subdomains still pass.
-                        return (
-                          linkUrl.hostname === hostname ||
-                          linkUrl.hostname.endsWith(`.${hostname}`)
-                        );
-                      } catch {
-                        return false;
-                      }
-                    }),
+          const mainDomainSitemapUrl = `${urlObj.protocol}//${mainDomain}/sitemap.xml`;
+          sitemapCount += await fetchSitemap(mainDomainSitemapUrl, urls =>
+            urlsHandler(
+              urls.filter(link => {
+                try {
+                  const linkUrl = new URL(link);
+                  // Match on a DNS-label boundary so sibling hosts that
+                  // share a suffix of the final label are excluded while
+                  // real child subdomains still pass.
+                  return (
+                    linkUrl.hostname === hostname ||
+                    linkUrl.hostname.endsWith(`.${hostname}`)
                   );
-                },
-                mode: "fire-engine",
-                maxAge,
-                zeroDataRetention: this.zeroDataRetention,
-                location: this.location,
-                usOnly: this.usOnly,
-                headers: this.headers,
-              },
-              this.logger,
-              this.jobId,
-              this.sitemapsHit,
-              abort,
-              mock,
-            );
-          } catch (error: unknown) {
-            if (error instanceof ScrapeJobTimeoutError) {
-              throw error;
-            } else {
-              this.logger.debug(
-                `Failed to fetch main domain sitemap from ${mainDomainSitemapUrl}`,
-                { method: "tryFetchSitemapLinks", mainDomainSitemapUrl, error },
-              );
-            }
-          }
+                } catch {
+                  return false;
+                }
+              }),
+            ),
+          );
         }
-      }
-    } catch (error: unknown) {
-      if (error instanceof ScrapeJobTimeoutError) {
-        throw error;
-      } else {
-        this.logger.debug(`Error processing main domain sitemap`, {
-          method: "tryFetchSitemapLinks",
-          url,
-          error,
-        });
       }
     }
 
-    // If no sitemap found yet, try the baseUrl as a last resort
-    if (sitemapCount === 0) {
-      const baseUrlSitemap = `${this.baseUrl}/sitemap.xml`;
-      try {
-        sitemapCount += await getLinksFromSitemap(
-          {
-            sitemapUrl: baseUrlSitemap,
-            urlsHandler,
-            mode: "fire-engine",
-            maxAge,
-            zeroDataRetention: this.zeroDataRetention,
-            location: this.location,
-            usOnly: this.usOnly,
-            headers: this.headers,
-          },
-          this.logger,
-          this.jobId,
-          this.sitemapsHit,
-          abort,
-          mock,
-        );
-      } catch (error: unknown) {
-        if (error instanceof ScrapeJobTimeoutError) {
-          throw error;
-        } else {
-          this.logger.debug(`Failed to fetch sitemap from ${baseUrlSitemap}`, {
-            method: "tryFetchSitemapLinks",
-            sitemapUrl: baseUrlSitemap,
-            error,
-          });
-          if (error instanceof AxiosError && error.response?.status === 404) {
-            // ignore 404
-          } else {
-            sitemapCount += await getLinksFromSitemap(
-              {
-                sitemapUrl: baseUrlSitemap,
-                urlsHandler,
-                mode: "fire-engine",
-                maxAge,
-                zeroDataRetention: this.zeroDataRetention,
-                location: this.location,
-                usOnly: this.usOnly,
-                headers: this.headers,
-              },
-              this.logger,
-              this.jobId,
-              this.sitemapsHit,
-              abort,
-              mock,
-            );
-          }
-        }
+    // If no sitemap found yet, try the baseUrl origin as a last resort
+    if (sitemapCount === 0 && !isExplicitSitemap && !abort?.aborted) {
+      const baseOrigin = this.baseUrl.replace(/\/+$/, "");
+      const baseUrlSitemap = `${baseOrigin}/sitemap.xml`;
+      if (
+        baseUrlSitemap !== sitemapUrl &&
+        (!urlObj || baseOrigin !== urlObj.origin)
+      ) {
+        sitemapCount += await fetchSitemap(baseUrlSitemap);
+      }
+      if (
+        sitemapCount === 0 &&
+        !abort?.aborted &&
+        (!urlObj || baseOrigin !== urlObj.origin)
+      ) {
+        sitemapCount += await fetchSitemap(`${baseOrigin}/sitemap-index.xml`);
       }
     }
 

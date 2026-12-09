@@ -80,6 +80,22 @@ pub async fn transform_html(opts: TransformHtmlOptions) -> Result<String> {
   res.map_err(to_napi_err)
 }
 
+pub async fn transform_html_checked(
+  opts: TransformHtmlOptions,
+  fallback: bool,
+) -> Result<crate::html::TransformHtmlChecked> {
+  let res = task::spawn_blocking(move || crate::html::transform_html_checked(opts, fallback))
+    .await
+    .map_err(|e| {
+      Error::new(
+        Status::GenericFailure,
+        format!("transform_html_checked join error: {e}"),
+      )
+    })?;
+
+  res.map_err(to_napi_err)
+}
+
 pub async fn get_inner_json(html: String) -> Result<String> {
   let res = task::spawn_blocking(move || crate::html::get_inner_json(&html))
     .await
@@ -148,6 +164,20 @@ pub async fn filter_links(data: FilterLinksCall) -> Result<FilterLinksResult> {
 
 pub fn validate_regexes(patterns: Vec<String>) -> Vec<RegexValidationError> {
   crate::crawler::validate_regexes(patterns)
+}
+
+pub async fn match_path_patterns(
+  patterns: Vec<String>,
+  targets: Vec<String>,
+) -> Result<Vec<Option<u32>>> {
+  task::spawn_blocking(move || crate::crawler::match_path_patterns(patterns, targets))
+    .await
+    .map_err(|e| {
+      Error::new(
+        Status::GenericFailure,
+        format!("match_path_patterns join error: {e}"),
+      )
+    })
 }
 
 pub async fn filter_url(data: FilterUrlCall) -> Result<FilterUrlResult> {
@@ -277,7 +307,23 @@ macro_rules! export_oss_napi {
       #[serde(default)]
       pub exclude_tags: Vec<String>,
       pub only_main_content: bool,
-      pub omce_signatures: Option<Vec<String>>,
+      #[serde(default)]
+      pub preserve_section_headers: Option<bool>,
+      #[serde(default)]
+      pub strip_permalinks_and_boilerplate: Option<bool>,
+    }
+
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[napi_derive::napi(object)]
+    pub struct TransformHtmlCheckedResult {
+      pub html: String,
+      pub main_content_misfired: bool,
+      pub text_before_chars: u32,
+      pub text_after_chars: u32,
+      pub retention_percent: u32,
+      pub baseline_html_len: u32,
+      pub fallback_html_len: Option<u32>,
+      pub fallback_text_chars: Option<u32>,
     }
 
     #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -325,6 +371,7 @@ macro_rules! export_oss_napi {
     pub struct FilterLinksResult {
       pub links: Vec<String>,
       pub denial_reasons: std::collections::HashMap<String, String>,
+      pub matched_exclude_indices: std::collections::HashMap<String, u32>,
     }
 
     #[derive(Debug, Clone, serde::Serialize)]
@@ -490,9 +537,46 @@ macro_rules! export_oss_napi {
         include_tags: opts.include_tags,
         exclude_tags: opts.exclude_tags,
         only_main_content: opts.only_main_content,
-        omce_signatures: opts.omce_signatures,
+        preserve_section_headers: opts.preserve_section_headers.unwrap_or(false),
+        strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate.unwrap_or(false),
       })
       .await
+    }
+
+    /// Transform HTML and report whether class/id main-content rules stripped
+    /// most substantive body text, optionally retrying with tag/attribute rules.
+    #[napi_derive::napi]
+    pub async fn transform_html_checked(
+      opts: TransformHtmlOptions,
+      fallback: bool,
+    ) -> napi::Result<TransformHtmlCheckedResult> {
+      let res = $crate::napi_exports::wrappers::transform_html_checked(
+        $crate::html::TransformHtmlOptions {
+          html: opts.html,
+          url: opts.url,
+          include_tags: opts.include_tags,
+          exclude_tags: opts.exclude_tags,
+          only_main_content: opts.only_main_content,
+          preserve_section_headers: opts.preserve_section_headers.unwrap_or(false),
+          strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate.unwrap_or(false),
+        },
+        fallback,
+      )
+      .await?;
+      Ok(TransformHtmlCheckedResult {
+        html: res.html,
+        main_content_misfired: res.main_content_misfired,
+        text_before_chars: u32::try_from(res.text_before_chars).unwrap_or(u32::MAX),
+        text_after_chars: u32::try_from(res.text_after_chars).unwrap_or(u32::MAX),
+        retention_percent: u32::try_from(res.retention_percent).unwrap_or(u32::MAX),
+        baseline_html_len: u32::try_from(res.baseline_html_len).unwrap_or(u32::MAX),
+        fallback_html_len: res
+          .fallback_html_len
+          .map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
+        fallback_text_chars: res
+          .fallback_text_chars
+          .map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
+      })
     }
 
     /// Extract inner text content from HTML body.
@@ -570,6 +654,7 @@ macro_rules! export_oss_napi {
       Ok(FilterLinksResult {
         links: res.links,
         denial_reasons: res.denial_reasons,
+        matched_exclude_indices: res.matched_exclude_indices,
       })
     }
 
@@ -586,6 +671,17 @@ macro_rules! export_oss_napi {
           error: e.error,
         })
         .collect()
+    }
+
+    /// Match each target string against path regex patterns using the same
+    /// linear-time engine as `filter_links`, returning the first matching
+    /// pattern index per target (or null when no pattern matches).
+    #[napi_derive::napi]
+    pub async fn match_path_patterns(
+      patterns: Vec<String>,
+      targets: Vec<String>,
+    ) -> napi::Result<Vec<Option<u32>>> {
+      $crate::napi_exports::wrappers::match_path_patterns(patterns, targets).await
     }
 
     /// Filter a single URL based on crawling rules and constraints.
