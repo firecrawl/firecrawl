@@ -160,6 +160,12 @@ describe("http_request_errors_total code label", () => {
         code: "SCRAPE_ALL_ENGINES_FAILED",
       }),
     );
+    v2.post("/safe-mode", authMiddleware(RateLimiterMode.Scrape), (_req, res) =>
+      res.status(403).json({
+        success: false,
+        code: "SAFE_MODE_BLOCKED",
+      }),
+    );
     app.use("/v2", v2);
 
     await request(app).post("/v2/scrape").expect(200);
@@ -168,6 +174,7 @@ describe("http_request_errors_total code label", () => {
       .set("x-rate-limited", "1")
       .expect(429);
     await request(app).post("/v2/fail").expect(500);
+    await request(app).post("/v2/safe-mode").expect(403);
 
     expect(events).toEqual([
       {
@@ -192,6 +199,14 @@ describe("http_request_errors_total code label", () => {
         statusCode: 500,
         durationSeconds: expect.any(Number),
         errorCode: "SCRAPE_ALL_ENGINES_FAILED",
+      },
+      {
+        teamId: "team-ok",
+        route: "/safe-mode",
+        method: "POST",
+        statusCode: 403,
+        durationSeconds: expect.any(Number),
+        errorCode: "SAFE_MODE_BLOCKED",
       },
     ]);
   });
