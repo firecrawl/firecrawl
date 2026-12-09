@@ -776,5 +776,43 @@ describe("map lifecycle hooks", () => {
         { url: "https://example.com/changes/a" },
       ]);
     });
+
+    it("prioritizes matching exact-host URLs ahead of higher-scoring subdomains on searched maps without burying subdomain matches behind non-matches", async () => {
+      process.env.MAP_SUBPATH_EXACT_HOST_MODE = "off";
+      installHooks({
+        "map.collect": () => [
+          "https://v8.example.com/changes/v8-hook",
+          "https://example.com/changes/hook",
+          "https://example.com/changes/unrelated",
+          "https://blog.example.com/changes/blog-only",
+        ],
+      });
+
+      const searched = await postMap({
+        url: "https://example.com/changes/",
+        search: "v8 hook",
+        limit: 2,
+        sitemap: "skip",
+      });
+
+      expect(searched.status).toBe(200);
+      expect(searched.body.links).toEqual([
+        { url: "https://example.com/changes/hook" },
+        { url: "https://v8.example.com/changes/v8-hook" },
+      ]);
+
+      const subdomainOnlyMatch = await postMap({
+        url: "https://example.com/changes/",
+        search: "blog-only",
+        limit: 2,
+        sitemap: "skip",
+      });
+
+      expect(subdomainOnlyMatch.status).toBe(200);
+      expect(subdomainOnlyMatch.body.links).toEqual([
+        { url: "https://blog.example.com/changes/blog-only" },
+        { url: "https://example.com/changes/hook" },
+      ]);
+    });
   });
 });

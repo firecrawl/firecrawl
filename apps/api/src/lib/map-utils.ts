@@ -72,6 +72,24 @@ function cleanHostname(hostname: string): string {
   return lower.startsWith("www.") ? lower.slice(4) : lower;
 }
 
+function createExactHostMatcher(
+  baseUrl: string,
+): ((candidateUrl: string) => boolean) | undefined {
+  let baseHost: string;
+  try {
+    baseHost = cleanHostname(new URL(baseUrl).hostname);
+  } catch {
+    return undefined;
+  }
+  return (candidateUrl: string): boolean => {
+    try {
+      return cleanHostname(new URL(candidateUrl).hostname) === baseHost;
+    } catch {
+      return false;
+    }
+  };
+}
+
 function getNormalizedBasePath(baseUrl: string): string {
   try {
     return new URL(baseUrl).pathname.replace(/\/+$/, "");
@@ -85,10 +103,8 @@ export function prioritizeExactHost(
   documents: Array<MapDocument>,
   baseUrl: string,
 ): Array<MapDocument> {
-  let baseHost: string;
-  try {
-    baseHost = cleanHostname(new URL(baseUrl).hostname);
-  } catch {
+  const isExactUrl = createExactHostMatcher(baseUrl);
+  if (!isExactUrl) {
     return documents;
   }
 
@@ -96,13 +112,9 @@ export function prioritizeExactHost(
   const otherHosts: Array<MapDocument> = [];
 
   for (const doc of documents) {
-    try {
-      if (cleanHostname(new URL(doc.url).hostname) === baseHost) {
-        exactHost.push(doc);
-      } else {
-        otherHosts.push(doc);
-      }
-    } catch {
+    if (isExactUrl(doc.url)) {
+      exactHost.push(doc);
+    } else {
       otherHosts.push(doc);
     }
   }
@@ -122,20 +134,11 @@ function logSubpathExactHostShadow(
   hasSearch: boolean,
   logger: Logger = _logger,
 ): void {
-  let baseHost: string;
-  try {
-    baseHost = cleanHostname(new URL(baseUrl).hostname);
-  } catch {
+  const isExactUrl = createExactHostMatcher(baseUrl);
+  if (!isExactUrl) {
     return;
   }
-
-  const isExact = (doc: MapDocument): boolean => {
-    try {
-      return cleanHostname(new URL(doc.url).hostname) === baseHost;
-    } catch {
-      return false;
-    }
-  };
+  const isExact = (doc: MapDocument): boolean => isExactUrl(doc.url);
 
   let exactBeforeLimit = 0;
   for (const doc of candidates) {
@@ -399,7 +402,11 @@ export async function applyMapCollectHook(
       ? applyMapScope(candidateDocs, url, scope)
       : dedupeMapDocumentArray(candidateDocs);
   if (search && state?.skipCosine !== true) {
-    finalDocs = performCosineSimilarityV2(finalDocs, search.toLowerCase());
+    finalDocs = performCosineSimilarityV2(
+      finalDocs,
+      search.toLowerCase(),
+      skipScope ? undefined : createExactHostMatcher(url),
+    );
   }
   const sliced = finalDocs.slice(0, limit);
   if (shadowSubpathExactHost && !skipScope) {
@@ -662,7 +669,11 @@ export async function getMapResults({
     });
   } else {
     if (search) {
-      mapResults = performCosineSimilarityV2(mapResults, search.toLowerCase());
+      mapResults = performCosineSimilarityV2(
+        mapResults,
+        search.toLowerCase(),
+        createExactHostMatcher(url),
+      );
     }
     const sliced = mapResults.slice(0, limit);
     if (shadowSubpathExactHost) {
