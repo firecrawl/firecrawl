@@ -557,7 +557,7 @@ fn extract_visible_text(root: &NodeRef, skip_sr_only: bool) -> String {
       continue;
     }
     if let Some(el) = node.as_element() {
-      if el.name.local.eq_ignore_ascii_case("svg") {
+      if el.name.local.as_ref().eq_ignore_ascii_case("svg") {
         continue;
       }
       if skip_sr_only && has_class_token(el, &SR_ONLY_CLASSES) {
