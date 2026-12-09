@@ -1,6 +1,9 @@
 import "dotenv/config";
 import { config } from "./config";
-import { shutdownTracing } from "./otel";
+import { shutdownLogs, shutdownTracing } from "./otel";
+import { recordError } from "./lib/otel-errors";
+import { isZeroDataRetentionActive } from "./lib/otel-tracer";
+import { getRoutePattern } from "./lib/http-metrics";
 import type {
   Express,
   NextFunction,
@@ -308,7 +311,7 @@ async function startServer(port = DEFAULT_PORT) {
     try {
       await runProcessStop("api");
     } finally {
-      await shutdownTracing();
+      await Promise.all([shutdownTracing(), shutdownLogs()]);
     }
     logger.info("NUQ shutdown complete");
     process.exit(0);
@@ -417,6 +420,25 @@ app.use(
 
     const id = uuidv7();
     const path = redactAdminKey(req.path);
+
+    const bodyZdr =
+      typeof req.body === "object" &&
+      req.body !== null &&
+      "zeroDataRetention" in req.body &&
+      (req.body as { zeroDataRetention?: unknown }).zeroDataRetention === true;
+    const isZdr =
+      isZeroDataRetentionActive() ||
+      req.ctx?.zeroDataRetention === true ||
+      req.acuc?.flags?.forceZDR === true ||
+      bodyZdr;
+    recordError(err, {
+      source: "http",
+      zdr: isZdr,
+      route: getRoutePattern(req) ?? path,
+      errorId: id,
+      teamId: req.ctx?.teamId ?? req.caller?.teamId ?? req.acuc?.team_id,
+      statusCode: 500,
+    });
 
     logger.error(
       "Error occurred in request! (" + path + ") -- ID " + id + " -- ",
