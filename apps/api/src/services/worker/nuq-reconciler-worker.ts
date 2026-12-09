@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { config } from "../../config";
-import { shutdownTracing } from "../../otel";
+import { shutdownLogs, shutdownTracing } from "../../otel";
+import { recordError } from "../../lib/otel-errors";
 import { logger as _logger } from "../../lib/logger";
 import { reconcileConcurrencyQueue } from "../../lib/concurrency-queue-reconciler";
 import { repairCrawlJobDoneMarkers } from "../../lib/crawl-redis";
@@ -85,7 +86,7 @@ export async function start() {
     server.close(() => {
       void (async () => {
         await runProcessStop("nuq-reconciler-worker");
-        await shutdownTracing();
+        await Promise.all([shutdownTracing(), shutdownLogs()]);
         _logger.info("NuQ reconciler worker shut down");
         process.exit(0);
       })();
@@ -106,6 +107,11 @@ export async function start() {
       try {
         await repairCrawlJobDoneMarkers(_logger);
       } catch (error: unknown) {
+        recordError(error, {
+          source: "worker",
+          worker: "nuq-reconciler-worker",
+          zdr: true,
+        });
         _logger.error("Crawl completion marker repair run failed", { error });
       }
 
@@ -122,6 +128,11 @@ export async function start() {
         _logger.info("Concurrency queue reconciler run complete", summary);
       } catch (error: unknown) {
         reconcilerFailuresTotal.inc();
+        recordError(error, {
+          source: "worker",
+          worker: "nuq-reconciler-worker",
+          zdr: true,
+        });
         _logger.error("Concurrency queue reconciler run failed", { error });
       } finally {
         reconcilerInFlight = false;

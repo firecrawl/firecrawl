@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { config } from "../config";
-import { shutdownTracing } from "../otel";
+import { shutdownLogs, shutdownTracing } from "../otel";
+import { recordError } from "../lib/otel-errors";
 import { logger as _logger } from "../lib/logger";
 import { configDotenv } from "dotenv";
 import Express from "express";
@@ -151,6 +152,13 @@ const crawlFinishWorker = async () => {
         logger.warn("Could not update job status");
       }
     } else {
+      recordError(processResult.error, {
+        source: "worker",
+        worker: "queue-worker",
+        jobId: job.id,
+        crawlId: job.groupId ?? undefined,
+        zdr: storedZeroDataRetention(jobData) === true,
+      });
       if (
         !(await crawlFinishedQueue.jobFail(
           job.id,
@@ -228,8 +236,15 @@ export async function start() {
     isShuttingDown = true;
   });
 
-  await service.modules.blocklist.init().catch((error: unknown) => {
+  await service.modules.blocklist.init().catch(async (error: unknown) => {
+    recordError(error, {
+      source: "worker",
+      worker: "queue-worker",
+      zdr: true,
+      severity: "fatal",
+    });
     _logger.error("Failed to initialize blocklist", { error });
+    await Promise.all([shutdownTracing(2000), shutdownLogs(2000)]);
     process.exit(1);
   });
 
@@ -239,7 +254,7 @@ export async function start() {
 
   _logger.info("All jobs finished. Shutting down...");
   await runProcessStop("queue-worker");
-  await shutdownTracing();
+  await Promise.all([shutdownTracing(), shutdownLogs()]);
   process.exit(0);
 }
 
