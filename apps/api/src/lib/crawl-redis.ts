@@ -1103,6 +1103,11 @@ export function crawlToCrawler(
               (sc.crawlerOptions?.ignoreRobotsTxt ?? false)))
         : (sc.crawlerOptions?.ignoreRobotsTxt ?? false);
 
+  const robotsUserAgent =
+    effectiveFlags && effectiveFlags.customRobotsAgent !== "allowed"
+      ? undefined
+      : (ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent);
+
   const zeroDataRetention = ctx.zeroDataRetention || forcedScrapeZdr;
   const initialUrl = sc.originUrl ?? "";
 
@@ -1138,7 +1143,7 @@ export function crawlToCrawler(
       teamFlags?.usOnly === true,
     location: sc.scrapeOptions?.location,
     headers: sc.scrapeOptions?.headers,
-    robotsUserAgent: ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent,
+    robotsUserAgent,
     lockdown,
   });
 
