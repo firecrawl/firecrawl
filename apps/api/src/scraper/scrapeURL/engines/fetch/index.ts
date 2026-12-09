@@ -42,21 +42,24 @@ function getErrorCode(value: unknown): string | undefined {
   return parsed.success ? parsed.data.code : undefined;
 }
 
-function decodeHtmlBuffer(
+export const META_CHARSET_PRESCAN_BYTES = 1024;
+const HEADER_CHARSET_RE = /charset\s*=\s*["']?([^;"'\s]+)/i;
+const META_CHARSET_RE = /<meta\b[^<>]*?charset\s*=\s*["']?([^"'\s/>;]+)/i;
+
+function extractMetaCharset(buf: Buffer): string | undefined {
+  const prescan = buf
+    .subarray(0, META_CHARSET_PRESCAN_BYTES)
+    .toString("latin1");
+  const raw = (prescan.match(META_CHARSET_RE) ?? [])[1];
+  return raw?.trim() || undefined;
+}
+
+export function decodeHtmlBuffer(
   buf: Buffer,
   contentType?: string,
 ): DecodedHtmlResult {
-  const text = buf.toString("utf8");
-
-  const headerCharsetRaw = (
-    contentType?.match(/charset\s*=\s*["']?([^;"'\s]+)/i) ?? []
-  )[1];
+  const headerCharsetRaw = (contentType?.match(HEADER_CHARSET_RE) ?? [])[1];
   const headerCharset = headerCharsetRaw?.trim();
-
-  const metaCharsetRaw = (
-    text.match(/<meta\b[^>]*charset\s*=\s*["']?([^"'\s/>]+)/i) ?? []
-  )[1];
-  const metaCharset = metaCharsetRaw?.trim();
 
   if (headerCharset) {
     try {
@@ -67,6 +70,7 @@ function decodeHtmlBuffer(
       };
     } catch (headerDecodeError: unknown) {
       // If header charset is invalid/unsupported, fall back to meta charset.
+      const metaCharset = extractMetaCharset(buf);
       if (
         metaCharset &&
         metaCharset.toLowerCase() !== headerCharset.toLowerCase()
@@ -82,7 +86,7 @@ function decodeHtmlBuffer(
         }
       }
       return {
-        text,
+        text: buf.toString("utf8"),
         charset: headerCharset,
         charsetSource: "header",
         decodeError: headerDecodeError,
@@ -90,6 +94,7 @@ function decodeHtmlBuffer(
     }
   }
 
+  const metaCharset = extractMetaCharset(buf);
   if (metaCharset) {
     try {
       return {
@@ -99,7 +104,7 @@ function decodeHtmlBuffer(
       };
     } catch (decodeError: unknown) {
       return {
-        text,
+        text: buf.toString("utf8"),
         charset: metaCharset,
         charsetSource: "meta",
         decodeError,
@@ -107,7 +112,7 @@ function decodeHtmlBuffer(
     }
   }
 
-  return { text };
+  return { text: buf.toString("utf8") };
 }
 
 export async function scrapeURLWithFetch(
