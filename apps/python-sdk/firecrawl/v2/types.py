@@ -1194,9 +1194,70 @@ class AlexandriaScrapeData(BaseModel):
     credits_cost: Union[int, float] = Field(default=0, alias="creditsCost")
 
 
-AlexandriaFeedbackRating = Literal["good", "partial", "bad"]
+FeedbackRating = Literal["good", "partial", "bad"]
+EndpointFeedbackEndpoint = Literal["search", "scrape", "parse", "map"]
+AlexandriaFeedbackRating = FeedbackRating
 _FeedbackToken = Annotated[str, Field(min_length=1, max_length=1024)]
 _FeedbackText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class FeedbackValuableSource(BaseModel):
+    model_config = {"extra": "forbid", "populate_by_name": True}
+
+    url: str
+    reason: Optional[str] = None
+
+
+class FeedbackMissingContent(BaseModel):
+    model_config = {"extra": "forbid", "populate_by_name": True}
+
+    topic: str
+    description: Optional[str] = None
+
+
+class SearchFeedbackRequest(BaseModel):
+    """Feedback for a search job."""
+
+    model_config = {"extra": "forbid", "populate_by_name": True}
+
+    rating: FeedbackRating
+    valuable_sources: Optional[List[FeedbackValuableSource]] = Field(
+        default=None, alias="valuableSources"
+    )
+    missing_content: Optional[List[FeedbackMissingContent]] = Field(
+        default=None, alias="missingContent"
+    )
+    query_suggestions: Optional[str] = Field(default=None, alias="querySuggestions")
+    integration: Optional[str] = None
+    origin: Optional[str] = None
+
+
+class EndpointFeedbackRequest(SearchFeedbackRequest):
+    """Feedback for a search, scrape, parse, or map job."""
+
+    endpoint: EndpointFeedbackEndpoint
+    job_id: str = Field(min_length=1, alias="jobId")
+    issues: Optional[List[str]] = None
+    tags: Optional[List[str]] = None
+    note: Optional[str] = None
+    url: Optional[str] = None
+    page_numbers: Optional[List[int]] = Field(default=None, alias="pageNumbers")
+    metadata: Optional[Dict[str, Any]] = None
+
+
+class FeedbackResponse(BaseModel):
+    model_config = {"extra": "allow", "populate_by_name": True}
+
+    success: bool = True
+    feedback_id: Optional[str] = Field(default=None, alias="feedbackId")
+    credits_refunded: Optional[Union[int, float]] = Field(default=None, alias="creditsRefunded")
+    already_submitted: Optional[bool] = Field(default=None, alias="alreadySubmitted")
+    daily_cap_reached: Optional[bool] = Field(default=None, alias="dailyCapReached")
+    credits_refunded_today: Optional[Union[int, float]] = Field(
+        default=None, alias="creditsRefundedToday"
+    )
+    daily_refund_cap: Optional[Union[int, float]] = Field(default=None, alias="dailyRefundCap")
+    warning: Optional[str] = None
 
 
 class AlexandriaCallRating(BaseModel):
@@ -1274,12 +1335,7 @@ class AlexandriaFeedbackRequest(BaseModel):
     origin: Optional[str] = None
 
 
-class AlexandriaFeedbackResponse(BaseModel):
-    model_config = {"extra": "allow", "populate_by_name": True}
-
-    success: bool = True
-    feedback_id: Optional[str] = Field(default=None, alias="feedbackId")
-    credits_refunded: Optional[Union[int, float]] = Field(default=None, alias="creditsRefunded")
+class AlexandriaFeedbackResponse(FeedbackResponse):
     # Tokens that failed verification (expired, other team, or forged).
     rejected_tokens: Optional[int] = Field(default=None, alias="rejectedTokens")
 

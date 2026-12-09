@@ -77,6 +77,8 @@ class V2Proxy:
             self.scrape = client_instance.scrape
             self.scrape_alexandria = client_instance.scrape_alexandria
             self.find_tools = client_instance.find_tools
+            self.feedback = client_instance.feedback
+            self.search_feedback = client_instance.search_feedback
             self.alexandria_feedback = client_instance.alexandria_feedback
             self.interact = client_instance.interact
             self.stop_interaction = client_instance.stop_interaction
@@ -172,6 +174,8 @@ class AsyncV2Proxy:
             self.scrape = client_instance.scrape
             self.scrape_alexandria = client_instance.scrape_alexandria
             self.find_tools = client_instance.find_tools
+            self.feedback = client_instance.feedback
+            self.search_feedback = client_instance.search_feedback
             self.alexandria_feedback = client_instance.alexandria_feedback
             self.interact = client_instance.interact
             self.stop_interaction = client_instance.stop_interaction
@@ -296,6 +300,8 @@ class Firecrawl:
         self.scrape = self._v2_client.scrape
         self.scrape_alexandria = self._v2_client.scrape_alexandria
         self.find_tools = self._v2_client.find_tools
+        self.feedback = self._v2_client.feedback
+        self.search_feedback = self._v2_client.search_feedback
         self.alexandria_feedback = self._v2_client.alexandria_feedback
         self.interact = self._v2_client.interact
         self.stop_interaction = self._v2_client.stop_interaction
@@ -462,6 +468,8 @@ class AsyncFirecrawl:
         self.scrape = self._v2_client.scrape
         self.scrape_alexandria = self._v2_client.scrape_alexandria
         self.find_tools = self._v2_client.find_tools
+        self.feedback = self._v2_client.feedback
+        self.search_feedback = self._v2_client.search_feedback
         self.alexandria_feedback = self._v2_client.alexandria_feedback
         self.interact = self._v2_client.interact
         self.stop_interaction = self._v2_client.stop_interaction

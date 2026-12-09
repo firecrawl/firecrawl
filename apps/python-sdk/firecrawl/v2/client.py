@@ -26,6 +26,9 @@ from .types import (
     AlexandriaCall,
     AlexandriaFeedbackRequest,
     AlexandriaFeedbackResponse,
+    EndpointFeedbackRequest,
+    FeedbackResponse,
+    SearchFeedbackRequest,
     AlexandriaScrapeData,
     CrawlRequest,
     CrawlResponse,
@@ -298,6 +301,20 @@ class FirecrawlClient:
         return scrape_module.scrape_alexandria(
             self.http_client, calls, timeout=timeout, integration=integration, request_id=request_id
         )
+
+    def feedback(
+        self, request: Union[EndpointFeedbackRequest, Dict[str, Any]]
+    ) -> FeedbackResponse:
+        """Submit feedback for a search, scrape, parse, or map job."""
+        return feedback_module.feedback(self.http_client, request)
+
+    def search_feedback(
+        self,
+        job_id: str,
+        request: Union[SearchFeedbackRequest, Dict[str, Any]],
+    ) -> FeedbackResponse:
+        """Submit feedback for a search job by job ID."""
+        return feedback_module.search_feedback(self.http_client, job_id, request)
 
     def alexandria_feedback(
         self, request: Union[AlexandriaFeedbackRequest, Dict[str, Any]]
