@@ -1642,6 +1642,14 @@ async function processKickoffSitemapJob(
       isPreCrawl: sc.internalOptions?.isPreCrawl ?? false,
     });
 
+    const latestCrawl = await getCrawl(job.data.crawl_id);
+    if (!latestCrawl || latestCrawl.cancelled) {
+      logger.debug("Crawl cancelled during sitemap fetch, skipping enqueue", {
+        sitemapUrl: job.data.sitemapUrl,
+      });
+      return { success: true };
+    }
+
     const maxDepth = scCrawlerOptions?.maxDepth ?? 10;
     const sitemapLinks = await crawler.filterLinks(
       results.urls.map(x => x.href),

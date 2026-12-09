@@ -327,14 +327,13 @@ export async function crawlController(
   }
   sc.queueBackend = queueBackend;
 
-  await Promise.all([
-    crawlGroup.addGroup(id, sc.team_id, crawlTtlHours * 60 * 60 * 1000, {
-      backend: sc.queueBackend,
-      maxConcurrency: sc.maxConcurrency,
-      delaySeconds: v0CrawlerOptions.delay,
-    }),
-    saveCrawl(id, sc),
-  ]);
+  await crawlGroup.addGroup(id, sc.team_id, crawlTtlHours * 60 * 60 * 1000, {
+    backend: sc.queueBackend,
+    maxConcurrency: sc.maxConcurrency,
+    delaySeconds: v0CrawlerOptions.delay,
+  });
+
+  await saveCrawl(id, sc);
 
   await _addScrapeJobToBullMQ(
     {
