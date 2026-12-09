@@ -249,6 +249,7 @@ describe("WebCrawler", () => {
     const initialUrl = "https://example.com";
     const nestedQuantifier = "^/(a+)+b$";
     const excludedUrl = `https://example.com/${"a".repeat(35)}!`;
+    const excludedExternalUrl = "https://blocked.example.org/docs/article";
     const keptUrl = "https://example.com/docs/guide";
     const notIncludedUrl = "https://example.com/other/page";
 
@@ -261,15 +262,16 @@ describe("WebCrawler", () => {
       jobId: "TEST",
       initialUrl,
       includes: [nestedQuantifier, "^/docs/"],
-      excludes: [nestedQuantifier, "^/a+!"],
+      excludes: [nestedQuantifier, "^/a+!", String.raw`blocked\.example\.org`],
       limit: 10,
       maxCrawledDepth: 10,
       allowBackwardCrawling: true,
+      allowExternalContentLinks: true,
     });
 
     const start = performance.now();
     const result = await crawler.filterLinks(
-      [excludedUrl, keptUrl, notIncludedUrl],
+      [excludedUrl, excludedExternalUrl, keptUrl, notIncludedUrl],
       10,
       10,
     );
@@ -279,6 +281,9 @@ describe("WebCrawler", () => {
     expect(result.links).toEqual([keptUrl]);
     expect(result.denialReasons.get(excludedUrl)).toContain(
       'matches the exclude pattern "^/a+!"',
+    );
+    expect(result.denialReasons.get(excludedExternalUrl)).toContain(
+      String.raw`matches the exclude pattern "blocked\.example\.org"`,
     );
     expect(result.denialReasons.get(notIncludedUrl)).toContain(
       "does not match any of the regex patterns you provided in the includePaths parameter",

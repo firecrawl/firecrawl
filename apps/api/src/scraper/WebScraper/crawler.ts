@@ -340,6 +340,12 @@ export class WebCrawler {
     }
 
     const scope = getCrawlScope(this.initialUrl);
+    let baseDomain: string;
+    try {
+      baseDomain = new URL(this.baseUrl).hostname.replace(/^www\./, "").trim();
+    } catch {
+      baseDomain = "";
+    }
     const nonWebProtocols = [
       "mailto:",
       "tel:",
@@ -350,7 +356,11 @@ export class WebCrawler {
       "file:",
     ];
 
-    const candidates: Array<{ link: string; excincPath: string }> = [];
+    const candidates: Array<{
+      link: string;
+      excludeTarget: string;
+      includeTarget: string;
+    }> = [];
     for (const link of sitemapLinks) {
       let url: URL;
       try {
@@ -388,28 +398,39 @@ export class WebCrawler {
         continue;
       }
 
+      const isInternal =
+        url.hostname.replace(/^www\./, "").trim() === baseDomain;
+      const includeTarget = this.regexOnFullURL ? urlStr : path;
+      const excludeTarget = this.regexOnFullURL || !isInternal ? urlStr : path;
+
       candidates.push({
         link,
-        excincPath: this.regexOnFullURL ? link : path,
+        excludeTarget,
+        includeTarget,
       });
     }
 
-    const targets = candidates.map(c => c.excincPath);
     const hasExcludes = this.excludes.length > 0 && this.excludes[0] !== "";
     const hasIncludes = this.includes.length > 0 && this.includes[0] !== "";
 
     const excludeMatches =
-      hasExcludes && targets.length > 0
-        ? await matchPathPatterns(this.excludes, targets)
+      hasExcludes && candidates.length > 0
+        ? await matchPathPatterns(
+            this.excludes,
+            candidates.map(c => c.excludeTarget),
+          )
         : null;
     const includeMatches =
-      hasIncludes && targets.length > 0
-        ? await matchPathPatterns(this.includes, targets)
+      hasIncludes && candidates.length > 0
+        ? await matchPathPatterns(
+            this.includes,
+            candidates.map(c => c.includeTarget),
+          )
         : null;
 
     const filteredLinks: Array<string> = [];
     for (let index = 0; index < candidates.length; index++) {
-      const { link, excincPath } = candidates[index];
+      const { link, excludeTarget, includeTarget } = candidates[index];
 
       // Check if the link should be excluded
       if (excludeMatches !== null) {
@@ -421,7 +442,7 @@ export class WebCrawler {
           }
           denialReasons.set(
             link,
-            `This URL's path ("${excincPath}") matches the exclude pattern "${matchingPattern}" you provided in the excludePaths parameter. URLs matching excludePaths are intentionally skipped during crawling. If this URL should be crawled, adjust your excludePaths patterns.`,
+            `This URL's path ("${excludeTarget}") matches the exclude pattern "${matchingPattern}" you provided in the excludePaths parameter. URLs matching excludePaths are intentionally skipped during crawling. If this URL should be crawled, adjust your excludePaths patterns.`,
           );
           continue;
         }
@@ -436,7 +457,7 @@ export class WebCrawler {
           }
           denialReasons.set(
             link,
-            `This URL's path ("${excincPath}") does not match any of the regex patterns you provided in the includePaths parameter: [${this.includes.map(p => `"${p}"`).join(", ")}]. When includePaths is specified, only URLs matching at least one pattern are crawled. If this URL should be crawled, add a matching pattern to includePaths or remove the includePaths restriction.`,
+            `This URL's path ("${includeTarget}") does not match any of the regex patterns you provided in the includePaths parameter: [${this.includes.map(p => `"${p}"`).join(", ")}]. When includePaths is specified, only URLs matching at least one pattern are crawled. If this URL should be crawled, add a matching pattern to includePaths or remove the includePaths restriction.`,
           );
           continue;
         }
