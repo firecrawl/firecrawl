@@ -13,7 +13,7 @@ interface Vendor {
 }
 
 /** External services the API can send request data to. */
-export const VENDORS = {
+const VENDORS = {
   openai: {
     id: "openai",
     name: "OpenAI-compatible API",
