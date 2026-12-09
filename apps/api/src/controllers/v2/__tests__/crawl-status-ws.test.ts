@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   getJobs: vi.fn(),
   getQueueJobs: vi.fn(),
   getJobsWithStatuses: vi.fn(),
+  loggerWarn: vi.fn(),
 }));
 
 vi.mock("../../../lib/crawl-redis", () => ({
@@ -43,7 +44,7 @@ vi.mock("../crawl-status", () => ({
 vi.mock("../../../lib/logger", () => ({
   logger: {
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: mocks.loggerWarn,
     error: vi.fn(),
     debug: vi.fn(),
     child: vi.fn().mockReturnThis(),
@@ -61,8 +62,15 @@ class MockWebSocket extends EventEmitter implements CrawlStatusSocket {
   readyState: 0 | 1 | 2 | 3 = 1;
   sent: Array<unknown> = [];
   closedWith: Array<{ code: number; reason: unknown }> = [];
+  nextSendError: Error | undefined;
 
   send(data: string, cb?: (err?: Error) => void) {
+    if (this.nextSendError) {
+      const err = this.nextSendError;
+      this.nextSendError = undefined;
+      cb?.(err);
+      return;
+    }
     this.sent.push(JSON.parse(data));
     cb?.();
   }
@@ -341,6 +349,80 @@ describe("crawlStatusWSController", () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(ws.closedWith).toEqual([{ code: 1000, reason: { type: "done" } }]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("logs document send failures with logger.warn", async () => {
+    const ws = new MockWebSocket();
+
+    await crawlStatusWSController(ws, baseReq);
+
+    const sendError = new Error("broken pipe");
+    ws.nextSendError = sendError;
+    mocks.getJobsWithStatuses.mockResolvedValueOnce([{ id: "job-1" }]);
+    mocks.getJobs.mockResolvedValueOnce([makeDoc("https://example.com/1")]);
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(mocks.loggerWarn).toHaveBeenCalledWith(
+      "Failed to send crawl document over WebSocket",
+      {
+        error: sendError,
+        jobId: JOB_ID,
+      },
+    );
+  });
+
+  it("aborts catchup and skips polling if the client disconnects during catchup", async () => {
+    let resolveDoneJobs: ((value: Array<string>) => void) | undefined;
+    mocks.getDoneJobsOrdered.mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveDoneJobs = resolve;
+      }),
+    );
+
+    const ws = new MockWebSocket();
+    const pending = crawlStatusWSController(ws, baseReq);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    ws.readyState = 3;
+    ws.emit("close");
+
+    resolveDoneJobs?.([]);
+    await pending;
+
+    const crawlJobCallsAfterAbort = mocks.getCrawlJobs.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(mocks.getQueueJobs).not.toHaveBeenCalled();
+    expect(mocks.getJobs).not.toHaveBeenCalled();
+    expect(mocks.getCrawlExpiry).not.toHaveBeenCalled();
+    expect(mocks.getCrawlJobs.mock.calls.length).toBe(crawlJobCallsAfterAbort);
+    expect(ws.sent).toEqual([]);
+    expect(ws.closedWith).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(ws.listenerCount("close")).toBe(0);
+    expect(ws.listenerCount("error")).toBe(0);
+  });
+
+  it("closes with 1011 and stops polling when a poll iteration fails", async () => {
+    const ws = new MockWebSocket();
+
+    await crawlStatusWSController(ws, baseReq);
+    mocks.getCrawlJobs.mockRejectedValueOnce(new Error("redis unavailable"));
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(ws.closedWith).toEqual([
+      { code: 1011, reason: { type: "error", error: "Polling failed" } },
+    ]);
+    expect(ws.listenerCount("close")).toBe(0);
+    expect(ws.listenerCount("error")).toBe(0);
+
+    const callsAfterError = mocks.getCrawlJobs.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(mocks.getCrawlJobs.mock.calls.length).toBe(callsAfterError);
     expect(vi.getTimerCount()).toBe(0);
   });
 });
