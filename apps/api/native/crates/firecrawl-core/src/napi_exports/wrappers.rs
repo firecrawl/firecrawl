@@ -293,6 +293,8 @@ macro_rules! export_oss_napi {
       pub only_main_content: bool,
       #[serde(default)]
       pub preserve_section_headers: Option<bool>,
+      #[serde(default)]
+      pub strip_permalinks_and_boilerplate: Option<bool>,
     }
 
     #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -507,6 +509,7 @@ macro_rules! export_oss_napi {
         exclude_tags: opts.exclude_tags,
         only_main_content: opts.only_main_content,
         preserve_section_headers: opts.preserve_section_headers.unwrap_or(false),
+        strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate.unwrap_or(false),
       })
       .await
     }

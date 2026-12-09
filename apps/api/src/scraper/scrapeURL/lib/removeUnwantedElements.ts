@@ -74,10 +74,95 @@ const headerContentAncestors = "main, article";
 
 const HAS_MAIN_OR_ARTICLE_RE = /<(?:main|article)\b/i;
 const HAS_HEADER_CANDIDATE_RE = /(?:<header\b|\bheader\b)/i;
+const HAS_BOILERPLATE_CANDIDATE_RE =
+  /(?:<h[1-6]\b|href\s*=\s*["']#|role\s*=\s*["'](?:navigation|complementary|banner|contentinfo)["']|data-agent-docs-index|chat-assistant-sheet|table-of-contents|theme-doc-toc|bd-toc|breadcrumb|sr-only|visually-hidden|aria-label\s*=\s*["'](?:table of contents|on this page|breadcrumb))/i;
 const H1_TAG_RE = /<h1\b/gi;
 const HEADING_TAG_RE = /<h[1-6]\b/gi;
 
+const PERMALINK_CLASSES = new Set([
+  "headerlink",
+  "header-anchor",
+  "anchor",
+  "anchor-link",
+  "hash-link",
+  "doc-anchor",
+  "mdx-header-anchor",
+  "td-heading-self-link",
+  "sl-anchor-link",
+]);
+
+const PERMALINK_LABEL_PREFIXES = [
+  "permanent link",
+  "permalink",
+  "link to this heading",
+  "link to this section",
+  "link for this heading",
+  "direct link to",
+  "navigate to header",
+  "heading self-link",
+  "anchor link",
+  "section titled",
+];
+
+const SKIP_LINK_CLASSES = new Set([
+  "skip-link",
+  "skip-to-content",
+  "skip-to-content-link",
+  "skip-main-content",
+  "sl-skip-link",
+  "md-skip",
+  "vpskiplink",
+  "mw-jump-link",
+  "sr-only",
+  "visually-hidden",
+]);
+
+const SKIP_LINK_TEXTS = new Set([
+  "skip to content",
+  "skip to main content",
+  "skip to main",
+  "skip to primary content",
+  "skip to page content",
+  "skip to article",
+  "skip to article content",
+  "skip to navigation",
+  "skip to search",
+  "skip navigation",
+  "jump to content",
+  "jump to main content",
+  "jump to navigation",
+  "jump to search",
+]);
+
+const SR_ONLY_CLASSES = new Set(["sr-only", "visually-hidden"]);
+
+const BOILERPLATE_MAIN_SELECTOR = [
+  '[role="navigation"]',
+  '[role="complementary"]',
+  ".breadcrumb",
+  "#breadcrumb",
+  '[aria-label="Breadcrumb" i]',
+  '[aria-label="Breadcrumbs" i]',
+  '[aria-label="Table of contents" i]',
+  '[aria-label="On this page" i]',
+  "#table-of-contents",
+  ".table-of-contents",
+  ".theme-doc-toc-mobile",
+  ".theme-doc-toc-desktop",
+  ".bd-toc",
+  "[data-agent-docs-index]",
+  '.sr-only[aria-hidden="true"]',
+  '.visually-hidden[aria-hidden="true"]',
+  "#chat-assistant-sheet",
+].join(", ");
+
+const BOILERPLATE_OUTSIDE_CONTENT_SELECTOR =
+  '[role="banner"], [role="contentinfo"]';
+
+const BOILERPLATE_PROTECTED_DESCENDANTS = "main, article, h1";
+
 export type OnlyMainContentSectionHeadersMode = "off" | "shadow" | "enforce";
+export type OnlyMainContentBoilerplateMode = "off" | "shadow" | "enforce";
 
 export function getOnlyMainContentSectionHeadersMode(
   env: Record<string, string | undefined> = process.env,
@@ -89,8 +174,180 @@ export function getOnlyMainContentSectionHeadersMode(
   return "shadow";
 }
 
+export function getOnlyMainContentBoilerplateMode(
+  env: Record<string, string | undefined> = process.env,
+): OnlyMainContentBoilerplateMode {
+  const raw = env.ONLY_MAIN_CONTENT_BOILERPLATE_MODE?.trim().toLowerCase();
+  if (raw === "off" || raw === "enforce" || raw === "shadow") {
+    return raw;
+  }
+  return "shadow";
+}
+
 function countTagMatches(html: string, pattern: RegExp): number {
   return html.match(pattern)?.length ?? 0;
+}
+
+function isTagBoundary(code: number): boolean {
+  return (
+    code === 62 ||
+    code === 32 ||
+    code === 9 ||
+    code === 10 ||
+    code === 13 ||
+    code === 47
+  );
+}
+
+function countHeadingAnchors(html: string): number {
+  const lower = html.toLowerCase();
+  let count = 0;
+  let pos = 0;
+  let unclosedMask = 0;
+
+  while (pos < lower.length) {
+    const openIdx = lower.indexOf("<h", pos);
+    if (openIdx === -1 || openIdx + 3 >= lower.length) {
+      break;
+    }
+    const levelCode = lower.charCodeAt(openIdx + 2);
+    const afterCode = lower.charCodeAt(openIdx + 3);
+    if (levelCode < 49 || levelCode > 54 || !isTagBoundary(afterCode)) {
+      pos = openIdx + 2;
+      continue;
+    }
+    const tagEnd = lower.indexOf(">", openIdx + 3);
+    if (tagEnd === -1) {
+      break;
+    }
+    const bit = 1 << (levelCode - 49);
+    if ((unclosedMask & bit) !== 0) {
+      pos = tagEnd + 1;
+      continue;
+    }
+    const closeTag = `</h${lower[openIdx + 2]}>`;
+    const closeIdx = lower.indexOf(closeTag, tagEnd + 1);
+    if (closeIdx === -1) {
+      unclosedMask |= bit;
+      pos = tagEnd + 1;
+      continue;
+    }
+    let scan = tagEnd + 1;
+    while (scan < closeIdx) {
+      const aIdx = lower.indexOf("<a", scan);
+      if (aIdx === -1 || aIdx >= closeIdx) {
+        break;
+      }
+      if (aIdx + 2 < closeIdx && isTagBoundary(lower.charCodeAt(aIdx + 2))) {
+        count++;
+      }
+      scan = aIdx + 2;
+    }
+    pos = closeIdx + closeTag.length;
+  }
+
+  return count;
+}
+
+function hasClassToken(
+  attribs: Record<string, string> | undefined,
+  targets: Set<string>,
+): boolean {
+  const cls = attribs?.class;
+  if (!cls) {
+    return false;
+  }
+  return cls.split(/\s+/).some(tok => targets.has(tok.toLowerCase()));
+}
+
+function hasPermalinkLabel(
+  attribs: Record<string, string> | undefined,
+): boolean {
+  if (!attribs) {
+    return false;
+  }
+  for (const key of ["aria-label", "title"]) {
+    const val = attribs[key]?.trim().toLowerCase();
+    if (val && PERMALINK_LABEL_PREFIXES.some(p => val.startsWith(p))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPermalinkOnlyText(text: string): boolean {
+  let visibleGlyphs = 0;
+  for (const ch of text) {
+    if (/\s/.test(ch)) {
+      continue;
+    }
+    const cp = ch.codePointAt(0);
+    if (cp === undefined) {
+      continue;
+    }
+    if (
+      cp === 0x20_0b ||
+      cp === 0x20_0c ||
+      cp === 0x20_0d ||
+      cp === 0x20_60 ||
+      cp === 0xfe_ff ||
+      cp === 0xad ||
+      cp === 0xfe_0e ||
+      cp === 0xfe_0f
+    ) {
+      continue;
+    }
+    const isPua =
+      (cp >= 0xe0_00 && cp <= 0xf8_ff) ||
+      (cp >= 0xf_00_00 && cp <= 0xf_ff_fd) ||
+      (cp >= 0x10_00_00 && cp <= 0x10_ff_fd);
+    const isSymbol =
+      cp === 0xb6 ||
+      cp === 0x23 ||
+      cp === 0xa7 ||
+      cp === 0x1_f5_17 ||
+      cp === 0x26_d3 ||
+      cp === 0x26_93;
+    if (isPua || isSymbol) {
+      visibleGlyphs++;
+      if (visibleGlyphs > 2) {
+        return false;
+      }
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function extractVisibleText(root: AnyNode, skipSrOnly: boolean): string {
+  let out = "";
+  const stack: Array<AnyNode> =
+    "children" in root && Array.isArray(root.children)
+      ? [...root.children].reverse()
+      : [];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) {
+      continue;
+    }
+    if (node.type === "text") {
+      out += node.data;
+      continue;
+    }
+    if (node.type === "tag") {
+      if (node.name.toLowerCase() === "svg") {
+        continue;
+      }
+      if (skipSrOnly && hasClassToken(node.attribs, SR_ONLY_CLASSES)) {
+        continue;
+      }
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        stack.push(node.children[i]);
+      }
+    }
+  }
+  return out;
 }
 
 const forceIncludeMainTags = [
@@ -110,11 +367,16 @@ const forceIncludeMainTags = [
   ".swoogo-agenda",
 ];
 
+interface TransformHtmlFlags {
+  preserveSectionHeaders: boolean;
+  stripPermalinksAndBoilerplate: boolean;
+}
+
 const transformHtmlCheerio = (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
-  preserveSectionHeaders: boolean,
+  flags: TransformHtmlFlags,
 ): string => {
   let soup = load(html);
 
@@ -177,7 +439,7 @@ const transformHtmlCheerio = (
 
     excludeNonMainTags.forEach(tag => {
       const ancestorSelector =
-        preserveSectionHeaders && headerNonMainSelectors.has(tag)
+        flags.preserveSectionHeaders && headerNonMainSelectors.has(tag)
           ? `${mainContentRootSelector}, ${headerContentAncestors}`
           : mainContentRootSelector;
       const elementsToRemove = soup(tag)
@@ -188,6 +450,115 @@ const transformHtmlCheerio = (
     });
 
     soup(emptyNonMainFrames.join(",")).empty();
+
+    if (flags.stripPermalinksAndBoilerplate) {
+      const forceIncludeSelector = forceIncludeMainTags.join(", ");
+
+      soup("h1 a, h2 a, h3 a, h4 a, h5 a, h6 a").each((_, el) => {
+        const $el = soup(el);
+        if (
+          $el.is(forceIncludeSelector) ||
+          $el.find(forceIncludeSelector).length > 0 ||
+          $el.find("img, picture").length > 0
+        ) {
+          return;
+        }
+        const href = (el.attribs.href ?? "").trim();
+        const isFragment = href.startsWith("#");
+        const hasPermClass = hasClassToken(el.attribs, PERMALINK_CLASSES);
+        if (!isFragment && !(hasPermClass && href.includes("#"))) {
+          return;
+        }
+        const visibleText = extractVisibleText(el, false);
+        let shouldRemove = isPermalinkOnlyText(visibleText);
+        if (!shouldRemove && (hasPermClass || hasPermalinkLabel(el.attribs))) {
+          const nonSrText = extractVisibleText(el, true);
+          if (isPermalinkOnlyText(nonSrText)) {
+            const heading = $el.closest("h1, h2, h3, h4, h5, h6")[0];
+            if (
+              heading &&
+              extractVisibleText(heading, true).trim().length >
+                nonSrText.trim().length
+            ) {
+              shouldRemove = true;
+            }
+          }
+        }
+        if (shouldRemove) {
+          $el.remove();
+        }
+      });
+
+      soup('.sl-heading-wrapper > a.sl-anchor-link[href^="#"]').each(
+        (_, el) => {
+          const $el = soup(el);
+          if (
+            $el.is(forceIncludeSelector) ||
+            $el.find(forceIncludeSelector).length > 0 ||
+            $el.find("img, picture").length > 0
+          ) {
+            return;
+          }
+          if (isPermalinkOnlyText(extractVisibleText(el, true))) {
+            $el.remove();
+          }
+        },
+      );
+
+      soup('a[href^="#"]').each((_, el) => {
+        const $el = soup(el);
+        if (
+          $el.closest("pre, code").length > 0 ||
+          $el.parents(mainContentRootSelector).length > 0 ||
+          $el.is(forceIncludeSelector) ||
+          $el.find(forceIncludeSelector).length > 0 ||
+          $el.find("img, picture").length > 0
+        ) {
+          return;
+        }
+        const byClass = hasClassToken(el.attribs, SKIP_LINK_CLASSES);
+        const byText =
+          !byClass &&
+          SKIP_LINK_TEXTS.has(
+            extractVisibleText(el, false)
+              .replaceAll(/\s+/g, " ")
+              .trim()
+              .toLowerCase(),
+          );
+        if (byClass || byText) {
+          $el.remove();
+        }
+      });
+
+      soup(BOILERPLATE_MAIN_SELECTOR).each((_, el) => {
+        const $el = soup(el);
+        if (
+          $el.parents(mainContentRootSelector).length > 0 ||
+          $el.is(forceIncludeSelector) ||
+          $el.find(forceIncludeSelector).length > 0 ||
+          $el.is(BOILERPLATE_PROTECTED_DESCENDANTS) ||
+          $el.find(BOILERPLATE_PROTECTED_DESCENDANTS).length > 0
+        ) {
+          return;
+        }
+        $el.remove();
+      });
+
+      const outsideAncestorSelector = `${mainContentRootSelector}, ${headerContentAncestors}`;
+      soup(BOILERPLATE_OUTSIDE_CONTENT_SELECTOR).each((_, el) => {
+        const $el = soup(el);
+        if (
+          $el.parents(outsideAncestorSelector).length > 0 ||
+          $el.is(forceIncludeSelector) ||
+          $el.find(forceIncludeSelector).length > 0 ||
+          $el.is(BOILERPLATE_PROTECTED_DESCENDANTS) ||
+          $el.find(BOILERPLATE_PROTECTED_DESCENDANTS).length > 0
+        ) {
+          return;
+        }
+        $el.remove();
+      });
+    }
   }
 
   // always return biggest image
@@ -237,7 +608,7 @@ const transformHtmlSingle = async (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
-  preserveSectionHeaders: boolean,
+  flags: TransformHtmlFlags,
   suppressFallbackWarn = false,
 ): Promise<string> => {
   try {
@@ -251,7 +622,8 @@ const transformHtmlSingle = async (
         .map(x => x.trim())
         .filter(x => x.length !== 0),
       onlyMainContent: scrapeOptions.onlyMainContent,
-      preserveSectionHeaders,
+      preserveSectionHeaders: flags.preserveSectionHeaders,
+      stripPermalinksAndBoilerplate: flags.stripPermalinksAndBoilerplate,
     });
   } catch (error: unknown) {
     if (!suppressFallbackWarn) {
@@ -266,7 +638,7 @@ const transformHtmlSingle = async (
     }
   }
 
-  return transformHtmlCheerio(html, url, scrapeOptions, preserveSectionHeaders);
+  return transformHtmlCheerio(html, url, scrapeOptions, flags);
 };
 
 const runSectionHeadersShadow = async (
@@ -274,13 +646,14 @@ const runSectionHeadersShadow = async (
   url: string,
   scrapeOptions: ScrapeOptions,
   baseline: string,
+  stripPermalinksAndBoilerplate: boolean,
 ): Promise<void> => {
   const startedAt = performance.now();
   const candidate = await transformHtmlSingle(
     html,
     url,
     scrapeOptions,
-    true,
+    { preserveSectionHeaders: true, stripPermalinksAndBoilerplate },
     true,
   );
   const shadowDurationMs =
@@ -309,31 +682,95 @@ const runSectionHeadersShadow = async (
   }
 };
 
+const runBoilerplateShadow = async (
+  html: string,
+  url: string,
+  scrapeOptions: ScrapeOptions,
+  baseline: string,
+  preserveSectionHeaders: boolean,
+): Promise<void> => {
+  const startedAt = performance.now();
+  const candidate = await transformHtmlSingle(
+    html,
+    url,
+    scrapeOptions,
+    { preserveSectionHeaders, stripPermalinksAndBoilerplate: true },
+    true,
+  );
+  const shadowDurationMs =
+    Math.round((performance.now() - startedAt) * 100) / 100;
+
+  if (candidate !== baseline) {
+    const baselineHeadingCount = countTagMatches(baseline, HEADING_TAG_RE);
+    const candidateHeadingCount = countTagMatches(candidate, HEADING_TAG_RE);
+    const baselineHeadingAnchorCount = countHeadingAnchors(baseline);
+    const candidateHeadingAnchorCount = countHeadingAnchors(candidate);
+
+    logger.info("only_main_content_boilerplate_shadow", {
+      canonicalLog: "only_main_content_boilerplate_shadow",
+      mode: "shadow",
+      baseline_html_len: baseline.length,
+      candidate_html_len: candidate.length,
+      html_len_delta: candidate.length - baseline.length,
+      baseline_heading_count: baselineHeadingCount,
+      candidate_heading_count: candidateHeadingCount,
+      heading_count_delta: candidateHeadingCount - baselineHeadingCount,
+      baseline_heading_anchor_count: baselineHeadingAnchorCount,
+      candidate_heading_anchor_count: candidateHeadingAnchorCount,
+      permalink_anchors_stripped: Math.max(
+        0,
+        baselineHeadingAnchorCount - candidateHeadingAnchorCount,
+      ),
+      shadow_duration_ms: shadowDurationMs,
+    });
+  }
+};
+
 export const htmlTransform = async (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
 ) => {
   if (!scrapeOptions.onlyMainContent) {
-    return transformHtmlSingle(html, url, scrapeOptions, false);
+    return transformHtmlSingle(html, url, scrapeOptions, {
+      preserveSectionHeaders: false,
+      stripPermalinksAndBoilerplate: false,
+    });
   }
 
-  const mode = getOnlyMainContentSectionHeadersMode();
-  if (mode === "enforce") {
-    return transformHtmlSingle(html, url, scrapeOptions, true);
-  }
+  const sectionHeadersMode = getOnlyMainContentSectionHeadersMode();
+  const boilerplateMode = getOnlyMainContentBoilerplateMode();
+  const enforceSectionHeaders = sectionHeadersMode === "enforce";
+  const enforceBoilerplate = boilerplateMode === "enforce";
 
-  const baseline = await transformHtmlSingle(html, url, scrapeOptions, false);
+  const baseline = await transformHtmlSingle(html, url, scrapeOptions, {
+    preserveSectionHeaders: enforceSectionHeaders,
+    stripPermalinksAndBoilerplate: enforceBoilerplate,
+  });
 
   if (
-    mode === "shadow" &&
+    sectionHeadersMode === "shadow" &&
     HAS_MAIN_OR_ARTICLE_RE.test(html) &&
     HAS_HEADER_CANDIDATE_RE.test(html)
   ) {
     // Run detached so shadow comparison never adds latency to the scrape path.
-    void runSectionHeadersShadow(html, url, scrapeOptions, baseline).catch(
-      () => {},
-    );
+    void runSectionHeadersShadow(
+      html,
+      url,
+      scrapeOptions,
+      baseline,
+      enforceBoilerplate,
+    ).catch(() => {});
+  }
+
+  if (boilerplateMode === "shadow" && HAS_BOILERPLATE_CANDIDATE_RE.test(html)) {
+    void runBoilerplateShadow(
+      html,
+      url,
+      scrapeOptions,
+      baseline,
+      enforceSectionHeaders,
+    ).catch(() => {});
   }
 
   return baseline;

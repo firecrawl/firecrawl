@@ -400,6 +400,320 @@ const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
   ".swoogo-agenda",
 ];
 
+static FORCE_INCLUDE_SELECTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile(&FORCE_INCLUDE_MAIN_TAGS.join(", ")).ok());
+
+static BOILERPLATE_PROTECTED_DESCENDANTS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile("main, article, h1").ok());
+
+static MEDIA_SELECTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile("img, picture").ok());
+
+static CODE_ANCESTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile("pre, code").ok());
+
+static HEADING_ANCESTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile("h1, h2, h3, h4, h5, h6").ok());
+
+const PERMALINK_CLASSES: [&str; 9] = [
+  "headerlink",
+  "header-anchor",
+  "anchor",
+  "anchor-link",
+  "hash-link",
+  "doc-anchor",
+  "mdx-header-anchor",
+  "td-heading-self-link",
+  "sl-anchor-link",
+];
+
+const PERMALINK_LABEL_PREFIXES: [&str; 10] = [
+  "permanent link",
+  "permalink",
+  "link to this heading",
+  "link to this section",
+  "link for this heading",
+  "direct link to",
+  "navigate to header",
+  "heading self-link",
+  "anchor link",
+  "section titled",
+];
+
+const SKIP_LINK_CLASSES: [&str; 10] = [
+  "skip-link",
+  "skip-to-content",
+  "skip-to-content-link",
+  "skip-main-content",
+  "sl-skip-link",
+  "md-skip",
+  "vpskiplink",
+  "mw-jump-link",
+  "sr-only",
+  "visually-hidden",
+];
+
+const SKIP_LINK_TEXTS: [&str; 14] = [
+  "skip to content",
+  "skip to main content",
+  "skip to main",
+  "skip to primary content",
+  "skip to page content",
+  "skip to article",
+  "skip to article content",
+  "skip to navigation",
+  "skip to search",
+  "skip navigation",
+  "jump to content",
+  "jump to main content",
+  "jump to navigation",
+  "jump to search",
+];
+
+const SR_ONLY_CLASSES: [&str; 2] = ["sr-only", "visually-hidden"];
+
+const BOILERPLATE_MAIN_SELECTOR: &str = concat!(
+  "[role=\"navigation\"], ",
+  "[role=\"complementary\"], ",
+  ".breadcrumb, ",
+  "#breadcrumb, ",
+  "[aria-label=\"Breadcrumb\" i], ",
+  "[aria-label=\"Breadcrumbs\" i], ",
+  "[aria-label=\"Table of contents\" i], ",
+  "[aria-label=\"On this page\" i], ",
+  "#table-of-contents, ",
+  ".table-of-contents, ",
+  ".theme-doc-toc-mobile, ",
+  ".theme-doc-toc-desktop, ",
+  ".bd-toc, ",
+  "[data-agent-docs-index], ",
+  ".sr-only[aria-hidden=\"true\"], ",
+  ".visually-hidden[aria-hidden=\"true\"], ",
+  "#chat-assistant-sheet",
+);
+
+const BOILERPLATE_OUTSIDE_CONTENT_SELECTOR: &str = "[role=\"banner\"], [role=\"contentinfo\"]";
+
+fn has_class_token(el: &kuchikiki::ElementData, targets: &[&str]) -> bool {
+  el.attributes.borrow().get("class").is_some_and(|cls| {
+    cls.split_whitespace().any(|tok| {
+      targets
+        .iter()
+        .any(|target| tok.eq_ignore_ascii_case(target))
+    })
+  })
+}
+
+fn has_permalink_label(el: &kuchikiki::ElementData) -> bool {
+  let attrs = el.attributes.borrow();
+  for key in ["aria-label", "title"] {
+    if let Some(val) = attrs.get(key) {
+      let normalized = val.trim().to_ascii_lowercase();
+      if PERMALINK_LABEL_PREFIXES
+        .iter()
+        .any(|prefix| normalized.starts_with(prefix))
+      {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn is_permalink_only_text(text: &str) -> bool {
+  let mut visible_glyphs: usize = 0;
+  for ch in text.chars() {
+    if ch.is_whitespace() {
+      continue;
+    }
+    let cp = ch as u32;
+    if matches!(
+      cp,
+      0x200B | 0x200C | 0x200D | 0x2060 | 0xFEFF | 0x00AD | 0xFE0E | 0xFE0F
+    ) {
+      continue;
+    }
+    let is_pua = matches!(cp, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD);
+    let is_symbol = matches!(cp, 0x00B6 | 0x0023 | 0x00A7 | 0x1F517 | 0x26D3 | 0x2693);
+    if is_pua || is_symbol {
+      visible_glyphs += 1;
+      if visible_glyphs > 2 {
+        return false;
+      }
+      continue;
+    }
+    return false;
+  }
+  true
+}
+
+fn extract_visible_text(root: &NodeRef, skip_sr_only: bool) -> String {
+  let mut out = String::new();
+  let mut stack: Vec<NodeRef> = root.children().collect();
+  stack.reverse();
+  while let Some(node) = stack.pop() {
+    if let Some(text) = node.as_text() {
+      out.push_str(&text.borrow());
+      continue;
+    }
+    if let Some(el) = node.as_element() {
+      if el.name.local.eq_ignore_ascii_case("svg") {
+        continue;
+      }
+      if skip_sr_only && has_class_token(el, &SR_ONLY_CLASSES) {
+        continue;
+      }
+      let children: Vec<NodeRef> = node.children().collect();
+      for child in children.into_iter().rev() {
+        stack.push(child);
+      }
+    }
+  }
+  out
+}
+
+fn normalize_whitespace_lower(text: &str) -> String {
+  text
+    .split_whitespace()
+    .collect::<Vec<_>>()
+    .join(" ")
+    .to_ascii_lowercase()
+}
+
+fn matches_self_or_descendant(
+  el: &kuchikiki::NodeDataRef<kuchikiki::ElementData>,
+  selectors: &LazyLock<Option<Selectors>>,
+) -> bool {
+  selectors
+    .as_ref()
+    .is_some_and(|s| s.matches(el) || el.as_node().descendants().elements().any(|d| s.matches(&d)))
+}
+
+fn has_ancestor_matching(
+  el: &kuchikiki::NodeDataRef<kuchikiki::ElementData>,
+  selectors: &LazyLock<Option<Selectors>>,
+) -> bool {
+  selectors
+    .as_ref()
+    .is_some_and(|s| el.as_node().ancestors().elements().any(|a| s.matches(&a)))
+}
+
+fn strip_heading_permalinks_and_boilerplate(
+  document: &NodeRef,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+  let heading_anchors: Vec<_> = document
+    .select("h1 a, h2 a, h3 a, h4 a, h5 a, h6 a")
+    .map_err(|_| "Failed to select heading anchors")?
+    .collect();
+  for anchor in heading_anchors {
+    if matches_self_or_descendant(&anchor, &FORCE_INCLUDE_SELECTORS)
+      || matches_self_or_descendant(&anchor, &MEDIA_SELECTORS)
+    {
+      continue;
+    }
+    let href = anchor
+      .attributes
+      .borrow()
+      .get("href")
+      .map(|s| s.trim().to_string())
+      .unwrap_or_default();
+    let is_fragment = href.starts_with('#');
+    let has_perm_class = has_class_token(&anchor, &PERMALINK_CLASSES);
+    if !is_fragment && !(has_perm_class && href.contains('#')) {
+      continue;
+    }
+    let visible = extract_visible_text(anchor.as_node(), false);
+    let mut should_remove = is_permalink_only_text(&visible);
+    if !should_remove && (has_perm_class || has_permalink_label(&anchor)) {
+      let non_sr = extract_visible_text(anchor.as_node(), true);
+      if is_permalink_only_text(&non_sr) {
+        let heading = anchor
+          .as_node()
+          .ancestors()
+          .elements()
+          .find(|a| HEADING_ANCESTORS.as_ref().is_some_and(|s| s.matches(a)));
+        if let Some(heading) = heading {
+          let heading_text = extract_visible_text(heading.as_node(), true);
+          if heading_text.trim().len() > non_sr.trim().len() {
+            should_remove = true;
+          }
+        }
+      }
+    }
+    if should_remove {
+      anchor.as_node().detach();
+    }
+  }
+
+  let sibling_anchors: Vec<_> = document
+    .select(".sl-heading-wrapper > a.sl-anchor-link[href^=\"#\"]")
+    .map_err(|_| "Failed to select sibling heading anchors")?
+    .collect();
+  for anchor in sibling_anchors {
+    if matches_self_or_descendant(&anchor, &FORCE_INCLUDE_SELECTORS)
+      || matches_self_or_descendant(&anchor, &MEDIA_SELECTORS)
+    {
+      continue;
+    }
+    if is_permalink_only_text(&extract_visible_text(anchor.as_node(), true)) {
+      anchor.as_node().detach();
+    }
+  }
+
+  let fragment_links: Vec<_> = document
+    .select("a[href^=\"#\"]")
+    .map_err(|_| "Failed to select fragment links")?
+    .collect();
+  for link in fragment_links {
+    if has_ancestor_matching(&link, &CODE_ANCESTORS)
+      || has_ancestor_matching(&link, &MAIN_CONTENT_ROOT_SELECTORS)
+      || matches_self_or_descendant(&link, &FORCE_INCLUDE_SELECTORS)
+      || matches_self_or_descendant(&link, &MEDIA_SELECTORS)
+    {
+      continue;
+    }
+    let by_class = has_class_token(&link, &SKIP_LINK_CLASSES);
+    let by_text = !by_class && {
+      let normalized = normalize_whitespace_lower(&extract_visible_text(link.as_node(), false));
+      SKIP_LINK_TEXTS.contains(&normalized.as_str())
+    };
+    if by_class || by_text {
+      link.as_node().detach();
+    }
+  }
+
+  let boilerplate_nodes: Vec<_> = document
+    .select(BOILERPLATE_MAIN_SELECTOR)
+    .map_err(|_| "Failed to select boilerplate nodes")?
+    .collect();
+  for node in boilerplate_nodes {
+    if has_ancestor_matching(&node, &MAIN_CONTENT_ROOT_SELECTORS)
+      || matches_self_or_descendant(&node, &FORCE_INCLUDE_SELECTORS)
+      || matches_self_or_descendant(&node, &BOILERPLATE_PROTECTED_DESCENDANTS)
+    {
+      continue;
+    }
+    node.as_node().detach();
+  }
+
+  let outside_landmarks: Vec<_> = document
+    .select(BOILERPLATE_OUTSIDE_CONTENT_SELECTOR)
+    .map_err(|_| "Failed to select landmark boilerplate nodes")?
+    .collect();
+  for node in outside_landmarks {
+    if has_ancestor_matching(&node, &MAIN_CONTENT_ROOT_SELECTORS)
+      || has_ancestor_matching(&node, &HEADER_CONTENT_ANCESTORS)
+      || matches_self_or_descendant(&node, &FORCE_INCLUDE_SELECTORS)
+      || matches_self_or_descendant(&node, &BOILERPLATE_PROTECTED_DESCENDANTS)
+    {
+      continue;
+    }
+    node.as_node().detach();
+  }
+
+  Ok(())
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TransformHtmlOptions {
   pub html: String,
@@ -411,6 +725,8 @@ pub struct TransformHtmlOptions {
   pub only_main_content: bool,
   #[serde(default)]
   pub preserve_section_headers: bool,
+  #[serde(default)]
+  pub strip_permalinks_and_boilerplate: bool,
 }
 
 struct ImageSource {
@@ -556,6 +872,10 @@ pub fn transform_document(
           child.detach();
         }
       }
+    }
+
+    if opts.strip_permalinks_and_boilerplate {
+      strip_heading_permalinks_and_boilerplate(&document)?;
     }
   }
 
@@ -1038,6 +1358,15 @@ mod tests {
     only_main_content: bool,
     preserve_section_headers: bool,
   ) -> String {
+    transform_with_options(html, only_main_content, preserve_section_headers, false)
+  }
+
+  fn transform_with_options(
+    html: &str,
+    only_main_content: bool,
+    preserve_section_headers: bool,
+    strip_permalinks_and_boilerplate: bool,
+  ) -> String {
     transform_html(TransformHtmlOptions {
       html: html.to_string(),
       url: "https://example.com".to_string(),
@@ -1045,6 +1374,7 @@ mod tests {
       exclude_tags: Vec::new(),
       only_main_content,
       preserve_section_headers,
+      strip_permalinks_and_boilerplate,
     })
     .expect("transform_html should succeed")
   }
@@ -1269,5 +1599,119 @@ mod tests {
       elapsed < std::time::Duration::from_secs(2),
       "post_process_markdown_text took too long ({elapsed:?}) on repeated unclosed markers"
     );
+  }
+
+  #[test]
+  fn strips_heading_permalink_anchors_while_preserving_inline_heading_links() {
+    let html = r##"
+      <html>
+        <body>
+          <main>
+            <h1 id="contributing">Contributing to MkDocs<a class="headerlink" href="#contributing" title="Permanent link"></a></h1>
+            <h2 id="intro">Introduction <a class="header-anchor" href="#intro" aria-label="Permalink to Introduction">&#8203;</a></h2>
+            <h2 id="install">Install<a class="headerlink" href="#install" title="Link to this heading">¶</a></h2>
+            <h2 id="api"><a class="anchor-link" href="#api" aria-label="Navigate to header: API"></a><span>API</span></h2>
+            <h3 id="overview">Overview <a href="#overview" title="Go to Overview">¶</a></h3>
+            <h3 id="rustdoc"><a class="doc-anchor" href="#rustdoc">§</a>Traits</h3>
+            <h2 id="sr-anchor">Section <a class="anchor" href="#sr-anchor"><span class="sr-only">Permalink to Section</span><svg></svg></a></h2>
+            <div class="sl-heading-wrapper"><h2 id="quick">Quick Start</h2><a class="sl-anchor-link" href="#quick"><span class="sr-only">Section titled Quick Start</span></a></div>
+            <h2 id="mdn"><a class="heading-anchor" href="#mdn">Try it</a></h2>
+            <h2>Using <a href="#config">Config</a> options</h2>
+            <h2><a href="https://example.com/guide">External Guide</a></h2>
+            <h3><a href="#logo"><img src="/logo.png" alt="Logo" /></a></h3>
+          </main>
+        </body>
+      </html>
+    "##;
+
+    let cleaned = transform_with_options(html, true, false, true);
+    assert!(cleaned.contains("Contributing to MkDocs"));
+    assert!(cleaned.contains("Introduction"));
+    assert!(cleaned.contains("Install"));
+    assert!(cleaned.contains("API"));
+    assert!(cleaned.contains("Overview"));
+    assert!(cleaned.contains("Traits"));
+    assert!(cleaned.contains("Section"));
+    assert!(cleaned.contains("Quick Start"));
+    assert!(!cleaned.contains("headerlink"));
+    assert!(!cleaned.contains("header-anchor"));
+    assert!(!cleaned.contains("anchor-link"));
+    assert!(!cleaned.contains("doc-anchor"));
+    assert!(!cleaned.contains("sl-anchor-link"));
+    assert!(!cleaned.contains(""));
+    assert!(!cleaned.contains("¶"));
+    assert!(!cleaned.contains("§"));
+    assert!(!cleaned.contains("Permalink to Section"));
+    assert!(!cleaned.contains("Section titled Quick Start"));
+    // Real links inside headings stay intact.
+    assert!(cleaned.contains("Try it"));
+    assert!(cleaned.contains("Config"));
+    assert!(cleaned.contains("External Guide"));
+    assert!(cleaned.contains("logo.png"));
+
+    // Legacy mode leaves heading anchors untouched.
+    let legacy = transform_with_options(html, true, false, false);
+    assert!(legacy.contains("headerlink"));
+    assert!(legacy.contains("header-anchor"));
+  }
+
+  #[test]
+  fn strips_skip_links_and_leading_boilerplate_while_preserving_main_content() {
+    let html = r##"
+      <html>
+        <body>
+          <blockquote class="sr-only select-none" data-agent-docs-index="true" aria-hidden="true">
+            <h2>Documentation Index</h2>
+            <p>Fetch the complete documentation index at: <a href="/llms.txt">/llms.txt</a></p>
+          </blockquote>
+          <a href="#content" class="skip-link">Skip to main content</a>
+          <a href="#VPContent" class="sr-only">Skip to content</a>
+          <a href="#body">Jump to content</a>
+          <div class="related" role="navigation" aria-label="Related">
+            <h3>Navigation</h3>
+            <ul><li><a href="/index">index</a></li></ul>
+          </div>
+          <div class="bs-sidebar" role="complementary">
+            <ul><li><a href="#section-1">Section 1</a></li></ul>
+          </div>
+          <div class="announcement" role="banner">Site banner notice</div>
+          <div id="table-of-contents">On this page: Section 1</div>
+          <div id="chat-assistant-sheet">Assistant AI responses</div>
+          <ul class="breadcrumb"><li>Home</li><li>Docs</li></ul>
+          <main id="content">
+            <h1>Real Page Title</h1>
+            <p>Primary documentation prose that must be preserved.</p>
+            <p>See <a href="#details">details below</a> for more.</p>
+            <div role="banner"><p>Banner inside main stays</p></div>
+          </main>
+          <div role="complementary">
+            <h1>Protected wrapper heading</h1>
+            <p>Never strip containers holding h1 or main.</p>
+          </div>
+        </body>
+      </html>
+    "##;
+
+    let cleaned = transform_with_options(html, true, false, true);
+    assert!(cleaned.contains("Real Page Title"));
+    assert!(cleaned.contains("Primary documentation prose that must be preserved."));
+    assert!(cleaned.contains("details below"));
+    assert!(cleaned.contains("Banner inside main stays"));
+    assert!(cleaned.contains("Protected wrapper heading"));
+    assert!(!cleaned.contains("Documentation Index"));
+    assert!(!cleaned.contains("Skip to main content"));
+    assert!(!cleaned.contains("Skip to content"));
+    assert!(!cleaned.contains("Jump to content"));
+    assert!(!cleaned.contains("Navigation"));
+    assert!(!cleaned.contains("Section 1"));
+    assert!(!cleaned.contains("Site banner notice"));
+    assert!(!cleaned.contains("On this page"));
+    assert!(!cleaned.contains("Assistant AI responses"));
+    assert!(!cleaned.contains("Home"));
+
+    // onlyMainContent: false leaves boilerplate intact.
+    let full = transform_with_options(html, false, false, true);
+    assert!(full.contains("Documentation Index"));
+    assert!(full.contains("Skip to main content"));
   }
 }

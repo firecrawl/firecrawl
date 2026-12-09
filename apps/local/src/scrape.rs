@@ -726,6 +726,7 @@ fn process_html(
         exclude_tags,
         only_main_content: only_main,
         preserve_section_headers: false,
+        strip_permalinks_and_boilerplate: false,
       },
     )
   };
