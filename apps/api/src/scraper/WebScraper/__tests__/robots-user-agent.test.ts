@@ -60,6 +60,7 @@ describe("crawlToCrawler robotsUserAgent flag gating", () => {
     expect(crawler.isRobotsAllowed("https://example.com/private")).toBe(false);
 
     await crawler.getRobotsTxt();
+    expect(scrapeURL).toHaveBeenCalledTimes(1);
     const scrapeOpts = vi.mocked(scrapeURL).mock.calls[0]?.[2];
     expect(scrapeOpts?.headers?.["User-Agent"]).toBeUndefined();
   });
@@ -99,6 +100,7 @@ describe("crawlToCrawler robotsUserAgent flag gating", () => {
     expect(crawler.isRobotsAllowed("https://example.com/private")).toBe(true);
 
     await crawler.getRobotsTxt();
+    expect(scrapeURL).toHaveBeenCalledTimes(1);
     const scrapeOpts = vi.mocked(scrapeURL).mock.calls[0]?.[2];
     expect(scrapeOpts?.headers?.["User-Agent"]).toBe("CustomBot");
   });
