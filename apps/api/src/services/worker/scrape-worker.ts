@@ -1650,7 +1650,7 @@ async function processKickoffSitemapJob(
     const results = await scrapeSitemap({
       url: job.data.sitemapUrl,
       maxAge: 48 * 60 * 60 * 1000,
-      zeroDataRetention: ctx.zeroDataRetention,
+      zeroDataRetention: ctx.zeroDataRetention || crawler.zeroDataRetention,
       usOnly: crawler.usOnly,
       location: job.data.location,
       crawlId: job.data.crawl_id,
