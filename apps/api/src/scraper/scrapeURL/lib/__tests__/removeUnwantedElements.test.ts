@@ -71,4 +71,45 @@ describe("htmlTransform cheerio fallback", () => {
     expect(mainOnly).toContain("Kept dialog main");
     expect(mainOnly).toContain("Kept self main");
   });
+
+  it("preserves headers inside main and article while stripping top-level headers and non-header chrome", async () => {
+    const html = `
+      <html>
+        <body>
+          <header><h1>Site Banner</h1></header>
+          <div class="header"><p>Topbar class header</p></div>
+          <main>
+            <header id="header"><h1>Main Page Title</h1></header>
+            <div class="header"><h2>Section Header</h2></div>
+            <nav><a href="/a">In-main nav</a></nav>
+            <div class="breadcrumbs">Home / Docs</div>
+            <div class="ad">In-main ad</div>
+            <p>Main body</p>
+          </main>
+          <article>
+            <header><h1>Article Title</h1></header>
+            <div class="share">Share links</div>
+            <p>Article body</p>
+          </article>
+        </body>
+      </html>
+    `;
+
+    const mainOnly = await htmlTransform(
+      html,
+      "https://example.com",
+      baseOptions,
+    );
+    expect(mainOnly).toContain("Main Page Title");
+    expect(mainOnly).toContain("Section Header");
+    expect(mainOnly).toContain("Article Title");
+    expect(mainOnly).toContain("Main body");
+    expect(mainOnly).toContain("Article body");
+    expect(mainOnly).not.toContain("Site Banner");
+    expect(mainOnly).not.toContain("Topbar class header");
+    expect(mainOnly).not.toContain("In-main nav");
+    expect(mainOnly).not.toContain("Home / Docs");
+    expect(mainOnly).not.toContain("In-main ad");
+    expect(mainOnly).not.toContain("Share links");
+  });
 });

@@ -68,6 +68,10 @@ const emptyNonMainFrames = [
 // CMS-declared main content containers: nothing inside them is stripped as non-main.
 const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
 
+// Headers inside main or article are section headers, not site-wide banners.
+const headerNonMainSelectors = new Set(["header", ".header", "#header"]);
+const headerContentAncestors = "main, article";
+
 const forceIncludeMainTags = [
   "#main",
   ...mainContentRoots,
@@ -167,13 +171,15 @@ export const htmlTransform = async (
     const forceIncludeFilter = forceIncludeMainTags
       .map(x => `:not(${x}):not(:has(${x}))`)
       .join("");
+    const mainContentRootSelector = mainContentRoots.join(",");
 
     excludeNonMainTags.forEach(tag => {
+      const ancestorSelector = headerNonMainSelectors.has(tag)
+        ? `${mainContentRootSelector}, ${headerContentAncestors}`
+        : mainContentRootSelector;
       const elementsToRemove = soup(tag)
         .filter(forceIncludeFilter)
-        .filter(
-          (_, el) => soup(el).parents(mainContentRoots.join(",")).length === 0,
-        );
+        .filter((_, el) => soup(el).parents(ancestorSelector).length === 0);
 
       elementsToRemove.remove();
     });
