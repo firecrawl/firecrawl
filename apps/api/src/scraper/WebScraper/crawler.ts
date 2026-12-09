@@ -1,4 +1,3 @@
-import { AxiosError } from "axios";
 import { config } from "../../config";
 import { load } from "cheerio"; // rustified
 import { URL } from "node:url";
@@ -958,11 +957,12 @@ export class WebCrawler {
     mock?: string,
     maxAge?: number,
   ): Promise<number> {
-    const sitemapUrl =
+    const isExplicitSitemap =
       url.toLowerCase().endsWith(".xml") ||
-      url.toLowerCase().endsWith(".xml.gz")
-        ? url
-        : `${url}${url.endsWith("/") ? "" : "/"}sitemap.xml`;
+      url.toLowerCase().endsWith(".xml.gz");
+    const sitemapUrl = isExplicitSitemap
+      ? url
+      : `${url}${url.endsWith("/") ? "" : "/"}sitemap.xml`;
 
     this.logger.debug("Trying to fetch sitemap links", {
       method: "tryFetchSitemapLinks",
@@ -973,135 +973,15 @@ export class WebCrawler {
       isGzUrl: url.endsWith(".xml.gz"),
     });
 
-    let sitemapCount: number = 0;
-
-    // Try to get sitemap from the provided URL first
-    try {
-      sitemapCount = await getLinksFromSitemap(
-        {
-          sitemapUrl,
-          urlsHandler,
-          mode: "fire-engine",
-          maxAge,
-          zeroDataRetention: this.zeroDataRetention,
-          location: this.location,
-          usOnly: this.usOnly,
-          headers: this.headers,
-        },
-        this.logger,
-        this.jobId,
-        this.sitemapsHit,
-        abort,
-        mock,
-      );
-    } catch (error: unknown) {
-      if (error instanceof ScrapeJobTimeoutError) {
-        throw error;
-      } else {
-        this.logger.debug(`Failed to fetch sitemap from ${sitemapUrl}`, {
-          method: "tryFetchSitemapLinks",
-          sitemapUrl,
-          error,
-        });
-      }
-    }
-
-    // If this is a subdomain, also try to get sitemap from the main domain
-    try {
-      const urlObj = new URL(url);
-      const hostname = urlObj.hostname;
-
-      // Skip subdomain logic for IP addresses (IPv4 or IPv6)
-      const isIPv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
-      const isIPv6 = hostname.includes(":");
-      if (isIPv4 || isIPv6) {
-        // IP addresses don't have subdomains, skip this logic
-      } else {
-        // Resolve the registrable domain via the public suffix list rather than
-        // taking the last two labels: multi-part suffixes (co.uk, co.il, co.jp,
-        // com.au) have three labels, so slicing produced the bare suffix and we
-        // ended up requesting https://co.il/sitemap.xml, which cannot resolve.
-        // Returns null for hosts with no registrable domain (e.g. localhost).
-        const mainDomain = extractBaseDomain(url);
-
-        // Only worth a second fetch when the host actually *is* a subdomain of
-        // that domain; skip www, which serves the same sitemap.
-        if (
-          mainDomain &&
-          mainDomain !== hostname &&
-          hostname !== `www.${mainDomain}`
-        ) {
-          const mainDomainUrl = `${urlObj.protocol}//${mainDomain}`;
-          const mainDomainSitemapUrl = `${mainDomainUrl}/sitemap.xml`;
-
-          try {
-            // Get all links from the main domain's sitemap
-            sitemapCount += await getLinksFromSitemap(
-              {
-                sitemapUrl: mainDomainSitemapUrl,
-                urlsHandler(urls) {
-                  return urlsHandler(
-                    urls.filter(link => {
-                      try {
-                        const linkUrl = new URL(link);
-                        // Match on a DNS-label boundary so sibling hosts that
-                        // share a suffix of the final label are excluded while
-                        // real child subdomains still pass.
-                        return (
-                          linkUrl.hostname === hostname ||
-                          linkUrl.hostname.endsWith(`.${hostname}`)
-                        );
-                      } catch {
-                        return false;
-                      }
-                    }),
-                  );
-                },
-                mode: "fire-engine",
-                maxAge,
-                zeroDataRetention: this.zeroDataRetention,
-                location: this.location,
-                usOnly: this.usOnly,
-                headers: this.headers,
-              },
-              this.logger,
-              this.jobId,
-              this.sitemapsHit,
-              abort,
-              mock,
-            );
-          } catch (error: unknown) {
-            if (error instanceof ScrapeJobTimeoutError) {
-              throw error;
-            } else {
-              this.logger.debug(
-                `Failed to fetch main domain sitemap from ${mainDomainSitemapUrl}`,
-                { method: "tryFetchSitemapLinks", mainDomainSitemapUrl, error },
-              );
-            }
-          }
-        }
-      }
-    } catch (error: unknown) {
-      if (error instanceof ScrapeJobTimeoutError) {
-        throw error;
-      } else {
-        this.logger.debug(`Error processing main domain sitemap`, {
-          method: "tryFetchSitemapLinks",
-          url,
-          error,
-        });
-      }
-    }
-
-    // If no sitemap found yet, try the baseUrl as a last resort
-    if (sitemapCount === 0) {
-      const baseUrlSitemap = `${this.baseUrl}/sitemap.xml`;
+    const fetchSitemap = async (
+      targetSitemapUrl: string,
+      handler: (urls: Array<string>) => void | Promise<void> = urlsHandler,
+    ): Promise<number> => {
       try {
-        sitemapCount += await getLinksFromSitemap(
+        return await getLinksFromSitemap(
           {
-            sitemapUrl: baseUrlSitemap,
-            urlsHandler,
+            sitemapUrl: targetSitemapUrl,
+            urlsHandler: handler,
             mode: "fire-engine",
             maxAge,
             zeroDataRetention: this.zeroDataRetention,
@@ -1118,34 +998,96 @@ export class WebCrawler {
       } catch (error: unknown) {
         if (error instanceof ScrapeJobTimeoutError) {
           throw error;
-        } else {
-          this.logger.debug(`Failed to fetch sitemap from ${baseUrlSitemap}`, {
-            method: "tryFetchSitemapLinks",
-            sitemapUrl: baseUrlSitemap,
-            error,
-          });
-          if (error instanceof AxiosError && error.response?.status === 404) {
-            // ignore 404
-          } else {
-            sitemapCount += await getLinksFromSitemap(
-              {
-                sitemapUrl: baseUrlSitemap,
-                urlsHandler,
-                mode: "fire-engine",
-                maxAge,
-                zeroDataRetention: this.zeroDataRetention,
-                location: this.location,
-                usOnly: this.usOnly,
-                headers: this.headers,
-              },
-              this.logger,
-              this.jobId,
-              this.sitemapsHit,
-              abort,
-              mock,
-            );
-          }
         }
+        this.logger.debug("Failed to fetch sitemap", {
+          method: "tryFetchSitemapLinks",
+          sitemapUrl: targetSitemapUrl,
+          error,
+        });
+        return 0;
+      }
+    };
+
+    let sitemapCount = await fetchSitemap(sitemapUrl);
+
+    let urlObj: URL | null = null;
+    try {
+      urlObj = new URL(url);
+    } catch {
+      // Invalid URL; skip origin and main-domain fallbacks
+    }
+
+    if (urlObj && !isExplicitSitemap && !abort?.aborted) {
+      const originSitemapUrl = `${urlObj.origin}/sitemap.xml`;
+      if (originSitemapUrl !== sitemapUrl) {
+        sitemapCount += await fetchSitemap(originSitemapUrl);
+      }
+      if (sitemapCount === 0 && !abort?.aborted) {
+        sitemapCount += await fetchSitemap(
+          `${urlObj.origin}/sitemap-index.xml`,
+        );
+      }
+    }
+
+    // If this is a subdomain, also try to get sitemap from the main domain
+    if (urlObj && !abort?.aborted) {
+      const hostname = urlObj.hostname;
+      const isIPv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
+      const isIPv6 = hostname.includes(":");
+      if (!isIPv4 && !isIPv6) {
+        // Resolve the registrable domain via the public suffix list rather than
+        // taking the last two labels: multi-part suffixes (co.uk, co.il, co.jp,
+        // com.au) have three labels, so slicing produced the bare suffix and we
+        // ended up requesting https://co.il/sitemap.xml, which cannot resolve.
+        // Returns null for hosts with no registrable domain (e.g. localhost).
+        const mainDomain = extractBaseDomain(url);
+
+        // Only worth a second fetch when the host actually *is* a subdomain of
+        // that domain; skip www, which serves the same sitemap.
+        if (
+          mainDomain &&
+          mainDomain !== hostname &&
+          hostname !== `www.${mainDomain}`
+        ) {
+          const mainDomainSitemapUrl = `${urlObj.protocol}//${mainDomain}/sitemap.xml`;
+          sitemapCount += await fetchSitemap(mainDomainSitemapUrl, urls =>
+            urlsHandler(
+              urls.filter(link => {
+                try {
+                  const linkUrl = new URL(link);
+                  // Match on a DNS-label boundary so sibling hosts that
+                  // share a suffix of the final label are excluded while
+                  // real child subdomains still pass.
+                  return (
+                    linkUrl.hostname === hostname ||
+                    linkUrl.hostname.endsWith(`.${hostname}`)
+                  );
+                } catch {
+                  return false;
+                }
+              }),
+            ),
+          );
+        }
+      }
+    }
+
+    // If no sitemap found yet, try the baseUrl origin as a last resort
+    if (sitemapCount === 0 && !isExplicitSitemap && !abort?.aborted) {
+      const baseOrigin = this.baseUrl.replace(/\/+$/, "");
+      const baseUrlSitemap = `${baseOrigin}/sitemap.xml`;
+      if (
+        baseUrlSitemap !== sitemapUrl &&
+        (!urlObj || baseOrigin !== urlObj.origin)
+      ) {
+        sitemapCount += await fetchSitemap(baseUrlSitemap);
+      }
+      if (
+        sitemapCount === 0 &&
+        !abort?.aborted &&
+        (!urlObj || baseOrigin !== urlObj.origin)
+      ) {
+        sitemapCount += await fetchSitemap(`${baseOrigin}/sitemap-index.xml`);
       }
     }
 

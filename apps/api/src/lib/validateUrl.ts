@@ -123,11 +123,31 @@ export const checkAndUpdateURLForMap = (
   url: string,
   ignoreQueryParameters: boolean = false,
 ) => {
+  url = url.trim();
   if (!protocolIncluded(url)) {
     url = `http://${url}`;
   }
-  // remove last slash if present
-  if (url.endsWith("/")) {
+
+  const hashIdx = url.indexOf("#");
+  if (hashIdx !== -1) {
+    url = url.slice(0, hashIdx).trim();
+  }
+
+  const queryIdx = url.indexOf("?");
+  if (ignoreQueryParameters) {
+    if (queryIdx !== -1) {
+      url = url.slice(0, queryIdx).trim();
+    }
+    if (url.endsWith("/")) {
+      url = url.slice(0, -1);
+    }
+  } else if (queryIdx !== -1) {
+    let base = url.slice(0, queryIdx).trim();
+    if (base.endsWith("/")) {
+      base = base.slice(0, -1);
+    }
+    url = `${base}${url.slice(queryIdx)}`;
+  } else if (url.endsWith("/")) {
     url = url.slice(0, -1);
   }
 
@@ -142,12 +162,6 @@ export const checkAndUpdateURLForMap = (
     throw new Error("Invalid URL");
   }
 
-  // remove any query params
-  if (ignoreQueryParameters) {
-    url = url.split("?")[0].trim();
-    typedUrlObj.search = "";
-  }
-
   return { urlObj: typedUrlObj, url };
 };
 
@@ -158,25 +172,28 @@ export function removeDuplicateUrls(urls: Array<string>): Array<string> {
     const parsedUrl = new URL(url);
     const protocol = parsedUrl.protocol;
     const hostname = parsedUrl.hostname.replace(/^www\./, "");
-    const path = parsedUrl.pathname + parsedUrl.search + parsedUrl.hash;
+    const port = parsedUrl.port ? `:${parsedUrl.port}` : "";
+    const path = parsedUrl.pathname + parsedUrl.search;
+    const hashIdx = url.indexOf("#");
+    const cleanUrl = hashIdx === -1 ? url : url.slice(0, hashIdx);
 
-    const key = `${hostname}${path}`;
+    const key = `${hostname}${port}${path}`;
     const existing = urlMap.get(key);
 
     if (existing === undefined) {
-      urlMap.set(key, url);
+      urlMap.set(key, cleanUrl);
     } else {
       const existingUrl = new URL(existing);
       const existingProtocol = existingUrl.protocol;
 
       if (protocol === "https:" && existingProtocol === "http:") {
-        urlMap.set(key, url);
+        urlMap.set(key, cleanUrl);
       } else if (
         protocol === existingProtocol &&
         !parsedUrl.hostname.startsWith("www.") &&
         existingUrl.hostname.startsWith("www.")
       ) {
-        urlMap.set(key, url);
+        urlMap.set(key, cleanUrl);
       }
     }
   }

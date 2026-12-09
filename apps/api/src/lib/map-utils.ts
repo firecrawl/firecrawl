@@ -66,7 +66,7 @@ interface MapScrapeOptionsInput {
   headers?: Record<string, string>;
 }
 
-function applyMapScope(
+export function applyMapScope(
   documents: Array<MapDocument>,
   baseUrl: string,
   {
@@ -97,12 +97,13 @@ function applyMapScope(
   if (filterByPath && !allowExternalLinks) {
     try {
       const urlObj = new URL(baseUrl);
-      const urlPath = urlObj.pathname;
-      if (urlPath && urlPath !== "/" && urlPath.length > 1) {
+      const basePath = urlObj.pathname.replace(/\/+$/, "");
+      if (basePath.length > 0) {
         scoped = scoped.filter(x => {
           try {
             const linkObj = new URL(x.url);
-            return linkObj.pathname.startsWith(urlPath);
+            const linkPath = linkObj.pathname.replace(/\/+$/, "");
+            return linkPath === basePath || linkPath.startsWith(`${basePath}/`);
           } catch {
             return false;
           }
