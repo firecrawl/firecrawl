@@ -1339,6 +1339,7 @@ export type TeamFlags = {
   // Forced scrape ZDR implies it. Exchange is told per call by header.
   alexandriaZDR?: "disabled" | "allowed" | "forced";
   searchZDR?: "disabled" | "allowed" | "forced" | "forced-zdr" | "forced-anon";
+  /** Scrape only: credits added per page scraped under zero data retention. Does not apply to search. */
   zdrCost?: number;
   /** How long an agent run's ZDR result is kept, in minutes. Unset is the default (24 hours). */
   agentZdrRetentionMinutes?: number;
