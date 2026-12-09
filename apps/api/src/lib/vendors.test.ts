@@ -200,6 +200,22 @@ describe("checkVendor", () => {
     });
   });
 
+  it("keeps the context's region and team id over overrides", () => {
+    expect(
+      checkVendor(ctx({ dataPolicy: { region: "us" } }), "openai", {
+        teamId: "team-2",
+        usOnly: false,
+      }),
+    ).toEqual({ wouldDeny: true, reason: "region" });
+    expect(mocks.warn.mock.calls[0][1]).toMatchObject({ teamId: "team-1" });
+  });
+
+  it("reads a US-only restriction from the team flags", () => {
+    expect(checkVendor(ctx({ flags: { usOnly: true } }), "duckduckgo")).toEqual(
+      { wouldDeny: true, reason: "region" },
+    );
+  });
+
   it("allows every vendor without a context or overrides", () => {
     expect(checkVendor(undefined, "openai")).toEqual({ wouldDeny: false });
     expect(mocks.warn).not.toHaveBeenCalled();

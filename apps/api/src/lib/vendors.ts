@@ -88,7 +88,7 @@ export function evaluateVendor(
 
 /**
  * Evaluates the request context, counts the result and logs a would-deny. Never throws and never blocks the call.
- * `overrides` supplies the team id and US-only restriction for callers that have no context.
+ * `overrides.usOnly` can only add the US-only restriction, and `overrides.teamId` is used when there is no context.
  */
 export function checkVendor(
   ctx: RequestContext | undefined,
@@ -126,7 +126,7 @@ export function checkVendor(
       // Root logger with no request content, so the line is kept for every team.
       logger.warn("Request context would deny this vendor", {
         module: "vendors",
-        teamId: overrides?.teamId ?? ctx?.teamId,
+        teamId: ctx?.teamId ?? overrides?.teamId,
         vendor,
         reason: evaluation.reason,
       });
