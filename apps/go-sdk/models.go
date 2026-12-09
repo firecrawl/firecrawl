@@ -1195,6 +1195,16 @@ type ConcurrencyCheck struct {
 	MaxConcurrency int `json:"maxConcurrency"`
 }
 
+// QueueStatus describes active and waiting jobs for the authenticated team.
+// MaxConcurrency and MostRecentSuccess can be null in the API response.
+type QueueStatus struct {
+	JobsInQueue        int     `json:"jobsInQueue"`
+	ActiveJobsInQueue  int     `json:"activeJobsInQueue"`
+	WaitingJobsInQueue int     `json:"waitingJobsInQueue"`
+	MaxConcurrency     *int    `json:"maxConcurrency"`
+	MostRecentSuccess  *string `json:"mostRecentSuccess"`
+}
+
 // CreditUsage represents credit usage information.
 type CreditUsage struct {
 	RemainingCredits   int    `json:"remainingCredits"`
