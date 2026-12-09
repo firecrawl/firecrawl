@@ -218,6 +218,7 @@ describe("htmlTransform cheerio fallback", () => {
             <h2 id="mdn"><a class="heading-anchor" href="#mdn">Try it</a></h2>
             <h2>Using <a href="#config">Config</a> options</h2>
             <h3><a href="#logo"><img src="/logo.png" alt="Logo" /></a></h3>
+            <h3>Details <a href="#info" aria-label="More info"><svg></svg></a></h3>
             <p>Primary documentation prose.</p>
             <a class="sr-only" href="#footnote-1">Footnote 1</a>
             <div role="banner"><p>Banner inside main stays</p></div>
@@ -292,7 +293,7 @@ describe("htmlTransform cheerio fallback", () => {
           expect.objectContaining({
             canonicalLog: "only_main_content_boilerplate_shadow",
             mode: "shadow",
-            permalink_anchors_stripped: 5,
+            heading_anchor_count_delta: -5,
             heading_count_delta: -2,
             shadow_duration_ms: expect.any(Number),
           }),
@@ -322,6 +323,7 @@ describe("htmlTransform cheerio fallback", () => {
       expect(mainOnly).toContain("Try it");
       expect(mainOnly).toContain("Config");
       expect(mainOnly).toContain("logo.png");
+      expect(mainOnly).toContain("More info");
       expect(mainOnly).toContain("Primary documentation prose.");
       expect(mainOnly).toContain("Footnote 1");
       expect(mainOnly).toContain("Banner inside main stays");

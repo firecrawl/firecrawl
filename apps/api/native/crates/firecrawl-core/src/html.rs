@@ -518,7 +518,7 @@ fn has_permalink_label(el: &kuchikiki::ElementData) -> bool {
   false
 }
 
-fn is_permalink_only_text(text: &str) -> bool {
+fn is_permalink_only_text(text: &str, allow_empty: bool) -> bool {
   let mut visible_glyphs: usize = 0;
   for ch in text.chars() {
     if ch.is_whitespace() {
@@ -542,7 +542,7 @@ fn is_permalink_only_text(text: &str) -> bool {
     }
     return false;
   }
-  true
+  allow_empty || visible_glyphs > 0
 }
 
 fn extract_visible_text(root: &NodeRef, skip_sr_only: bool) -> String {
@@ -620,11 +620,12 @@ fn strip_heading_permalinks_and_boilerplate(
     if !is_fragment && !(has_perm_class && href.contains('#')) {
       continue;
     }
+    let has_marker = has_perm_class || has_permalink_label(&anchor);
     let visible = extract_visible_text(anchor.as_node(), false);
-    let mut should_remove = is_permalink_only_text(&visible);
-    if !should_remove && (has_perm_class || has_permalink_label(&anchor)) {
+    let mut should_remove = is_permalink_only_text(&visible, has_marker);
+    if !should_remove && has_marker {
       let non_sr = extract_visible_text(anchor.as_node(), true);
-      if is_permalink_only_text(&non_sr) {
+      if is_permalink_only_text(&non_sr, true) {
         let heading = anchor
           .as_node()
           .ancestors()
@@ -653,7 +654,7 @@ fn strip_heading_permalinks_and_boilerplate(
     {
       continue;
     }
-    if is_permalink_only_text(&extract_visible_text(anchor.as_node(), true)) {
+    if is_permalink_only_text(&extract_visible_text(anchor.as_node(), true), true) {
       anchor.as_node().detach();
     }
   }
@@ -1617,6 +1618,7 @@ mod tests {
             <h2>Using <a href="#config">Config</a> options</h2>
             <h2><a href="https://example.com/guide">External Guide</a></h2>
             <h3><a href="#logo"><img src="/logo.png" alt="Logo" /></a></h3>
+            <h3>Details <a href="#info" aria-label="More info"><svg></svg></a></h3>
           </main>
         </body>
       </html>
@@ -1646,6 +1648,7 @@ mod tests {
     assert!(cleaned.contains("Config"));
     assert!(cleaned.contains("External Guide"));
     assert!(cleaned.contains("logo.png"));
+    assert!(cleaned.contains("More info"));
 
     // Legacy mode leaves heading anchors untouched.
     let legacy = transform_with_options(html, true, false, false);

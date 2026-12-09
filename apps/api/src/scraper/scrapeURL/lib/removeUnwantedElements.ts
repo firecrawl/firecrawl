@@ -75,7 +75,7 @@ const headerContentAncestors = "main, article";
 const HAS_MAIN_OR_ARTICLE_RE = /<(?:main|article)\b/i;
 const HAS_HEADER_CANDIDATE_RE = /(?:<header\b|\bheader\b)/i;
 const HAS_BOILERPLATE_CANDIDATE_RE =
-  /(?:<h[1-6]\b|href\s*=\s*["']#|role\s*=\s*["'](?:navigation|complementary|banner|contentinfo)["']|data-agent-docs-index|chat-assistant-sheet|table-of-contents|theme-doc-toc|bd-toc|breadcrumb|sr-only|visually-hidden|aria-label\s*=\s*["'](?:table of contents|on this page|breadcrumb))/i;
+  /(?:href\s*=\s*["']#|headerlink|header-anchor|anchor-link|hash-link|doc-anchor|mdx-header-anchor|td-heading-self-link|sl-anchor-link|role\s*=\s*["'](?:navigation|complementary|banner|contentinfo)["']|data-agent-docs-index|chat-assistant-sheet|table-of-contents|theme-doc-toc|bd-toc|breadcrumb|aria-hidden\s*=\s*["']true["']|aria-label\s*=\s*["'](?:table of contents|on this page|breadcrumb))/i;
 const H1_TAG_RE = /<h1\b/gi;
 const HEADING_TAG_RE = /<h[1-6]\b/gi;
 
@@ -273,7 +273,7 @@ function hasPermalinkLabel(
   return false;
 }
 
-function isPermalinkOnlyText(text: string): boolean {
+function isPermalinkOnlyText(text: string, allowEmpty: boolean): boolean {
   let visibleGlyphs = 0;
   for (const ch of text) {
     if (/\s/.test(ch)) {
@@ -315,7 +315,7 @@ function isPermalinkOnlyText(text: string): boolean {
     }
     return false;
   }
-  return true;
+  return allowEmpty || visibleGlyphs > 0;
 }
 
 function extractVisibleText(root: AnyNode, skipSrOnly: boolean): string {
@@ -467,11 +467,12 @@ const transformHtmlCheerio = (
         if (!isFragment && !(hasPermClass && href.includes("#"))) {
           return;
         }
+        const hasMarker = hasPermClass || hasPermalinkLabel(el.attribs);
         const visibleText = extractVisibleText(el, false);
-        let shouldRemove = isPermalinkOnlyText(visibleText);
-        if (!shouldRemove && (hasPermClass || hasPermalinkLabel(el.attribs))) {
+        let shouldRemove = isPermalinkOnlyText(visibleText, hasMarker);
+        if (!shouldRemove && hasMarker) {
           const nonSrText = extractVisibleText(el, true);
-          if (isPermalinkOnlyText(nonSrText)) {
+          if (isPermalinkOnlyText(nonSrText, true)) {
             const heading = $el.closest("h1, h2, h3, h4, h5, h6")[0];
             if (
               heading &&
@@ -497,7 +498,7 @@ const transformHtmlCheerio = (
           ) {
             return;
           }
-          if (isPermalinkOnlyText(extractVisibleText(el, true))) {
+          if (isPermalinkOnlyText(extractVisibleText(el, true), true)) {
             $el.remove();
           }
         },
@@ -715,10 +716,8 @@ const runBoilerplateShadow = async (
       heading_count_delta: candidateHeadingCount - baselineHeadingCount,
       baseline_heading_anchor_count: baselineHeadingAnchorCount,
       candidate_heading_anchor_count: candidateHeadingAnchorCount,
-      permalink_anchors_stripped: Math.max(
-        0,
-        baselineHeadingAnchorCount - candidateHeadingAnchorCount,
-      ),
+      heading_anchor_count_delta:
+        candidateHeadingAnchorCount - baselineHeadingAnchorCount,
       shadow_duration_ms: shadowDurationMs,
     });
   }
