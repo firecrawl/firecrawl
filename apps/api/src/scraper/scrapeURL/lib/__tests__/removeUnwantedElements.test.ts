@@ -175,9 +175,8 @@ describe("htmlTransform cheerio fallback", () => {
       );
       expect(mainOnly).not.toContain("Main Page Title");
       expect(mainOnly).toContain("Main body");
-      expect(infoSpy).not.toHaveBeenCalledWith(
+      expect(infoSpy.mock.calls.map(([msg]) => msg)).not.toContain(
         "only_main_content_section_headers_shadow",
-        expect.anything(),
       );
     });
   });
