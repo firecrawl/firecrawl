@@ -440,7 +440,7 @@ const PERMALINK_LABEL_PREFIXES: [&str; 10] = [
   "section titled",
 ];
 
-const SKIP_LINK_CLASSES: [&str; 10] = [
+const SKIP_LINK_CLASSES: [&str; 8] = [
   "skip-link",
   "skip-to-content",
   "skip-to-content-link",
@@ -449,8 +449,6 @@ const SKIP_LINK_CLASSES: [&str; 10] = [
   "md-skip",
   "vpskiplink",
   "mw-jump-link",
-  "sr-only",
-  "visually-hidden",
 ];
 
 const SKIP_LINK_TEXTS: [&str; 14] = [
@@ -1682,6 +1680,7 @@ mod tests {
             <h1>Real Page Title</h1>
             <p>Primary documentation prose that must be preserved.</p>
             <p>See <a href="#details">details below</a> for more.</p>
+            <a class="sr-only" href="#footnote-1">Footnote 1</a>
             <div role="banner"><p>Banner inside main stays</p></div>
           </main>
           <div role="complementary">
@@ -1696,6 +1695,7 @@ mod tests {
     assert!(cleaned.contains("Real Page Title"));
     assert!(cleaned.contains("Primary documentation prose that must be preserved."));
     assert!(cleaned.contains("details below"));
+    assert!(cleaned.contains("Footnote 1"));
     assert!(cleaned.contains("Banner inside main stays"));
     assert!(cleaned.contains("Protected wrapper heading"));
     assert!(!cleaned.contains("Documentation Index"));

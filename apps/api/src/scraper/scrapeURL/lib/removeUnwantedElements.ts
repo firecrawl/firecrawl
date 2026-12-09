@@ -113,8 +113,6 @@ const SKIP_LINK_CLASSES = new Set([
   "md-skip",
   "vpskiplink",
   "mw-jump-link",
-  "sr-only",
-  "visually-hidden",
 ]);
 
 const SKIP_LINK_TEXTS = new Set([

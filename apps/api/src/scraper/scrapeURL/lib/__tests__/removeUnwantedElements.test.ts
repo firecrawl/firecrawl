@@ -219,6 +219,7 @@ describe("htmlTransform cheerio fallback", () => {
             <h2>Using <a href="#config">Config</a> options</h2>
             <h3><a href="#logo"><img src="/logo.png" alt="Logo" /></a></h3>
             <p>Primary documentation prose.</p>
+            <a class="sr-only" href="#footnote-1">Footnote 1</a>
             <div role="banner"><p>Banner inside main stays</p></div>
           </main>
           <div role="complementary">
@@ -243,6 +244,30 @@ describe("htmlTransform cheerio fallback", () => {
           originalHeadersMode;
       }
       vi.restoreAllMocks();
+    });
+
+    it("normalizes env values and falls back to shadow on invalid input", () => {
+      expect(getOnlyMainContentBoilerplateMode({})).toBe("shadow");
+      expect(
+        getOnlyMainContentBoilerplateMode({
+          ONLY_MAIN_CONTENT_BOILERPLATE_MODE: "  ENFORCE  ",
+        }),
+      ).toBe("enforce");
+      expect(
+        getOnlyMainContentBoilerplateMode({
+          ONLY_MAIN_CONTENT_BOILERPLATE_MODE: " Off ",
+        }),
+      ).toBe("off");
+      expect(
+        getOnlyMainContentBoilerplateMode({
+          ONLY_MAIN_CONTENT_BOILERPLATE_MODE: "  Shadow ",
+        }),
+      ).toBe("shadow");
+      expect(
+        getOnlyMainContentBoilerplateMode({
+          ONLY_MAIN_CONTENT_BOILERPLATE_MODE: "invalid-value",
+        }),
+      ).toBe("shadow");
     });
 
     it("defaults to shadow mode and logs shape-only diff while serving legacy output", async () => {
@@ -298,6 +323,7 @@ describe("htmlTransform cheerio fallback", () => {
       expect(mainOnly).toContain("Config");
       expect(mainOnly).toContain("logo.png");
       expect(mainOnly).toContain("Primary documentation prose.");
+      expect(mainOnly).toContain("Footnote 1");
       expect(mainOnly).toContain("Banner inside main stays");
       expect(mainOnly).toContain("Protected wrapper heading");
 
