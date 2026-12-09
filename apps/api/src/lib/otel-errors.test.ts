@@ -7,7 +7,15 @@ import {
   ATTR_EXCEPTION_STACKTRACE,
   ATTR_EXCEPTION_TYPE,
 } from "@opentelemetry/semantic-conventions";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   createLoggerProvider,
   installProcessErrorHandlers,
@@ -168,17 +176,21 @@ describe("otel-errors", () => {
     expect(records[0].attributes.zdr).toBe(true);
   });
 
-  it("sanitizeErrorText strips connection strings and preserves local paths", () => {
+  it("sanitizeErrorText strips connection strings, quoted secrets with spaces, and preserves local paths", () => {
     expect(
       sanitizeErrorText(
-        "connect failed postgres://user:pass@db.internal:5432/prod at (/app/dist/db.js:12:4)",
+        'connect failed postgres://user:pass@db.internal:5432/prod password="super secret phrase" at (/app/dist/db.js:12:4)',
       ),
-    ).toBe("connect failed [redacted:url] at (/app/dist/db.js:12:4)");
+    ).toBe(
+      "connect failed [redacted:url] password=[redacted] at (/app/dist/db.js:12:4)",
+    );
   });
 
-  it("installProcessErrorHandlers records unhandledRejection with zdr: true", async () => {
+  it("installProcessErrorHandlers records unhandledRejection with zdr: true and invokes onFatal", async () => {
+    const onFatal = vi.fn(async () => {});
     const uninstall = installProcessErrorHandlers({
-      exitOnUncaughtException: false,
+      onFatal,
+      exitOnFatal: false,
     });
     try {
       process.emit(
@@ -191,6 +203,30 @@ describe("otel-errors", () => {
       expect(records[0].body).toBe(ZDR_REDACTED);
       expect(records[0].attributes["error.source"]).toBe("unhandledRejection");
       expect(records[0].attributes.zdr).toBe(true);
+      expect(onFatal).toHaveBeenCalledTimes(1);
+    } finally {
+      uninstall();
+    }
+  });
+
+  it("installProcessErrorHandlers records uncaughtException as fatal even if onFatal throws synchronously", async () => {
+    const onFatal = vi.fn(() => {
+      throw new Error("flush failed");
+    });
+    const uninstall = installProcessErrorHandlers({
+      onFatal,
+      exitOnFatal: false,
+    });
+    try {
+      process.emit("uncaughtException", new Error("customer secret crash"));
+      const records = await exportedRecords();
+      expect(records).toHaveLength(1);
+      expect(records[0].severityText).toBe("fatal");
+      expect(records[0].severityNumber).toBe(SeverityNumber.FATAL);
+      expect(records[0].body).toBe(ZDR_REDACTED);
+      expect(records[0].attributes["error.source"]).toBe("uncaughtException");
+      expect(records[0].attributes.zdr).toBe(true);
+      expect(onFatal).toHaveBeenCalledTimes(1);
     } finally {
       uninstall();
     }

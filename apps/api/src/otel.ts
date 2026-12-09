@@ -69,14 +69,14 @@ if (tracesEndpoint || logsEndpoint) {
 
     if (!process.env.VITEST) {
       installProcessErrorHandlers({
-        onUncaughtException: async () => {
+        onFatal: async () => {
           await Promise.all([shutdownLogs(2000), shutdownTracing(2000)]);
         },
       });
     }
 
     otelLogger.info("OpenTelemetry log export enabled", {
-      endpoint: logsEndpoint,
+      endpoint: "[configured]",
       serviceName,
     });
   }

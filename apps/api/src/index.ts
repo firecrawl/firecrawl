@@ -428,6 +428,7 @@ app.use(
       (req.body as { zeroDataRetention?: unknown }).zeroDataRetention === true;
     const isZdr =
       isZeroDataRetentionActive() ||
+      req.ctx?.zeroDataRetention === true ||
       req.acuc?.flags?.forceZDR === true ||
       bodyZdr;
     recordError(err, {
@@ -435,7 +436,7 @@ app.use(
       zdr: isZdr,
       route: getRoutePattern(req) ?? path,
       errorId: id,
-      teamId: req.acuc?.team_id,
+      teamId: req.ctx?.teamId ?? req.caller?.teamId ?? req.acuc?.team_id,
       statusCode: 500,
     });
 

@@ -87,7 +87,7 @@ const JWT_PATTERN =
 const KNOWN_KEY_PATTERN =
   /\b(?:fc-[A-Za-z0-9_-]{8,}|sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{12,}|pk_(?:live|test)_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,})\b/g;
 const KV_SECRET_PATTERN =
-  /(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|x-api-key|secret|password|passwd|token)\s*[:=]\s*["']?)[^\s"',;)\]&}]+/gi;
+  /(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|x-api-key|secret|password|passwd|token)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s"',;)\]&}]+)/gi;
 
 /** Strips URLs, connection strings, bearer tokens, JWTs, and API keys from error text. */
 export function sanitizeErrorText(input: string): string {
@@ -227,26 +227,19 @@ function localFrames(error: unknown): string {
     .join("\n");
 }
 
-function onUnhandledRejection(reason: unknown): void {
-  recordError(reason, {
-    source: "unhandledRejection",
-    zdr: true,
-    severity: "error",
-  });
-}
-
 let processHandlersInstalled = false;
 
 export interface ProcessErrorHandlerOptions {
-  /** Called before exiting on uncaughtException (e.g. to flush OTel exporters). */
-  onUncaughtException?: (error: Error) => Promise<void> | void;
+  /** Called before exiting on uncaughtException or unhandledRejection. */
+  onFatal?: (error: unknown) => Promise<void> | void;
   /** Defaults to true. Set false only in tests. */
-  exitOnUncaughtException?: boolean;
+  exitOnFatal?: boolean;
 }
 
 /**
  * Registers uncaughtException and unhandledRejection handlers that report
- * ZDR-redacted records to OTel logs. Idempotent; returns an uninstall function.
+ * ZDR-redacted records to OTel logs, flush telemetry, and exit. Idempotent;
+ * returns an uninstall function.
  */
 export function installProcessErrorHandlers(
   options?: ProcessErrorHandlerOptions,
@@ -256,34 +249,48 @@ export function installProcessErrorHandlers(
   }
   processHandlersInstalled = true;
 
-  let handlingUncaught = false;
+  let handlingFatal = false;
 
-  const onUncaught = (error: Error) => {
-    if (handlingUncaught) {
+  const finish = () => {
+    if (options?.exitOnFatal !== false) {
+      process.exit(1);
+    }
+  };
+
+  const handleFatal = (
+    error: unknown,
+    source: "uncaughtException" | "unhandledRejection",
+    severity: ErrorSeverity,
+  ) => {
+    if (handlingFatal) {
       return;
     }
-    handlingUncaught = true;
+    handlingFatal = true;
     recordError(error, {
-      source: "uncaughtException",
+      source,
       zdr: true,
-      severity: "fatal",
+      severity,
     });
-    const finish = () => {
-      if (options?.exitOnUncaughtException !== false) {
-        process.exit(1);
-      }
-    };
-    Promise.resolve(options?.onUncaughtException?.(error))
+    Promise.resolve()
+      .then(() => options?.onFatal?.(error))
       .catch(() => {})
       .finally(finish);
   };
 
+  const onUncaught = (error: Error) => {
+    handleFatal(error, "uncaughtException", "fatal");
+  };
+
+  const onUnhandled = (reason: unknown) => {
+    handleFatal(reason, "unhandledRejection", "error");
+  };
+
   process.on("uncaughtException", onUncaught);
-  process.on("unhandledRejection", onUnhandledRejection);
+  process.on("unhandledRejection", onUnhandled);
 
   return () => {
     process.off("uncaughtException", onUncaught);
-    process.off("unhandledRejection", onUnhandledRejection);
+    process.off("unhandledRejection", onUnhandled);
     processHandlersInstalled = false;
   };
 }

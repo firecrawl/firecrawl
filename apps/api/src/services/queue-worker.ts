@@ -2,6 +2,7 @@ import "dotenv/config";
 import { config } from "../config";
 import { shutdownLogs, shutdownTracing } from "../otel";
 import { recordError } from "../lib/otel-errors";
+import { withZeroDataRetention } from "../lib/otel-tracer";
 import { logger as _logger } from "../lib/logger";
 import { configDotenv } from "dotenv";
 import Express from "express";
@@ -140,40 +141,44 @@ const crawlFinishWorker = async () => {
 
     clearInterval(lockRenewInterval);
 
-    if (processResult.ok) {
-      if (
-        !(await crawlFinishedQueue.jobFinish(
-          job.id,
-          jobLock,
-          processResult.data,
-          logger,
-        ))
-      ) {
-        logger.warn("Could not update job status");
+    const zeroDataRetention = storedZeroDataRetention(jobData) === true;
+
+    await withZeroDataRetention(zeroDataRetention, async () => {
+      if (processResult.ok) {
+        if (
+          !(await crawlFinishedQueue.jobFinish(
+            job.id,
+            jobLock,
+            processResult.data,
+            logger,
+          ))
+        ) {
+          logger.warn("Could not update job status");
+        }
+      } else {
+        recordError(processResult.error, {
+          source: "worker",
+          worker: "queue-worker",
+          jobId: job.id,
+          crawlId: job.groupId ?? undefined,
+          zdr: zeroDataRetention,
+        });
+        if (
+          !(await crawlFinishedQueue.jobFail(
+            job.id,
+            jobLock,
+            processResult.error instanceof Error
+              ? processResult.error.message
+              : typeof processResult.error === "string"
+                ? processResult.error
+                : JSON.stringify(processResult.error),
+            logger,
+          ))
+        ) {
+          logger.warn("Could not update job status");
+        }
       }
-    } else {
-      recordError(processResult.error, {
-        source: "worker",
-        worker: "queue-worker",
-        jobId: job.id,
-        crawlId: job.groupId ?? undefined,
-        zdr: storedZeroDataRetention(jobData) === true,
-      });
-      if (
-        !(await crawlFinishedQueue.jobFail(
-          job.id,
-          jobLock,
-          processResult.error instanceof Error
-            ? processResult.error.message
-            : typeof processResult.error === "string"
-              ? processResult.error
-              : JSON.stringify(processResult.error),
-          logger,
-        ))
-      ) {
-        logger.warn("Could not update job status");
-      }
-    }
+    });
   }
 };
 

@@ -12,6 +12,7 @@ import { logger as _logger } from "./logger";
 import { getAdjustedMaxDepth } from "../scraper/WebScraper/utils/maxDepthUtils";
 import type { Logger } from "winston";
 import { withSpan, setSpanAttributes } from "./otel-tracer";
+import { recordError } from "./otel-errors";
 import { crawlContext } from "./request-context";
 import {
   firstPipelineError,
@@ -473,6 +474,11 @@ export async function repairCrawlJobDoneMarkers(__logger: Logger = _logger) {
     try {
       await repairCrawlJobDoneMarkersOn(redis, __logger);
     } catch (error: unknown) {
+      recordError(error, {
+        source: "worker",
+        worker: "nuq-reconciler-worker",
+        zdr: true,
+      });
       __logger.error("Crawl completion marker repair failed on a store", {
         module: "crawl-redis",
         method: "repairCrawlJobDoneMarkers",

@@ -2,7 +2,7 @@ import type { Logger } from "winston";
 import { config } from "../../config";
 import { withZeroDataRetention } from "../../lib/otel-tracer";
 import { recordError } from "../../lib/otel-errors";
-import { isTransportableError } from "../../lib/error";
+import { classifyRequestOutcome, isTransportableError } from "../../lib/error";
 import { shutdownLogs, shutdownTracing } from "../../otel";
 import { logger as _logger } from "../../lib/logger";
 import { jobDurationSeconds } from "../../lib/job-metrics";
@@ -230,7 +230,10 @@ export async function runNuqWorker(options: {
           processResult.error.cause !== undefined
             ? processResult.error.cause
             : processResult.error;
-        if (!isTransportableError(underlying)) {
+        const isExpectedOutcome =
+          isTransportableError(underlying) &&
+          classifyRequestOutcome(500, underlying.code) !== "platform_error";
+        if (!isExpectedOutcome) {
           recordError(underlying, {
             source: "worker",
             worker: options.serviceName,
