@@ -21,6 +21,8 @@ export interface BaseRequestContext {
   zeroDataRetention: boolean;
   /** Restrict outbound processing and providers to US regions. */
   usOnly?: boolean;
+  /** Vendor ids this request may use. Absent means no limit; an empty list allows none. */
+  allowedVendors?: Array<string>;
   /**
    * Settings a request can be accepted with. An absent flag is off and an
    * absent value means the service's default.
