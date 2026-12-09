@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { InternalOptions } from "../scraper/scrapeURL";
 import type { ScrapeOptions, TeamFlags } from "../controllers/v2/types";
-import type { RequestContext } from "../service/request-context";
+import type { DataPolicy, RequestContext } from "../service/request-context";
 import type { WebhookConfig } from "../services/webhook/types";
 import type { JobCrawlerOptions } from "../types";
 import { WebCrawler } from "../scraper/WebScraper/crawler";
@@ -12,7 +12,7 @@ import { logger as _logger } from "./logger";
 import { getAdjustedMaxDepth } from "../scraper/WebScraper/utils/maxDepthUtils";
 import type { Logger } from "winston";
 import { withSpan, setSpanAttributes } from "./otel-tracer";
-import { crawlContext } from "./request-context";
+import { contextUsOnly, crawlContext } from "./request-context";
 import {
   firstPipelineError,
   reportPipelineError,
@@ -101,25 +101,6 @@ const forcedAllowZdrSchema = z.object({
 const lockdownFlagSchema = z.object({
   lockdown: z.literal(true),
 });
-
-function isForcedZdr(flags: TeamFlags | undefined): boolean {
-  return (
-    flags?.scrapeZDR === "forced" ||
-    flags?.forceZDR === true ||
-    forcedAllowZdrSchema.safeParse(flags).success
-  );
-}
-
-function isSafeModeLockdown(
-  flags: TeamFlags | undefined,
-  safeModeBypassed: boolean,
-): boolean {
-  return (
-    Boolean(flags?.safeMode) &&
-    !safeModeBypassed &&
-    flags?.safeModeConfig?.lockdown === true
-  );
-}
 
 export async function saveCrawl(id: string, crawl: StoredCrawl) {
   const { zeroDataRetention } = crawlContext(crawl);
@@ -1079,10 +1060,31 @@ export async function lockURLsIndividually(
   jobs: Array<{ id: string; url: string }>,
 ) {
   const out: typeof jobs = [];
+  if (jobs.length === 0) {
+    return out;
+  }
+
+  const limit = sc.crawlerOptions?.limit;
+  const redis = typeof limit === "number" ? await crawlStateStore(id) : null;
+  let remainingLimit =
+    typeof limit === "number" && redis
+      ? limit - (await redis.scard("crawl:" + id + ":visited_unique"))
+      : Infinity;
+  if (remainingLimit <= 0) {
+    return out;
+  }
 
   for (const job of jobs) {
+    if (remainingLimit <= 0 && typeof limit === "number" && redis) {
+      remainingLimit =
+        limit - (await redis.scard("crawl:" + id + ":visited_unique"));
+      if (remainingLimit <= 0) {
+        break;
+      }
+    }
     if (await lockURL(id, sc, job.url)) {
       out.push(job);
+      remainingLimit--;
     }
   }
 
@@ -1095,20 +1097,23 @@ export function crawlToCrawler(
   teamFlags?: TeamFlags,
   newBase?: string,
   crawlerOptions?: StoredCrawlerOptions | null,
+  teamDataPolicy?: DataPolicy,
 ): WebCrawler {
   const ctx = crawlContext(sc);
   const effectiveFlags = teamFlags ?? ctx.flags;
   const safeModeConfig = effectiveFlags?.safeModeConfig;
-  const safeModeBypassed = Boolean(sc.internalOptions?.safeModeBypassed);
-  const safeModeActive = Boolean(effectiveFlags?.safeMode) && !safeModeBypassed;
+  const safeModeActive =
+    Boolean(effectiveFlags?.safeMode) && !sc.internalOptions?.safeModeBypassed;
+  const forcedScrapeZdr =
+    effectiveFlags?.scrapeZDR === "forced" ||
+    effectiveFlags?.forceZDR === true ||
+    forcedAllowZdrSchema.safeParse(effectiveFlags).success;
 
-  // Flags read after the crawl started can turn these on, never off.
-  const forcedScrapeZdr = isForcedZdr(ctx.flags) || isForcedZdr(teamFlags);
   const lockdown =
-    (ctx.lockdown ??
-      (lockdownFlagSchema.safeParse(sc.scrapeOptions).success ||
-        isSafeModeLockdown(ctx.flags, safeModeBypassed))) ||
-    isSafeModeLockdown(teamFlags, safeModeBypassed);
+    ctx.lockdown !== undefined
+      ? ctx.lockdown
+      : lockdownFlagSchema.safeParse(sc.scrapeOptions).success ||
+        (safeModeActive && safeModeConfig?.lockdown === true);
 
   const ignoreRobotsTxt =
     ctx.ignoreRobotsTxt !== undefined
@@ -1119,6 +1124,11 @@ export function crawlToCrawler(
             (effectiveFlags.ignoreRobots === "allowed" &&
               (sc.crawlerOptions?.ignoreRobotsTxt ?? false)))
         : (sc.crawlerOptions?.ignoreRobotsTxt ?? false);
+
+  const robotsUserAgent =
+    effectiveFlags && effectiveFlags.customRobotsAgent !== "allowed"
+      ? undefined
+      : (ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent);
 
   const zeroDataRetention =
     ctx.zeroDataRetention || forcedScrapeZdr || lockdown;
@@ -1150,13 +1160,14 @@ export function crawlToCrawler(
     maxDiscoveryDepth: sc.crawlerOptions?.maxDiscoveryDepth,
     currentDiscoveryDepth: crawlerOptions?.currentDiscoveryDepth ?? 0,
     zeroDataRetention,
-    usOnly:
-      ctx.usOnly === true ||
-      ctx.flags?.usOnly === true ||
-      teamFlags?.usOnly === true,
+    usOnly: contextUsOnly(ctx, {
+      flags: teamFlags,
+      dataPolicy: teamDataPolicy,
+    }),
+    dataPolicy: teamDataPolicy ?? ctx.dataPolicy,
     location: sc.scrapeOptions?.location,
     headers: sc.scrapeOptions?.headers,
-    robotsUserAgent: ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent,
+    robotsUserAgent,
     lockdown,
   });
 

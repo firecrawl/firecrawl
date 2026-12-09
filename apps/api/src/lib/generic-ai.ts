@@ -6,6 +6,7 @@ import { createOllama } from "ollama-ai-provider-v2";
 import { wrapLanguageModel } from "ai";
 import { withUsageTelemetry } from "./ai-usage-telemetry";
 import { UsOnlyUnavailableError } from "../scraper/scrapeURL/error";
+import { contextUsOnly } from "./request-context";
 import { service } from "../service";
 import { checkVendor } from "./vendors";
 import type { VendorId } from "./vendors";
@@ -53,17 +54,10 @@ function withVendorCheck(
   options: LlmModelOptions | undefined,
 ): LlmModel {
   const check = () =>
-    checkVendor(
-      {
-        ...options?.ctx,
-        teamId: options?.ctx?.teamId ?? options?.teamId,
-        usOnly:
-          options?.ctx?.usOnly === true ||
-          options?.ctx?.flags?.usOnly === true ||
-          options?.teamFlags?.usOnly === true,
-      },
-      vendor,
-    );
+    checkVendor(options?.ctx, vendor, {
+      teamId: options?.teamId,
+      usOnly: options?.teamFlags?.usOnly,
+    });
   return wrapLanguageModel({
     model,
     middleware: {
@@ -87,10 +81,7 @@ export const coreLlmProviders: ReadonlyArray<LlmProvider> = Object.freeze([
     enabled: () =>
       Boolean(config.OPENAI_API_KEY?.trim() || config.OPENAI_BASE_URL?.trim()),
     model(modelName, options) {
-      if (
-        options?.ctx?.usOnly === true ||
-        options?.teamFlags?.usOnly === true
-      ) {
+      if (contextUsOnly(options?.ctx, { flags: options?.teamFlags })) {
         throw usOnlyUnavailable(options?.feature);
       }
       const client = getOpenAIClient();
@@ -107,10 +98,7 @@ export const coreLlmProviders: ReadonlyArray<LlmProvider> = Object.freeze([
     name: "ollama",
     enabled: () => Boolean(config.OLLAMA_BASE_URL?.trim()),
     model(modelName, options) {
-      if (
-        options?.ctx?.usOnly === true ||
-        options?.teamFlags?.usOnly === true
-      ) {
+      if (contextUsOnly(options?.ctx, { flags: options?.teamFlags })) {
         throw usOnlyUnavailable(options?.feature);
       }
       return withVendorCheck(getOllamaClient()(modelName), "ollama", options);

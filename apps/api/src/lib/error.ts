@@ -84,6 +84,163 @@ export interface ErrorCodes {
 
 export type ErrorCode = keyof ErrorCodes;
 
+export type FaultDomain = "platform_error" | "target_blocked" | "client_error";
+
+export type RequestOutcome =
+  | "ok"
+  | "platform_error"
+  | "target_blocked"
+  | "rate_limit"
+  | "client_error";
+
+/**
+ * Exhaustive fault-domain classification for every core ErrorCode.
+ * TypeScript enforces that any newly added ErrorCodes key is classified here.
+ */
+export const ERROR_CODE_FAULT_DOMAIN: Readonly<Record<ErrorCode, FaultDomain>> =
+  Object.freeze({
+    THIRD_PARTY_DATA_TERMS_REQUIRED: "client_error",
+    THIRD_PARTY_DATA_NOT_FOUND: "client_error",
+    THIRD_PARTY_DATA_UNSUPPORTED_URL: "client_error",
+    THIRD_PARTY_DATA_UNSUPPORTED_OPTION: "client_error",
+    THIRD_PARTY_DATA_NOT_ENABLED: "client_error",
+    THIRD_PARTY_DATA_ENRICHMENT_NOT_ENABLED: "client_error",
+    SCRAPE_TIMEOUT: "platform_error",
+    MAP_TIMEOUT: "platform_error",
+    UNKNOWN_ERROR: "platform_error",
+    SCRAPE_ALL_ENGINES_FAILED: "target_blocked",
+    SCRAPE_SSL_ERROR: "target_blocked",
+    SCRAPE_SITE_ERROR: "target_blocked",
+    SCRAPE_PROXY_SELECTION_ERROR: "platform_error",
+    SCRAPE_PDF_PREFETCH_FAILED: "target_blocked",
+    SCRAPE_DOCUMENT_PREFETCH_FAILED: "target_blocked",
+    SCRAPE_JOB_CANCELLED: "client_error",
+    SCRAPE_RETRY_LIMIT: "platform_error",
+    SCRAPE_ZDR_VIOLATION_ERROR: "platform_error",
+    SCRAPE_DNS_RESOLUTION_ERROR: "target_blocked",
+    SCRAPE_PDF_INSUFFICIENT_TIME_ERROR: "target_blocked",
+    SCRAPE_PDF_ANTIBOT_ERROR: "target_blocked",
+    SCRAPE_PDF_FETCH_PROXY_ERROR: "platform_error",
+    SCRAPE_PDF_OCR_REQUIRED: "target_blocked",
+    SCRAPE_DOCUMENT_ANTIBOT_ERROR: "target_blocked",
+    SCRAPE_DOCUMENT_FETCH_PROXY_ERROR: "platform_error",
+    SCRAPE_UNSUPPORTED_FILE_ERROR: "target_blocked",
+    SCRAPE_ACTION_ERROR: "client_error",
+    SCRAPE_RACED_REDIRECT_ERROR: "platform_error",
+    SCRAPE_NO_CACHED_DATA: "client_error",
+    SCRAPE_LOCKDOWN_CACHE_MISS: "client_error",
+    SCRAPE_SITEMAP_ERROR: "target_blocked",
+    SCRAPE_ACTIONS_NOT_SUPPORTED: "client_error",
+    AGENT_INDEX_ONLY: "client_error",
+    INDEX_DAILY_LIMIT: "client_error",
+    TOOL_DISCOVERY_UNAVAILABLE: "platform_error",
+    SCRAPE_PROMPT_INJECTION_DETECTED: "target_blocked",
+    SCRAPE_PAYWALLED_CONTENT: "target_blocked",
+    SCRAPE_JSON_CONTENT_TOO_LARGE: "client_error",
+    US_ONLY_UNAVAILABLE: "client_error",
+    ZDR_UNAVAILABLE: "client_error",
+    SEARCH_MODE_UNAVAILABLE: "platform_error",
+    RESERVED_CAPACITY_UNAVAILABLE: "platform_error",
+    PARSE_UNSUPPORTED_OPTIONS: "client_error",
+    UNSUPPORTED_FILE_TYPE: "client_error",
+    CRAWL_DENIAL: "target_blocked",
+    UNSUPPORTED_SITE: "target_blocked",
+    MAP_FAILED: "platform_error",
+    BAD_REQUEST_INVALID_JSON: "client_error",
+    BAD_REQUEST: "client_error",
+    CATEGORY_REMOVED: "client_error",
+    CONCURRENCY_QUEUE_TIMEOUT: "platform_error",
+    SAFE_MODE_BLOCKED: "target_blocked",
+    SCRAPE_SITE_RESTRICTION_BLOCKED: "target_blocked",
+    unsafe_domain_blocked: "target_blocked",
+    thread_not_found: "client_error",
+    thread_busy: "client_error",
+    thread_expired: "client_error",
+    threads_disabled: "client_error",
+    exchange_not_enabled: "client_error",
+    agent_not_found: "client_error",
+    agent_status_unavailable: "platform_error",
+    zdr_threads_unsupported: "client_error",
+    zdr_expired: "client_error",
+    zdr_no_snapshots: "client_error",
+    zdr_not_enabled: "client_error",
+    zdr_retention_misconfigured: "platform_error",
+  });
+
+const CORE_FAULT_DOMAIN_MAP: ReadonlyMap<string, FaultDomain> = new Map(
+  Object.entries(ERROR_CODE_FAULT_DOMAIN),
+);
+
+function lookupFaultDomain(
+  errorCode: string | undefined,
+  extraDomains?: Readonly<Record<string, FaultDomain>>,
+): FaultDomain | undefined {
+  if (!errorCode) {
+    return undefined;
+  }
+  const coreDomain = CORE_FAULT_DOMAIN_MAP.get(errorCode);
+  if (coreDomain !== undefined) {
+    return coreDomain;
+  }
+  if (extraDomains && Object.hasOwn(extraDomains, errorCode)) {
+    return extraDomains[errorCode];
+  }
+  return undefined;
+}
+
+/** Classifies an HTTP status code and optional error code into a bounded RequestOutcome. */
+export function classifyRequestOutcome(
+  statusCode: number,
+  errorCode?: string,
+  extraDomains?: Readonly<Record<string, FaultDomain>>,
+): RequestOutcome {
+  if (statusCode >= 200 && statusCode < 300) {
+    return "ok";
+  }
+  if (statusCode === 429) {
+    return "rate_limit";
+  }
+  const domain = lookupFaultDomain(errorCode, extraDomains);
+  if (domain !== undefined) {
+    return domain;
+  }
+  if (statusCode === 408 || statusCode >= 500) {
+    return "platform_error";
+  }
+  if (statusCode >= 400 && statusCode < 500) {
+    return "client_error";
+  }
+  return "ok";
+}
+
+/**
+ * Normalizes an error code to a strictly bounded label value: the exact known
+ * ErrorCode if present in ERROR_CODE_FAULT_DOMAIN (or extraDomains), otherwise
+ * a status fallback ("HTTP_408", "HTTP_429", "HTTP_5XX", "HTTP_4XX", or "NONE").
+ */
+export function normalizeErrorCode(
+  statusCode: number,
+  errorCode?: string,
+  extraDomains?: Readonly<Record<string, FaultDomain>>,
+): string {
+  if (errorCode && lookupFaultDomain(errorCode, extraDomains) !== undefined) {
+    return errorCode;
+  }
+  if (statusCode === 408) {
+    return "HTTP_408";
+  }
+  if (statusCode === 429) {
+    return "HTTP_429";
+  }
+  if (statusCode >= 500) {
+    return "HTTP_5XX";
+  }
+  if (statusCode >= 400 && statusCode < 500) {
+    return "HTTP_4XX";
+  }
+  return "NONE";
+}
+
 // Symbol.for gives every copy of this module in a process the same symbol.
 const transportableErrorBrand = Symbol.for("firecrawl.TransportableError");
 

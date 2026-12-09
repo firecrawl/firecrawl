@@ -99,7 +99,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { requestContext } from "../../lib/request-context";
+import { contextUsOnly, requestContext } from "../../lib/request-context";
 import type { ScrapeState } from "../../service/hooks";
 import type { RequestContext } from "../../service/request-context";
 import { scrapeHooks, toScrapeMeta } from "./hooks";
@@ -1565,9 +1565,8 @@ export async function scrapeURL(
                     {
                       url: urlToCheck,
                       zeroDataRetention: meta.ctx.zeroDataRetention,
-                      usOnly:
-                        meta.ctx.usOnly === true ||
-                        meta.ctx.flags?.usOnly === true,
+                      usOnly: contextUsOnly(meta.ctx),
+                      dataPolicy: meta.ctx.dataPolicy,
                       location: meta.options.location,
                       skipTlsVerification: meta.options.skipTlsVerification,
                     },

@@ -10,7 +10,7 @@ import { CostTracking } from "../../lib/cost-tracking";
 import { ScrapeJobTimeoutError } from "../../lib/error";
 import type { ScrapeOptions } from "../../controllers/v2/types";
 import type { Engine } from "../scrapeURL/engines";
-import type { RequestContext } from "../../service/request-context";
+import type { DataPolicy, RequestContext } from "../../service/request-context";
 import { installedService } from "../../service/service";
 import type {
   ParsedSitemap,
@@ -95,6 +95,7 @@ export async function getLinksFromSitemap(
     maxAge = 0,
     zeroDataRetention,
     usOnly,
+    dataPolicy,
     location,
     headers,
   }: {
@@ -104,6 +105,7 @@ export async function getLinksFromSitemap(
     maxAge?: number;
     zeroDataRetention: boolean;
     usOnly?: boolean;
+    dataPolicy?: DataPolicy;
     location?: ScrapeOptions["location"];
     headers?: Record<string, string>;
   },
@@ -154,6 +156,9 @@ export async function getLinksFromSitemap(
         };
         if (usOnly) {
           parentCtx.usOnly = true;
+        }
+        if (dataPolicy !== undefined) {
+          parentCtx.dataPolicy = dataPolicy;
         }
         const systemCtx =
           installedService()?.modules.policy.system("sitemap", parentCtx) ??
@@ -210,7 +215,7 @@ export async function getLinksFromSitemap(
             response.success &&
             response.document.metadata.statusCode === 404
           ) {
-            logger.warn("Sitemap not found", { sitemapUrl }); // should probably index 404 sitemaps
+            logger.debug("Sitemap not found", { sitemapUrl });
             return 0;
           }
 
@@ -288,6 +293,7 @@ export async function getLinksFromSitemap(
                 mode,
                 zeroDataRetention,
                 usOnly,
+                dataPolicy,
                 location,
                 headers,
                 maxAge,
@@ -322,6 +328,7 @@ export async function getLinksFromSitemap(
                 mode,
                 zeroDataRetention,
                 usOnly,
+                dataPolicy,
                 location,
                 headers,
                 maxAge,
@@ -372,6 +379,7 @@ export async function getLinksFromSitemap(
                 mode,
                 zeroDataRetention,
                 usOnly,
+                dataPolicy,
                 location,
                 headers,
                 maxAge,

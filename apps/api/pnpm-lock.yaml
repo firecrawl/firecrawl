@@ -99,9 +99,6 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: ^1.43.0
         version: 1.43.0
-      '@types/ws':
-        specifier: ^8.5.12
-        version: 8.5.12
       ai:
         specifier: 7.0.173
         version: 7.0.173(zod@4.6.7)
@@ -207,9 +204,6 @@ importers:
       typescript:
         specifier: npm:@typescript/typescript6@6.0.2
         version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@7.0.2
-        version: typescript@7.0.2
       undici:
         specifier: 7.30.5
         version: 7.30.5
@@ -219,9 +213,6 @@ importers:
       winston:
         specifier: ^3.14.2
         version: 3.14.2
-      ws:
-        specifier: ^8.23.0
-        version: 8.23.0
       xml2js:
         specifier: ^0.6.2
         version: 0.6.2
@@ -298,6 +289,9 @@ importers:
       tsx:
         specifier: ^4.20.3
         version: 4.20.3
+      typescript-7:
+        specifier: npm:typescript@7.0.2
+        version: typescript@7.0.2
       undici-types:
         specifier: ^7.16.0
         version: 7.16.0
@@ -2102,9 +2096,6 @@ packages:
 
   '@types/ws@8.18.1':
     resolution: {integrity: sha512-ThVF6DCVhA8kUGy+aazFQ4kXQ7E1Ty7A3ypFOe0IcJV8O/M511G99AW24irKrW56Wt44yG9+ij8FaqoBGkuBXg==}
-
-  '@types/ws@8.5.12':
-    resolution: {integrity: sha512-3tPRkv1EtkDpzlgyKyI8pGsGZAGPEaXeu0DOj5DI25Ja91bdAYddYHbADRYVrZMRbfW+1l5YwXVDKohDJNQxkQ==}
 
   '@typescript/typescript-aix-ppc64@7.0.2':
     resolution: {integrity: sha512-MTKKkWB7p/0E9xi1d1tHtZ5PiLkGEMIq88pK2CubZjOsLtYTLqhgIgi6zepFa+9GHZ6h05NMCkQxGKiPXMxXtQ==}
@@ -3969,18 +3960,6 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
   xml-name-validator@5.0.0:
     resolution: {integrity: sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==}
     engines: {node: '>=18'}
@@ -5303,10 +5282,6 @@ snapshots:
   '@types/ws@8.18.1':
     dependencies:
       '@types/node': 22.19.1
-
-  '@types/ws@8.5.12':
-    dependencies:
-      '@types/node': 24.10.1
 
   '@typescript/typescript-aix-ppc64@7.0.2':
     optional: true
@@ -7167,8 +7142,6 @@ snapshots:
   wrappy@1.0.2: {}
 
   ws@7.5.14: {}
-
-  ws@8.23.0: {}
 
   xml-name-validator@5.0.0: {}
 

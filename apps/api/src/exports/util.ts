@@ -1,5 +1,7 @@
 export { hasFormatOfType, includesFormat } from "../lib/format-utils";
 export {
+  contextAllowedVendors,
+  contextUsOnly,
   crawlContext,
   jobContext,
   requestContext,

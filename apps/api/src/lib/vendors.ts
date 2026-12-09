@@ -1,5 +1,7 @@
 import { Counter } from "prom-client";
+import type { RequestContext } from "../service/request-context";
 import { logger } from "./logger";
+import { contextAllowedVendors, contextUsOnly } from "./request-context";
 
 type VendorRegion = "us";
 
@@ -11,7 +13,7 @@ interface Vendor {
 }
 
 /** External services the API can send request data to. */
-export const VENDORS = {
+const VENDORS = {
   openai: {
     id: "openai",
     name: "OpenAI-compatible API",
@@ -28,7 +30,7 @@ export const VENDORS = {
     id: "wikimedia-enterprise",
     name: "Wikimedia Enterprise",
     hostedBy: "third-party",
-    regions: [],
+    regions: ["us"],
   },
   duckduckgo: {
     id: "duckduckgo",
@@ -58,9 +60,9 @@ const vendorCheckTotal = new Counter({
   labelNames: ["vendor", "would_deny", "reason"] as const,
 });
 
-/** Decides whether a request context would deny a vendor. Pure; operator-hosted vendors skip both the allowed list and the region check, since the operator runs them. */
+/** Decides whether a resolved region and vendor list would deny a vendor. Pure; operator-hosted vendors skip both the allowed list and the region check, since the operator runs them. */
 export function evaluateVendor(
-  ctx: { usOnly?: boolean; allowedVendors?: ReadonlyArray<string> },
+  limits: { usOnly?: boolean; allowedVendors?: ReadonlyArray<string> },
   vendor: VendorId,
 ): VendorEvaluation {
   const entry: Vendor = VENDORS[vendor];
@@ -68,13 +70,13 @@ export function evaluateVendor(
     return { wouldDeny: false };
   }
 
-  const allowed = ctx.allowedVendors;
+  const allowed = limits.allowedVendors;
   if (allowed && !allowed.includes(vendor)) {
     return { wouldDeny: true, reason: "not_allowed" };
   }
 
   if (
-    ctx.usOnly === true &&
+    limits.usOnly === true &&
     entry.regions !== "any" &&
     !entry.regions.includes("us")
   ) {
@@ -84,18 +86,24 @@ export function evaluateVendor(
   return { wouldDeny: false };
 }
 
-/** Evaluates the context, counts the result and logs a would-deny. Never throws and never blocks the call. */
+/**
+ * Evaluates the request context, counts the result and logs a would-deny. Never throws and never blocks the call.
+ * `overrides.usOnly` can only add the US-only restriction, and `overrides.teamId` is used when there is no context.
+ */
 export function checkVendor(
-  ctx: {
-    usOnly?: boolean;
-    allowedVendors?: ReadonlyArray<string>;
-    teamId?: string;
-  },
+  ctx: RequestContext | undefined,
   vendor: VendorId,
+  overrides?: { teamId?: string; usOnly?: boolean },
 ): VendorEvaluation {
   let evaluation: VendorEvaluation;
   try {
-    evaluation = evaluateVendor(ctx, vendor);
+    evaluation = evaluateVendor(
+      {
+        usOnly: contextUsOnly(ctx) || overrides?.usOnly === true,
+        allowedVendors: contextAllowedVendors(ctx),
+      },
+      vendor,
+    );
   } catch {
     try {
       vendorCheckTotal.inc({ vendor, would_deny: "false", reason: "error" });
@@ -118,7 +126,7 @@ export function checkVendor(
       // Root logger with no request content, so the line is kept for every team.
       logger.warn("Request context would deny this vendor", {
         module: "vendors",
-        teamId: ctx.teamId,
+        teamId: ctx?.teamId ?? overrides?.teamId,
         vendor,
         reason: evaluation.reason,
       });

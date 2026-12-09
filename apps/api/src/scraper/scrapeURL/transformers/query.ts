@@ -3,8 +3,10 @@ import { encoding_for_model } from "@dqbd/tiktoken";
 import { z } from "zod";
 import type { Document, FormatObject } from "../../../controllers/v2/types";
 import type { Meta } from "..";
+import { AbortManagerThrownError } from "../lib/abortManager";
 import { config } from "../../../config";
 import { getModel } from "../../../lib/generic-ai";
+import { contextUsOnly } from "../../../lib/request-context";
 import { service } from "../../../service";
 import { calculateCost, modelPriceByName } from "./llmExtract";
 import {
@@ -158,6 +160,7 @@ export async function performDirectQuoteQuery(
   markdown: string,
   purpose: QueryPurpose,
 ): Promise<string | null> {
+  meta.abort.throwIfAborted();
   const sentences = parseMarkdownToSentences(markdown);
   const pageUrl = meta.url ?? document.metadata?.sourceURL ?? "";
 
@@ -215,6 +218,7 @@ ${escapePromptTags(indexedLines)}
   const modelName = directQuoteModel.id;
   const start = Date.now();
   try {
+    meta.abort.throwIfAborted();
     const model = getModel(modelName, directQuoteModel.provider, {
       ctx: meta.ctx,
     });
@@ -222,6 +226,7 @@ ${escapePromptTags(indexedLines)}
       model,
       system: querySystemPrompt,
       prompt: queryPrompt,
+      abortSignal: meta.abort.asSignal(),
       telemetry: aiTelemetry({
         isEnabled: true,
         functionId:
@@ -266,6 +271,10 @@ ${escapePromptTags(indexedLines)}
     }
     return assembleAnswer(sentences, indices);
   } catch (error: unknown) {
+    if (error instanceof AbortManagerThrownError) {
+      throw error;
+    }
+    meta.abort.throwIfAborted();
     const elapsed = Date.now() - start;
     meta.logger.warn("performQuery (directQuote) failed", {
       model: modelName,
@@ -353,14 +362,17 @@ ${escapePromptTags(fitted.text)}
   }
 
   for (const { name, provider } of modelChain) {
+    meta.abort.throwIfAborted();
     const start = Date.now();
     try {
       const model = getModel(name, provider, { ctx: meta.ctx });
       const { prompt: queryPrompt, trimmed } = await promptFor(name);
+      meta.abort.throwIfAborted();
       const result = await generateText({
         model,
         system: querySystemPrompt,
         prompt: queryPrompt,
+        abortSignal: meta.abort.asSignal(),
         providerOptions: FREEFORM_PROVIDER_OPTIONS,
         telemetry: aiTelemetry({
           isEnabled: true,
@@ -397,6 +409,10 @@ ${escapePromptTags(fitted.text)}
       }
       return result.text;
     } catch (error: unknown) {
+      if (error instanceof AbortManagerThrownError) {
+        throw error;
+      }
+      meta.abort.throwIfAborted();
       const elapsed = Date.now() - start;
       meta.logger.warn("performQuery model failed, trying next", {
         model: name,
@@ -428,7 +444,7 @@ export async function performQuery(
     return document;
   }
 
-  if (meta.ctx?.usOnly || meta.ctx?.flags?.usOnly) {
+  if (contextUsOnly(meta.ctx)) {
     addWarning(
       document,
       "Query mode is not supported for teams restricted to US-only processing.",
