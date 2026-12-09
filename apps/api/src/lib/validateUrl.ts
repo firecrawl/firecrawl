@@ -123,10 +123,23 @@ export const checkAndUpdateURLForMap = (
   url: string,
   ignoreQueryParameters: boolean = false,
 ) => {
+  url = url.trim();
   if (!protocolIncluded(url)) {
     url = `http://${url}`;
   }
-  // remove last slash if present
+
+  const hashIdx = url.indexOf("#");
+  if (hashIdx !== -1) {
+    url = url.slice(0, hashIdx).trim();
+  }
+
+  if (ignoreQueryParameters) {
+    const queryIdx = url.indexOf("?");
+    if (queryIdx !== -1) {
+      url = url.slice(0, queryIdx).trim();
+    }
+  }
+
   if (url.endsWith("/")) {
     url = url.slice(0, -1);
   }
@@ -142,12 +155,6 @@ export const checkAndUpdateURLForMap = (
     throw new Error("Invalid URL");
   }
 
-  // remove any query params
-  if (ignoreQueryParameters) {
-    url = url.split("?")[0].trim();
-    typedUrlObj.search = "";
-  }
-
   return { urlObj: typedUrlObj, url };
 };
 
@@ -158,7 +165,7 @@ export function removeDuplicateUrls(urls: Array<string>): Array<string> {
     const parsedUrl = new URL(url);
     const protocol = parsedUrl.protocol;
     const hostname = parsedUrl.hostname.replace(/^www\./, "");
-    const path = parsedUrl.pathname + parsedUrl.search + parsedUrl.hash;
+    const path = parsedUrl.pathname + parsedUrl.search;
 
     const key = `${hostname}${path}`;
     const existing = urlMap.get(key);
@@ -175,6 +182,14 @@ export function removeDuplicateUrls(urls: Array<string>): Array<string> {
         protocol === existingProtocol &&
         !parsedUrl.hostname.startsWith("www.") &&
         existingUrl.hostname.startsWith("www.")
+      ) {
+        urlMap.set(key, url);
+      } else if (
+        protocol === existingProtocol &&
+        parsedUrl.hostname.startsWith("www.") ===
+          existingUrl.hostname.startsWith("www.") &&
+        !parsedUrl.hash &&
+        existingUrl.hash
       ) {
         urlMap.set(key, url);
       }
