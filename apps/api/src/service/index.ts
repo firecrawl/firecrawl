@@ -13,7 +13,13 @@ export type {
   ErrorScrapeLog,
   TransportableErrorClass,
 } from "../lib/error";
-export type { SearchResultType, SearchV2Response } from "../lib/entities";
+export type {
+  AdditionalSearchResultRecord,
+  AdditionalSearchResults,
+  AdditionalSearchResultsMeta,
+  SearchResultType,
+  SearchV2Response,
+} from "../lib/entities";
 export type { Meta } from "../scraper/scrapeURL";
 export type { EngineScrapeResult } from "../scraper/scrapeURL/engines";
 export { coreParts } from "./core-parts";
@@ -81,6 +87,7 @@ export type {
   ScrapeMeta,
   ScrapePlan,
   ScrapeState,
+  SearchEnrichHandle,
   SearchHit,
   SearchPlan,
   SearchState,
@@ -204,6 +211,14 @@ export type {
   RouterName,
   Routers,
 } from "./routes";
+export { SEARCH_ENRICH_TIMEOUT_MS } from "./search-enrichment";
+export type {
+  SearchEnricher,
+  SearchEnrichHit,
+  SearchEnrichInfo,
+  SearchEnrichRequest,
+  StartedSearchEnrichment,
+} from "./search-enrichment";
 export { coreSearchProviderNames } from "./search-providers";
 export type {
   CoreSearchProviderSpec,

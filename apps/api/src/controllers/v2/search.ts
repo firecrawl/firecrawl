@@ -24,6 +24,10 @@ import { SearchModeUnavailableError } from "../../scraper/scrapeURL/error";
 import { z } from "zod";
 import { executeSearch } from "../../search/execute";
 import { applySearchPlanHook } from "../../search/plan-hook";
+import {
+  applySearchEnrichment,
+  startSearchEnrichment,
+} from "../../service/search-enrichment";
 import type { BillingMetadata } from "../../lib/billing-types";
 import type { TeamPlanClass } from "../../service/search-providers";
 import {
@@ -335,6 +339,19 @@ async function searchControllerInner(
       searchContext.workContactOnly = true;
     }
 
+    const enrichInfo = {
+      ctx,
+      caller: req.caller,
+      body: req.body,
+      query: planned.query,
+      state: searchState,
+      logger,
+    };
+    const enrichment = startSearchEnrichment(
+      installedService()?.searchEnricher,
+      enrichInfo,
+    );
+
     const result = await executeSearch(
       {
         query: planned.query,
@@ -390,6 +407,15 @@ async function searchControllerInner(
         error,
         ...jobIdField,
       });
+    }
+
+    const additionalResults = await applySearchEnrichment(
+      enrichment,
+      result.response,
+      enrichInfo,
+    );
+    if (additionalResults) {
+      result.response.additionalResults = additionalResults;
     }
 
     const scrapedDocuments = result.scrapedDocuments ?? [];

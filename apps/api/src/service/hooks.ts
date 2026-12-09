@@ -62,6 +62,12 @@ export interface MapState {}
 export interface SearchState {}
 
 /**
+ * Per-search value a search enricher's `start` hands to its `enrich`.
+ * Extensions may add optional fields through declaration merging.
+ */
+export interface SearchEnrichHandle {}
+
+/**
  * Optional metadata attached to `scrape.finished` events.
  * Extensions may add optional fields through declaration merging.
  */

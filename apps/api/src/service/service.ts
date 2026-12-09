@@ -34,6 +34,7 @@ import type {
 } from "./request";
 import { buildRouteRegistry } from "./routes";
 import type { DescribedRoute, RouteRegistrar, Routers } from "./routes";
+import type { SearchEnricher } from "./search-enrichment";
 import { buildSearchProviderRegistry } from "./search-providers";
 import type {
   DescribedSearchProvider,
@@ -89,6 +90,11 @@ export interface Extension {
    * name replaces an earlier one.
    */
   llmProviders?: ReadonlyArray<LlmProvider>;
+  /**
+   * Adds structured results next to search results. A later extension's
+   * enricher replaces an earlier one.
+   */
+  searchEnricher?: SearchEnricher;
   /**
    * Request-schema fields, formats, and cross-field scrape-option rules
    * contributed by this extension.
@@ -168,6 +174,8 @@ export interface ServiceDescription {
   searchProviders: Record<string, DescribedSearchProvider>;
   /** For each registered LLM provider, the extension it comes from. */
   llmProviders: Record<string, string>;
+  /** The extension that supplies the search enricher, omitted when none does. */
+  searchEnricher?: string;
   /** Contributed request fields, formats, and rules, by owner. */
   request: DescribedRequestSchemas;
   /** Express routes registered by extensions, in mount order. */
@@ -194,6 +202,8 @@ export interface Service {
   readonly engines: EngineRegistry;
   readonly searchProviders: SearchProviderRegistry;
   readonly llmProviders: LlmProviderRegistry;
+  /** The search enricher, or undefined when no extension contributes one. */
+  readonly searchEnricher: SearchEnricher | undefined;
   readonly schemas: RequestSchemas;
   readonly roles: RoleRegistry;
   readonly workers: Readonly<Record<string, Worker>>;
@@ -335,6 +345,15 @@ export function createService(
       })),
     );
 
+  let searchEnricher: SearchEnricher | undefined;
+  let describedSearchEnricher: string | undefined;
+  for (const extension of extensions) {
+    if (extension.searchEnricher !== undefined) {
+      searchEnricher = extension.searchEnricher;
+      describedSearchEnricher = extension.name;
+    }
+  }
+
   const { schemas, describedRequest } = buildRequestSchemaRegistry(
     extensions.map(extension => ({
       owner: extension.name,
@@ -388,6 +407,7 @@ export function createService(
     engineFeatures: describedFeatures,
     searchProviders: describedSearchProviders,
     llmProviders: describedLlmProviders,
+    searchEnricher: describedSearchEnricher,
     request: describedRequest,
     roles: describedRoles,
   };
@@ -401,6 +421,7 @@ export function createService(
     engines,
     searchProviders,
     llmProviders,
+    searchEnricher,
     schemas,
     roles,
     workers,
@@ -411,7 +432,7 @@ export function createService(
         [...registeredErrors()].map(([code, { owner }]) => [code, owner]),
       );
       const copy = structuredClone(baseDescription);
-      return {
+      const description: ServiceDescription = {
         extensions: copy.extensions,
         modules: copy.modules,
         hooks: copy.hooks,
@@ -425,6 +446,10 @@ export function createService(
         roles: copy.roles,
         env: sortedByKey(describeEnv()),
       };
+      if (copy.searchEnricher !== undefined) {
+        description.searchEnricher = copy.searchEnricher;
+      }
+      return description;
     },
   });
 }
@@ -490,6 +515,9 @@ export const service: Service = {
   },
   get llmProviders() {
     return current().llmProviders;
+  },
+  get searchEnricher() {
+    return current().searchEnricher;
   },
   get schemas() {
     return current().schemas;

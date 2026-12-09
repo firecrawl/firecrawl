@@ -171,12 +171,56 @@ export interface WebSearchResult {
 
 export type SearchResultType = "web" | "images" | "news";
 
+/**
+ * One structured record added alongside search results. An enrichment
+ * describes an existing result and names it by `matchedUrl`; an entity is a
+ * standalone record that no result covers.
+ */
+export interface AdditionalSearchResultRecord {
+  /** Record type, for example "paper", "stock" or "company". */
+  kind: string;
+  /** URL of the `web` or `news` result this record describes, on enrichments. */
+  matchedUrl?: string;
+  /** Canonical URL of the record itself, when it has one. */
+  url?: string | null;
+  title?: string | null;
+  /** The record's structured fields. */
+  data: JsonObject;
+  /** Data sources the record was built from. */
+  sources?: Array<string>;
+  /** Attribution text a source requires to be shown with the record. */
+  attribution?: string | null;
+  /** Freshness of the record as an ISO-8601 timestamp or date. */
+  asOf?: string | null;
+}
+
+/** Non-identifying details about how additional results were produced. */
+export interface AdditionalSearchResultsMeta {
+  vertical?: string;
+  route?: string;
+  cached?: boolean;
+  latencyMs?: number;
+  /** Opaque token for submitting feedback on these results. */
+  feedbackToken?: string;
+}
+
+/**
+ * Structured results added next to search results. Never alters `web`,
+ * `news` or `images`, and is omitted when there is nothing to add.
+ */
+export interface AdditionalSearchResults {
+  enrichments?: Array<AdditionalSearchResultRecord>;
+  entities?: Array<AdditionalSearchResultRecord>;
+  meta?: AdditionalSearchResultsMeta;
+}
+
 export interface SearchV2Response {
   tools?: Array<unknown>;
   skills?: Array<SkillCard>;
   web?: Array<WebSearchResult>;
   images?: Array<ImageSearchResult>;
   news?: Array<NewsSearchResult>;
+  additionalResults?: AdditionalSearchResults;
 }
 
 /**

@@ -1578,6 +1578,7 @@ const searchRequestSchemaBase = z.strictObject({
   timeout: z.int().positive().finite().prefault(60_000),
   ignoreInvalidURLs: z.boolean().prefault(false),
   asyncScraping: z.boolean().prefault(false),
+  ultraSearch: z.boolean().optional(),
   scrapeOptions: baseScrapeOptions
     .safeExtend({
       formats: z
