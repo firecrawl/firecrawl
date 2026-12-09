@@ -306,7 +306,7 @@ export async function crawlController(
       }),
     currentLimits().concurrency(ctx),
     Promise.resolve()
-      .then(() => crawler.getRobotsTxt(scrapeOptions?.skipTlsVerification))
+      .then(() => crawler.getRobotsTxt(scrapeOptions?.skipTlsVerification ?? true))
       .catch((error: unknown) => {
         logger.debug("Failed to get robots.txt (this is probably fine!)", {
           error,

@@ -800,6 +800,7 @@ describe("crawl lifecycle hooks", () => {
     expect(mocks.scrapeSitemap).toHaveBeenCalledTimes(1);
     expect(mocks.addScrapeJobToBullMQ).not.toHaveBeenCalled();
 
+    mocks.scrapeSitemap.mockClear();
     mocks.addScrapeJobs.mockClear();
     mocks.addScrapeJobToBullMQ.mockClear();
     mocks.getCrawl
@@ -828,6 +829,7 @@ describe("crawl lifecycle hooks", () => {
         apiKeyId: 1,
       }),
     );
+    expect(mocks.scrapeSitemap).toHaveBeenCalledTimes(1);
     expect(mocks.addScrapeJobs).not.toHaveBeenCalled();
     expect(mocks.addScrapeJobToBullMQ).not.toHaveBeenCalled();
   });
