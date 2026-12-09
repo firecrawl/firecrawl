@@ -973,42 +973,39 @@ pub fn post_process_markdown_text(markdown: &str) -> String {
 
 fn remove_skip_to_content_links(input: &str) -> String {
   const LABEL: &str = "Skip to Content";
+  const PREFIX_LEN: usize = 1 + LABEL.len() + 3; // "[Skip to Content](#"
   let bytes = input.as_bytes();
   let len = bytes.len();
   let mut out = String::with_capacity(len);
   let mut i = 0;
 
-  'outer: while i < len {
-    if bytes[i] == b'[' {
-      let label_start = i + 1;
-      let label_end = label_start + LABEL.len();
+  while i < len {
+    let Some(rel_open) = input[i..].find('[') else {
+      out.push_str(&input[i..]);
+      break;
+    };
 
-      if label_end <= len && bytes[label_start..label_end].iter().all(|b| b.is_ascii()) {
-        let label_slice = &input[label_start..label_end];
-
-        if label_slice.eq_ignore_ascii_case(LABEL)
-          && label_end + 3 <= len
-          && bytes[label_end] == b']'
-          && bytes[label_end + 1] == b'('
-          && bytes[label_end + 2] == b'#'
-        {
-          let mut j = label_end + 3;
-
-          while j < len {
-            let ch = input[j..].chars().next().unwrap();
-            if ch == ')' {
-              i = j + ch.len_utf8();
-              continue 'outer;
-            }
-            j += ch.len_utf8();
-          }
-        }
-      }
+    let start = i + rel_open;
+    if start > i {
+      out.push_str(&input[i..start]);
     }
 
-    let ch = input[i..].chars().next().unwrap();
-    out.push(ch);
-    i += ch.len_utf8();
+    if start + PREFIX_LEN <= len
+      && bytes[start + 1..start + 1 + LABEL.len()].eq_ignore_ascii_case(LABEL.as_bytes())
+      && &bytes[start + 1 + LABEL.len()..start + PREFIX_LEN] == b"](#"
+    {
+      if let Some(rel_close) = input[start + PREFIX_LEN..].find(')') {
+        i = start + PREFIX_LEN + rel_close + 1;
+        continue;
+      }
+      // No closing ')' exists in the remainder of the input, so no later
+      // skip-to-content marker can be closed either.
+      out.push_str(&input[start..]);
+      break;
+    }
+
+    out.push('[');
+    i = start + 1;
   }
 
   out
@@ -1156,5 +1153,53 @@ mod tests {
     );
     let crlf_escaped = "[a\\\r\nb](https://example.com)";
     assert_eq!(post_process_markdown_text(crlf_escaped), crlf_escaped);
+  }
+
+  #[test]
+  fn removes_skip_to_content_links_and_preserves_unclosed_markers() {
+    assert_eq!(
+      remove_skip_to_content_links("[Skip to Content](#main)Hello"),
+      "Hello"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("Before [skip to content](#sec-1) mid [SKIP TO CONTENT](#) end"),
+      "Before  mid  end"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("café [Skip to Content](#héllo) 🌍 [Keep](https://example.com)"),
+      "café  🌍 [Keep](https://example.com)"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("[Skip to Content](https://example.com)"),
+      "[Skip to Content](https://example.com)"
+    );
+    assert_eq!(
+      remove_skip_to_content_links(
+        "start [Skip to Content](#a) keep [Skip to Content](#unclosed [Skip to Content](#also-unclosed"
+      ),
+      "start  keep [Skip to Content](#unclosed [Skip to Content](#also-unclosed"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("[Skip to Content](#first [Skip to Content](#second) tail"),
+      " tail"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("[éééééééééé](#main)"),
+      "[éééééééééé](#main)"
+    );
+  }
+
+  #[test]
+  fn handles_many_unclosed_skip_to_content_markers_in_linear_time() {
+    let input = "[Skip to Content](#".repeat(50_000);
+    let start = std::time::Instant::now();
+    let out = post_process_markdown_text(&input);
+    let elapsed = start.elapsed();
+
+    assert_eq!(out, input);
+    assert!(
+      elapsed < std::time::Duration::from_secs(2),
+      "post_process_markdown_text took too long ({elapsed:?}) on repeated unclosed markers"
+    );
   }
 }
