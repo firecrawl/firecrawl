@@ -1198,6 +1198,7 @@ FeedbackRating = Literal["good", "partial", "bad"]
 EndpointFeedbackEndpoint = Literal["search", "scrape", "parse", "map"]
 AlexandriaFeedbackRating = FeedbackRating
 _FeedbackToken = Annotated[str, Field(min_length=1, max_length=1024)]
+_FeedbackJobId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 _FeedbackText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 
@@ -1211,7 +1212,7 @@ class FeedbackValuableSource(BaseModel):
 class FeedbackMissingContent(BaseModel):
     model_config = {"extra": "forbid", "populate_by_name": True}
 
-    topic: str
+    topic: _FeedbackText
     description: Optional[str] = None
 
 
@@ -1236,7 +1237,7 @@ class EndpointFeedbackRequest(SearchFeedbackRequest):
     """Feedback for a search, scrape, parse, or map job."""
 
     endpoint: EndpointFeedbackEndpoint
-    job_id: str = Field(min_length=1, alias="jobId")
+    job_id: _FeedbackJobId = Field(alias="jobId")
     issues: Optional[List[str]] = None
     tags: Optional[List[str]] = None
     note: Optional[str] = None

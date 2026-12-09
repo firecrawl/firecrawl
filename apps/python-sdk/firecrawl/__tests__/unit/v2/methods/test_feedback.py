@@ -161,6 +161,7 @@ async def test_search_feedback_posts_encoded_job_id_and_payload(async_client, mo
         {"job_id": "job-1", "rating": "good"},
         {"endpoint": "invalid", "job_id": "job-1", "rating": "good"},
         {"endpoint": "scrape", "job_id": "", "rating": "good"},
+        {"endpoint": "scrape", "job_id": "   ", "rating": "good"},
         {"endpoint": "scrape", "rating": "good"},
         {"endpoint": "scrape", "job_id": "job-1", "rating": "great"},
         {"endpoint": "scrape", "job_id": "job-1", "rating": "good", "unknownField": 1},
@@ -180,6 +181,8 @@ def test_feedback_validates_before_dispatch(payload, monkeypatch):
         ("", {"rating": "good"}),
         ("   ", {"rating": "good"}),
         ("job-1", {"rating": "invalid"}),
+        ("job-1", {"rating": "good", "missing_content": [{"topic": ""}]}),
+        ("job-1", {"rating": "good", "missing_content": [{"topic": "   "}]}),
         ("job-1", {"rating": "good", "extra": True}),
     ],
 )
