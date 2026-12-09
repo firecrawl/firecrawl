@@ -393,6 +393,9 @@ const transformHtmlCheerio = (
 ): string => {
   let soup = load(html);
 
+  // Strip inert <template> subtrees before includeTags so selectors like "p" cannot clone them.
+  soup("template").remove();
+
   // remove unwanted elements
   if (
     scrapeOptions.includeTags &&

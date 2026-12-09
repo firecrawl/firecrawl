@@ -67,6 +67,39 @@ describe("htmlTransform cheerio fallback", () => {
     expect(full).toContain("Site feedback form");
   });
 
+  it("strips template elements and their inert payloads", async () => {
+    const html = `
+      <html>
+        <body>
+          <main><h1>Guide</h1><p>Visible guide body</p></main>
+          <template id="app-config">{"settings":{"theme":"light"}}</template>
+          <template><p>Inert template markup</p></template>
+        </body>
+      </html>
+    `;
+
+    for (const onlyMainContent of [true, false]) {
+      const out = await htmlTransform(html, "https://example.com", {
+        ...baseOptions,
+        onlyMainContent,
+      });
+      expect(out).toContain("Visible guide body");
+      expect(out).not.toContain("<template");
+      expect(out).not.toContain("settings");
+      expect(out).not.toContain("Inert template markup");
+    }
+
+    const included = await htmlTransform(html, "https://example.com", {
+      ...baseOptions,
+      onlyMainContent: false,
+      includeTags: ["p", "template"],
+    });
+    expect(included).toContain("Visible guide body");
+    expect(included).not.toContain("<template");
+    expect(included).not.toContain("settings");
+    expect(included).not.toContain("Inert template markup");
+  });
+
   it("preserves force-included elements whether matched on self or descendants", async () => {
     const html = `
       <html>
