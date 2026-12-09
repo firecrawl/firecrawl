@@ -44,14 +44,47 @@ function getErrorCode(value: unknown): string | undefined {
 
 export const META_CHARSET_PRESCAN_BYTES = 1024;
 const HEADER_CHARSET_RE = /charset\s*=\s*["']?([^;"'\s]+)/i;
-const META_CHARSET_RE = /<meta\b[^<>]*?charset\s*=\s*["']?([^"'\s/>;]+)/i;
+const META_TAG_RE = /<meta\b([^<>]*)>/gi;
+const HTML_ATTR_RE =
+  /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 
 function extractMetaCharset(buf: Buffer): string | undefined {
   const prescan = buf
     .subarray(0, META_CHARSET_PRESCAN_BYTES)
     .toString("latin1");
-  const raw = (prescan.match(META_CHARSET_RE) ?? [])[1];
-  return raw?.trim() || undefined;
+
+  for (const tagMatch of prescan.matchAll(META_TAG_RE)) {
+    const rawAttrs = tagMatch[1].trimEnd();
+    const attrs = rawAttrs.endsWith("/") ? rawAttrs.slice(0, -1) : rawAttrs;
+
+    let httpEquiv: string | undefined;
+    let content: string | undefined;
+
+    for (const attrMatch of attrs.matchAll(HTML_ATTR_RE)) {
+      const name = attrMatch[1].toLowerCase();
+      const value = (attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? "").trim();
+
+      if (name === "charset" && value) {
+        return value;
+      }
+      if (name === "http-equiv") {
+        httpEquiv = value;
+      } else if (name === "content") {
+        content = value;
+      }
+    }
+
+    if (httpEquiv?.toLowerCase() === "content-type" && content) {
+      const contentCharset = (
+        content.match(HEADER_CHARSET_RE) ?? []
+      )[1]?.trim();
+      if (contentCharset) {
+        return contentCharset;
+      }
+    }
+  }
+
+  return undefined;
 }
 
 export function decodeHtmlBuffer(

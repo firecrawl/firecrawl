@@ -1,14 +1,14 @@
 import { decodeHtmlBuffer, META_CHARSET_PRESCAN_BYTES } from "./index";
 
 describe("decodeHtmlBuffer", () => {
-  it("decodes using the Content-Type header charset", () => {
-    const buf = Buffer.from("<p>Caf\u00e9</p>", "latin1");
+  it("prefers the Content-Type header charset over a conflicting meta tag", () => {
+    const buf = Buffer.from('<meta charset="utf-8"><p>Caf\u00e9</p>', "latin1");
     const result = decodeHtmlBuffer(buf, "text/html; charset=iso-8859-1");
 
     expect(result.charset).toBe("iso-8859-1");
     expect(result.charsetSource).toBe("header");
     expect(result.decodeError).toBeUndefined();
-    expect(result.text).toBe("<p>Café</p>");
+    expect(result.text).toBe('<meta charset="utf-8"><p>Café</p>');
   });
 
   it("decodes using a meta charset tag within the prescan window", () => {
@@ -24,9 +24,19 @@ describe("decodeHtmlBuffer", () => {
     expect(result.text).toContain("Café");
   });
 
+  it("decodes using a self-closing unquoted meta charset tag", () => {
+    const buf = Buffer.from("<meta charset=iso-8859-1/>Caf\u00e9", "latin1");
+    const result = decodeHtmlBuffer(buf, "text/html");
+
+    expect(result.charset).toBe("iso-8859-1");
+    expect(result.charsetSource).toBe("meta");
+    expect(result.decodeError).toBeUndefined();
+    expect(result.text).toContain("Café");
+  });
+
   it("decodes using a meta http-equiv Content-Type tag", () => {
     const buf = Buffer.from(
-      '<html><head><meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1; foo=bar"></head><body>Caf\u00e9</body></html>',
+      '<html><head><meta content="text/html; charset=iso-8859-1; foo=bar" http-equiv="Content-Type"></head><body>Caf\u00e9</body></html>',
       "latin1",
     );
     const result = decodeHtmlBuffer(buf);
@@ -35,6 +45,19 @@ describe("decodeHtmlBuffer", () => {
     expect(result.charsetSource).toBe("meta");
     expect(result.decodeError).toBeUndefined();
     expect(result.text).toContain("Café");
+  });
+
+  it("ignores charset text inside unrelated meta attribute values", () => {
+    const buf = Buffer.from(
+      '<html><head><meta name="description" content="charset=iso-8859-1"></head><body>Caf\u00e9</body></html>',
+      "latin1",
+    );
+    const result = decodeHtmlBuffer(buf, "text/html");
+
+    expect(result.charset).toBeUndefined();
+    expect(result.charsetSource).toBeUndefined();
+    expect(result.decodeError).toBeUndefined();
+    expect(result.text).toBe(buf.toString("utf8"));
   });
 
   it("falls back to meta charset when the header charset is unsupported", () => {
@@ -63,8 +86,21 @@ describe("decodeHtmlBuffer", () => {
     expect(result.text).toContain("hello");
   });
 
+  it("accepts a complete meta charset tag ending at byte 1024", () => {
+    expect(META_CHARSET_PRESCAN_BYTES).toBe(1024);
+    const tag = '<meta charset="iso-8859-1">';
+    const padding = " ".repeat(1024 - tag.length);
+    const buf = Buffer.from(`${padding}${tag}Caf\u00e9`, "latin1");
+    const result = decodeHtmlBuffer(buf, "text/html");
+
+    expect(result.charset).toBe("iso-8859-1");
+    expect(result.charsetSource).toBe("meta");
+    expect(result.text).toContain("Café");
+  });
+
   it("ignores meta charset declarations past the 1024-byte prescan limit", () => {
-    const padding = " ".repeat(META_CHARSET_PRESCAN_BYTES);
+    expect(META_CHARSET_PRESCAN_BYTES).toBe(1024);
+    const padding = " ".repeat(1024);
     const buf = Buffer.from(
       `${padding}<meta charset="iso-8859-1">Caf\u00e9`,
       "latin1",
@@ -75,6 +111,30 @@ describe("decodeHtmlBuffer", () => {
     expect(result.charsetSource).toBeUndefined();
     expect(result.decodeError).toBeUndefined();
     expect(result.text).toBe(buf.toString("utf8"));
+  });
+
+  it("ignores a meta tag whose closing > or value extends past byte 1024", () => {
+    expect(META_CHARSET_PRESCAN_BYTES).toBe(1024);
+
+    // Cut lands between value and closing '>'.
+    const tag = '<meta charset="iso-8859-1">';
+    const closingPastBoundary = Buffer.from(
+      `${" ".repeat(1024 - tag.length + 1)}${tag}Caf\u00e9`,
+      "latin1",
+    );
+    const res1 = decodeHtmlBuffer(closingPastBoundary, "text/html");
+    expect(res1.charset).toBeUndefined();
+    expect(res1.decodeError).toBeUndefined();
+
+    // Cut lands inside the charset value ('windows-1251' -> 'windows-1').
+    const prefix = '<meta charset="windows-1';
+    const truncatedValue = Buffer.from(
+      `${" ".repeat(1024 - prefix.length)}<meta charset="windows-1251">`,
+      "latin1",
+    );
+    const res2 = decodeHtmlBuffer(truncatedValue, "text/html");
+    expect(res2.charset).toBeUndefined();
+    expect(res2.decodeError).toBeUndefined();
   });
 
   it("does not cross tag boundaries from an unclosed meta start", () => {
