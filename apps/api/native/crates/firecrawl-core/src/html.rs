@@ -12,7 +12,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use kuchikiki::{NodeRef, Selectors, iter::NodeIterator, parse_html, traits::TendrilSink};
+use kuchikiki::{
+  NodeRef, Selectors,
+  iter::{NodeEdge, NodeIterator},
+  parse_html,
+  traits::TendrilSink,
+};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
