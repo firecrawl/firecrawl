@@ -126,7 +126,8 @@ describe("htmlTransform cheerio fallback", () => {
       expect(mainOnly).toContain("Main body");
       expect(mainOnly).toContain("Article body");
 
-      const shadowCall = infoSpy.mock.calls.find(
+      const calls = infoSpy.mock.calls as unknown[][];
+      const shadowCall = calls.find(
         ([msg]) => msg === "only_main_content_section_headers_shadow",
       );
       expect(shadowCall).toBeDefined();
@@ -174,8 +175,9 @@ describe("htmlTransform cheerio fallback", () => {
       );
       expect(mainOnly).not.toContain("Main Page Title");
       expect(mainOnly).toContain("Main body");
+      const calls = infoSpy.mock.calls as unknown[][];
       expect(
-        infoSpy.mock.calls.some(
+        calls.some(
           ([msg]) => msg === "only_main_content_section_headers_shadow",
         ),
       ).toBe(false);
