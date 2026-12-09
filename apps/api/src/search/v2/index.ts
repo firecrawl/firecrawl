@@ -6,6 +6,7 @@ import {
 } from "../../scraper/scrapeURL/error";
 import { logger as baseLogger } from "../../lib/logger";
 import type { TeamPlanClass } from "../../service/search-providers";
+import type { RequestContext } from "../../service/request-context";
 import { service } from "../../service";
 import type { SearchQuery } from "../../service";
 import { searchWithProvider } from "../../lib/search-metrics";
@@ -31,6 +32,7 @@ export async function search({
   excludeDomains = undefined,
   usOnly = false,
   teamPlanClass = undefined,
+  ctx = undefined,
 }: {
   query: string;
   logger: Logger;
@@ -53,6 +55,8 @@ export async function search({
   usOnly?: boolean;
   /** The team's plan class, when the caller knows it. Omitted, nothing is stated. */
   teamPlanClass?: TeamPlanClass;
+  /** The context the request runs under, when the caller has one. */
+  ctx?: RequestContext;
 }): Promise<SearchV2Response> {
   const enabledProviders = service.searchProviders.enabled();
   const usProviders = usOnly
@@ -109,6 +113,7 @@ export async function search({
     excludeDomains,
     usOnly,
     teamPlanClass,
+    ctx,
   };
 
   try {

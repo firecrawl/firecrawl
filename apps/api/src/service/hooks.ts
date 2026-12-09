@@ -110,15 +110,13 @@ export interface ScrapePlan {
 }
 
 /**
- * Options passed to HTML cleaning alongside the raw HTML. A hook handler may
- * populate `dropSignatures` with element signatures to remove during cleaning.
+ * Options passed to HTML cleaning alongside the raw HTML.
  */
 export interface HtmlCleaning {
   url: string;
   includeTags: Array<string>;
   excludeTags: Array<string>;
   onlyMainContent: boolean;
-  dropSignatures?: Array<string>;
 }
 
 /** Ordered list of candidate scrape engines to attempt. */
@@ -236,8 +234,18 @@ export type ResponsePayload = {
   [key: string]: ResponsePayloadValue | ReadonlyArray<ResponsePayloadValue>;
 };
 
+/** Non-sensitive HTTP request completion metadata emitted by timing middleware. */
+export interface HttpRequestCompleted {
+  teamId?: string;
+  route: string;
+  method: string;
+  statusCode: number;
+  durationSeconds: number;
+  errorCode?: string;
+}
+
 /**
- * The service's 26 typed hook points, grouped by lifecycle area.
+ * The service's 27 typed hook points, grouped by lifecycle area.
  */
 export interface HookPoints {
   // process
@@ -251,6 +259,7 @@ export interface HookPoints {
     refusal: Refusal;
   }>;
   "request.responding": Transform<ResponsePayload, ResponseInfo>;
+  "request.completed": Observe<HttpRequestCompleted>;
   // queue
   "job.enqueued": Observe<{
     jobId: string;
@@ -513,6 +522,7 @@ const rawHookPoints = {
   "request.accepted": Object.freeze({ kind: "await" as const }),
   "request.rejected": Object.freeze({ kind: "observe" as const }),
   "request.responding": Object.freeze({ kind: "transform" as const }),
+  "request.completed": Object.freeze({ kind: "observe" as const }),
   "job.enqueued": Object.freeze({ kind: "observe" as const }),
   "concurrency.limited": Object.freeze({ kind: "observe" as const }),
   "scrape.start": Object.freeze({ kind: "transform" as const }),

@@ -65,8 +65,12 @@ const emptyNonMainFrames = [
   '[data-original-tag="iframe"][src*="youtube-nocookie.com/embed/"]',
 ];
 
+// CMS-declared main content containers: nothing inside them is stripped as non-main.
+const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
+
 const forceIncludeMainTags = [
   "#main",
+  ...mainContentRoots,
   ".swoogo-cols",
   ".swoogo-text",
   ".swoogo-table-div",
@@ -85,13 +89,7 @@ export const htmlTransform = async (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
-  dropSignatures?: Array<string>,
 ) => {
-  const omceSignatures: Array<string> | undefined =
-    dropSignatures && dropSignatures.length > 0
-      ? [...dropSignatures]
-      : undefined;
-
   try {
     return await transformHtml({
       html,
@@ -103,7 +101,6 @@ export const htmlTransform = async (
         .map(x => x.trim())
         .filter(x => x.length !== 0),
       onlyMainContent: scrapeOptions.onlyMainContent,
-      omceSignatures,
     });
   } catch (error: unknown) {
     logger.warn("Failed to call html-transformer! Falling back to cheerio...", {
@@ -172,7 +169,11 @@ export const htmlTransform = async (
       .join("");
 
     excludeNonMainTags.forEach(tag => {
-      const elementsToRemove = soup(tag).filter(forceIncludeFilter);
+      const elementsToRemove = soup(tag)
+        .filter(forceIncludeFilter)
+        .filter(
+          (_, el) => soup(el).parents(mainContentRoots.join(",")).length === 0,
+        );
 
       elementsToRemove.remove();
     });

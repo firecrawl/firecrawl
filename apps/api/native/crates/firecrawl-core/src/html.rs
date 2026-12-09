@@ -12,8 +12,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use kuchikiki::{NodeRef, iter::NodeEdge, parse_html, traits::TendrilSink};
-use nodesig::{SignatureMode, get_node_signature};
+use kuchikiki::{
+  NodeRef, Selectors,
+  iter::{NodeEdge, NodeIterator},
+  parse_html,
+  traits::TendrilSink,
+};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -367,8 +371,15 @@ const EMPTY_NON_MAIN_FRAMES: [&str; 3] = [
   "[data-original-tag=\"iframe\"][src*=\"youtube-nocookie.com/embed/\"]",
 ];
 
-const FORCE_INCLUDE_MAIN_TAGS: [&str; 13] = [
+// CMS-declared main content containers: nothing inside them is stripped as non-main.
+const MAIN_CONTENT_ROOTS: [&str; 1] = ["[data-cprole=\"mainContentContainer\"]"];
+
+static MAIN_CONTENT_ROOT_SELECTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile(&MAIN_CONTENT_ROOTS.join(", ")).ok());
+
+const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
   "#main",
+  "[data-cprole=\"mainContentContainer\"]",
   ".swoogo-cols",
   ".swoogo-text",
   ".swoogo-table-div",
@@ -392,13 +403,46 @@ pub struct TransformHtmlOptions {
   #[serde(default)]
   pub exclude_tags: Vec<String>,
   pub only_main_content: bool,
-  pub omce_signatures: Option<Vec<String>>,
 }
 
 struct ImageSource {
   url: String,
   size: f64,
   is_x: bool,
+}
+
+/// Deepest element nesting kept, counting the document node as level 1, in
+/// line with the cap browsers apply while parsing.
+const MAX_NESTING_DEPTH: usize = 512;
+
+/// Moves elements nested deeper than `MAX_NESTING_DEPTH` up to that level as
+/// siblings, keeping text order. kuchikiki serializes recursively, so unbounded nesting
+/// overflows the stack.
+fn limit_nesting_depth(document: &NodeRef) {
+  let mut depth: usize = 0;
+  let mut deepest_kept = Vec::new();
+  for edge in document.traverse() {
+    match edge {
+      NodeEdge::Start(node) => {
+        depth += 1;
+        if depth == MAX_NESTING_DEPTH - 1 && node.children().any(|x| x.first_child().is_some()) {
+          deepest_kept.push(node);
+        }
+      }
+      NodeEdge::End(_) => depth -= 1,
+    }
+  }
+
+  for node in deepest_kept {
+    // A leading text or comment child stays inside its element.
+    let moved: Vec<_> = node
+      .descendants()
+      .filter(|x| x.as_element().is_some() || x.previous_sibling().is_some())
+      .collect();
+    for descendant in moved {
+      node.append(descendant);
+    }
+  }
 }
 
 /// Transform and clean HTML content based on provided options.
@@ -415,6 +459,8 @@ pub fn transform_document(
   mut document: NodeRef,
   opts: &TransformHtmlOptions,
 ) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
+  limit_nesting_depth(&document);
+
   let url = Url::parse(&extract_base_href_from_document(
     &document,
     &Url::parse(&opts.url)?,
@@ -455,51 +501,6 @@ pub fn transform_document(
     x.as_node().detach();
   }
 
-  // OMCE first
-  if opts.only_main_content {
-    if let Some(signatures) = opts.omce_signatures.as_ref() {
-      let mut nodes_to_drop: Vec<NodeRef> = Vec::new();
-
-      let modes = signatures
-        .iter()
-        .filter_map(|x| x.split(':').nth(1))
-        .map(|x| Into::<SignatureMode>::into(x.to_string()))
-        .collect::<HashSet<_>>();
-
-      for mode in modes {
-        let matcher = format!(":{}:", Into::<String>::into(mode));
-        let signatures = signatures
-          .iter()
-          .filter(|x| x.contains(&matcher))
-          .cloned()
-          .collect::<HashSet<_>>();
-
-        for edge in document.traverse() {
-          match edge {
-            NodeEdge::Start(_) => {}
-            NodeEdge::End(node) => {
-              if node.as_element().is_none() {
-                continue;
-              }
-              if node.text_contents().trim().is_empty() {
-                continue;
-              }
-
-              let signature = get_node_signature(&node, mode);
-              if signatures.contains(&signature) {
-                nodes_to_drop.push(node);
-              }
-            }
-          }
-        }
-      }
-
-      for node in nodes_to_drop {
-        node.detach();
-      }
-    }
-  }
-
   for x in opts.exclude_tags.iter() {
     while let Ok(x) = document.select_first(x) {
       x.as_node().detach();
@@ -513,6 +514,13 @@ pub fn transform_document(
         .map_err(|_| "Failed to select tags")?
         .collect();
       for tag in x {
+        if tag.as_node().ancestors().elements().any(|a| {
+          MAIN_CONTENT_ROOT_SELECTORS
+            .as_ref()
+            .is_some_and(|s| s.matches(&a))
+        }) {
+          continue;
+        }
         if !FORCE_INCLUDE_MAIN_TAGS.iter().any(|x| {
           tag
             .as_node()
@@ -917,9 +925,11 @@ pub fn extract_images(
 /// The synchronous body of `post_process_markdown`.
 pub fn post_process_markdown_text(markdown: &str) -> String {
   let mut link_open_count = 0usize;
+  let mut trailing_backslashes = 0usize;
   let mut out = String::with_capacity(markdown.len());
+  let mut chars = markdown.chars().peekable();
 
-  for ch in markdown.chars() {
+  while let Some(ch) = chars.next() {
     match ch {
       '[' => {
         link_open_count += 1;
@@ -931,11 +941,30 @@ pub fn post_process_markdown_text(markdown: &str) -> String {
     }
 
     let inside_link_content = link_open_count > 0;
+    if inside_link_content && ch == '\r' && chars.peek() == Some(&'\n') {
+      chars.next();
+      if trailing_backslashes.is_multiple_of(2) {
+        out.push('\\');
+      }
+      out.push('\r');
+      out.push('\n');
+      trailing_backslashes = 0;
+      continue;
+    }
+
     if inside_link_content && ch == '\n' {
-      out.push('\\');
+      if trailing_backslashes.is_multiple_of(2) {
+        out.push('\\');
+      }
       out.push('\n');
     } else {
       out.push(ch);
+    }
+
+    if ch == '\\' {
+      trailing_backslashes += 1;
+    } else {
+      trailing_backslashes = 0;
     }
   }
 
@@ -996,9 +1025,23 @@ mod tests {
       include_tags: Vec::new(),
       exclude_tags: Vec::new(),
       only_main_content,
-      omce_signatures: None,
     })
     .expect("transform_html should succeed")
+  }
+
+  #[test]
+  fn flattens_nesting_deeper_than_the_limit() {
+    let depth = 20_000;
+    let html = format!(
+      "<body>{}<p>first</p><p>second</p>{}</body>",
+      "<div>".repeat(depth),
+      "</div>".repeat(depth)
+    );
+
+    let out = transform(&html, false);
+
+    assert!(out.contains("<div></div><div></div>"));
+    assert!(out.contains("<p>first</p><p>second</p>"));
   }
 
   #[test]
@@ -1054,5 +1097,64 @@ mod tests {
     assert!(main_only.contains("Kept main"));
     assert!(main_only.contains("Kept dialog main"));
     assert!(main_only.contains("Kept self main"));
+  }
+
+  #[test]
+  fn keeps_widgets_inside_civicplus_main_content_container() {
+    let html = r#"
+      <html>
+        <body>
+          <nav class="siteNav">Site navigation</nav>
+          <div class="widget widgetQuickLinks">Footer quick links</div>
+          <div id="moduleContent" data-cprole="mainContentContainer">
+            <div class="widget editor pageStyles"><p>Property tax details</p></div>
+            <nav class="widget widgetPages"><a href="/1">Department list</a></nav>
+          </div>
+        </body>
+      </html>
+    "#;
+
+    let main_only = transform(html, true);
+    assert!(main_only.contains("Property tax details"));
+    assert!(main_only.contains("Department list"));
+    assert!(!main_only.contains("Site navigation"));
+    assert!(!main_only.contains("Footer quick links"));
+  }
+
+  #[test]
+  fn escapes_unescaped_newlines_in_links_without_double_escaping() {
+    assert_eq!(
+      post_process_markdown_text("[a\nb](https://example.com)"),
+      "[a\\\nb](https://example.com)"
+    );
+
+    let single_escaped = "[Title with `/api`\\\nsubtitle](https://example.com/api)";
+    assert_eq!(post_process_markdown_text(single_escaped), single_escaped);
+
+    let blank_line_escaped = "[Heading\\\n\\\nDescription](https://example.com/card)";
+    assert_eq!(
+      post_process_markdown_text(blank_line_escaped),
+      blank_line_escaped
+    );
+
+    assert_eq!(
+      post_process_markdown_text("[literal\\\\\nnext](https://example.com)"),
+      "[literal\\\\\\\nnext](https://example.com)"
+    );
+
+    let once = post_process_markdown_text("[line 1\n\nline 2](https://example.com)");
+    assert_eq!(post_process_markdown_text(&once), once);
+
+    assert_eq!(
+      post_process_markdown_text("outside\n[inside\nlink](https://example.com)\nafter"),
+      "outside\n[inside\\\nlink](https://example.com)\nafter"
+    );
+
+    assert_eq!(
+      post_process_markdown_text("[a\r\nb](https://example.com)"),
+      "[a\\\r\nb](https://example.com)"
+    );
+    let crlf_escaped = "[a\\\r\nb](https://example.com)";
+    assert_eq!(post_process_markdown_text(crlf_escaped), crlf_escaped);
   }
 }

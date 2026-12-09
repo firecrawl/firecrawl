@@ -26,6 +26,7 @@ export async function performPromptInjectionGuard(
       },
       zeroDataRetention: !!meta.internalOptions.zeroDataRetention,
       teamFlags: meta.internalOptions.teamFlags,
+      ctx: meta.ctx,
     }));
 
   if (scannedFully) {
