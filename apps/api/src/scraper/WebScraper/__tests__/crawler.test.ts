@@ -290,4 +290,47 @@ describe("WebCrawler", () => {
     );
     expect(elapsedMs).toBeLessThan(1000);
   });
+
+  it("allows canonical non-trailing-slash seed path for trailing-slash subpath crawls", async () => {
+    const initialUrl = "https://example.com/docs/";
+    const links = [
+      "https://example.com/docs",
+      "https://example.com/docs/",
+      "https://example.com/docs/guide",
+      "https://example.com/docsearch",
+    ];
+
+    crawler = new WebCrawler({
+      jobId: "TEST",
+      initialUrl,
+      includes: [],
+      excludes: [],
+      limit: 10,
+      maxCrawledDepth: 10,
+      allowBackwardCrawling: false,
+    });
+
+    const nativeResult = await crawler.filterLinks(links, 10, 10);
+    expect(nativeResult.links).toEqual([
+      "https://example.com/docs",
+      "https://example.com/docs/",
+      "https://example.com/docs/guide",
+    ]);
+    expect(
+      nativeResult.denialReasons.get("https://example.com/docsearch"),
+    ).toContain("outside the initial URL's path hierarchy");
+
+    vi.mocked(filterLinks).mockRejectedValueOnce(
+      new Error("native filter failed"),
+    );
+    const fallbackResult = await crawler.filterLinks(links, 10, 10);
+    expect(fallbackResult.links).toEqual([
+      "https://example.com/docs",
+      "https://example.com/docs/",
+      "https://example.com/docs/guide",
+    ]);
+    expect(
+      fallbackResult.denialReasons.get("https://example.com/docsearch"),
+    ).toContain("outside the initial URL's path hierarchy");
+  });
 });

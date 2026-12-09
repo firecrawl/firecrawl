@@ -1060,10 +1060,22 @@ export async function lockURLsIndividually(
   jobs: Array<{ id: string; url: string }>,
 ) {
   const out: typeof jobs = [];
+  const limit = sc.crawlerOptions?.limit;
+  let remainingLimit =
+    typeof limit === "number" && jobs.length > 0
+      ? limit -
+        (await (
+          await crawlStateStore(id)
+        ).scard("crawl:" + id + ":visited_unique"))
+      : Infinity;
 
   for (const job of jobs) {
+    if (remainingLimit <= 0) {
+      break;
+    }
     if (await lockURL(id, sc, job.url)) {
       out.push(job);
+      remainingLimit--;
     }
   }
 
