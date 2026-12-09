@@ -234,21 +234,31 @@ describe("storedZeroDataRetention", () => {
   });
 });
 
-describe("data policy reads", () => {
-  const ctx: RequestContext = {
-    teamId: "team",
-    zeroDataRetention: false,
-    usOnly: true,
-    dataPolicy: { region: "any", allowedVendors: ["openai"] },
-  };
+const policyCtx = (fields: Partial<RequestContext>): RequestContext => ({
+  teamId: "team",
+  zeroDataRetention: false,
+  ...fields,
+});
 
-  it("keeps a legacy usOnly when the policy region is any", () => {
-    expect(contextUsOnly(ctx)).toBe(true);
+describe("data policy reads", () => {
+  it("reads US-only from the policy region or a legacy usOnly", () => {
+    expect(contextUsOnly(policyCtx({ dataPolicy: { region: "us" } }))).toBe(
+      true,
+    );
+    expect(
+      contextUsOnly(policyCtx({ usOnly: true, dataPolicy: { region: "any" } })),
+    ).toBe(true);
   });
 
   it("prefers the live team's policy over the context's", () => {
+    const withVendors = policyCtx({
+      dataPolicy: { allowedVendors: ["openai"] },
+    });
+    expect(contextAllowedVendors(withVendors)).toEqual(["openai"]);
     expect(
-      contextAllowedVendors(ctx, { dataPolicy: { allowedVendors: [] } }),
+      contextAllowedVendors(withVendors, {
+        dataPolicy: { allowedVendors: [] },
+      }),
     ).toEqual([]);
   });
 });
