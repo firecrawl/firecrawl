@@ -1176,6 +1176,9 @@ mod tests {
     );
     let crlf_escaped = "[a\\\r\nb](https://example.com)";
     assert_eq!(post_process_markdown_text(crlf_escaped), crlf_escaped);
+  }
+
+  #[test]
   fn preserves_headers_inside_main_and_article_while_stripping_top_level_headers() {
     let html = r#"
       <html>
