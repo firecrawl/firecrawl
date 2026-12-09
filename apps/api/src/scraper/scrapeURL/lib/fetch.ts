@@ -170,7 +170,7 @@ const robustAgent = new Agent({
   headersTimeout: 0,
   bodyTimeout: 0,
   connect: {
-    lookup: cacheableLookup.lookup,
+    lookup: cacheableLookup.lookup.bind(cacheableLookup),
   },
 });
 

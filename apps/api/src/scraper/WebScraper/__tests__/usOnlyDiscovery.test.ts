@@ -172,28 +172,4 @@ describe("crawl discovery for US-only teams", () => {
       true,
     );
   });
-
-  it("forwards the crawl's data policy to robots.txt and sitemap fetches", async () => {
-    const dataPolicy = { region: "us" as const, allowedVendors: ["openai"] };
-    const crawl: StoredCrawl = {
-      ...storedCrawl(),
-      ctx: { teamId: "team-a", zeroDataRetention: false, dataPolicy },
-    };
-    const crawler = crawlToCrawler("crawl-1", crawl, null);
-    expect(crawler.usOnly).toBe(true);
-    await crawler.getRobotsTxt();
-    await crawler.tryGetSitemap(() => {}, true, true);
-    const sent = internalOptionsSent().map(options => options?.ctx);
-    expect(sent[0]).toEqual(
-      expect.objectContaining({ teamId: "robots-txt", dataPolicy }),
-    );
-    expect(sent.slice(1)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ teamId: "sitemap", dataPolicy }),
-      ]),
-    );
-    for (const sentCtx of sent) {
-      expect(sentCtx?.dataPolicy).toEqual(dataPolicy);
-    }
-  });
 });

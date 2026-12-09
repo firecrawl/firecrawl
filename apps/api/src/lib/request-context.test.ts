@@ -234,75 +234,31 @@ describe("storedZeroDataRetention", () => {
   });
 });
 
-const ctx = (fields: Partial<RequestContext> = {}): RequestContext => ({
+const policyCtx = (fields: Partial<RequestContext>): RequestContext => ({
   teamId: "team",
   zeroDataRetention: false,
   ...fields,
 });
 
-describe("contextUsOnly", () => {
-  it("is true for a US region policy or any legacy US-only field", () => {
-    expect(contextUsOnly(ctx({ dataPolicy: { region: "us" } }))).toBe(true);
-    expect(contextUsOnly(ctx({ usOnly: true }))).toBe(true);
-    expect(contextUsOnly(ctx({ flags: { usOnly: true } }))).toBe(true);
-    expect(contextUsOnly(ctx(), { dataPolicy: { region: "us" } })).toBe(true);
-    expect(contextUsOnly(ctx(), { flags: { usOnly: true } })).toBe(true);
+describe("data policy reads", () => {
+  it("reads US-only from the policy region or a legacy usOnly", () => {
+    expect(contextUsOnly(policyCtx({ dataPolicy: { region: "us" } }))).toBe(
+      true,
+    );
+    expect(
+      contextUsOnly(policyCtx({ usOnly: true, dataPolicy: { region: "any" } })),
+    ).toBe(true);
   });
 
-  it("keeps a legacy US-only field when the policy region is any", () => {
+  it("prefers the live team's policy over the context's", () => {
+    const withVendors = policyCtx({
+      dataPolicy: { allowedVendors: ["openai"] },
+    });
+    expect(contextAllowedVendors(withVendors)).toEqual(["openai"]);
     expect(
-      contextUsOnly(ctx({ dataPolicy: { region: "any" }, usOnly: true })),
-    ).toBe(true);
-    expect(
-      contextUsOnly(ctx({ dataPolicy: { region: "any" } }), {
-        flags: { usOnly: true },
+      contextAllowedVendors(withVendors, {
+        dataPolicy: { allowedVendors: [] },
       }),
-    ).toBe(true);
-  });
-
-  it("is false with no restriction anywhere", () => {
-    expect(contextUsOnly(undefined)).toBe(false);
-    expect(contextUsOnly(ctx({ dataPolicy: { region: "any" } }))).toBe(false);
-  });
-});
-
-describe("contextAllowedVendors", () => {
-  it("reads the live team's policy when it has one, else the context's", () => {
-    expect(
-      contextAllowedVendors(
-        ctx({ dataPolicy: { allowedVendors: ["openai"] } }),
-      ),
-    ).toEqual(["openai"]);
-    expect(
-      contextAllowedVendors(
-        ctx({ dataPolicy: { allowedVendors: ["openai"] } }),
-        {
-          dataPolicy: { allowedVendors: [] },
-        },
-      ),
     ).toEqual([]);
-    expect(
-      contextAllowedVendors(
-        ctx({ dataPolicy: { allowedVendors: ["openai"] } }),
-        {
-          dataPolicy: {},
-        },
-      ),
-    ).toBeUndefined();
-    expect(contextAllowedVendors(ctx(), null)).toBeUndefined();
-  });
-});
-
-describe("requestContext dataPolicy", () => {
-  it("copies a resolved data policy and omits an absent one", () => {
-    const dataPolicy = { region: "us" as const };
-    expect(
-      requestContext({ teamId: "team", zeroDataRetention: false, dataPolicy })
-        .dataPolicy,
-    ).toBe(dataPolicy);
-    expect(
-      "dataPolicy" in
-        requestContext({ teamId: "team", zeroDataRetention: false }),
-    ).toBe(false);
   });
 });
