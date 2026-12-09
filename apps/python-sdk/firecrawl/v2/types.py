@@ -2722,7 +2722,7 @@ class SearchAdditionalResult(BaseModel):
 
     model_config = {"populate_by_name": True}
 
-    type: SearchAdditionalResultType
+    type: Union[SearchAdditionalResultType, str]
     url: Optional[str] = None
     title: Optional[str] = None
     summary: Optional[str] = None

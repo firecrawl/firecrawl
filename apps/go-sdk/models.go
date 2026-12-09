@@ -807,7 +807,6 @@ type GetMonitorCheckOptions struct {
 	AutoPaginate *bool
 }
 
-// SearchData represents the result of a search request.
 // SearchAdditionalResult is a supplemental structured record returned alongside web search results.
 type SearchAdditionalResult struct {
 	Type        string                 `json:"type"`
@@ -819,6 +818,7 @@ type SearchAdditionalResult struct {
 	Data        map[string]interface{} `json:"data"`
 }
 
+// SearchData represents the result of a search request.
 type SearchData struct {
 	Warning           string                   `json:"warning,omitempty"`
 	Web               []map[string]interface{} `json:"web,omitempty"`

@@ -129,9 +129,6 @@ public class ImageSearchHit
 }
 
 /// <summary>
-/// Web search results.
-/// </summary>
-/// <summary>
 /// Represents a supplemental structured search enrichment record.
 /// </summary>
 public class SearchAdditionalResult
@@ -158,6 +155,9 @@ public class SearchAdditionalResult
     public Dictionary<string, object>? Data { get; set; }
 }
 
+/// <summary>
+/// Web search results.
+/// </summary>
 public class SearchData
 {
     [JsonPropertyName("web")]
