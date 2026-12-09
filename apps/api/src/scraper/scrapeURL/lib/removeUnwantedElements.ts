@@ -3,7 +3,11 @@
 import type { AnyNode, Cheerio } from "cheerio";
 import { load } from "cheerio"; // rustified
 import type { ScrapeOptions } from "../../../controllers/v2/types";
-import { transformHtml } from "@mendable/firecrawl-rs";
+import type {
+  TransformHtmlCheckedResult,
+  TransformHtmlOptions,
+} from "@mendable/firecrawl-rs";
+import { transformHtml, transformHtmlChecked } from "@mendable/firecrawl-rs";
 import { logger } from "../../../lib/logger";
 
 const excludeNonMainTags = [
@@ -161,6 +165,7 @@ const BOILERPLATE_PROTECTED_DESCENDANTS = "main, article, h1";
 
 export type OnlyMainContentSectionHeadersMode = "off" | "shadow" | "enforce";
 export type OnlyMainContentBoilerplateMode = "off" | "shadow" | "enforce";
+export type OnlyMainContentMisfireFallbackMode = "off" | "shadow" | "enforce";
 
 export function getOnlyMainContentSectionHeadersMode(
   env: Record<string, string | undefined> = process.env,
@@ -176,6 +181,16 @@ export function getOnlyMainContentBoilerplateMode(
   env: Record<string, string | undefined> = process.env,
 ): OnlyMainContentBoilerplateMode {
   const raw = env.ONLY_MAIN_CONTENT_BOILERPLATE_MODE?.trim().toLowerCase();
+  if (raw === "off" || raw === "enforce" || raw === "shadow") {
+    return raw;
+  }
+  return "shadow";
+}
+
+export function getOnlyMainContentMisfireFallbackMode(
+  env: Record<string, string | undefined> = process.env,
+): OnlyMainContentMisfireFallbackMode {
+  const raw = env.ONLY_MAIN_CONTENT_MISFIRE_FALLBACK?.trim().toLowerCase();
   if (raw === "off" || raw === "enforce" || raw === "shadow") {
     return raw;
   }
@@ -603,27 +618,118 @@ const transformHtmlCheerio = (
   return soup.html();
 };
 
+type MisfireFallbackStatus = "recovered" | "no_recovery" | "error";
+
+interface MisfireTelemetryMeta {
+  canonicalLog: "only_main_content_misfire";
+  module: "scrapeURL";
+  method: "htmlTransform";
+  mode: Exclude<OnlyMainContentMisfireFallbackMode, "off">;
+  fallback_status: MisfireFallbackStatus;
+  text_before_chars: number;
+  text_after_chars: number;
+  retention_percent: number;
+  baseline_html_len: number;
+  fallback_html_len?: number;
+  html_len_delta?: number;
+  fallback_text_chars?: number;
+  text_chars_delta?: number;
+  shadow_duration_ms?: number;
+}
+
+const logMisfireTelemetry = (
+  mode: Exclude<OnlyMainContentMisfireFallbackMode, "off">,
+  result: TransformHtmlCheckedResult,
+  fallbackStatus: MisfireFallbackStatus,
+  shadowDurationMs?: number,
+): void => {
+  const meta: MisfireTelemetryMeta = {
+    canonicalLog: "only_main_content_misfire",
+    module: "scrapeURL",
+    method: "htmlTransform",
+    mode,
+    fallback_status: fallbackStatus,
+    text_before_chars: result.textBeforeChars,
+    text_after_chars: result.textAfterChars,
+    retention_percent: result.retentionPercent,
+    baseline_html_len: result.baselineHtmlLen,
+  };
+  if (fallbackStatus !== "error") {
+    const fallbackHtmlLen = result.fallbackHtmlLen ?? result.baselineHtmlLen;
+    const fallbackTextChars = result.fallbackTextChars ?? result.textAfterChars;
+    meta.fallback_html_len = fallbackHtmlLen;
+    meta.html_len_delta = fallbackHtmlLen - result.baselineHtmlLen;
+    meta.fallback_text_chars = fallbackTextChars;
+    meta.text_chars_delta = fallbackTextChars - result.textAfterChars;
+  }
+  if (shadowDurationMs !== undefined) {
+    meta.shadow_duration_ms = shadowDurationMs;
+  }
+  logger.info("only_main_content_misfire", meta);
+};
+
+const runMisfireFallbackShadow = async (
+  opts: TransformHtmlOptions,
+  baselineResult: TransformHtmlCheckedResult,
+): Promise<void> => {
+  const startedAt = performance.now();
+  try {
+    const candidate = await transformHtmlChecked(opts, true);
+    const shadowDurationMs =
+      Math.round((performance.now() - startedAt) * 100) / 100;
+    if (candidate.mainContentMisfired) {
+      logMisfireTelemetry("shadow", candidate, "recovered", shadowDurationMs);
+    } else {
+      logMisfireTelemetry(
+        "shadow",
+        baselineResult,
+        "no_recovery",
+        shadowDurationMs,
+      );
+    }
+  } catch {
+    const shadowDurationMs =
+      Math.round((performance.now() - startedAt) * 100) / 100;
+    logMisfireTelemetry("shadow", baselineResult, "error", shadowDurationMs);
+  }
+};
+
 const transformHtmlSingle = async (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
   flags: TransformHtmlFlags,
   suppressFallbackWarn = false,
+  misfireMode: OnlyMainContentMisfireFallbackMode = "off",
 ): Promise<string> => {
+  const opts: TransformHtmlOptions = {
+    html,
+    url,
+    includeTags: (scrapeOptions.includeTags ?? [])
+      .map(x => x.trim())
+      .filter(x => x.length !== 0),
+    excludeTags: (scrapeOptions.excludeTags ?? [])
+      .map(x => x.trim())
+      .filter(x => x.length !== 0),
+    onlyMainContent: scrapeOptions.onlyMainContent,
+    preserveSectionHeaders: flags.preserveSectionHeaders,
+    stripPermalinksAndBoilerplate: flags.stripPermalinksAndBoilerplate,
+  };
+
   try {
-    return await transformHtml({
-      html,
-      url,
-      includeTags: (scrapeOptions.includeTags ?? [])
-        .map(x => x.trim())
-        .filter(x => x.length !== 0),
-      excludeTags: (scrapeOptions.excludeTags ?? [])
-        .map(x => x.trim())
-        .filter(x => x.length !== 0),
-      onlyMainContent: scrapeOptions.onlyMainContent,
-      preserveSectionHeaders: flags.preserveSectionHeaders,
-      stripPermalinksAndBoilerplate: flags.stripPermalinksAndBoilerplate,
-    });
+    if (!opts.onlyMainContent || misfireMode === "off") {
+      return await transformHtml(opts);
+    }
+    const result = await transformHtmlChecked(opts, misfireMode === "enforce");
+    if (result.mainContentMisfired) {
+      if (misfireMode === "enforce") {
+        logMisfireTelemetry("enforce", result, "recovered");
+      } else {
+        // Run fallback measurement detached so shadow mode adds no scrape latency.
+        void runMisfireFallbackShadow(opts, result).catch(() => {});
+      }
+    }
+    return result.html;
   } catch (error: unknown) {
     if (!suppressFallbackWarn) {
       logger.warn(
@@ -737,13 +843,21 @@ export const htmlTransform = async (
 
   const sectionHeadersMode = getOnlyMainContentSectionHeadersMode();
   const boilerplateMode = getOnlyMainContentBoilerplateMode();
+  const misfireMode = getOnlyMainContentMisfireFallbackMode();
   const enforceSectionHeaders = sectionHeadersMode === "enforce";
   const enforceBoilerplate = boilerplateMode === "enforce";
 
-  const baseline = await transformHtmlSingle(html, url, scrapeOptions, {
-    preserveSectionHeaders: enforceSectionHeaders,
-    stripPermalinksAndBoilerplate: enforceBoilerplate,
-  });
+  const baseline = await transformHtmlSingle(
+    html,
+    url,
+    scrapeOptions,
+    {
+      preserveSectionHeaders: enforceSectionHeaders,
+      stripPermalinksAndBoilerplate: enforceBoilerplate,
+    },
+    false,
+    misfireMode,
+  );
 
   if (
     sectionHeadersMode === "shadow" &&

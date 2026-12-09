@@ -81,6 +81,16 @@ const configSchema = z.object({
   PARSE_UPLOAD_PUBLIC_BASE_URL: z.string().url().optional(),
 
   // ScrapeURL & Retry Limits
+  ONLY_MAIN_CONTENT_MISFIRE_FALLBACK: z.preprocess(
+    value => {
+      if (typeof value !== "string") {
+        return value;
+      }
+      const normalized = value.trim().toLowerCase();
+      return normalized === "" ? undefined : normalized;
+    },
+    z.enum(["off", "shadow", "enforce"]).default("shadow"),
+  ),
   SCRAPEURL_ENGINE_WATERFALL_DELAY_MS: z.coerce.number().default(0),
   SCRAPE_MAX_ATTEMPTS: z.coerce.number().int().positive().default(6),
   SCRAPE_MAX_FEATURE_TOGGLES: z.coerce.number().int().positive().default(3),

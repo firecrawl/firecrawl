@@ -1,13 +1,24 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { scrapeOptions } from "../../../../controllers/v2/types";
 
+const { mockTransformHtml, mockTransformHtmlChecked } = vi.hoisted(() => ({
+  mockTransformHtml: vi
+    .fn()
+    .mockRejectedValue(new Error("force cheerio fallback")),
+  mockTransformHtmlChecked: vi
+    .fn()
+    .mockRejectedValue(new Error("force cheerio fallback")),
+}));
+
 vi.mock("@mendable/firecrawl-rs", () => ({
-  transformHtml: vi.fn().mockRejectedValue(new Error("force cheerio fallback")),
+  transformHtml: mockTransformHtml,
+  transformHtmlChecked: mockTransformHtmlChecked,
 }));
 
 import { logger } from "../../../../lib/logger";
 import {
   getOnlyMainContentBoilerplateMode,
+  getOnlyMainContentMisfireFallbackMode,
   getOnlyMainContentSectionHeadersMode,
   htmlTransform,
 } from "../removeUnwantedElements";
@@ -362,6 +373,219 @@ describe("htmlTransform cheerio fallback", () => {
       expect(infoSpy.mock.calls.map(([msg]) => msg)).not.toContain(
         "only_main_content_boilerplate_shadow",
       );
+    });
+  });
+
+  describe("ONLY_MAIN_CONTENT_MISFIRE_FALLBACK", () => {
+    const originalMisfireMode = process.env.ONLY_MAIN_CONTENT_MISFIRE_FALLBACK;
+    const originalHeaderMode =
+      process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE;
+    const originalBoilerplateMode =
+      process.env.ONLY_MAIN_CONTENT_BOILERPLATE_MODE;
+    const sampleHtml =
+      '<html><body><div class="widget"><table><tr><td>Row content</td></tr></table></div></body></html>';
+
+    beforeEach(() => {
+      mockTransformHtml.mockClear();
+      mockTransformHtmlChecked.mockClear();
+    });
+
+    afterEach(() => {
+      if (originalMisfireMode === undefined) {
+        delete process.env.ONLY_MAIN_CONTENT_MISFIRE_FALLBACK;
+      } else {
+        process.env.ONLY_MAIN_CONTENT_MISFIRE_FALLBACK = originalMisfireMode;
+      }
+      if (originalHeaderMode === undefined) {
+        delete process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE;
+      } else {
+        process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE = originalHeaderMode;
+      }
+      if (originalBoilerplateMode === undefined) {
+        delete process.env.ONLY_MAIN_CONTENT_BOILERPLATE_MODE;
+      } else {
+        process.env.ONLY_MAIN_CONTENT_BOILERPLATE_MODE =
+          originalBoilerplateMode;
+      }
+      mockTransformHtml.mockReset();
+      mockTransformHtml.mockRejectedValue(new Error("force cheerio fallback"));
+      mockTransformHtmlChecked.mockReset();
+      mockTransformHtmlChecked.mockRejectedValue(
+        new Error("force cheerio fallback"),
+      );
+      vi.restoreAllMocks();
+    });
+
+    it("defaults to shadow mode, returns baseline html, and logs shape-only metrics detached", async () => {
+      delete process.env.ONLY_MAIN_CONTENT_MISFIRE_FALLBACK;
+      process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE = "off";
+      process.env.ONLY_MAIN_CONTENT_BOILERPLATE_MODE = "off";
+      expect(getOnlyMainContentMisfireFallbackMode()).toBe("shadow");
+
+      mockTransformHtmlChecked
+        .mockResolvedValueOnce({
+          html: "<html><body></body></html>",
+          mainContentMisfired: true,
+          textBeforeChars: 3500,
+          textAfterChars: 0,
+          retentionPercent: 0,
+          baselineHtmlLen: 26,
+          fallbackHtmlLen: undefined,
+          fallbackTextChars: undefined,
+        })
+        .mockResolvedValueOnce({
+          html: "<html><body><table><tr><td>Row content</td></tr></table></body></html>",
+          mainContentMisfired: true,
+          textBeforeChars: 3500,
+          textAfterChars: 0,
+          retentionPercent: 0,
+          baselineHtmlLen: 26,
+          fallbackHtmlLen: 70,
+          fallbackTextChars: 3500,
+        });
+
+      const infoSpy = vi.spyOn(logger, "info").mockImplementation(() => logger);
+      const out = await htmlTransform(
+        sampleHtml,
+        "https://example.com",
+        baseOptions,
+      );
+
+      expect(out).toBe("<html><body></body></html>");
+
+      await vi.waitFor(() => {
+        expect(infoSpy).toHaveBeenCalledWith(
+          "only_main_content_misfire",
+          expect.objectContaining({
+            canonicalLog: "only_main_content_misfire",
+            mode: "shadow",
+            fallback_status: "recovered",
+            text_before_chars: 3500,
+            text_after_chars: 0,
+            retention_percent: 0,
+            baseline_html_len: 26,
+            fallback_html_len: 70,
+            html_len_delta: 44,
+            fallback_text_chars: 3500,
+            text_chars_delta: 3500,
+            shadow_duration_ms: expect.any(Number),
+          }),
+        );
+      });
+      expect(mockTransformHtmlChecked.mock.calls).toEqual([
+        [expect.objectContaining({ onlyMainContent: true }), false],
+        [expect.objectContaining({ onlyMainContent: true }), true],
+      ]);
+      expect(JSON.stringify(infoSpy.mock.calls)).not.toContain("Row content");
+      expect(JSON.stringify(infoSpy.mock.calls)).not.toContain("example.com");
+    });
+
+    it("returns fallback html and logs shape-only metrics in enforce mode", async () => {
+      process.env.ONLY_MAIN_CONTENT_MISFIRE_FALLBACK = "enforce";
+      process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE = "off";
+      process.env.ONLY_MAIN_CONTENT_BOILERPLATE_MODE = "off";
+
+      mockTransformHtmlChecked.mockResolvedValueOnce({
+        html: "<html><body><table><tr><td>Row content</td></tr></table></body></html>",
+        mainContentMisfired: true,
+        textBeforeChars: 3500,
+        textAfterChars: 0,
+        retentionPercent: 0,
+        baselineHtmlLen: 26,
+        fallbackHtmlLen: 70,
+        fallbackTextChars: 3500,
+      });
+
+      const infoSpy = vi.spyOn(logger, "info").mockImplementation(() => logger);
+      const out = await htmlTransform(
+        sampleHtml,
+        "https://example.com",
+        baseOptions,
+      );
+
+      expect(out).toContain("Row content");
+      expect(mockTransformHtmlChecked).toHaveBeenCalledWith(
+        expect.objectContaining({ onlyMainContent: true }),
+        true,
+      );
+      expect(infoSpy).toHaveBeenCalledWith(
+        "only_main_content_misfire",
+        expect.objectContaining({
+          canonicalLog: "only_main_content_misfire",
+          mode: "enforce",
+          fallback_status: "recovered",
+          retention_percent: 0,
+          html_len_delta: 44,
+          text_chars_delta: 3500,
+        }),
+      );
+    });
+
+    it("records fallback_status error without fallback deltas when shadow retry fails", async () => {
+      delete process.env.ONLY_MAIN_CONTENT_MISFIRE_FALLBACK;
+      process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE = "off";
+      process.env.ONLY_MAIN_CONTENT_BOILERPLATE_MODE = "off";
+
+      mockTransformHtmlChecked
+        .mockResolvedValueOnce({
+          html: "<html><body></body></html>",
+          mainContentMisfired: true,
+          textBeforeChars: 3500,
+          textAfterChars: 0,
+          retentionPercent: 0,
+          baselineHtmlLen: 26,
+          fallbackHtmlLen: undefined,
+          fallbackTextChars: undefined,
+        })
+        .mockRejectedValueOnce(new Error("native retry failed"));
+
+      const infoSpy = vi.spyOn(logger, "info").mockImplementation(() => logger);
+      const out = await htmlTransform(
+        sampleHtml,
+        "https://example.com",
+        baseOptions,
+      );
+      expect(out).toBe("<html><body></body></html>");
+
+      await vi.waitFor(() => {
+        expect(infoSpy).toHaveBeenCalledWith(
+          "only_main_content_misfire",
+          expect.objectContaining({
+            canonicalLog: "only_main_content_misfire",
+            mode: "shadow",
+            fallback_status: "error",
+            text_before_chars: 3500,
+            text_after_chars: 0,
+            retention_percent: 0,
+            baseline_html_len: 26,
+            shadow_duration_ms: expect.any(Number),
+          }),
+        );
+      });
+      const serializedCalls = JSON.stringify(infoSpy.mock.calls);
+      expect(serializedCalls).not.toContain("fallback_html_len");
+      expect(serializedCalls).not.toContain("html_len_delta");
+      expect(serializedCalls).not.toContain("fallback_text_chars");
+      expect(serializedCalls).not.toContain("text_chars_delta");
+    });
+
+    it("bypasses transformHtmlChecked in off mode", async () => {
+      process.env.ONLY_MAIN_CONTENT_MISFIRE_FALLBACK = "off";
+      process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE = "off";
+      process.env.ONLY_MAIN_CONTENT_BOILERPLATE_MODE = "off";
+
+      mockTransformHtml.mockResolvedValueOnce(
+        "<html><body>legacy</body></html>",
+      );
+      const out = await htmlTransform(
+        sampleHtml,
+        "https://example.com",
+        baseOptions,
+      );
+
+      expect(out).toBe("<html><body>legacy</body></html>");
+      expect(mockTransformHtml).toHaveBeenCalledTimes(1);
+      expect(mockTransformHtmlChecked).not.toHaveBeenCalled();
     });
   });
 });
