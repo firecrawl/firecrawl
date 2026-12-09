@@ -207,6 +207,39 @@ fn redact_url(raw: &str) -> String {
   }
 }
 
+/// For `NAME=value` and header-style `Name: value` arguments whose name looks
+/// secret (`FIRECRAWL_API_KEY=...`, `Authorization: Bearer ...`), the name and
+/// the separator to print before the masked value.
+fn secret_assignment(arg: &str) -> Option<(&str, &'static str)> {
+  let (name, sep) = match (arg.find('='), arg.find(':')) {
+    (Some(e), Some(c)) if c < e => (&arg[..c], ": "),
+    (Some(e), _) => (&arg[..e], "="),
+    (None, Some(c)) => (&arg[..c], ": "),
+    (None, None) => return None,
+  };
+  is_secret_name(name).then_some((name.trim(), sep))
+}
+
+/// Mask whitespace-separated tokens that look like credentials: anything
+/// containing a Firecrawl key (`fc-...`), and the word after `Bearer` or
+/// `Basic`.
+fn mask_tokens(arg: &str) -> String {
+  let mut after_scheme = false;
+  arg
+    .split(' ')
+    .map(|word| {
+      let secret = after_scheme && !word.is_empty() || word.contains("fc-");
+      after_scheme = matches!(word.to_ascii_lowercase().as_str(), "bearer" | "basic");
+      if secret {
+        REDACTED
+      } else {
+        word
+      }
+    })
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 /// A command line with anything that may be a secret masked: Firecrawl API
 /// keys (`fc-...`), values after secret-looking flags, `NAME=value` pairs
 /// with a secret-looking name, and URL paths.
@@ -215,14 +248,14 @@ fn describe_command(command: &str, args: &[&str]) -> String {
   let mut prev: Option<&str> = None;
   for arg in args {
     let after_secret_flag = prev.is_some_and(|p| p.starts_with('-') && is_secret_name(p));
-    let shown = if arg.starts_with("fc-") || after_secret_flag {
+    let shown = if after_secret_flag {
       REDACTED.to_string()
-    } else if let Some((name, _)) = arg.split_once('=').filter(|(n, _)| is_secret_name(n)) {
-      format!("{name}={REDACTED}")
     } else if arg.contains("://") {
       redact_url(arg)
+    } else if let Some((name, sep)) = secret_assignment(arg) {
+      format!("{name}{sep}{REDACTED}")
     } else {
-      arg.to_string()
+      mask_tokens(arg)
     };
     parts.push(shown);
     prev = Some(arg);
@@ -808,6 +841,30 @@ mod tests {
       "npx -y firecrawl-mcp --api-key *** FIRECRAWL_API_KEY=*** *** --token=***"
     );
     for secret in ["abc123", "fc-1", "fc-raw", "t0k", "fc-env"] {
+      assert!(!shown.contains(secret), "{shown}");
+    }
+
+    // Keys inside header-style arguments, wherever they appear.
+    let headers = json!({
+      "command": "npx",
+      "args": [
+        "mcp-remote",
+        "--header",
+        "Authorization: Bearer fc-hdr1",
+        "--header",
+        "X-Api-Key:fc-hdr2",
+        "Authorization: Bearer plain-token",
+        "x-fc-key fc-hdr3",
+        "--note",
+        "token is Bearer abc.def",
+      ]
+    });
+    let shown = describe_json_entry(&headers);
+    assert_eq!(
+      shown,
+      "npx mcp-remote --header Authorization: *** --header X-Api-Key: *** Authorization: *** *** *** --note token is Bearer ***"
+    );
+    for secret in ["fc-hdr1", "fc-hdr2", "fc-hdr3", "plain-token", "abc.def"] {
       assert!(!shown.contains(secret), "{shown}");
     }
 
