@@ -148,6 +148,7 @@ export async function crawlController(
             { teamId: req.auth.team_id, crawlId: id },
             zeroDataRetention,
             req.acuc?.flags,
+            ctx,
           );
           const rawExtract: unknown = generated.extract;
           return rawExtract;

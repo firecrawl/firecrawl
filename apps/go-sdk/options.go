@@ -69,6 +69,37 @@ func (q QueryFormat) MarshalJSON() ([]byte, error) {
 	})
 }
 
+// VideoMaxResolution caps the height of the extracted video rendition.
+type VideoMaxResolution string
+
+const (
+	VideoMaxResolution144p  VideoMaxResolution = "144p"
+	VideoMaxResolution240p  VideoMaxResolution = "240p"
+	VideoMaxResolution360p  VideoMaxResolution = "360p"
+	VideoMaxResolution480p  VideoMaxResolution = "480p"
+	VideoMaxResolution720p  VideoMaxResolution = "720p"
+	VideoMaxResolution1080p VideoMaxResolution = "1080p"
+	VideoMaxResolution1440p VideoMaxResolution = "1440p"
+	VideoMaxResolution2160p VideoMaxResolution = "2160p"
+)
+
+// VideoFormat extracts the video file. Leave MaxResolution empty for best quality.
+type VideoFormat struct {
+	MaxResolution VideoMaxResolution `json:"maxResolution,omitempty"`
+}
+
+func (v VideoFormat) MarshalJSON() ([]byte, error) {
+	type videoFormat struct {
+		Type          string             `json:"type"`
+		MaxResolution VideoMaxResolution `json:"maxResolution,omitempty"`
+	}
+
+	return json.Marshal(videoFormat{
+		Type:          "video",
+		MaxResolution: v.MaxResolution,
+	})
+}
+
 // ScrapeOptions configures a single-page scrape request.
 type ScrapeOptions struct {
 	Formats             []string                 `json:"-"`

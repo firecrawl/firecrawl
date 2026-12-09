@@ -45,7 +45,7 @@ import {
 } from "../../../controllers/v2/types";
 import { CostTracking } from "../../../lib/cost-tracking";
 import { modelPrices } from "../../../lib/model-prices";
-import { AbortManager } from "../lib/abortManager";
+import { AbortManager, AbortManagerThrownError } from "../lib/abortManager";
 import {
   createService,
   replaceService,
@@ -393,6 +393,7 @@ describe("performQuery freeform", () => {
     expect(mocks.getModel.mock.calls[0]).toEqual([
       "gemini-3.5-flash-lite",
       "google",
+      { ctx: { teamId: "test-team", zeroDataRetention: false } },
     ]);
 
     mocks.getModel.mockClear();
@@ -403,6 +404,7 @@ describe("performQuery freeform", () => {
     expect(mocks.getModel.mock.calls[0]).toEqual([
       "gemini-3.5-flash-lite",
       "vertex",
+      { ctx: { teamId: "test-team", zeroDataRetention: false } },
     ]);
   });
 
@@ -427,7 +429,13 @@ describe("performQuery freeform", () => {
     const doc = makeDocument("hello");
     await performQuery(makeMeta([{ type: "query", prompt: "hi" }]), doc);
 
-    expect(mocks.getModel.mock.calls).toEqual([["gpt-4o-mini", "openai"]]);
+    expect(mocks.getModel.mock.calls).toEqual([
+      [
+        "gpt-4o-mini",
+        "openai",
+        { ctx: { teamId: "test-team", zeroDataRetention: false } },
+      ],
+    ]);
     expect(doc.answer).toBe("from openai");
   });
 
@@ -463,7 +471,13 @@ describe("performQuery freeform", () => {
     const doc = makeDocument("hello");
     await performQuery(makeMeta([{ type: "query", prompt: "hi" }]), doc);
 
-    expect(mocks.getModel.mock.calls).toEqual([["gpt-4o-mini", "openai"]]);
+    expect(mocks.getModel.mock.calls).toEqual([
+      [
+        "gpt-4o-mini",
+        "openai",
+        { ctx: { teamId: "test-team", zeroDataRetention: false } },
+      ],
+    ]);
     expect(doc.answer).toBe("from openai");
   });
 
@@ -488,7 +502,13 @@ describe("performQuery freeform", () => {
     const doc = makeDocument("hello");
     await performQuery(makeMeta([{ type: "query", prompt: "hi" }]), doc);
 
-    expect(mocks.getModel.mock.calls).toEqual([["gpt-4o-mini", "ollama"]]);
+    expect(mocks.getModel.mock.calls).toEqual([
+      [
+        "gpt-4o-mini",
+        "ollama",
+        { ctx: { teamId: "test-team", zeroDataRetention: false } },
+      ],
+    ]);
     expect(doc.answer).toBe("from ollama");
   });
 
@@ -520,7 +540,13 @@ describe("performQuery freeform", () => {
       "highlights",
     );
 
-    expect(mocks.getModel.mock.calls).toEqual([["gpt-4o-mini", "openai"]]);
+    expect(mocks.getModel.mock.calls).toEqual([
+      [
+        "gpt-4o-mini",
+        "openai",
+        { ctx: { teamId: "test-team", zeroDataRetention: false } },
+      ],
+    ]);
     expect(highlights).toBe("hello world.");
   });
 
@@ -556,5 +582,118 @@ describe("performQuery freeform", () => {
 
     expect(doc.answer).toBeUndefined();
     expect(doc.warning).toContain("Query generation failed after all models.");
+  });
+});
+
+describe("query abort handling", () => {
+  it("passes meta.abort.asSignal() to generateText in performDirectQuoteQuery", async () => {
+    respond("[0]");
+    const meta = makeMeta([]);
+    const document = makeDocument("hello world.");
+
+    await performDirectQuoteQuery(
+      meta,
+      document,
+      "what does it say?",
+      "hello world.",
+      "highlights",
+    );
+
+    const [args] = calls();
+    expect(args.abortSignal).toBe(meta.abort.asSignal());
+  });
+
+  it("throws AbortManagerThrownError before calling generateText when already aborted", async () => {
+    const controller = new AbortController();
+    const timeoutError = new Error("scrape timed out");
+    controller.abort();
+
+    const meta = makeMeta([]);
+    meta.abort = new AbortManager({
+      signal: controller.signal,
+      tier: "scrape",
+      throwable: () => timeoutError,
+    });
+
+    await expect(
+      performDirectQuoteQuery(
+        meta,
+        makeDocument("hello world."),
+        "what does it say?",
+        "hello world.",
+        "highlights",
+      ),
+    ).rejects.toMatchObject({
+      name: "AbortManagerThrownError",
+      tier: "scrape",
+      inner: timeoutError,
+    });
+    expect(mocks.generateText).not.toHaveBeenCalled();
+  });
+
+  it("rethrows AbortManagerThrownError when performDirectQuoteQuery aborts in flight", async () => {
+    const controller = new AbortController();
+    const timeoutError = new Error("scrape timed out");
+
+    const meta = makeMeta([]);
+    meta.abort = new AbortManager({
+      signal: controller.signal,
+      tier: "scrape",
+      throwable: () => timeoutError,
+    });
+
+    mocks.generateText.mockImplementationOnce(async ({ abortSignal }) => {
+      controller.abort();
+      expect(abortSignal?.aborted).toBe(true);
+      const err = new Error("The operation was aborted");
+      err.name = "AbortError";
+      throw err;
+    });
+
+    const caught: unknown = await performDirectQuoteQuery(
+      meta,
+      makeDocument("hello world."),
+      "what does it say?",
+      "hello world.",
+      "highlights",
+    ).catch((error: unknown) => error);
+
+    expect(caught).toBeInstanceOf(AbortManagerThrownError);
+    if (!(caught instanceof AbortManagerThrownError)) {
+      return;
+    }
+    expect(caught.tier).toBe("scrape");
+    expect(caught.inner).toBe(timeoutError);
+  });
+
+  it("passes abortSignal and stops model fallback when performQuery freeform aborts", async () => {
+    const controller = new AbortController();
+    const timeoutError = new Error("scrape timed out");
+
+    const meta = makeMeta([{ type: "query", prompt: "hi" }]);
+    meta.abort = new AbortManager({
+      signal: controller.signal,
+      tier: "scrape",
+      throwable: () => timeoutError,
+    });
+
+    mocks.generateText.mockImplementationOnce(async ({ abortSignal }) => {
+      expect(abortSignal).toBe(meta.abort.asSignal());
+      controller.abort();
+      throw abortSignal?.reason ?? new Error("aborted");
+    });
+
+    const caught: unknown = await performQuery(
+      meta,
+      makeDocument("hello world."),
+    ).catch((error: unknown) => error);
+
+    expect(caught).toBeInstanceOf(AbortManagerThrownError);
+    if (!(caught instanceof AbortManagerThrownError)) {
+      return;
+    }
+    expect(caught.tier).toBe("scrape");
+    expect(caught.inner).toBe(timeoutError);
+    expect(mocks.generateText).toHaveBeenCalledTimes(1);
   });
 });

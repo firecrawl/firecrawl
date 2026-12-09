@@ -277,7 +277,6 @@ macro_rules! export_oss_napi {
       #[serde(default)]
       pub exclude_tags: Vec<String>,
       pub only_main_content: bool,
-      pub omce_signatures: Option<Vec<String>>,
     }
 
     #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -490,7 +489,6 @@ macro_rules! export_oss_napi {
         include_tags: opts.include_tags,
         exclude_tags: opts.exclude_tags,
         only_main_content: opts.only_main_content,
-        omce_signatures: opts.omce_signatures,
       })
       .await
     }

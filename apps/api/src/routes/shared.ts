@@ -11,14 +11,21 @@ import { requestContext } from "../lib/request-context";
 import { logger } from "../lib/logger";
 import {
   httpRequestDurationSeconds,
+  httpRequestErrorsTotal,
+  getErrorMetricCode,
   getRoutePattern,
 } from "../lib/http-metrics";
 import { z } from "zod";
 import { UNSUPPORTED_SITE_MESSAGE } from "../lib/strings";
 import { lookup as lookupGeoIp } from "geoip-country";
 import { claimIdempotencyKey } from "../lib/idempotency";
-import { service } from "../service";
-import type { AuthRoute, BillingOperation, Caller } from "../service";
+import { installedService, service } from "../service";
+import type {
+  AuthRoute,
+  BillingOperation,
+  Caller,
+  HttpRequestCompleted,
+} from "../service";
 import {
   rejectRequest,
   requestKindForPath,
@@ -35,6 +42,7 @@ declare global {
       requestTiming?: {
         startTime?: number;
         version?: string;
+        teamId?: string;
       };
     }
   }
@@ -215,9 +223,12 @@ export function authMiddleware(
       const result = await service.modules.auth.authenticate(req, route);
 
       if (!result.ok) {
+        if (result.teamId && req.requestTiming) {
+          req.requestTiming.teamId = result.teamId;
+        }
         const requestKind = requestKindForPath(req.path);
         if (requestKind) {
-          rejectRequest(req, res, requestKind, result.refusal);
+          rejectRequest(req, res, requestKind, result.refusal, result.teamId);
         } else {
           sendRefusal(res, result.refusal);
         }
@@ -466,6 +477,40 @@ export function requestTimingMiddleware(version: string) {
       httpRequestDurationSeconds
         .labels(version, req.method, route, status)
         .observe(durationSeconds);
+
+      const activeService = installedService();
+      let errorCode: string | undefined;
+      if (res.statusCode >= 400) {
+        errorCode = getErrorMetricCode(
+          res,
+          body,
+          candidate => activeService?.errors.classFor(candidate) !== undefined,
+        );
+        httpRequestErrorsTotal
+          .labels(version, req.method, route, status, errorCode)
+          .inc();
+      }
+
+      if (activeService?.hooks.has("request.completed")) {
+        const teamId =
+          (req as RequestWithMaybeAuth).auth?.team_id ??
+          req.caller?.teamId ??
+          req.ctx?.teamId ??
+          req.requestTiming?.teamId;
+        const completedEvent: HttpRequestCompleted = {
+          route,
+          method: req.method,
+          statusCode: res.statusCode,
+          durationSeconds,
+        };
+        if (teamId) {
+          completedEvent.teamId = teamId;
+        }
+        if (errorCode !== undefined) {
+          completedEvent.errorCode = errorCode;
+        }
+        activeService.hooks.observe("request.completed", completedEvent);
+      }
 
       // Only log for successful responses to avoid duplicate error logs
       if (!failureResponseBodySchema.safeParse(body).success) {

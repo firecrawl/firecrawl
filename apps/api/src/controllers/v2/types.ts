@@ -1267,7 +1267,7 @@ type Account = {
 };
 
 export type AuthCreditUsageChunk = {
-  api_key: string;
+  api_key?: string;
   api_key_id: number;
   api_key_id_text?: string;
   team_id: string;
@@ -1350,18 +1350,13 @@ export type TeamFlags = {
   // gates the per-key scope/format lockdown (key_restriction_config table)
   keyRestriction?: boolean;
   skipCountryCheck?: boolean;
-  browserBeta?: boolean;
   bypassCreditChecks?: boolean;
   debugBranding?: boolean;
-  maxBrowserSessions?: number;
   // grants the privileged large-PDF size cap
   largePdfs?: boolean;
   // POST /v2/search/:jobId/feedback returns 403 TEAM_OPTED_OUT when true.
   searchFeedbackOptOut?: boolean;
-  researchBeta?: boolean;
   menuBeta?: boolean;
-  enrichBeta?: boolean;
-  labsSearch?: boolean;
   freshFeed?: boolean;
   freshFeedCreditsPerRecord?: number;
   freshFeedUpstream?: string;
@@ -2383,12 +2378,12 @@ export function getV2RequestSchemas(): RequestSchemas {
 }
 
 const ignoreInvalidURLsSchema = z.object({
-  ignoreInvalidURLs: z.literal(true),
+  ignoreInvalidURLs: z.literal(true).optional(),
 });
 
 /**
  * Parses a v2 batch scrape request body through the active service schemas,
- * skipping upfront URL validation when `ignoreInvalidURLs` is explicitly true.
+ * skipping upfront URL validation unless `ignoreInvalidURLs` is false.
  */
 export function parseBatchScrapeRequest(body: unknown): BatchScrapeRequest {
   const schemas = getV2RequestSchemas();
