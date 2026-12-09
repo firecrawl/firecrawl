@@ -44,9 +44,26 @@ function getErrorCode(value: unknown): string | undefined {
 
 export const META_CHARSET_PRESCAN_BYTES = 1024;
 const HEADER_CHARSET_RE = /charset\s*=\s*["']?([^;"'\s]+)/i;
-const META_TAG_RE = /<meta\b([^<>]*)>/gi;
+const META_TAG_RE = /<meta\b((?:"[^"]*"|'[^']*'|[^<>'"])*)>/gi;
 const HTML_ATTR_RE =
   /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+const UTF16_META_CHARSET_LABELS = new Set([
+  "utf-16",
+  "utf-16le",
+  "utf-16be",
+  "ucs-2",
+  "unicode",
+  "csunicode",
+  "iso-10646-ucs-2",
+  "unicodefffe",
+  "unicodefeff",
+]);
+
+function normalizeMetaCharset(charset: string): string {
+  return UTF16_META_CHARSET_LABELS.has(charset.toLowerCase())
+    ? "utf8"
+    : charset;
+}
 
 function extractMetaCharset(buf: Buffer): string | undefined {
   const prescan = buf
@@ -65,7 +82,7 @@ function extractMetaCharset(buf: Buffer): string | undefined {
       const value = (attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? "").trim();
 
       if (name === "charset" && value) {
-        return value;
+        return normalizeMetaCharset(value);
       }
       if (name === "http-equiv") {
         httpEquiv = value;
@@ -79,7 +96,7 @@ function extractMetaCharset(buf: Buffer): string | undefined {
         content.match(HEADER_CHARSET_RE) ?? []
       )[1]?.trim();
       if (contentCharset) {
-        return contentCharset;
+        return normalizeMetaCharset(contentCharset);
       }
     }
   }

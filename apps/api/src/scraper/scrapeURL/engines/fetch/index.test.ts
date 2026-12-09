@@ -160,6 +160,33 @@ describe("decodeHtmlBuffer", () => {
     expect(result.text).toContain("Café");
   });
 
+  it("handles quoted attribute values containing angle brackets inside meta tags", () => {
+    const buf = Buffer.from(
+      '<meta data-a="1>2" data-b=\'3<4\' charset="iso-8859-1">Caf\u00e9',
+      "latin1",
+    );
+    const result = decodeHtmlBuffer(buf, "text/html");
+
+    expect(result.charset).toBe("iso-8859-1");
+    expect(result.charsetSource).toBe("meta");
+    expect(result.text).toContain("Café");
+  });
+
+  it.each([
+    '<meta charset="utf-16"><p>Caf\u00e9</p>',
+    '<meta charset="UTF-16LE"><p>Caf\u00e9</p>',
+    '<meta charset="utf-16be"><p>Caf\u00e9</p>',
+    '<meta http-equiv="Content-Type" content="text/html; charset=utf-16"><p>Caf\u00e9</p>',
+  ])("maps meta-declared UTF-16 labels to utf8 (%s)", html => {
+    const buf = Buffer.from(html, "utf8");
+    const result = decodeHtmlBuffer(buf, "text/html");
+
+    expect(result.charset).toBe("utf8");
+    expect(result.charsetSource).toBe("meta");
+    expect(result.decodeError).toBeUndefined();
+    expect(result.text).toContain("<p>Café</p>");
+  });
+
   it("handles large bodies with repeated unclosed meta sequences quickly", () => {
     const buf = Buffer.from("<meta ".repeat(100_000), "utf8");
     const startedAt = performance.now();
