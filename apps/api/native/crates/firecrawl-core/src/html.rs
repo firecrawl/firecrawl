@@ -556,9 +556,8 @@ pub fn transform_html_checked(
       url: opts.url.clone(),
       include_tags: Vec::new(),
       exclude_tags,
-      only_main_content: false,
-      preserve_section_headers: opts.preserve_section_headers,
       only_main_content: true,
+      preserve_section_headers: opts.preserve_section_headers,
     },
     false,
   )?;
@@ -630,13 +629,12 @@ fn transform_document_with(
 
   if opts.only_main_content {
     for x in EXCLUDE_NON_MAIN_TAGS.iter() {
-      let is_header_selector =
-        opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
-      let matches: Vec<_> = document
       if !class_rules && (x.starts_with('.') || x.starts_with('#')) {
         continue;
       }
-      let x: Vec<_> = document
+      let is_header_selector =
+        opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
+      let matches: Vec<_> = document
         .select(x)
         .map_err(|_| "Failed to select tags")?
         .collect();
@@ -1232,6 +1230,7 @@ mod tests {
         include_tags: Vec::new(),
         exclude_tags: vec![".story".to_string()],
         only_main_content: true,
+        preserve_section_headers: false,
       },
       true,
     )
