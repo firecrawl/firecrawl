@@ -1,6 +1,9 @@
 import { vi } from "vitest";
 import type { extractData as extractDataFn } from "../lib/jsonExtract";
-import type { encoding_for_model as encodingForModelFn } from "@dqbd/tiktoken";
+import type {
+  encoding_for_model as encodingForModelFn,
+  get_encoding as getEncodingFn,
+} from "@dqbd/tiktoken";
 import { createLogger } from "winston";
 
 vi.mock("../lib/jsonExtract", async importOriginal => {
@@ -24,7 +27,7 @@ import {
   trimToTokenLimit,
 } from "./llmExtract";
 import { extractData } from "../lib/jsonExtract";
-import { encoding_for_model } from "@dqbd/tiktoken";
+import { encoding_for_model, get_encoding } from "@dqbd/tiktoken";
 import type { Tiktoken } from "@dqbd/tiktoken";
 import type { InternalOptions, Meta } from "..";
 import type { Document } from "../../../controllers/v2/types";
@@ -529,12 +532,27 @@ describe("selectModelForSchema (#6273)", () => {
 
 describe("gpt-6-luna support (cubic review on #6303)", () => {
   it("trims with a real encoding instead of the character fallback", async () => {
+    // gpt-6-luna is not a tiktoken model, so trimToTokenLimit falls back to
+    // get_encoding("o200k_base"). Restore the real get_encoding (the module
+    // stub above only models budget sizing and its decode returns zero
+    // bytes), so this checks the actual token-slice + decode round-trip.
+    const { get_encoding: realGetEncoding } = await vi.importActual<{
+      get_encoding: typeof getEncodingFn;
+    }>("@dqbd/tiktoken");
+    vi.mocked(get_encoding).mockImplementation(name => realGetEncoding(name));
+
     const { trimToTokenLimit } = await import("./llmExtract");
-    const result = trimToTokenLimit("hello world ".repeat(5000), 100, "gpt-6-luna");
+    // Dense JSON-ish text so the candidate exceeds the token budget and the
+    // encode -> slice -> decode path actually runs.
+    const text = "[1,2,3,4,5,6,7,8,9,10],".repeat(200);
+    const result = trimToTokenLimit(text, 100, "gpt-6-luna");
     expect(result.warning ?? "").not.toContain(
       "Failed to derive number of LLM tokens",
     );
     expect(result.numTokens).toBeLessThanOrEqual(100);
+    // A real decode of a token prefix is byte-identical to the input's
+    // prefix (all-ASCII here), which the stubbed encoder could never produce.
+    expect(text.startsWith(result.text)).toBe(true);
   });
 
   it("prices inputs above 272K tokens at the higher tier", async () => {
