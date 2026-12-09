@@ -164,5 +164,7 @@ export function contextAllowedVendors(
   ctx: RequestContext | undefined,
   team?: LiveTeam,
 ): ReadonlyArray<string> | undefined {
-  return team?.dataPolicy?.allowedVendors ?? ctx?.dataPolicy?.allowedVendors;
+  return team?.dataPolicy !== undefined
+    ? team.dataPolicy.allowedVendors
+    : ctx?.dataPolicy?.allowedVendors;
 }

@@ -4,6 +4,8 @@ import type { RequestContext } from "../service/request-context";
 import type { ScrapeJobKickoffSitemap, ScrapeJobSingleUrls } from "../types";
 import type { StoredCrawl } from "./crawl-redis";
 import {
+  contextAllowedVendors,
+  contextUsOnly,
   crawlContext,
   jobContext,
   requestContext,
@@ -229,5 +231,64 @@ describe("storedZeroDataRetention", () => {
     expect(storedZeroDataRetention({})).toBeUndefined();
     expect(storedZeroDataRetention(null)).toBeUndefined();
     expect(storedZeroDataRetention(undefined)).toBeUndefined();
+  });
+});
+
+const ctx = (fields: Partial<RequestContext> = {}): RequestContext => ({
+  teamId: "team",
+  zeroDataRetention: false,
+  ...fields,
+});
+
+describe("contextUsOnly", () => {
+  it("is true for a US region policy or any legacy US-only field", () => {
+    expect(contextUsOnly(ctx({ dataPolicy: { region: "us" } }))).toBe(true);
+    expect(contextUsOnly(ctx({ usOnly: true }))).toBe(true);
+    expect(contextUsOnly(ctx({ flags: { usOnly: true } }))).toBe(true);
+    expect(contextUsOnly(ctx(), { dataPolicy: { region: "us" } })).toBe(true);
+    expect(contextUsOnly(ctx(), { flags: { usOnly: true } })).toBe(true);
+  });
+
+  it("keeps a legacy US-only field when the policy region is any", () => {
+    expect(
+      contextUsOnly(ctx({ dataPolicy: { region: "any" }, usOnly: true })),
+    ).toBe(true);
+    expect(
+      contextUsOnly(ctx({ dataPolicy: { region: "any" } }), {
+        flags: { usOnly: true },
+      }),
+    ).toBe(true);
+  });
+
+  it("is false with no restriction anywhere", () => {
+    expect(contextUsOnly(undefined)).toBe(false);
+    expect(contextUsOnly(ctx({ dataPolicy: { region: "any" } }))).toBe(false);
+  });
+});
+
+describe("contextAllowedVendors", () => {
+  it("reads the live team's policy when it has one, else the context's", () => {
+    expect(
+      contextAllowedVendors(
+        ctx({ dataPolicy: { allowedVendors: ["openai"] } }),
+      ),
+    ).toEqual(["openai"]);
+    expect(
+      contextAllowedVendors(
+        ctx({ dataPolicy: { allowedVendors: ["openai"] } }),
+        {
+          dataPolicy: { allowedVendors: [] },
+        },
+      ),
+    ).toEqual([]);
+    expect(
+      contextAllowedVendors(
+        ctx({ dataPolicy: { allowedVendors: ["openai"] } }),
+        {
+          dataPolicy: {},
+        },
+      ),
+    ).toBeUndefined();
+    expect(contextAllowedVendors(ctx(), null)).toBeUndefined();
   });
 });
