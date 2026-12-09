@@ -3,6 +3,9 @@ import { scrapeOptions } from "../../../../controllers/v2/types";
 
 vi.mock("@mendable/firecrawl-rs", () => ({
   transformHtml: vi.fn().mockRejectedValue(new Error("force cheerio fallback")),
+  transformHtmlChecked: vi
+    .fn()
+    .mockRejectedValue(new Error("force cheerio fallback")),
 }));
 
 import { logger } from "../../../../lib/logger";

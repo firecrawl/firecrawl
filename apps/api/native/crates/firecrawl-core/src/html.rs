@@ -468,17 +468,10 @@ const MISFIRE_MIN_PROSE_CHARS: usize = 2_000;
 /// percent) of a long page's paragraph text.
 const MISFIRE_MAX_KEPT_PERCENT: usize = 35;
 
-/// Semantic page furniture still dropped when a misfired page is redone
-/// without the class-based main-content rules.
-const MISFIRE_FALLBACK_EXCLUDES: [&str; 7] = [
-  "header",
-  "footer",
-  "nav",
-  "aside",
-  "[role=navigation]",
-  "[role=banner]",
-  "[role=contentinfo]",
-];
+/// Landmark roles dropped on top of the tag and attribute rules when a
+/// misfired page is redone without the class-based main-content rules.
+const MISFIRE_FALLBACK_EXCLUDES: [&str; 3] =
+  ["[role=navigation]", "[role=banner]", "[role=contentinfo]"];
 
 #[derive(Debug)]
 pub struct TransformHtmlChecked {
@@ -488,22 +481,35 @@ pub struct TransformHtmlChecked {
 
 fn paragraph_chars(document: &NodeRef) -> usize {
   match document.select("p") {
-    Ok(ps) => ps.map(|p| p.text_contents().trim().len()).sum(),
+    Ok(ps) => ps.map(|p| p.text_contents().trim().chars().count()).sum(),
     Err(_) => 0,
+  }
+}
+
+fn remove_excluded(document: &NodeRef, exclude_tags: &[String]) {
+  for x in exclude_tags.iter() {
+    while let Ok(x) = document.select_first(x) {
+      x.as_node().detach();
+    }
   }
 }
 
 /// Like `transform_html`, and also reports whether the main-content rules
 /// stripped most of a long page's paragraphs (an article body inside a
-/// `.widget`, say). With `fallback` set, such a page is redone keeping
-/// everything except the semantic page furniture.
+/// `.widget`, say). With `fallback` set, such a page is redone with only the
+/// tag and attribute main-content rules, dropping the class and id ones.
 pub fn transform_html_checked(
   opts: TransformHtmlOptions,
   fallback: bool,
 ) -> Result<TransformHtmlChecked, Box<dyn std::error::Error + Send + Sync>> {
   let document = parse_html().one(opts.html.as_ref()).document_node;
   let check = opts.only_main_content && opts.include_tags.is_empty();
-  let prose_before = if check { paragraph_chars(&document) } else { 0 };
+  let prose_before = if check {
+    remove_excluded(&document, &opts.exclude_tags);
+    paragraph_chars(&document)
+  } else {
+    0
+  };
   let cleaned = transform_document(document, &opts)?;
   let main_content_misfired = check
     && prose_before >= MISFIRE_MIN_PROSE_CHARS
@@ -520,7 +526,7 @@ pub fn transform_html_checked(
   let mut exclude_tags = opts.exclude_tags.clone();
   exclude_tags.extend(MISFIRE_FALLBACK_EXCLUDES.iter().map(|x| x.to_string()));
   let again = parse_html().one(opts.html.as_ref()).document_node;
-  let redone = transform_document(
+  let redone = transform_document_with(
     again,
     &TransformHtmlOptions {
       html: String::new(),
@@ -529,7 +535,9 @@ pub fn transform_html_checked(
       exclude_tags,
       only_main_content: false,
       preserve_section_headers: opts.preserve_section_headers,
+      only_main_content: true,
     },
+    false,
   )?;
   Ok(TransformHtmlChecked {
     html: redone.to_string(),
@@ -540,8 +548,18 @@ pub fn transform_html_checked(
 /// Clean an already-parsed document with the same rules as `transform_html`,
 /// without parsing it again. `opts.html` is ignored.
 pub fn transform_document(
+  document: NodeRef,
+  opts: &TransformHtmlOptions,
+) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
+  transform_document_with(document, opts, true)
+}
+
+/// `class_rules: false` skips the class and id main-content selectors and
+/// keeps the tag and attribute ones.
+fn transform_document_with(
   mut document: NodeRef,
   opts: &TransformHtmlOptions,
+  class_rules: bool,
 ) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
   limit_nesting_depth(&document);
 
@@ -585,17 +603,17 @@ pub fn transform_document(
     x.as_node().detach();
   }
 
-  for x in opts.exclude_tags.iter() {
-    while let Ok(x) = document.select_first(x) {
-      x.as_node().detach();
-    }
-  }
+  remove_excluded(&document, &opts.exclude_tags);
 
   if opts.only_main_content {
     for x in EXCLUDE_NON_MAIN_TAGS.iter() {
       let is_header_selector =
         opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
       let matches: Vec<_> = document
+      if !class_rules && (x.starts_with('.') || x.starts_with('#')) {
+        continue;
+      }
+      let x: Vec<_> = document
         .select(x)
         .map_err(|_| "Failed to select tags")?
         .collect();
@@ -1167,6 +1185,36 @@ mod tests {
     assert!(!redone.html.contains("Home"));
     assert!(!redone.html.contains("Footer text"));
     assert!(!redone.html.contains("Related"));
+  }
+
+  #[test]
+  fn redone_page_keeps_tag_and_attribute_rules() {
+    let html = article_in_widget(40).replace(
+      "<footer>",
+      r#"<div role="dialog" aria-hidden="true"><p>Hidden dialog</p></div><div role="navigation">Landmark nav</div><footer>"#,
+    );
+    let redone = checked(&html, true);
+    assert!(redone.main_content_misfired);
+    assert!(redone.html.contains("Article paragraph"));
+    assert!(!redone.html.contains("Hidden dialog"));
+    assert!(!redone.html.contains("Landmark nav"));
+  }
+
+  #[test]
+  fn caller_excluded_prose_is_not_a_misfire() {
+    let report = transform_html_checked(
+      TransformHtmlOptions {
+        html: article_in_widget(40).replace(r#"class="widget""#, r#"class="story""#),
+        url: "https://example.com".to_string(),
+        include_tags: Vec::new(),
+        exclude_tags: vec![".story".to_string()],
+        only_main_content: true,
+      },
+      true,
+    )
+    .expect("transform_html_checked should succeed");
+    assert!(!report.main_content_misfired);
+    assert!(!report.html.contains("Article paragraph"));
   }
 
   #[test]
