@@ -6,6 +6,7 @@ import type { Meta } from "..";
 import { AbortManagerThrownError } from "../lib/abortManager";
 import { config } from "../../../config";
 import { getModel } from "../../../lib/generic-ai";
+import { contextUsOnly } from "../../../lib/request-context";
 import { service } from "../../../service";
 import { calculateCost, modelPriceByName } from "./llmExtract";
 import {
@@ -443,7 +444,7 @@ export async function performQuery(
     return document;
   }
 
-  if (meta.ctx?.usOnly || meta.ctx?.flags?.usOnly) {
+  if (contextUsOnly(meta.ctx)) {
     addWarning(
       document,
       "Query mode is not supported for teams restricted to US-only processing.",

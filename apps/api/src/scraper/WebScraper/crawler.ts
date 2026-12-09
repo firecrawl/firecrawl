@@ -15,6 +15,7 @@ import {
 } from "../../lib/robots-txt";
 import { ScrapeJobTimeoutError } from "../../lib/error";
 import type { ScrapeOptions } from "../../controllers/v2/types";
+import type { DataPolicy } from "../../service/request-context";
 import {
   filterLinks,
   filterUrl,
@@ -102,6 +103,7 @@ export class WebCrawler {
   private currentDiscoveryDepth: number;
   public readonly zeroDataRetention: boolean;
   public readonly usOnly: boolean;
+  public readonly dataPolicy?: DataPolicy;
   private location?: ScrapeOptions["location"];
   private headers?: Record<string, string>;
   private robotsUserAgent?: string;
@@ -127,6 +129,7 @@ export class WebCrawler {
     currentDiscoveryDepth,
     zeroDataRetention,
     usOnly,
+    dataPolicy,
     location,
     headers,
     robotsUserAgent,
@@ -150,6 +153,7 @@ export class WebCrawler {
     currentDiscoveryDepth?: number;
     zeroDataRetention?: boolean;
     usOnly?: boolean;
+    dataPolicy?: DataPolicy;
     location?: ScrapeOptions["location"];
     headers?: Record<string, string>;
     robotsUserAgent?: string;
@@ -175,6 +179,7 @@ export class WebCrawler {
     this.regexOnFullURL = regexOnFullURL ?? false;
     this.zeroDataRetention = zeroDataRetention ?? false;
     this.usOnly = usOnly ?? false;
+    this.dataPolicy = dataPolicy;
     this.logger = _logger.child({
       crawlId: this.jobId,
       module: "WebCrawler",
@@ -550,6 +555,7 @@ export class WebCrawler {
         zeroDataRetention: this.zeroDataRetention,
         location: this.location,
         usOnly: this.usOnly,
+        dataPolicy: this.dataPolicy,
         skipTlsVerification,
       };
       if (this.robotsUserAgent) {
@@ -987,6 +993,7 @@ export class WebCrawler {
             zeroDataRetention: this.zeroDataRetention,
             location: this.location,
             usOnly: this.usOnly,
+            dataPolicy: this.dataPolicy,
             headers: this.headers,
           },
           this.logger,
