@@ -107,6 +107,10 @@ async function scrapeSearchResultDirect(
 
     const scrapeOptions: SearchScrapeOptions = {
       ...options.scrapeOptions,
+      // Bound each result scrape by the search timeout unless the caller
+      // set an explicit scrape timeout; otherwise a hanging result page
+      // falls back to the 300 s scrape default and stalls the whole search.
+      timeout: options.scrapeOptions.timeout ?? options.timeout,
       maxAge: 3 * 24 * 60 * 60 * 1000, // 3 days
     };
 
