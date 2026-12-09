@@ -925,9 +925,11 @@ pub fn extract_images(
 /// The synchronous body of `post_process_markdown`.
 pub fn post_process_markdown_text(markdown: &str) -> String {
   let mut link_open_count = 0usize;
+  let mut trailing_backslashes = 0usize;
   let mut out = String::with_capacity(markdown.len());
+  let mut chars = markdown.chars().peekable();
 
-  for ch in markdown.chars() {
+  while let Some(ch) = chars.next() {
     match ch {
       '[' => {
         link_open_count += 1;
@@ -939,11 +941,30 @@ pub fn post_process_markdown_text(markdown: &str) -> String {
     }
 
     let inside_link_content = link_open_count > 0;
+    if inside_link_content && ch == '\r' && chars.peek() == Some(&'\n') {
+      chars.next();
+      if trailing_backslashes.is_multiple_of(2) {
+        out.push('\\');
+      }
+      out.push('\r');
+      out.push('\n');
+      trailing_backslashes = 0;
+      continue;
+    }
+
     if inside_link_content && ch == '\n' {
-      out.push('\\');
+      if trailing_backslashes.is_multiple_of(2) {
+        out.push('\\');
+      }
       out.push('\n');
     } else {
       out.push(ch);
+    }
+
+    if ch == '\\' {
+      trailing_backslashes += 1;
+    } else {
+      trailing_backslashes = 0;
     }
   }
 
@@ -1098,5 +1119,42 @@ mod tests {
     assert!(main_only.contains("Department list"));
     assert!(!main_only.contains("Site navigation"));
     assert!(!main_only.contains("Footer quick links"));
+  }
+
+  #[test]
+  fn escapes_unescaped_newlines_in_links_without_double_escaping() {
+    assert_eq!(
+      post_process_markdown_text("[a\nb](https://example.com)"),
+      "[a\\\nb](https://example.com)"
+    );
+
+    let single_escaped = "[Title with `/api`\\\nsubtitle](https://example.com/api)";
+    assert_eq!(post_process_markdown_text(single_escaped), single_escaped);
+
+    let blank_line_escaped = "[Heading\\\n\\\nDescription](https://example.com/card)";
+    assert_eq!(
+      post_process_markdown_text(blank_line_escaped),
+      blank_line_escaped
+    );
+
+    assert_eq!(
+      post_process_markdown_text("[literal\\\\\nnext](https://example.com)"),
+      "[literal\\\\\\\nnext](https://example.com)"
+    );
+
+    let once = post_process_markdown_text("[line 1\n\nline 2](https://example.com)");
+    assert_eq!(post_process_markdown_text(&once), once);
+
+    assert_eq!(
+      post_process_markdown_text("outside\n[inside\nlink](https://example.com)\nafter"),
+      "outside\n[inside\\\nlink](https://example.com)\nafter"
+    );
+
+    assert_eq!(
+      post_process_markdown_text("[a\r\nb](https://example.com)"),
+      "[a\\\r\nb](https://example.com)"
+    );
+    let crlf_escaped = "[a\\\r\nb](https://example.com)";
+    assert_eq!(post_process_markdown_text(crlf_escaped), crlf_escaped);
   }
 }
