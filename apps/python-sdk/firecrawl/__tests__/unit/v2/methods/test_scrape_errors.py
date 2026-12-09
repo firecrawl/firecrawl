@@ -91,11 +91,12 @@ class _AsyncClient:
         return self.response
 
 
-def _assert_feature_disabled(error, code, message):
+def _assert_feature_disabled(error, code, message, response):
     assert isinstance(error, FirecrawlError)
     assert not isinstance(error, WebsiteNotSupportedError)
     assert error.status_code == 403
     assert error.code == code
+    assert error.response is response
     assert message in str(error)
     assert "Website Not Supported" not in str(error)
 
@@ -110,7 +111,7 @@ def test_org_refusal_of_interact_raises_feature_disabled_error(code, message):
     with pytest.raises(FeatureDisabledError) as exc_info:
         interact(client, "job-1", prompt="Open the menu")
 
-    _assert_feature_disabled(exc_info.value, code, message)
+    _assert_feature_disabled(exc_info.value, code, message, client.post.return_value)
 
 
 def test_blocked_credential_header_on_scrape_raises_feature_disabled_error():
@@ -119,7 +120,7 @@ def test_blocked_credential_header_on_scrape_raises_feature_disabled_error():
     with pytest.raises(FeatureDisabledError) as exc_info:
         scrape(client, "https://example.com", auto_resume=False)
 
-    _assert_feature_disabled(exc_info.value, "INTERACT_DISABLED", HEADER_BLOCKED)
+    _assert_feature_disabled(exc_info.value, "INTERACT_DISABLED", HEADER_BLOCKED, client.post.return_value)
 
 
 @pytest.mark.asyncio
@@ -129,7 +130,7 @@ async def test_async_interact_refusal_raises_feature_disabled_error():
     with pytest.raises(FeatureDisabledError) as exc_info:
         await aio_scrape.interact(_AsyncClient(response), "job-1", prompt="Open the menu")
 
-    _assert_feature_disabled(exc_info.value, "INTERACT_DISABLED", INTERACT_DISABLED)
+    _assert_feature_disabled(exc_info.value, "INTERACT_DISABLED", INTERACT_DISABLED, response)
 
 
 def test_uncoded_403_still_raises_website_not_supported_error():
