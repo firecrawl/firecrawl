@@ -2301,7 +2301,7 @@ mod tests {
   fn handles_nested_chrome_and_force_include_in_single_pass() {
     let body = "<p>Main body prose inside deeply nested chrome wrapper.</p>".repeat(50);
     let nested_with_main = format!(
-      "{}<main id="main">{body}</main>{}",
+      r#"{}<main id="main">{body}</main>{}"#,
       "<nav>".repeat(120),
       "</nav>".repeat(120),
     );
