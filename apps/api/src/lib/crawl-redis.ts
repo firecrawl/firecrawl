@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { InternalOptions } from "../scraper/scrapeURL";
 import type { ScrapeOptions, TeamFlags } from "../controllers/v2/types";
-import type { RequestContext } from "../service/request-context";
+import type { DataPolicy, RequestContext } from "../service/request-context";
 import type { WebhookConfig } from "../services/webhook/types";
 import type { JobCrawlerOptions } from "../types";
 import { WebCrawler } from "../scraper/WebScraper/crawler";
@@ -13,7 +13,7 @@ import { getAdjustedMaxDepth } from "../scraper/WebScraper/utils/maxDepthUtils";
 import type { Logger } from "winston";
 import { withSpan, setSpanAttributes } from "./otel-tracer";
 import { recordError } from "./otel-errors";
-import { crawlContext } from "./request-context";
+import { contextUsOnly, crawlContext } from "./request-context";
 import {
   firstPipelineError,
   reportPipelineError,
@@ -1103,6 +1103,7 @@ export function crawlToCrawler(
   teamFlags?: TeamFlags,
   newBase?: string,
   crawlerOptions?: StoredCrawlerOptions | null,
+  teamDataPolicy?: DataPolicy,
 ): WebCrawler {
   const ctx = crawlContext(sc);
   const effectiveFlags = teamFlags ?? ctx.flags;
@@ -1165,10 +1166,11 @@ export function crawlToCrawler(
     maxDiscoveryDepth: sc.crawlerOptions?.maxDiscoveryDepth,
     currentDiscoveryDepth: crawlerOptions?.currentDiscoveryDepth ?? 0,
     zeroDataRetention,
-    usOnly:
-      ctx.usOnly === true ||
-      ctx.flags?.usOnly === true ||
-      teamFlags?.usOnly === true,
+    usOnly: contextUsOnly(ctx, {
+      flags: teamFlags,
+      dataPolicy: teamDataPolicy,
+    }),
+    dataPolicy: teamDataPolicy ?? ctx.dataPolicy,
     location: sc.scrapeOptions?.location,
     headers: sc.scrapeOptions?.headers,
     robotsUserAgent,

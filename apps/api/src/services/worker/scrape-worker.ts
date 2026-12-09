@@ -423,19 +423,22 @@ async function processJob(
 
       // Discovered, sitemap and index URLs pass filterLinks before they are
       // queued. The start URL is not, so check it here, before it is fetched.
+      const sourceTeam =
+        sc && job.data.isCrawlSourceScrape
+          ? await installedService()?.modules.auth.lookupTeam?.(
+              job.data.team_id,
+            )
+          : undefined;
       if (
         sc &&
         job.data.isCrawlSourceScrape &&
         !crawlToCrawler(
           job.data.crawl_id,
           sc,
-          (
-            await installedService()?.modules.auth.lookupTeam?.(
-              job.data.team_id,
-            )
-          )?.flags ??
-            ctx.flags ??
-            null,
+          sourceTeam?.flags ?? ctx.flags ?? null,
+          undefined,
+          undefined,
+          sourceTeam?.dataPolicy,
         ).isRobotsAllowed(job.data.url)
       ) {
         throw new CrawlDenialError(DenialReason.ROBOTS_TXT, {
@@ -579,20 +582,16 @@ async function processJob(
         if (!sc) {
           throw new Error("Crawl not found");
         }
-        const teamFlags =
-          (
-            await installedService()?.modules.auth.lookupTeam?.(
-              job.data.team_id,
-            )
-          )?.flags ??
-          ctx.flags ??
-          null;
+        const team = await installedService()?.modules.auth.lookupTeam?.(
+          job.data.team_id,
+        );
         crawler = crawlToCrawler(
           job.data.crawl_id,
           sc,
-          teamFlags,
+          team?.flags ?? ctx.flags ?? null,
           sc.originUrl,
           job.data.crawlerOptions,
+          team?.dataPolicy,
         );
       }
 
@@ -1426,6 +1425,9 @@ async function processKickoffJob(
       job.data.crawl_id,
       sc,
       team?.flags ?? ctx.flags ?? null,
+      undefined,
+      undefined,
+      team?.dataPolicy,
     );
 
     logger.debug("Locking URL...");
@@ -1673,6 +1675,9 @@ async function processKickoffSitemapJob(
       job.data.crawl_id,
       sc,
       team?.flags ?? ctx.flags ?? null,
+      undefined,
+      undefined,
+      team?.dataPolicy,
     );
     if (crawler.lockdown) {
       return { success: true };
@@ -1684,6 +1689,7 @@ async function processKickoffSitemapJob(
       zeroDataRetention:
         ctx.zeroDataRetention || crawler.zeroDataRetention === true,
       usOnly: crawler.usOnly,
+      dataPolicy: crawler.dataPolicy,
       location: job.data.location,
       crawlId: job.data.crawl_id,
       logger,

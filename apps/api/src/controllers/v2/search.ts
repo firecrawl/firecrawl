@@ -9,7 +9,7 @@ import type {
 import { getV2RequestSchemas } from "./types";
 import type { SearchRequest } from "../../service/request";
 import { v7 as uuidv7 } from "uuid";
-import { requestContext } from "../../lib/request-context";
+import { contextUsOnly, requestContext } from "../../lib/request-context";
 import type {} from "../../lib/billing-state";
 import { finalizeResponse, service } from "../../service";
 import type {
@@ -271,20 +271,19 @@ async function searchControllerInner(
         };
 
     if (planHooks?.has("search.plan")) {
-      const imagesRefusal =
-        ctx.usOnly || ctx.flags?.usOnly
+      const imagesRefusal = contextUsOnly(ctx)
+        ? {
+            status: 403,
+            code: "US_ONLY_UNAVAILABLE",
+            error: IMAGE_SEARCH_US_ONLY_MESSAGE,
+          }
+        : isZDR
           ? {
-              status: 403,
-              code: "US_ONLY_UNAVAILABLE",
-              error: IMAGE_SEARCH_US_ONLY_MESSAGE,
+              status: 400,
+              code: "ZDR_UNAVAILABLE",
+              error: IMAGE_SEARCH_ZDR_MESSAGE,
             }
-          : isZDR
-            ? {
-                status: 400,
-                code: "ZDR_UNAVAILABLE",
-                error: IMAGE_SEARCH_ZDR_MESSAGE,
-              }
-            : undefined;
+          : undefined;
       const imagesRequested = [
         ...(req.body.sources ?? []),
         ...planned.sources,
