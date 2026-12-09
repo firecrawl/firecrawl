@@ -207,59 +207,66 @@ fn redact_url(raw: &str) -> String {
   }
 }
 
-/// Whether an argument is safe to print as is. This is an allowlist: only
-/// flags, package names, paths and similar plain words pass. Anything with
-/// `:`, `=`, quotes or whitespace (headers, `NAME=value`, `Bearer ...`),
-/// anything containing a Firecrawl key (`fc-...`), and long letter-and-digit
-/// runs that look like tokens are masked instead.
-fn is_plain_arg(arg: &str) -> bool {
-  let allowed = |c: char| c.is_ascii_alphanumeric() || "@._/-+".contains(c);
-  if arg.is_empty() || !arg.chars().all(allowed) || arg.contains("fc-") {
-    return false;
-  }
-  let looks_like_token = arg.len() >= 24
-    && !arg.contains(['/', '.'])
-    && arg.chars().any(|c| c.is_ascii_digit())
-    && arg.chars().any(|c| c.is_ascii_alphabetic());
-  !looks_like_token
+/// Whether `command` is a package runner whose first positional argument is
+/// the package to run (`npx firecrawl-mcp`, `uvx some-server`).
+fn is_package_runner(command: &str) -> bool {
+  let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
+  let name = name.to_ascii_lowercase();
+  let name = name
+    .strip_suffix(".cmd")
+    .or_else(|| name.strip_suffix(".exe"))
+    .unwrap_or(&name);
+  matches!(name, "npx" | "pnpx" | "bunx" | "uvx" | "pipx")
 }
 
-/// One argument as it is safe to print.
-fn describe_arg(arg: &str, after_secret_flag: bool) -> String {
-  if after_secret_flag {
-    return REDACTED.to_string();
-  }
-  if arg.contains("://") && !arg.contains(char::is_whitespace) {
-    return redact_url(arg);
-  }
-  // `--flag=value`: keep a plain flag name, show the value only when it is
-  // plain too and the flag does not look secret.
-  if let Some((flag, value)) = arg.split_once('=') {
-    if flag.starts_with('-') && is_plain_arg(flag) {
-      let value = if !is_secret_name(flag) && is_plain_arg(value) {
-        value
-      } else {
-        REDACTED
-      };
-      return format!("{flag}={value}");
-    }
-  }
-  if is_plain_arg(arg) {
-    arg.to_string()
-  } else {
-    REDACTED.to_string()
-  }
+/// Whether `arg` is an npm/PyPI-style package name, optionally scoped and
+/// versioned (`firecrawl-mcp`, `@scope/pkg@1.2.3`).
+fn is_package_name(arg: &str) -> bool {
+  !arg.is_empty()
+    && !arg.contains("fc-")
+    && arg
+      .chars()
+      .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "@._/-".contains(c))
 }
 
-/// A command line that is safe to print: see `describe_arg`. Values after
-/// secret-looking flags (`--api-key X`) are masked too.
+/// Whether a flag name is safe to print: a plain `-x` / `--some-flag`.
+fn is_plain_flag(flag: &str) -> bool {
+  flag.starts_with('-')
+    && flag.len() <= 40
+    && flag
+      .chars()
+      .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// A command line that is safe to print. Argument values are never shown,
+/// because no rule can tell a token from an ordinary value: only the command,
+/// plain flag names (`--header`, `--port=***`), for package runners such as
+/// `npx` the package being run, and the `mcp` subcommand of Firecrawl Local
+/// itself. Everything else becomes `***`.
 fn describe_command(command: &str, args: &[&str]) -> String {
+  let runner = is_package_runner(command);
+  let local = is_local_command(command);
+  let mut package_shown = false;
+  let mut prev_secret_flag = false;
   let mut parts = vec![command.to_string()];
-  let mut prev: Option<&str> = None;
   for arg in args {
-    let after_secret_flag = prev.is_some_and(|p| p.starts_with('-') && is_secret_name(p));
-    parts.push(describe_arg(arg, after_secret_flag));
-    prev = Some(arg);
+    let shown = if arg.starts_with('-') {
+      match arg.split_once('=') {
+        Some((name, _)) if is_plain_flag(name) => format!("{name}={REDACTED}"),
+        None if is_plain_flag(arg) => arg.to_string(),
+        _ => REDACTED.to_string(),
+      }
+    } else if runner && !package_shown && !prev_secret_flag && is_package_name(arg) {
+      package_shown = true;
+      arg.to_string()
+    } else if local && *arg == "mcp" {
+      // Our own subcommand, from an entry an older `init` wrote.
+      arg.to_string()
+    } else {
+      REDACTED.to_string()
+    };
+    prev_secret_flag = arg.starts_with('-') && !arg.contains('=') && is_secret_name(arg);
+    parts.push(shown);
   }
   parts.join(" ")
 }
@@ -845,9 +852,10 @@ mod tests {
       assert!(!shown.contains(secret), "{shown}");
     }
 
-    // Anything that is not a plain word is masked: headers (any name, any
-    // whitespace), cookies, `--flag=Name:value`, bearer tokens, key-like runs.
-    let headers = json!({
+    // Argument values are never printed, whatever they look like: headers,
+    // cookies, `--flag=Name:value`, bearer tokens with odd whitespace, short
+    // tokens and JWTs. Only flag names and the runner's package survive.
+    let tricky = json!({
       "command": "npx",
       "args": [
         "mcp-remote",
@@ -856,29 +864,41 @@ mod tests {
         "--header=X-Api-Key:hdr2secret",
         "Cookie: session=cookie1",
         "Authorization:\tBearer  tab-token",
-        "x-fc-key",
-        "sk1234567890abcdefghijklmnop",
+        "abc",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
         "--port=3000",
         "--transport",
         "stdio",
-        "@scope/pkg@1.2.3",
-        "./bin/server.js",
       ]
     });
-    let shown = describe_json_entry(&headers);
+    let shown = describe_json_entry(&tricky);
     assert_eq!(
       shown,
-      "npx mcp-remote --header *** --header=*** *** *** *** *** --port=3000 --transport stdio @scope/pkg@1.2.3 ./bin/server.js"
+      "npx mcp-remote --header *** --header=*** *** *** *** *** --port=*** --transport ***"
     );
     for secret in [
       "fc-hdr1",
       "hdr2secret",
       "cookie1",
       "tab-token",
-      "sk1234567890",
+      "abc",
+      "eyJ",
     ] {
       assert!(!shown.contains(secret), "{shown}");
     }
+
+    // Not a package runner: no positional argument is shown, not even the first.
+    let direct = json!({ "command": "/opt/server", "args": ["shorttok", "--verbose"] });
+    assert_eq!(describe_json_entry(&direct), "/opt/server *** --verbose");
+
+    // A value after a secret flag is never taken for the package name.
+    let flag_first = json!({ "command": "npx", "args": ["--api-key", "abc", "firecrawl-mcp"] });
+    assert_eq!(
+      describe_json_entry(&flag_first),
+      "npx --api-key *** firecrawl-mcp"
+    );
+    assert!(is_package_runner(r"C:\Program Files\nodejs\npx.cmd"));
+    assert!(!is_package_runner("node"));
 
     // Unknown shapes are not dumped.
     let odd = json!({ "transport": "custom", "headers": { "Authorization": "Bearer x" } });
