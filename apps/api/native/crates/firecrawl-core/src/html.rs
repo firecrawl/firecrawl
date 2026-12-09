@@ -859,15 +859,6 @@ fn is_non_main_iframe_src(src: &str) -> bool {
     || src.contains("youtube-nocookie.com/embed/")
 }
 
-fn has_force_include_main(node: &NodeRef) -> bool {
-  FORCE_INCLUDE_SELECTORS.as_ref().is_some_and(|s| {
-    node
-      .inclusive_descendants()
-      .elements()
-      .any(|el| s.matches(&el))
-  })
-}
-
 fn compile_exclude_selectors(exclude_tags: &[String]) -> Vec<Selectors> {
   if exclude_tags.is_empty() {
     return Vec::new();
@@ -881,24 +872,30 @@ fn compile_exclude_selectors(exclude_tags: &[String]) -> Vec<Selectors> {
     .collect()
 }
 
-fn is_skipped_for_text_count(
-  node: &NodeRef,
+#[derive(Copy, Clone, Eq, PartialEq)]
+enum ElementSkipKind {
+  None,
+  Hard,
+  StructuralChrome,
+}
+
+fn classify_element_skip(
   el_ref: &NodeDataRef<ElementData>,
   in_main_content_root: bool,
   in_content_ancestor: bool,
   preserve_section_headers: bool,
   caller_excluded: &[Selectors],
-) -> bool {
+) -> ElementSkipKind {
   let tag = el_ref.name.local.as_ref();
   if matches!(
     tag,
     "head" | "meta" | "noscript" | "style" | "script" | "template" | "svg" | "title" | "canvas"
   ) {
-    return true;
+    return ElementSkipKind::Hard;
   }
 
   if caller_excluded.iter().any(|s| s.matches(el_ref)) {
-    return true;
+    return ElementSkipKind::Hard;
   }
 
   let (is_hidden, is_chrome_attr, is_non_main_frame) = {
@@ -922,7 +919,7 @@ fn is_skipped_for_text_count(
   };
 
   if is_hidden || is_non_main_frame {
-    return true;
+    return ElementSkipKind::Hard;
   }
 
   if !in_main_content_root {
@@ -933,92 +930,138 @@ fn is_skipped_for_text_count(
       || (tag == "header" && !(preserve_section_headers && in_content_ancestor))
       || is_chrome_attr
       || is_always_non_main_class;
-    if is_structural_chrome && !has_force_include_main(node) {
-      return true;
+    if is_structural_chrome {
+      return ElementSkipKind::StructuralChrome;
     }
   }
 
-  false
+  ElementSkipKind::None
+}
+
+struct ChromeFrame {
+  chars: usize,
+  has_force_include: bool,
 }
 
 /// Counts visible, non-link body text outside semantic page furniture, hidden
-/// elements, and caller exclusions in a single non-mutating tree walk.
+/// elements, and caller exclusions in a single O(N) non-mutating tree walk.
 fn substantive_text_chars(
   document: &NodeRef,
   exclude_tags: &[String],
   preserve_section_headers: bool,
 ) -> usize {
+  const FLAG_CHROME: u8 = 1 << 0;
+  const FLAG_INTERACTIVE: u8 = 1 << 1;
+  const FLAG_CONTENT_ANCESTOR: u8 = 1 << 2;
+  const FLAG_MAIN_ROOT: u8 = 1 << 3;
+
   let caller_excluded = compile_exclude_selectors(exclude_tags);
   let mut total = 0usize;
-  let mut skip_depth = 0usize;
+  let mut hard_skip_depth = 0usize;
   let mut interactive_depth = 0usize;
   let mut content_ancestor_depth = 0usize;
   let mut main_content_root_depth = 0usize;
+  let mut chrome_stack: Vec<ChromeFrame> = Vec::new();
+  let mut element_flags: Vec<u8> = Vec::new();
 
   for edge in document.traverse() {
     match edge {
       NodeEdge::Start(node) => {
         if let Some(el_ref) = node.clone().into_element_ref() {
-          if skip_depth > 0 {
-            skip_depth += 1;
+          if hard_skip_depth > 0 {
+            hard_skip_depth += 1;
             continue;
           }
-          if is_skipped_for_text_count(
-            &node,
+          let skip = classify_element_skip(
             &el_ref,
             main_content_root_depth > 0,
             content_ancestor_depth > 0,
             preserve_section_headers,
             &caller_excluded,
-          ) {
-            skip_depth = 1;
+          );
+          if skip == ElementSkipKind::Hard {
+            hard_skip_depth = 1;
             continue;
           }
+
+          let mut flags = 0u8;
+          if skip == ElementSkipKind::StructuralChrome {
+            flags |= FLAG_CHROME;
+            chrome_stack.push(ChromeFrame {
+              chars: 0,
+              has_force_include: false,
+            });
+          }
+          if !chrome_stack.is_empty()
+            && FORCE_INCLUDE_SELECTORS
+              .as_ref()
+              .is_some_and(|s| s.matches(&el_ref))
+          {
+            if let Some(frame) = chrome_stack.last_mut() {
+              frame.has_force_include = true;
+            }
+          }
+
           let tag = el_ref.name.local.as_ref();
           if matches!(
             tag,
             "a" | "button" | "select" | "option" | "textarea" | "input"
           ) {
+            flags |= FLAG_INTERACTIVE;
             interactive_depth += 1;
           }
           if matches!(tag, "main" | "article") {
+            flags |= FLAG_CONTENT_ANCESTOR;
             content_ancestor_depth += 1;
           }
           if MAIN_CONTENT_ROOT_SELECTORS
             .as_ref()
             .is_some_and(|s| s.matches(&el_ref))
           {
+            flags |= FLAG_MAIN_ROOT;
             main_content_root_depth += 1;
           }
-        } else if skip_depth == 0 && interactive_depth == 0 {
+          element_flags.push(flags);
+        } else if hard_skip_depth == 0 && interactive_depth == 0 {
           if let Some(text) = node.as_text() {
-            total += collapsed_char_count(&text.borrow());
+            let count = collapsed_char_count(&text.borrow());
+            if let Some(frame) = chrome_stack.last_mut() {
+              frame.chars += count;
+            } else {
+              total += count;
+            }
           }
         }
       }
       NodeEdge::End(node) => {
-        let Some(el_ref) = node.into_element_ref() else {
-          continue;
-        };
-        if skip_depth > 0 {
-          skip_depth -= 1;
+        if node.as_element().is_none() {
           continue;
         }
-        let tag = el_ref.name.local.as_ref();
-        if matches!(
-          tag,
-          "a" | "button" | "select" | "option" | "textarea" | "input"
-        ) {
+        if hard_skip_depth > 0 {
+          hard_skip_depth -= 1;
+          continue;
+        }
+        let flags = element_flags.pop().unwrap_or(0);
+        if flags & FLAG_INTERACTIVE != 0 {
           interactive_depth -= 1;
         }
-        if matches!(tag, "main" | "article") {
+        if flags & FLAG_CONTENT_ANCESTOR != 0 {
           content_ancestor_depth -= 1;
         }
-        if MAIN_CONTENT_ROOT_SELECTORS
-          .as_ref()
-          .is_some_and(|s| s.matches(&el_ref))
-        {
+        if flags & FLAG_MAIN_ROOT != 0 {
           main_content_root_depth -= 1;
+        }
+        if flags & FLAG_CHROME != 0 {
+          if let Some(frame) = chrome_stack.pop() {
+            if frame.has_force_include {
+              if let Some(parent) = chrome_stack.last_mut() {
+                parent.has_force_include = true;
+                parent.chars += frame.chars;
+              } else {
+                total += frame.chars;
+              }
+            }
+          }
         }
       }
     }
@@ -2252,5 +2295,36 @@ mod tests {
         .html
         .contains(r#"href="https://cdn.example.com/docs/guide.html""#)
     );
+  }
+
+  #[test]
+  fn handles_nested_chrome_and_force_include_in_single_pass() {
+    let body = "<p>Main body prose inside deeply nested chrome wrapper.</p>".repeat(50);
+    let nested_with_main = format!(
+      "{}<main>{body}</main>{}",
+      "<nav>".repeat(120),
+      "</nav>".repeat(120),
+    );
+    let with_main = checked(&nested_with_main, true);
+    assert!(with_main.text_before_chars >= MISFIRE_MIN_TEXT_CHARS);
+    assert!(!with_main.main_content_misfired);
+
+    let nested_chrome_only = format!(
+      "{}<p>{}</p>{}<main><h1>Title</h1><p>Short.</p></main>",
+      "<nav>".repeat(120),
+      "Navigation prose without any force included main element. ".repeat(50),
+      "</nav>".repeat(120),
+    );
+    let chrome_only = checked(&nested_chrome_only, true);
+    assert!(!chrome_only.main_content_misfired);
+    assert!(chrome_only.text_before_chars < 50);
+
+    let sibling_aside_in_rescued_nav = format!(
+      r#"<html><body><nav><aside><p>{}</p></aside><main><p>Short main.</p></main></nav></body></html>"#,
+      "Sidebar prose that must still be excluded. ".repeat(80),
+    );
+    let sibling_res = checked(&sibling_aside_in_rescued_nav, true);
+    assert!(!sibling_res.main_content_misfired);
+    assert!(sibling_res.text_before_chars < 50);
   }
 }
