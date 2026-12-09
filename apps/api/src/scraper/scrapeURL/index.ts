@@ -1099,8 +1099,72 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
             if (error instanceof WrappedEngineError) {
               if (abortsEngineRace(error.error)) {
                 // Another engine or exit doesn't get past it either (the engine
-                // has logged the block); end the scrape the usual way instead of
-                // trying them, and stop the engines still racing.
+                // has logged the block), so the rest of the waterfall is dropped.
+                // Only engines a fallback hook names for this block still run.
+                const blockHooks = scrapeHooks();
+                const afterBlock = blockHooks?.has("scrape.engine.fallback")
+                  ? await blockHooks.transform(
+                      "scrape.engine.fallback",
+                      { candidates: [] },
+                      {
+                        ...toScrapeMeta(meta),
+                        failed: error.engine,
+                        error: error.error,
+                      },
+                    )
+                  : undefined;
+                const blockAttempted = new Set<Engine>([
+                  ...enginesAttempted,
+                  ...enginePromises.map(x => x.engine),
+                ]);
+                const fallbackEngines =
+                  afterBlock === undefined
+                    ? []
+                    : resolveCandidateEngines(
+                        meta,
+                        afterBlock.candidates.filter(
+                          engine => !blockAttempted.has(engine),
+                        ),
+                        new Map(
+                          [...fallbackList, ...remainingEngines].map(entry => [
+                            entry.engine,
+                            entry,
+                          ]),
+                        ),
+                        {
+                          suppressUnsupportedWarnings:
+                            afterBlock.suppressUnsupportedWarnings,
+                        },
+                      );
+                if (fallbackEngines.length > 0) {
+                  meta.logger.warn(
+                    "Engine " +
+                      error.engine +
+                      " hit a site block; running the engines a fallback hook added.",
+                    { error: error.error },
+                  );
+                  enginePromises = enginePromises.filter(
+                    x => x.engine !== error.engine,
+                  );
+                  remainingEngines.splice(
+                    0,
+                    remainingEngines.length,
+                    ...fallbackEngines,
+                  );
+                  fallbackList.splice(
+                    0,
+                    fallbackList.length,
+                    ...fallbackList.filter(entry =>
+                      blockAttempted.has(entry.engine),
+                    ),
+                    ...fallbackEngines,
+                  );
+                  if (enginePromises.length === 0) {
+                    break;
+                  }
+                  continue;
+                }
+                // End the scrape the usual way and stop the engines still racing.
                 snipeAbortController.abort();
                 setSpanAttributes(span, {
                   "engine.no_engines_left": true,
