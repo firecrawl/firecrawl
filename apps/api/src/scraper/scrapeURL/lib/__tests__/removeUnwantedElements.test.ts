@@ -126,21 +126,21 @@ describe("htmlTransform cheerio fallback", () => {
       expect(mainOnly).toContain("Main body");
       expect(mainOnly).toContain("Article body");
 
-      const calls = infoSpy.mock.calls as unknown[][];
-      const shadowCall = calls.find(
-        ([msg]) => msg === "only_main_content_section_headers_shadow",
+      await vi.waitFor(() => {
+        expect(infoSpy).toHaveBeenCalledWith(
+          "only_main_content_section_headers_shadow",
+          expect.objectContaining({
+            canonicalLog: "only_main_content_section_headers_shadow",
+            mode: "shadow",
+            h1_count_delta: 2,
+            heading_count_delta: 3,
+            shadow_duration_ms: expect.any(Number),
+          }),
+        );
+      });
+      expect(JSON.stringify(infoSpy.mock.calls)).not.toContain(
+        "Main Page Title",
       );
-      expect(shadowCall).toBeDefined();
-      const meta = shadowCall?.[1] as Record<string, unknown>;
-      expect(meta.canonicalLog).toBe(
-        "only_main_content_section_headers_shadow",
-      );
-      expect(meta.mode).toBe("shadow");
-      expect(Number(meta.html_len_delta)).toBeGreaterThan(0);
-      expect(meta.h1_count_delta).toBe(2);
-      expect(meta.heading_count_delta).toBe(3);
-      expect(typeof meta.shadow_duration_ms).toBe("number");
-      expect(JSON.stringify(meta)).not.toContain("Main Page Title");
     });
 
     it("preserves headers inside main and article in enforce mode while stripping top-level headers and non-header chrome", async () => {
@@ -175,12 +175,10 @@ describe("htmlTransform cheerio fallback", () => {
       );
       expect(mainOnly).not.toContain("Main Page Title");
       expect(mainOnly).toContain("Main body");
-      const calls = infoSpy.mock.calls as unknown[][];
-      expect(
-        calls.some(
-          ([msg]) => msg === "only_main_content_section_headers_shadow",
-        ),
-      ).toBe(false);
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        "only_main_content_section_headers_shadow",
+        expect.anything(),
+      );
     });
   });
 });

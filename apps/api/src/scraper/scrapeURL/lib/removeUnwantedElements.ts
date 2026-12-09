@@ -238,6 +238,7 @@ const transformHtmlSingle = async (
   url: string,
   scrapeOptions: ScrapeOptions,
   preserveSectionHeaders: boolean,
+  suppressFallbackWarn = false,
 ): Promise<string> => {
   try {
     return await transformHtml({
@@ -253,14 +254,59 @@ const transformHtmlSingle = async (
       preserveSectionHeaders,
     });
   } catch (error: unknown) {
-    logger.warn("Failed to call html-transformer! Falling back to cheerio...", {
-      error,
-      module: "scrapeURL",
-      method: "htmlTransform",
-    });
+    if (!suppressFallbackWarn) {
+      logger.warn(
+        "Failed to call html-transformer! Falling back to cheerio...",
+        {
+          error,
+          module: "scrapeURL",
+          method: "htmlTransform",
+        },
+      );
+    }
   }
 
   return transformHtmlCheerio(html, url, scrapeOptions, preserveSectionHeaders);
+};
+
+const runSectionHeadersShadow = async (
+  html: string,
+  url: string,
+  scrapeOptions: ScrapeOptions,
+  baseline: string,
+): Promise<void> => {
+  const startedAt = performance.now();
+  const candidate = await transformHtmlSingle(
+    html,
+    url,
+    scrapeOptions,
+    true,
+    true,
+  );
+  const shadowDurationMs =
+    Math.round((performance.now() - startedAt) * 100) / 100;
+
+  if (candidate !== baseline) {
+    const baselineH1Count = countTagMatches(baseline, H1_TAG_RE);
+    const candidateH1Count = countTagMatches(candidate, H1_TAG_RE);
+    const baselineHeadingCount = countTagMatches(baseline, HEADING_TAG_RE);
+    const candidateHeadingCount = countTagMatches(candidate, HEADING_TAG_RE);
+
+    logger.info("only_main_content_section_headers_shadow", {
+      canonicalLog: "only_main_content_section_headers_shadow",
+      mode: "shadow",
+      baseline_html_len: baseline.length,
+      candidate_html_len: candidate.length,
+      html_len_delta: candidate.length - baseline.length,
+      baseline_h1_count: baselineH1Count,
+      candidate_h1_count: candidateH1Count,
+      h1_count_delta: candidateH1Count - baselineH1Count,
+      baseline_heading_count: baselineHeadingCount,
+      candidate_heading_count: candidateHeadingCount,
+      heading_count_delta: candidateHeadingCount - baselineHeadingCount,
+      shadow_duration_ms: shadowDurationMs,
+    });
+  }
 };
 
 export const htmlTransform = async (
@@ -284,44 +330,10 @@ export const htmlTransform = async (
     HAS_MAIN_OR_ARTICLE_RE.test(html) &&
     HAS_HEADER_CANDIDATE_RE.test(html)
   ) {
-    try {
-      const startedAt = performance.now();
-      const candidate = await transformHtmlSingle(
-        html,
-        url,
-        scrapeOptions,
-        true,
-      );
-      const shadowDurationMs =
-        Math.round((performance.now() - startedAt) * 100) / 100;
-
-      if (candidate !== baseline) {
-        const baselineH1Count = countTagMatches(baseline, H1_TAG_RE);
-        const candidateH1Count = countTagMatches(candidate, H1_TAG_RE);
-        const baselineHeadingCount = countTagMatches(baseline, HEADING_TAG_RE);
-        const candidateHeadingCount = countTagMatches(
-          candidate,
-          HEADING_TAG_RE,
-        );
-
-        logger.info("only_main_content_section_headers_shadow", {
-          canonicalLog: "only_main_content_section_headers_shadow",
-          mode: "shadow",
-          baseline_html_len: baseline.length,
-          candidate_html_len: candidate.length,
-          html_len_delta: candidate.length - baseline.length,
-          baseline_h1_count: baselineH1Count,
-          candidate_h1_count: candidateH1Count,
-          h1_count_delta: candidateH1Count - baselineH1Count,
-          baseline_heading_count: baselineHeadingCount,
-          candidate_heading_count: candidateHeadingCount,
-          heading_count_delta: candidateHeadingCount - baselineHeadingCount,
-          shadow_duration_ms: shadowDurationMs,
-        });
-      }
-    } catch {
-      // Shadow comparison must never affect live scrape output.
-    }
+    // Run detached so shadow comparison never adds latency to the scrape path.
+    void runSectionHeadersShadow(html, url, scrapeOptions, baseline).catch(
+      () => {},
+    );
   }
 
   return baseline;
