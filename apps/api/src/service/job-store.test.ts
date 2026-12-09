@@ -763,4 +763,63 @@ describe("crawlStatusController and helpers with jobStore", () => {
       },
     );
   });
+
+  it("enforces the 10 MiB cap using UTF-8 byte length rather than UTF-16 code units", async () => {
+    // Each CJK character is 1 UTF-16 code unit but 3 UTF-8 bytes:
+    // 2_000_000 chars = 2M code units (< 10 MiB), 6_000_000 UTF-8 bytes (~5.7 MiB).
+    // Two such docs total ~4M code units (< 10 MiB) but ~11.4 MiB in UTF-8.
+    const cjkMarkdown = "中".repeat(2_000_000);
+    const makeDoc = (id: string) => ({
+      markdown: cjkMarkdown,
+      metadata: {
+        sourceURL: `https://example.com/${id}`,
+        statusCode: 200,
+        proxyUsed: "basic" as const,
+      },
+    });
+
+    mocks.getCrawl.mockResolvedValue({
+      team_id: TEAM_ID,
+      cancelled: false,
+      createdAt: 1_700_000_000_000,
+    });
+    mocks.getGroup.mockResolvedValue({ status: "completed" });
+    mocks.getGroupNumericStats.mockResolvedValue({ completed: 3, active: 0 });
+    mocks.getGroupJobs.mockResolvedValue([
+      { id: "cjk-1", status: "completed", returnvalue: makeDoc("cjk-1") },
+      { id: "cjk-2", status: "completed", returnvalue: makeDoc("cjk-2") },
+      { id: "cjk-3", status: "completed", returnvalue: null },
+    ]);
+
+    const readMany = vi.fn(async () => new Map<string, StoredJob>());
+    const customStore: JobStoreModule = {
+      ...queueJobStore(),
+      storesResultsExternally: () => true,
+      readMany,
+      usage: vi.fn(async () => 3),
+    };
+
+    await withService(
+      testService(defaultModules(), parts, { jobStore: customStore }),
+      async () => {
+        const out = await requestCrawlStatus(JOB_ID, TEAM_ID);
+
+        expect(out.status).toBe(200);
+        expect(readMany).not.toHaveBeenCalled();
+        expect(out.body).toMatchObject({
+          status: "completed",
+          next: expect.stringMatching(
+            new RegExp(`/v2/crawl/${JOB_ID}\\?skip=1$`),
+          ),
+          data: [
+            expect.objectContaining({
+              metadata: expect.objectContaining({
+                sourceURL: "https://example.com/cjk-1",
+              }),
+            }),
+          ],
+        });
+      },
+    );
+  });
 });

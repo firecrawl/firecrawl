@@ -414,7 +414,7 @@ export async function crawlStatusController(
   const appendScrape = (id: string, scrape: Document | null) => {
     if (scrape) {
       scrapes.push(scrape);
-      bytes += JSON.stringify(scrape).length;
+      bytes += Buffer.byteLength(JSON.stringify(scrape), "utf8");
     } else {
       logger.warn("Job was considered done, but returnvalue is undefined!", {
         jobId: id,

@@ -181,13 +181,15 @@ describe("Crawl status cursor", () => {
     async () => {
       const apiKey = identity.apiKey;
       const jobId = "22222222-2222-4222-8222-222222222222";
-      for (const qs of ["skip=-1", "skip=abc", "limit=-5", "limit=abc"]) {
-        const res = await request(TEST_API_URL)
-          .get(`/v2/crawl/${jobId}?${qs}`)
-          .set("Authorization", `Bearer ${apiKey}`)
-          .send();
-        expect(res.statusCode).toBe(400);
-        expect(res.body.success).toBe(false);
+      for (const prefix of ["/v2/crawl", "/v2/batch/scrape"]) {
+        for (const qs of ["skip=-1", "skip=abc", "limit=-5", "limit=abc"]) {
+          const res = await request(TEST_API_URL)
+            .get(`${prefix}/${jobId}?${qs}`)
+            .set("Authorization", `Bearer ${apiKey}`)
+            .send();
+          expect(res.statusCode).toBe(400);
+          expect(res.body.success).toBe(false);
+        }
       }
     },
     scrapeTimeout,
