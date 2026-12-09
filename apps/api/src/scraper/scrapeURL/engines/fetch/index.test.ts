@@ -60,6 +60,40 @@ describe("decodeHtmlBuffer", () => {
     expect(result.text).toBe(buf.toString("utf8"));
   });
 
+  it("requires a MIME parameter boundary before charset in Content-Type values", () => {
+    const buf = Buffer.from(
+      '<html><head><meta http-equiv="Content-Type" content="text/html; x-charset=iso-8859-1"></head><body>Caf\u00e9</body></html>',
+      "latin1",
+    );
+    const result = decodeHtmlBuffer(buf, "text/html; x-charset=iso-8859-1");
+
+    expect(result.charset).toBeUndefined();
+    expect(result.charsetSource).toBeUndefined();
+  });
+
+  it("ignores custom elements whose names only start with meta", () => {
+    const buf = Buffer.from(
+      '<meta-data charset="iso-8859-1"><meta:custom charset="iso-8859-1">Caf\u00e9',
+      "latin1",
+    );
+    const result = decodeHtmlBuffer(buf, "text/html");
+
+    expect(result.charset).toBeUndefined();
+    expect(result.charsetSource).toBeUndefined();
+  });
+
+  it("ignores meta tags inside HTML comments and other tags quoted attributes", () => {
+    const buf = Buffer.from(
+      '<!-- <meta charset="iso-8859-1"> --><div data-x=\'<meta charset="iso-8859-1">\' title=it\'s><meta charset="windows-1252"></div>Caf\u00e9',
+      "latin1",
+    );
+    const result = decodeHtmlBuffer(buf, "text/html");
+
+    expect(result.charset).toBe("windows-1252");
+    expect(result.charsetSource).toBe("meta");
+    expect(result.text).toContain("Café");
+  });
+
   it("falls back to meta charset when the header charset is unsupported", () => {
     const buf = Buffer.from(
       '<html><head><meta charset="iso-8859-1"></head><body>Caf\u00e9</body></html>',

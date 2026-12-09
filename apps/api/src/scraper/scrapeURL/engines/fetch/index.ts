@@ -43,8 +43,7 @@ function getErrorCode(value: unknown): string | undefined {
 }
 
 export const META_CHARSET_PRESCAN_BYTES = 1024;
-const HEADER_CHARSET_RE = /charset\s*=\s*["']?([^;"'\s]+)/i;
-const META_TAG_RE = /<meta\b((?:"[^"]*"|'[^']*'|[^<>'"])*)>/gi;
+const HEADER_CHARSET_RE = /(?:^|[;\s])charset\s*=\s*["']?([^;"'\s]+)/i;
 const HTML_ATTR_RE =
   /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 const UTF16_META_CHARSET_LABELS = new Set([
@@ -65,40 +64,154 @@ function normalizeMetaCharset(charset: string): string {
     : charset;
 }
 
+function isAsciiAlpha(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+
+function isAsciiWhitespace(code: number): boolean {
+  return (
+    code === 0x20 ||
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0c ||
+    code === 0x0d
+  );
+}
+
+function isTagNameTerminator(code: number): boolean {
+  return (
+    isAsciiWhitespace(code) ||
+    code === 0x2f /* / */ ||
+    code === 0x3e /* > */ ||
+    code === 0x3c /* < */
+  );
+}
+
+function extractCharsetFromMetaAttrs(attrs: string): string | undefined {
+  let httpEquiv: string | undefined;
+  let content: string | undefined;
+
+  for (const attrMatch of attrs.matchAll(HTML_ATTR_RE)) {
+    const name = attrMatch[1].toLowerCase();
+    const value = (attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? "").trim();
+
+    if (name === "charset" && value) {
+      return normalizeMetaCharset(value);
+    }
+    if (name === "http-equiv" && httpEquiv === undefined) {
+      httpEquiv = value;
+    } else if (name === "content" && content === undefined) {
+      content = value;
+    }
+  }
+
+  if (httpEquiv?.toLowerCase() === "content-type" && content) {
+    const contentCharset = (content.match(HEADER_CHARSET_RE) ?? [])[1]?.trim();
+    if (contentCharset) {
+      return normalizeMetaCharset(contentCharset);
+    }
+  }
+
+  return undefined;
+}
+
 function extractMetaCharset(buf: Buffer): string | undefined {
   const prescan = buf
     .subarray(0, META_CHARSET_PRESCAN_BYTES)
     .toString("latin1");
+  const len = prescan.length;
+  let i = 0;
 
-  for (const tagMatch of prescan.matchAll(META_TAG_RE)) {
-    const rawAttrs = tagMatch[1].trimEnd();
-    const attrs = rawAttrs.endsWith("/") ? rawAttrs.slice(0, -1) : rawAttrs;
+  while (i < len) {
+    const lt = prescan.indexOf("<", i);
+    if (lt === -1) {
+      break;
+    }
 
-    let httpEquiv: string | undefined;
-    let content: string | undefined;
-
-    for (const attrMatch of attrs.matchAll(HTML_ATTR_RE)) {
-      const name = attrMatch[1].toLowerCase();
-      const value = (attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? "").trim();
-
-      if (name === "charset" && value) {
-        return normalizeMetaCharset(value);
+    if (prescan.startsWith("<!--", lt)) {
+      const commentEnd = prescan.indexOf("-->", lt + 2);
+      if (commentEnd === -1) {
+        break;
       }
-      if (name === "http-equiv") {
-        httpEquiv = value;
-      } else if (name === "content") {
-        content = value;
+      i = commentEnd + 3;
+      continue;
+    }
+
+    const next = prescan.charCodeAt(lt + 1);
+    if (
+      next === 0x2f /* / */ ||
+      next === 0x21 /* ! */ ||
+      next === 0x3f /* ? */
+    ) {
+      const gt = prescan.indexOf(">", lt + 2);
+      if (gt === -1) {
+        break;
+      }
+      i = gt + 1;
+      continue;
+    }
+
+    if (!isAsciiAlpha(next)) {
+      i = lt + 1;
+      continue;
+    }
+
+    let nameEnd = lt + 2;
+    while (nameEnd < len && !isTagNameTerminator(prescan.charCodeAt(nameEnd))) {
+      nameEnd += 1;
+    }
+    const tagName = prescan.slice(lt + 1, nameEnd).toLowerCase();
+
+    let pos = nameEnd;
+    let closed = false;
+    let abortedAtLt = false;
+    let inQuote = 0;
+    let expectAttrValue = false;
+
+    while (pos < len) {
+      const ch = prescan.charCodeAt(pos);
+      if (inQuote !== 0) {
+        if (ch === inQuote) {
+          inQuote = 0;
+        }
+      } else if (
+        expectAttrValue &&
+        (ch === 0x22 /* " */ || ch === 0x27) /* ' */
+      ) {
+        inQuote = ch;
+        expectAttrValue = false;
+      } else if (ch === 0x3e /* > */) {
+        closed = true;
+        break;
+      } else if (ch === 0x3c /* < */) {
+        abortedAtLt = true;
+        break;
+      } else if (ch === 0x3d /* = */) {
+        expectAttrValue = true;
+      } else if (!isAsciiWhitespace(ch)) {
+        expectAttrValue = false;
+      }
+      pos += 1;
+    }
+
+    if (abortedAtLt) {
+      i = pos;
+      continue;
+    }
+    if (!closed) {
+      break;
+    }
+
+    if (tagName === "meta") {
+      const rawAttrs = prescan.slice(nameEnd, pos).trimEnd();
+      const attrs = rawAttrs.endsWith("/") ? rawAttrs.slice(0, -1) : rawAttrs;
+      const charset = extractCharsetFromMetaAttrs(attrs);
+      if (charset) {
+        return charset;
       }
     }
 
-    if (httpEquiv?.toLowerCase() === "content-type" && content) {
-      const contentCharset = (
-        content.match(HEADER_CHARSET_RE) ?? []
-      )[1]?.trim();
-      if (contentCharset) {
-        return normalizeMetaCharset(contentCharset);
-      }
-    }
+    i = pos + 1;
   }
 
   return undefined;
