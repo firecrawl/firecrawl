@@ -19200,6 +19200,8 @@ export const modelPrices = {
     output_cost_per_token: 5e-7,
     input_cost_per_token_batches: 5e-8,
     output_cost_per_token_batches: 2.5e-7,
+    input_cost_per_token_above_272k_tokens: 2e-7,
+    output_cost_per_token_above_272k_tokens: 7.5e-7,
     cache_read_input_token_cost: 1e-8,
     litellm_provider: "openai",
     mode: "chat",

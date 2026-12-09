@@ -1,4 +1,4 @@
-import { encoding_for_model } from "@dqbd/tiktoken";
+import { encoding_for_model, get_encoding } from "@dqbd/tiktoken";
 import type { TiktokenModel } from "@dqbd/tiktoken";
 import type {
   Document,
@@ -391,6 +391,14 @@ function isTiktokenModel(model: string): model is TiktokenModel {
   return Object.hasOwn(TIKTOKEN_MODELS, model);
 }
 
+// OpenAI has not published a tiktoken encoding for the gpt-6 family
+// (openai/tiktoken#608); o200k_base (gpt-5, gpt-4.1, gpt-4o) is the closest
+// public approximation. Used only to size the extraction trim budget —
+// billing token counts come from the API usage field, never from tiktoken.
+const FALLBACK_ENCODINGS: Record<string, string> = {
+  "gpt-6-luna": "o200k_base",
+};
+
 export function trimToTokenLimit(
   text: string,
   maxTokens: number,
@@ -404,10 +412,13 @@ export function trimToTokenLimit(
   const candidate = preTrimmed ? text.slice(0, maxChars) : text;
 
   try {
-    if (!isTiktokenModel(modelId)) {
-      throw new Error(`Invalid model: ${modelId}`);
-    }
-    const encoder = encoding_for_model(modelId);
+    const encoder = isTiktokenModel(modelId)
+      ? encoding_for_model(modelId)
+      : FALLBACK_ENCODINGS[modelId]
+        ? get_encoding(FALLBACK_ENCODINGS[modelId])
+        : (() => {
+            throw new Error(`Invalid model: ${modelId}`);
+          })();
     try {
       const tokens = encoder.encode(candidate);
       const numTokens = tokens.length;
@@ -534,6 +545,13 @@ export function calculateCost(
       inputTokens <= 200_000
         ? { input_cost: 1.25, output_cost: 10.0 }
         : { input_cost: 2.5, output_cost: 15.0 };
+  }
+
+  // gpt-6-luna tiered billing: above 272K input tokens OpenAI charges
+  // $0.20/1M input and $0.75/1M output instead of the base $0.10/$0.50
+  // (https://developers.openai.com/api/docs/pricing).
+  if (model === "gpt-6-luna" && inputTokens > 272_000) {
+    modelCost = { input_cost: 0.2, output_cost: 0.75 };
   }
 
   if (!modelCost) {

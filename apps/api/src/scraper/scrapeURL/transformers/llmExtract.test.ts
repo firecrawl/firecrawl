@@ -39,6 +39,14 @@ import { createService, replaceService } from "../../../service/service";
 
 vi.mock("@dqbd/tiktoken", () => ({
   encoding_for_model: vi.fn(),
+  // gpt-6-luna has no published tiktoken encoding; the trim path falls back
+  // to get_encoding("o200k_base"). A 4-chars-per-token stub is enough for
+  // budget-sizing tests.
+  get_encoding: vi.fn(() => ({
+    encode: (s: string) => new Uint32Array(Math.ceil(s.length / 4)),
+    decode: (tokens: Uint32Array) => new Uint8Array(tokens.length * 4),
+    free: () => {},
+  })),
 }));
 
 function makeBaseMeta(overrides: {
@@ -516,5 +524,24 @@ describe("selectModelForSchema (#6273)", () => {
         `${modelName} must be priced in model-prices.ts so cost tracking works`,
       ).toBe(true);
     }
+  });
+});
+
+describe("gpt-6-luna support (cubic review on #6303)", () => {
+  it("trims with a real encoding instead of the character fallback", async () => {
+    const { trimToTokenLimit } = await import("./llmExtract");
+    const result = trimToTokenLimit("hello world ".repeat(5000), 100, "gpt-6-luna");
+    expect(result.warning ?? "").not.toContain(
+      "Failed to derive number of LLM tokens",
+    );
+    expect(result.numTokens).toBeLessThanOrEqual(100);
+  });
+
+  it("prices inputs above 272K tokens at the higher tier", async () => {
+    const { calculateCost } = await import("./llmExtract");
+    const below = calculateCost("gpt-6-luna", 272_000, 1000);
+    expect(below).toBeCloseTo((272_000 * 0.1 + 1000 * 0.5) / 1e6, 10);
+    const above = calculateCost("gpt-6-luna", 300_000, 1000);
+    expect(above).toBeCloseTo((300_000 * 0.2 + 1000 * 0.75) / 1e6, 10);
   });
 });
