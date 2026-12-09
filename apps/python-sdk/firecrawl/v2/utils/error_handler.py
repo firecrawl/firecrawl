@@ -117,9 +117,16 @@ class TLSError(FirecrawlError):
     pass
 
 
+class FeatureDisabledError(FirecrawlError):
+    """Raised when the organization has turned off the requested feature (403 INTERACT_DISABLED or SAFE_MODE_BLOCKED)."""
+    pass
+
+
 ERROR_CODE_CLASSES = {
     "SCRAPE_DNS_RESOLUTION_ERROR": DNSResolutionError,
     "SCRAPE_SSL_ERROR": TLSError,
+    "INTERACT_DISABLED": FeatureDisabledError,
+    "SAFE_MODE_BLOCKED": FeatureDisabledError,
 }
 
 
