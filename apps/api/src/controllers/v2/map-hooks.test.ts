@@ -48,6 +48,7 @@ vi.mock("../../lib/validateUrl", async importOriginal => {
   };
 });
 
+import { logger } from "../../lib/logger";
 import { jsonRecordSchema } from "../../lib/json-types";
 import type { JsonObject } from "../../lib/json-types";
 import {
@@ -596,5 +597,184 @@ describe("map lifecycle hooks", () => {
     expect(status).toBe(200);
     expect(body.success).toBe(true);
     expect(isBlocked).not.toHaveBeenCalled();
+  });
+
+  describe("subpath exact-host prioritization and shadow/enforce mode", () => {
+    const originalMode = process.env.MAP_SUBPATH_EXACT_HOST_MODE;
+
+    afterEach(() => {
+      if (originalMode === undefined) {
+        delete process.env.MAP_SUBPATH_EXACT_HOST_MODE;
+      } else {
+        process.env.MAP_SUBPATH_EXACT_HOST_MODE = originalMode;
+      }
+    });
+
+    it("prioritizes exact-host URLs before limit slicing and logs shape-only shadow telemetry by default", async () => {
+      delete process.env.MAP_SUBPATH_EXACT_HOST_MODE;
+      installHooks({
+        "map.collect": () => [
+          "https://es.example.com/changes/a",
+          "https://ko.example.com/changes/b",
+          "https://example.com/changes/a",
+          "https://example.com/changes/b",
+        ],
+      });
+
+      const { status, body } = await postMap({
+        url: "https://example.com/changes/",
+        limit: 3,
+        sitemap: "skip",
+      });
+
+      expect(status).toBe(200);
+      expect(body.links).toEqual([
+        { url: "https://example.com/changes/a" },
+        { url: "https://example.com/changes/b" },
+        { url: "https://es.example.com/changes/a" },
+      ]);
+
+      const shadowCalls = vi
+        .mocked(logger.info)
+        .mock.calls.filter(c => c[0] === "map_subpath_exact_host_shadow");
+      expect(shadowCalls).toHaveLength(1);
+      expect(shadowCalls[0]?.[1]).toEqual({
+        canonicalLog: "map_subpath_exact_host_shadow",
+        mode: "shadow",
+        total_before_limit: 4,
+        exact_host_before_limit: 2,
+        subdomain_before_limit: 2,
+        returned_count: 3,
+        returned_exact_host_count: 2,
+        returned_subdomain_count: 1,
+        would_return_count: 2,
+        limit: 3,
+        has_search: false,
+      });
+    });
+
+    it("excludes cross-subdomain URLs on implicit subpath maps in enforce mode while honoring explicit includeSubdomains", async () => {
+      process.env.MAP_SUBPATH_EXACT_HOST_MODE = "enforce";
+      const seenIncludeSubdomains: Array<boolean | undefined> = [];
+      installHooks({
+        "map.collect": (_urls, info) => {
+          seenIncludeSubdomains.push(info.includeSubdomains);
+          return [
+            "https://es.example.com/changes/a",
+            "https://example.com/changes/a",
+            "https://ja.example.com/changes/b",
+            "https://example.com/changes/b",
+          ];
+        },
+      });
+
+      const implicit = await postMap({
+        url: "https://example.com/changes/",
+        sitemap: "skip",
+      });
+      expect(implicit.status).toBe(200);
+      expect(implicit.body.links).toEqual([
+        { url: "https://example.com/changes/a" },
+        { url: "https://example.com/changes/b" },
+      ]);
+      expect(seenIncludeSubdomains[0]).toBe(false);
+
+      const explicit = await postMap({
+        url: "https://example.com/changes/",
+        includeSubdomains: true,
+        sitemap: "skip",
+      });
+      expect(explicit.status).toBe(200);
+      expect(explicit.body.links).toEqual([
+        { url: "https://example.com/changes/a" },
+        { url: "https://example.com/changes/b" },
+        { url: "https://es.example.com/changes/a" },
+        { url: "https://ja.example.com/changes/b" },
+      ]);
+      expect(seenIncludeSubdomains[1]).toBe(true);
+
+      const rootUrl = await postMap({
+        url: "https://example.com/",
+        sitemap: "skip",
+      });
+      expect(rootUrl.status).toBe(200);
+      expect(rootUrl.body.links).toEqual([
+        { url: "https://example.com/changes/a" },
+        { url: "https://example.com/changes/b" },
+        { url: "https://es.example.com/changes/a" },
+        { url: "https://ja.example.com/changes/b" },
+      ]);
+      expect(seenIncludeSubdomains[2]).toBe(true);
+    });
+
+    it("does not emit shadow telemetry when mode is off or includeSubdomains is explicit", async () => {
+      process.env.MAP_SUBPATH_EXACT_HOST_MODE = "shadow";
+      installHooks({
+        "map.collect": () => [
+          "https://es.example.com/changes/a",
+          "https://example.com/changes/a",
+        ],
+      });
+
+      await postMap({
+        url: "https://example.com/changes/",
+        includeSubdomains: true,
+        sitemap: "skip",
+      });
+
+      process.env.MAP_SUBPATH_EXACT_HOST_MODE = "off";
+      await postMap({
+        url: "https://example.com/changes/",
+        sitemap: "skip",
+      });
+
+      const shadowCalls = vi
+        .mocked(logger.info)
+        .mock.calls.filter(c => c[0] === "map_subpath_exact_host_shadow");
+      expect(shadowCalls).toHaveLength(0);
+    });
+
+    it("logs shadow telemetry and enforces subpath scoping without map.collect hooks", async () => {
+      mocks.crawler.tryGetSitemap.mockImplementation(
+        async (cb: (urls: Array<string>) => void) => {
+          cb([
+            "https://es.example.com/changes/a",
+            "https://example.com/changes/a",
+          ]);
+          return 2;
+        },
+      );
+
+      delete process.env.MAP_SUBPATH_EXACT_HOST_MODE;
+      const shadowRes = await getMapResults({
+        url: "https://example.com/changes/",
+        limit: 5,
+        teamId: "team-map-1",
+        flags: null,
+        crawlerOptions: { sitemap: "include" },
+      });
+
+      expect(shadowRes.mapResults).toEqual([
+        { url: "https://example.com/changes/a" },
+        { url: "https://es.example.com/changes/a" },
+      ]);
+      const shadowCalls = vi
+        .mocked(logger.info)
+        .mock.calls.filter(c => c[0] === "map_subpath_exact_host_shadow");
+      expect(shadowCalls).toHaveLength(1);
+
+      process.env.MAP_SUBPATH_EXACT_HOST_MODE = "enforce";
+      const enforceRes = await getMapResults({
+        url: "https://example.com/changes/",
+        limit: 5,
+        teamId: "team-map-1",
+        flags: null,
+        crawlerOptions: { sitemap: "include" },
+      });
+
+      expect(enforceRes.mapResults).toEqual([
+        { url: "https://example.com/changes/a" },
+      ]);
+    });
   });
 });

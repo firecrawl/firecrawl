@@ -16,6 +16,7 @@ import {
 } from "./validateUrl";
 import { performCosineSimilarityV2 } from "./map-cosine";
 import type { Logger } from "winston";
+import { logger as _logger } from "./logger";
 import { UnsupportedSiteError } from "./error";
 import { requestContext } from "./request-context";
 import type { HookPoints, MapState } from "../service/hooks";
@@ -54,11 +55,128 @@ function dedupeMapDocumentArray(
   return Array.from(urlMap.values());
 }
 
+export type MapSubpathExactHostMode = "off" | "shadow" | "enforce";
+
+export function getMapSubpathExactHostMode(
+  env: Record<string, string | undefined> = process.env,
+): MapSubpathExactHostMode {
+  const raw = env.MAP_SUBPATH_EXACT_HOST_MODE?.trim().toLowerCase();
+  if (raw === "off" || raw === "shadow" || raw === "enforce") {
+    return raw;
+  }
+  return "shadow";
+}
+
+function cleanHostname(hostname: string): string {
+  const lower = hostname.toLowerCase();
+  return lower.startsWith("www.") ? lower.slice(4) : lower;
+}
+
+function getNormalizedBasePath(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).pathname.replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+/** Stably partitions documents so exact-host URLs precede other subdomains. */
+export function prioritizeExactHost(
+  documents: Array<MapDocument>,
+  baseUrl: string,
+): Array<MapDocument> {
+  let baseHost: string;
+  try {
+    baseHost = cleanHostname(new URL(baseUrl).hostname);
+  } catch {
+    return documents;
+  }
+
+  const exactHost: Array<MapDocument> = [];
+  const otherHosts: Array<MapDocument> = [];
+
+  for (const doc of documents) {
+    try {
+      if (cleanHostname(new URL(doc.url).hostname) === baseHost) {
+        exactHost.push(doc);
+      } else {
+        otherHosts.push(doc);
+      }
+    } catch {
+      otherHosts.push(doc);
+    }
+  }
+
+  if (exactHost.length === 0 || otherHosts.length === 0) {
+    return documents;
+  }
+
+  return [...exactHost, ...otherHosts];
+}
+
+function logSubpathExactHostShadow(
+  candidates: Array<MapDocument>,
+  sliced: Array<MapDocument>,
+  baseUrl: string,
+  limit: number,
+  hasSearch: boolean,
+  logger: Logger = _logger,
+): void {
+  let baseHost: string;
+  try {
+    baseHost = cleanHostname(new URL(baseUrl).hostname);
+  } catch {
+    return;
+  }
+
+  const isExact = (doc: MapDocument): boolean => {
+    try {
+      return cleanHostname(new URL(doc.url).hostname) === baseHost;
+    } catch {
+      return false;
+    }
+  };
+
+  let exactBeforeLimit = 0;
+  for (const doc of candidates) {
+    if (isExact(doc)) {
+      exactBeforeLimit += 1;
+    }
+  }
+
+  const subdomainBeforeLimit = candidates.length - exactBeforeLimit;
+  if (subdomainBeforeLimit === 0) {
+    return;
+  }
+
+  let returnedExactCount = 0;
+  for (const doc of sliced) {
+    if (isExact(doc)) {
+      returnedExactCount += 1;
+    }
+  }
+
+  logger.info("map_subpath_exact_host_shadow", {
+    canonicalLog: "map_subpath_exact_host_shadow",
+    mode: "shadow",
+    total_before_limit: candidates.length,
+    exact_host_before_limit: exactBeforeLimit,
+    subdomain_before_limit: subdomainBeforeLimit,
+    returned_count: sliced.length,
+    returned_exact_host_count: returnedExactCount,
+    returned_subdomain_count: sliced.length - returnedExactCount,
+    would_return_count: Math.min(exactBeforeLimit, limit),
+    limit,
+    has_search: hasSearch,
+  });
+}
+
 interface MapScopeOptions {
   ignoreQueryParameters?: boolean;
   includeSubdomains?: boolean;
   filterByPath?: boolean;
   allowExternalLinks?: boolean;
+  enforceExactHostOnSubpath?: boolean;
 }
 
 interface MapScrapeOptionsInput {
@@ -74,6 +192,7 @@ export function applyMapScope(
     includeSubdomains = true,
     filterByPath = true,
     allowExternalLinks = false,
+    enforceExactHostOnSubpath = false,
   }: MapScopeOptions = {},
 ): Array<MapDocument> {
   let scoped: Array<MapDocument> = [];
@@ -90,31 +209,33 @@ export function applyMapScope(
 
   scoped = scoped.filter(x => isSameDomain(x.url, baseUrl));
 
-  if (!includeSubdomains) {
+  const basePath =
+    filterByPath && !allowExternalLinks ? getNormalizedBasePath(baseUrl) : "";
+  const isSubpathScoped = basePath.length > 0;
+  const restrictToExactHost =
+    !includeSubdomains || (enforceExactHostOnSubpath && isSubpathScoped);
+
+  if (restrictToExactHost) {
     scoped = scoped.filter(x => isSameSubdomain(x.url, baseUrl));
   }
 
-  if (filterByPath && !allowExternalLinks) {
-    try {
-      const urlObj = new URL(baseUrl);
-      const basePath = urlObj.pathname.replace(/\/+$/, "");
-      if (basePath.length > 0) {
-        scoped = scoped.filter(x => {
-          try {
-            const linkObj = new URL(x.url);
-            const linkPath = linkObj.pathname.replace(/\/+$/, "");
-            return linkPath === basePath || linkPath.startsWith(`${basePath}/`);
-          } catch {
-            return false;
-          }
-        });
+  if (isSubpathScoped) {
+    scoped = scoped.filter(x => {
+      try {
+        const linkObj = new URL(x.url);
+        const linkPath = linkObj.pathname.replace(/\/+$/, "");
+        return linkPath === basePath || linkPath.startsWith(`${basePath}/`);
+      } catch {
+        return false;
       }
-    } catch {
-      // If URL parsing fails, continue without path filtering
-    }
+    });
   }
 
-  return dedupeMapDocumentArray(scoped);
+  const deduped = dedupeMapDocumentArray(scoped);
+  if (restrictToExactHost) {
+    return deduped;
+  }
+  return prioritizeExactHost(deduped, baseUrl);
 }
 
 /**
@@ -174,6 +295,7 @@ export async function applyMapCollectHook(
     abort,
     state,
     logger,
+    shadowSubpathExactHost = false,
   }: {
     ctx: RequestContext;
     url: string;
@@ -189,6 +311,7 @@ export async function applyMapCollectHook(
     abort?: AbortSignal;
     state?: MapState;
     logger?: Logger;
+    shadowSubpathExactHost?: boolean;
   },
 ): Promise<Array<MapDocument>> {
   const hooks = installedService()?.hooks;
@@ -279,6 +402,16 @@ export async function applyMapCollectHook(
     finalDocs = performCosineSimilarityV2(finalDocs, search.toLowerCase());
   }
   const sliced = finalDocs.slice(0, limit);
+  if (shadowSubpathExactHost && !skipScope) {
+    logSubpathExactHostShadow(
+      finalDocs,
+      sliced,
+      url,
+      limit,
+      Boolean(search),
+      logger,
+    );
+  }
   return await applyMapFilterHook(sliced, {
     ctx,
     url,
@@ -303,7 +436,8 @@ export async function getMapResults({
   url,
   search,
   limit = MAX_MAP_LIMIT,
-  includeSubdomains = true,
+  includeSubdomains: rawIncludeSubdomains,
+  includeSubdomainsExplicit,
   crawlerOptions = {},
   teamId,
   orgId,
@@ -326,6 +460,7 @@ export async function getMapResults({
   search?: string;
   limit?: number;
   includeSubdomains?: boolean;
+  includeSubdomainsExplicit?: boolean;
   crawlerOptions?: StoredCrawlerOptions;
   teamId: string;
   orgId?: string | null;
@@ -480,11 +615,29 @@ export async function getMapResults({
     }
   }
 
+  const includeSubdomains = rawIncludeSubdomains ?? true;
+  const isIncludeSubdomainsExplicit =
+    includeSubdomainsExplicit ?? rawIncludeSubdomains !== undefined;
+  const subpathExactHostMode = getMapSubpathExactHostMode();
+  const isSubpathImplicitSubdomains =
+    includeSubdomains &&
+    !isIncludeSubdomainsExplicit &&
+    filterByPath &&
+    !allowExternalLinks &&
+    getNormalizedBasePath(url).length > 0;
+  const enforceExactHostOnSubpath =
+    isSubpathImplicitSubdomains && subpathExactHostMode === "enforce";
+  const shadowSubpathExactHost =
+    isSubpathImplicitSubdomains && subpathExactHostMode === "shadow";
+  const effectiveIncludeSubdomains =
+    includeSubdomains && !enforceExactHostOnSubpath;
+
   const scope: MapScopeOptions = {
     ignoreQueryParameters: crawlerOptions.ignoreQueryParameters ?? true,
     includeSubdomains,
     filterByPath,
     allowExternalLinks,
+    enforceExactHostOnSubpath,
   };
   mapResults = applyMapScope(mapResults, url, scope);
 
@@ -497,7 +650,7 @@ export async function getMapResults({
       limit,
       scope,
       search,
-      includeSubdomains,
+      includeSubdomains: effectiveIncludeSubdomains,
       allowExternalLinks,
       ignoreCache,
       sitemap: crawlerOptions.sitemap,
@@ -505,12 +658,23 @@ export async function getMapResults({
       maxSearchResults: maxFireEngineResults,
       abort,
       state: mapState,
+      shadowSubpathExactHost,
     });
   } else {
     if (search) {
       mapResults = performCosineSimilarityV2(mapResults, search.toLowerCase());
     }
-    mapResults = mapResults.slice(0, limit);
+    const sliced = mapResults.slice(0, limit);
+    if (shadowSubpathExactHost) {
+      logSubpathExactHostShadow(
+        mapResults,
+        sliced,
+        url,
+        limit,
+        Boolean(search),
+      );
+    }
+    mapResults = sliced;
     if (hooks?.has("map.filter")) {
       mapResults = await applyMapFilterHook(mapResults, {
         ctx: mapCtx,
