@@ -211,7 +211,7 @@ export function classifyRequestOutcome(
 /**
  * Normalizes an error code to a strictly bounded label value: the exact known
  * ErrorCode if present in ERROR_CODE_FAULT_DOMAIN (or extraDomains), otherwise
- * an HTTP status fallback ("HTTP_408", "HTTP_429", "HTTP_5XX", or "HTTP_4XX").
+ * a status fallback ("HTTP_408", "HTTP_429", "HTTP_5XX", "HTTP_4XX", or "NONE").
  */
 export function normalizeErrorCode(
   statusCode: number,
@@ -230,7 +230,10 @@ export function normalizeErrorCode(
   if (statusCode >= 500) {
     return "HTTP_5XX";
   }
-  return "HTTP_4XX";
+  if (statusCode >= 400 && statusCode < 500) {
+    return "HTTP_4XX";
+  }
+  return "NONE";
 }
 
 // Symbol.for gives every copy of this module in a process the same symbol.

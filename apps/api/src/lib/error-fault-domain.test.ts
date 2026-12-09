@@ -114,6 +114,9 @@ describe("normalizeErrorCode", () => {
     expect(normalizeErrorCode(400)).toBe("HTTP_4XX");
     expect(normalizeErrorCode(401, "none")).toBe("HTTP_4XX");
     expect(normalizeErrorCode(404, "raw error message")).toBe("HTTP_4XX");
+    expect(normalizeErrorCode(200)).toBe("NONE");
+    expect(normalizeErrorCode(204)).toBe("NONE");
+    expect(normalizeErrorCode(304)).toBe("NONE");
   });
 
   it("supports extension codes via extraDomains", () => {
