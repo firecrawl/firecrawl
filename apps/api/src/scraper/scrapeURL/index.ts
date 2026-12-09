@@ -999,6 +999,35 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
     const remainingEngines = [...fallbackList];
     let enginePromises: Array<EngineBundlePromise> = [];
     const enginesAttempted: Array<Engine> = [];
+    let blockFallbackRan = false;
+
+    // Replaces the rest of the waterfall with the plan's engines not yet attempted or racing.
+    const applyFallbackPlan = (plan: EnginePlan) => {
+      const existing = new Map(
+        [...fallbackList, ...remainingEngines].map(entry => [
+          entry.engine,
+          entry,
+        ]),
+      );
+      const attempted = new Set<Engine>([
+        ...enginesAttempted,
+        ...enginePromises.map(x => x.engine),
+      ]);
+      const resolved = resolveCandidateEngines(
+        meta,
+        plan.candidates.filter(engine => !attempted.has(engine)),
+        existing,
+        { suppressUnsupportedWarnings: plan.suppressUnsupportedWarnings },
+      );
+      remainingEngines.splice(0, remainingEngines.length, ...resolved);
+      fallbackList.splice(
+        0,
+        fallbackList.length,
+        ...fallbackList.filter(entry => attempted.has(entry.engine)),
+        ...resolved,
+      );
+      return resolved;
+    };
 
     meta.abort.throwIfAborted();
 
@@ -1101,68 +1130,46 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
                 // Another engine or exit doesn't get past it either (the engine
                 // has logged the block), so the rest of the waterfall is dropped.
                 // Only engines a fallback hook names for this block still run.
-                const blockHooks = scrapeHooks();
-                const afterBlock = blockHooks?.has("scrape.engine.fallback")
-                  ? await blockHooks.transform(
-                      "scrape.engine.fallback",
-                      { candidates: [] },
-                      {
-                        ...toScrapeMeta(meta),
-                        failed: error.engine,
-                        error: error.error,
-                      },
-                    )
-                  : undefined;
-                const blockAttempted = new Set<Engine>([
-                  ...enginesAttempted,
-                  ...enginePromises.map(x => x.engine),
-                ]);
-                const fallbackEngines =
-                  afterBlock === undefined
-                    ? []
-                    : resolveCandidateEngines(
-                        meta,
-                        afterBlock.candidates.filter(
-                          engine => !blockAttempted.has(engine),
-                        ),
-                        new Map(
-                          [...fallbackList, ...remainingEngines].map(entry => [
-                            entry.engine,
-                            entry,
-                          ]),
-                        ),
-                        {
-                          suppressUnsupportedWarnings:
-                            afterBlock.suppressUnsupportedWarnings,
-                        },
-                      );
-                if (fallbackEngines.length > 0) {
-                  meta.logger.warn(
-                    "Engine " +
-                      error.engine +
-                      " hit a site block; running the engines a fallback hook added.",
-                    { error: error.error },
-                  );
-                  enginePromises = enginePromises.filter(
-                    x => x.engine !== error.engine,
-                  );
-                  remainingEngines.splice(
-                    0,
-                    remainingEngines.length,
-                    ...fallbackEngines,
-                  );
-                  fallbackList.splice(
-                    0,
-                    fallbackList.length,
-                    ...fallbackList.filter(entry =>
-                      blockAttempted.has(entry.engine),
-                    ),
-                    ...fallbackEngines,
-                  );
-                  if (enginePromises.length === 0) {
+                enginePromises = enginePromises.filter(
+                  x => x.engine !== error.engine,
+                );
+                if (blockFallbackRan) {
+                  if (enginePromises.length > 0) {
+                    continue;
+                  }
+                  if (remainingEngines.length > 0) {
                     break;
                   }
-                  continue;
+                } else {
+                  blockFallbackRan = true;
+                  const blockHooks = scrapeHooks();
+                  const fallbackEngines = blockHooks?.has(
+                    "scrape.engine.fallback",
+                  )
+                    ? applyFallbackPlan(
+                        await blockHooks.transform(
+                          "scrape.engine.fallback",
+                          { candidates: [] },
+                          {
+                            ...toScrapeMeta(meta),
+                            failed: error.engine,
+                            error: error.error,
+                          },
+                        ),
+                      )
+                    : [];
+                  if (fallbackEngines.length > 0) {
+                    meta.logger.warn(
+                      "Engine " +
+                        error.engine +
+                        " hit a site block; running the engines a fallback hook added.",
+                      { error: error.error },
+                    );
+                    if (enginePromises.length === 0) {
+                      break;
+                    }
+                    continue;
+                  }
                 }
                 // End the scrape the usual way and stop the engines still racing.
                 snipeAbortController.abort();
@@ -1244,52 +1251,19 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
               );
 
               if (hooks?.has("scrape.engine.fallback")) {
-                const existing = new Map(
-                  [...fallbackList, ...remainingEngines].map(entry => [
-                    entry.engine,
-                    entry,
-                  ]),
-                );
-                const resolvedPlan =
+                applyFallbackPlan(
                   nextPlan ??
-                  (await hooks.transform(
-                    "scrape.engine.fallback",
-                    { candidates: remainingEngines.map(entry => entry.engine) },
-                    {
-                      ...toScrapeMeta(meta),
-                      failed: error.engine,
-                      error: error.error,
-                    },
-                  ));
-                const attempted = new Set<Engine>([
-                  ...enginesAttempted,
-                  ...enginePromises.map(x => x.engine),
-                ]);
-                const eligibleCandidates = resolvedPlan.candidates.filter(
-                  engine => !attempted.has(engine),
-                );
-                const resolved = resolveCandidateEngines(
-                  meta,
-                  eligibleCandidates,
-                  existing,
-                  {
-                    suppressUnsupportedWarnings:
-                      resolvedPlan.suppressUnsupportedWarnings,
-                  },
-                );
-                remainingEngines.splice(
-                  0,
-                  remainingEngines.length,
-                  ...resolved,
-                );
-                const attemptedEntries = fallbackList.filter(entry =>
-                  attempted.has(entry.engine),
-                );
-                fallbackList.splice(
-                  0,
-                  fallbackList.length,
-                  ...attemptedEntries,
-                  ...resolved,
+                    (await hooks.transform(
+                      "scrape.engine.fallback",
+                      {
+                        candidates: remainingEngines.map(entry => entry.engine),
+                      },
+                      {
+                        ...toScrapeMeta(meta),
+                        failed: error.engine,
+                        error: error.error,
+                      },
+                    )),
                 );
               }
 
