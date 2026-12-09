@@ -581,4 +581,20 @@ describe("map lifecycle hooks", () => {
     expect(mocks.crawler.getRobotsTxt).not.toHaveBeenCalled();
     expect(mocks.crawler.tryGetSitemap).not.toHaveBeenCalled();
   });
+
+  it("skips post-redirect blocklist check when resolvedUrl only differs by canonical root slash", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce("https://example.com/");
+    const isBlocked = vi.fn(() => false);
+
+    installHooks(undefined, vi.fn(), { ...noBlocklist(), isBlocked });
+
+    const { status, body } = await postMap({
+      url: "https://example.com",
+      sitemap: "skip",
+    });
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(isBlocked).not.toHaveBeenCalled();
+  });
 });

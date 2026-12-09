@@ -287,6 +287,17 @@ export async function applyMapCollectHook(
   });
 }
 
+function isSameCanonicalUrl(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return false;
+  }
+}
+
 export async function getMapResults({
   url,
   search,
@@ -357,7 +368,7 @@ export async function getMapResults({
   const blocklist = installedService()?.modules.blocklist;
   if (
     blocklist &&
-    resolvedUrl !== originalUrl &&
+    !isSameCanonicalUrl(originalUrl, resolvedUrl) &&
     blocklist.isBlocked(resolvedUrl, mapCtx, { origin: origin ?? null })
   ) {
     throw new UnsupportedSiteError();
@@ -372,7 +383,7 @@ export async function getMapResults({
 
     if (
       blocklist &&
-      url !== resolvedUrl &&
+      !isSameCanonicalUrl(url, resolvedUrl) &&
       blocklist.isBlocked(url, mapCtx, { origin: origin ?? null })
     ) {
       throw new UnsupportedSiteError();
