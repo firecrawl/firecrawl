@@ -1060,10 +1060,31 @@ export async function lockURLsIndividually(
   jobs: Array<{ id: string; url: string }>,
 ) {
   const out: typeof jobs = [];
+  if (jobs.length === 0) {
+    return out;
+  }
+
+  const limit = sc.crawlerOptions?.limit;
+  const redis = typeof limit === "number" ? await crawlStateStore(id) : null;
+  let remainingLimit =
+    typeof limit === "number" && redis
+      ? limit - (await redis.scard("crawl:" + id + ":visited_unique"))
+      : Infinity;
+  if (remainingLimit <= 0) {
+    return out;
+  }
 
   for (const job of jobs) {
+    if (remainingLimit <= 0 && typeof limit === "number" && redis) {
+      remainingLimit =
+        limit - (await redis.scard("crawl:" + id + ":visited_unique"));
+      if (remainingLimit <= 0) {
+        break;
+      }
+    }
     if (await lockURL(id, sc, job.url)) {
       out.push(job);
+      remainingLimit--;
     }
   }
 

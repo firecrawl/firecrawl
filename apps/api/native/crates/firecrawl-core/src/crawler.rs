@@ -151,9 +151,16 @@ fn crawl_scope(initial_url: &Url) -> CrawlScope {
   let path = initial_url.path();
 
   if path.ends_with('/') {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+      return CrawlScope {
+        prefix: "/".to_string(),
+        exact: None,
+      };
+    }
     return CrawlScope {
-      prefix: path.to_string(),
-      exact: None,
+      prefix: format!("{trimmed}/"),
+      exact: Some(trimmed.to_string()),
     };
   }
 
@@ -890,11 +897,19 @@ mod tests {
   fn test_crawl_scope_directory_seed() {
     let scope = scope_of("https://example.com/docs/");
     assert_eq!(scope.prefix, "/docs/");
-    assert_eq!(scope.exact, None);
+    assert_eq!(scope.exact.as_deref(), Some("/docs"));
 
+    assert!(is_within_crawl_scope("/docs", &scope));
+    assert!(is_within_crawl_scope("/docs/", &scope));
     assert!(is_within_crawl_scope("/docs/guide.md", &scope));
-    assert!(!is_within_crawl_scope("/docs", &scope));
+    assert!(!is_within_crawl_scope("/docsearch", &scope));
     assert!(!is_within_crawl_scope("/docsearch/x", &scope));
+
+    let multi = scope_of("https://example.com/docs///");
+    assert_eq!(multi.prefix, "/docs/");
+    assert_eq!(multi.exact.as_deref(), Some("/docs"));
+    assert!(is_within_crawl_scope("/docs", &multi));
+    assert!(is_within_crawl_scope("/docs/guide.md", &multi));
   }
 
   #[test]
@@ -1507,6 +1522,45 @@ mod tests {
     assert_eq!(
       match_path_patterns(vec!["[invalid".to_string()], vec!["/a".to_string()]),
       vec![None]
+    );
+  }
+
+  #[test]
+  fn test_filter_links_trailing_slash_seed_allows_canonical_path() {
+    let data = FilterLinksCall {
+      links: vec![
+        "https://example.com/docs".to_string(),
+        "https://example.com/docs/".to_string(),
+        "https://example.com/docs/guide".to_string(),
+        "https://example.com/docsearch".to_string(),
+      ],
+      limit: Some(10),
+      includes: vec![],
+      excludes: vec![],
+      ignore_robots_txt: true,
+      robots_txt: "".to_string(),
+      max_depth: 10,
+      base_url: "https://example.com".to_string(),
+      initial_url: "https://example.com/docs/".to_string(),
+      regex_on_full_url: false,
+      allow_backward_crawling: false,
+      allow_external_content_links: false,
+      allow_subdomains: false,
+      robots_user_agent: None,
+    };
+
+    let result = filter_links(data).unwrap();
+    assert_eq!(
+      result.links,
+      vec![
+        "https://example.com/docs",
+        "https://example.com/docs/",
+        "https://example.com/docs/guide",
+      ]
+    );
+    assert_eq!(
+      result.denial_reasons.get("https://example.com/docsearch"),
+      Some(&"BACKWARD_CRAWLING".to_string())
     );
   }
 }
