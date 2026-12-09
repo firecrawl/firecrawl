@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import { z } from "zod";
 import type {
   DefaultRequestParams,
   MapResponse,
@@ -22,6 +23,10 @@ import { readOptionalBooleanField } from "./agent-interop";
 
 configDotenv();
 
+const rawIncludeSubdomainsSchema = z.object({
+  includeSubdomains: z.boolean(),
+});
+
 export async function mapController(
   req: RequestWithAuth<DefaultRequestParams, MapResponse, MapRequest>,
   res: Response<MapResponse | ResponsePayload>,
@@ -42,6 +47,8 @@ export async function mapController(
   const controllerStartTime = new Date().getTime();
 
   const originalRequest = req.rawRequestBody ?? req.body;
+  const includeSubdomainsExplicit =
+    rawIncludeSubdomainsSchema.safeParse(originalRequest).success;
   if (!req.ctx) {
     req.body = getV2RequestSchemas().map.parse(req.body);
   }
@@ -86,6 +93,7 @@ export async function mapController(
       search: req.body.search,
       limit: req.body.limit,
       includeSubdomains: req.body.includeSubdomains,
+      includeSubdomainsExplicit,
       crawlerOptions: {
         ...req.body,
         sitemap: req.body.sitemap,

@@ -58,7 +58,7 @@ import { normalizeUrlOnlyHostname } from "../../lib/canonical-url";
 
 import type { WebCrawler } from "../../scraper/WebScraper/crawler";
 import { DenialReason } from "../../scraper/WebScraper/crawler";
-import { getCrawlScope } from "../../lib/crawl-scope";
+import { getCrawlScope, stripNonRouteHash } from "../../lib/crawl-scope";
 import type { Logger } from "winston";
 import {
   CrawlDenialError,
@@ -604,16 +604,17 @@ async function processJob(
         normalizeURL(doc.metadata.url, sc) !==
           normalizeURL(doc.metadata.sourceURL, sc)
       ) {
+        const redirectedUrl = stripNonRouteHash(doc.metadata.url);
         // The engine has already followed the redirect, so this can only
         // keep a disallowed target out of the crawl.
-        if (!crawler.isRobotsAllowed(doc.metadata.url)) {
+        if (!crawler.isRobotsAllowed(redirectedUrl)) {
           throw new CrawlDenialError(DenialReason.ROBOTS_TXT, {
-            robotsBlockedUrl: doc.metadata.url,
+            robotsBlockedUrl: redirectedUrl,
           });
         }
 
         const filterResult = await crawler.filterURL(
-          doc.metadata.url,
+          redirectedUrl,
           doc.metadata.sourceURL,
         );
         if (!filterResult.allowed && !job.data.isCrawlSourceScrape) {
@@ -804,8 +805,9 @@ async function processJob(
 
           // Only run check after adding new jobs for discovery - mogery
           if (job.data.isCrawlSourceScrape) {
-            const sourceUrl =
-              doc.metadata.url ?? doc.metadata.sourceURL ?? job.data.url;
+            const sourceUrl = stripNonRouteHash(
+              doc.metadata.url ?? doc.metadata.sourceURL ?? job.data.url,
+            );
             const filterResult = await crawler.filterLinks(
               [sourceUrl],
               1,
@@ -1641,7 +1643,27 @@ async function processKickoffSitemapJob(
       logger.error("Crawl not found");
       return { success: false, error: "Crawl not found" };
     }
+    if (sc.cancelled) {
+      logger.debug("Crawl cancelled, skipping sitemap fetch", {
+        sitemapUrl: job.data.sitemapUrl,
+      });
+      return { success: true };
+    }
     const scCrawlerOptions = getStoredCrawlerOptions(sc);
+    const crawlLimit = scCrawlerOptions?.limit;
+    if (typeof crawlLimit === "number") {
+      const visitedCount = await (
+        await crawlStateStore(job.data.crawl_id)
+      ).scard("crawl:" + job.data.crawl_id + ":visited_unique");
+      if (visitedCount >= crawlLimit) {
+        logger.debug("Crawl limit reached, skipping sitemap fetch", {
+          sitemapUrl: job.data.sitemapUrl,
+          visitedCount,
+          crawlLimit,
+        });
+        return { success: true };
+      }
+    }
 
     const team = await installedService()?.modules.auth.lookupTeam?.(
       job.data.team_id,
@@ -1667,6 +1689,14 @@ async function processKickoffSitemapJob(
       logger,
       isPreCrawl: sc.internalOptions?.isPreCrawl ?? false,
     });
+
+    const latestCrawl = await getCrawl(job.data.crawl_id);
+    if (!latestCrawl || latestCrawl.cancelled) {
+      logger.debug("Crawl cancelled during sitemap fetch, skipping enqueue", {
+        sitemapUrl: job.data.sitemapUrl,
+      });
+      return { success: true };
+    }
 
     const maxDepth = scCrawlerOptions?.maxDepth ?? 10;
     const sitemapLinks = await crawler.filterLinks(
@@ -1748,15 +1778,23 @@ async function processKickoffSitemapJob(
     }
 
     if (results.sitemaps.length > 0) {
-      logger.debug("Using sitemaps of length " + results.sitemaps.length, {
-        sitemapsLength: results.sitemaps.length,
-      });
+      const limitReached =
+        typeof crawlLimit === "number" &&
+        (await (
+          await crawlStateStore(job.data.crawl_id)
+        ).scard("crawl:" + job.data.crawl_id + ":visited_unique")) >=
+          crawlLimit;
+      if (!limitReached) {
+        logger.debug("Using sitemaps of length " + results.sitemaps.length, {
+          sitemapsLength: results.sitemaps.length,
+        });
 
-      for (const sitemap of results.sitemaps) {
-        await addKickoffSitemapJob(sitemap.href, job, sc, crawler, logger);
+        for (const sitemap of results.sitemaps) {
+          await addKickoffSitemapJob(sitemap.href, job, sc, crawler, logger);
+        }
+
+        logger.debug("Done queueing sitemap jobs!");
       }
-
-      logger.debug("Done queueing sitemap jobs!");
     }
     return { success: true };
   } catch (error: unknown) {
