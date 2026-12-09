@@ -72,6 +72,27 @@ const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
 const headerNonMainSelectors = new Set(["header", ".header", "#header"]);
 const headerContentAncestors = "main, article";
 
+const HAS_MAIN_OR_ARTICLE_RE = /<(?:main|article)\b/i;
+const HAS_HEADER_CANDIDATE_RE = /(?:<header\b|\bheader\b)/i;
+const H1_TAG_RE = /<h1\b/gi;
+const HEADING_TAG_RE = /<h[1-6]\b/gi;
+
+export type OnlyMainContentSectionHeadersMode = "off" | "shadow" | "enforce";
+
+export function getOnlyMainContentSectionHeadersMode(
+  env: Record<string, string | undefined> = process.env,
+): OnlyMainContentSectionHeadersMode {
+  const raw = env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE?.trim().toLowerCase();
+  if (raw === "off" || raw === "enforce" || raw === "shadow") {
+    return raw;
+  }
+  return "shadow";
+}
+
+function countTagMatches(html: string, pattern: RegExp): number {
+  return html.match(pattern)?.length ?? 0;
+}
+
 const forceIncludeMainTags = [
   "#main",
   ...mainContentRoots,
@@ -89,31 +110,12 @@ const forceIncludeMainTags = [
   ".swoogo-agenda",
 ];
 
-export const htmlTransform = async (
+const transformHtmlCheerio = (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
-) => {
-  try {
-    return await transformHtml({
-      html,
-      url,
-      includeTags: (scrapeOptions.includeTags ?? [])
-        .map(x => x.trim())
-        .filter(x => x.length !== 0),
-      excludeTags: (scrapeOptions.excludeTags ?? [])
-        .map(x => x.trim())
-        .filter(x => x.length !== 0),
-      onlyMainContent: scrapeOptions.onlyMainContent,
-    });
-  } catch (error: unknown) {
-    logger.warn("Failed to call html-transformer! Falling back to cheerio...", {
-      error,
-      module: "scrapeURL",
-      method: "htmlTransform",
-    });
-  }
-
+  preserveSectionHeaders: boolean,
+): string => {
   let soup = load(html);
 
   // remove unwanted elements
@@ -174,9 +176,10 @@ export const htmlTransform = async (
     const mainContentRootSelector = mainContentRoots.join(",");
 
     excludeNonMainTags.forEach(tag => {
-      const ancestorSelector = headerNonMainSelectors.has(tag)
-        ? `${mainContentRootSelector}, ${headerContentAncestors}`
-        : mainContentRootSelector;
+      const ancestorSelector =
+        preserveSectionHeaders && headerNonMainSelectors.has(tag)
+          ? `${mainContentRootSelector}, ${headerContentAncestors}`
+          : mainContentRootSelector;
       const elementsToRemove = soup(tag)
         .filter(forceIncludeFilter)
         .filter((_, el) => soup(el).parents(ancestorSelector).length === 0);
@@ -227,6 +230,99 @@ export const htmlTransform = async (
     }
   });
 
-  const cleanedHtml = soup.html();
-  return cleanedHtml;
+  return soup.html();
+};
+
+const transformHtmlSingle = async (
+  html: string,
+  url: string,
+  scrapeOptions: ScrapeOptions,
+  preserveSectionHeaders: boolean,
+): Promise<string> => {
+  try {
+    return await transformHtml({
+      html,
+      url,
+      includeTags: (scrapeOptions.includeTags ?? [])
+        .map(x => x.trim())
+        .filter(x => x.length !== 0),
+      excludeTags: (scrapeOptions.excludeTags ?? [])
+        .map(x => x.trim())
+        .filter(x => x.length !== 0),
+      onlyMainContent: scrapeOptions.onlyMainContent,
+      preserveSectionHeaders,
+    });
+  } catch (error: unknown) {
+    logger.warn("Failed to call html-transformer! Falling back to cheerio...", {
+      error,
+      module: "scrapeURL",
+      method: "htmlTransform",
+    });
+  }
+
+  return transformHtmlCheerio(html, url, scrapeOptions, preserveSectionHeaders);
+};
+
+export const htmlTransform = async (
+  html: string,
+  url: string,
+  scrapeOptions: ScrapeOptions,
+) => {
+  if (!scrapeOptions.onlyMainContent) {
+    return transformHtmlSingle(html, url, scrapeOptions, false);
+  }
+
+  const mode = getOnlyMainContentSectionHeadersMode();
+  if (mode === "enforce") {
+    return transformHtmlSingle(html, url, scrapeOptions, true);
+  }
+
+  const baseline = await transformHtmlSingle(html, url, scrapeOptions, false);
+
+  if (
+    mode === "shadow" &&
+    HAS_MAIN_OR_ARTICLE_RE.test(html) &&
+    HAS_HEADER_CANDIDATE_RE.test(html)
+  ) {
+    try {
+      const startedAt = performance.now();
+      const candidate = await transformHtmlSingle(
+        html,
+        url,
+        scrapeOptions,
+        true,
+      );
+      const shadowDurationMs =
+        Math.round((performance.now() - startedAt) * 100) / 100;
+
+      if (candidate !== baseline) {
+        const baselineH1Count = countTagMatches(baseline, H1_TAG_RE);
+        const candidateH1Count = countTagMatches(candidate, H1_TAG_RE);
+        const baselineHeadingCount = countTagMatches(baseline, HEADING_TAG_RE);
+        const candidateHeadingCount = countTagMatches(
+          candidate,
+          HEADING_TAG_RE,
+        );
+
+        logger.info("only_main_content_section_headers_shadow", {
+          canonicalLog: "only_main_content_section_headers_shadow",
+          mode: "shadow",
+          baseline_html_len: baseline.length,
+          candidate_html_len: candidate.length,
+          html_len_delta: candidate.length - baseline.length,
+          baseline_h1_count: baselineH1Count,
+          candidate_h1_count: candidateH1Count,
+          h1_count_delta: candidateH1Count - baselineH1Count,
+          baseline_heading_count: baselineHeadingCount,
+          candidate_heading_count: candidateHeadingCount,
+          heading_count_delta: candidateHeadingCount - baselineHeadingCount,
+          shadow_duration_ms: shadowDurationMs,
+        });
+      }
+    } catch {
+      // Shadow comparison must never affect live scrape output.
+    }
+  }
+
+  return baseline;
 };

@@ -409,6 +409,8 @@ pub struct TransformHtmlOptions {
   #[serde(default)]
   pub exclude_tags: Vec<String>,
   pub only_main_content: bool,
+  #[serde(default)]
+  pub preserve_section_headers: bool,
 }
 
 struct ImageSource {
@@ -515,7 +517,8 @@ pub fn transform_document(
 
   if opts.only_main_content {
     for x in EXCLUDE_NON_MAIN_TAGS.iter() {
-      let is_header_selector = HEADER_NON_MAIN_SELECTORS.contains(x);
+      let is_header_selector =
+        opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
       let matches: Vec<_> = document
         .select(x)
         .map_err(|_| "Failed to select tags")?
@@ -1027,12 +1030,21 @@ mod tests {
   use super::*;
 
   fn transform(html: &str, only_main_content: bool) -> String {
+    transform_with_section_headers(html, only_main_content, false)
+  }
+
+  fn transform_with_section_headers(
+    html: &str,
+    only_main_content: bool,
+    preserve_section_headers: bool,
+  ) -> String {
     transform_html(TransformHtmlOptions {
       html: html.to_string(),
       url: "https://example.com".to_string(),
       include_tags: Vec::new(),
       exclude_tags: Vec::new(),
       only_main_content,
+      preserve_section_headers,
     })
     .expect("transform_html should succeed")
   }
@@ -1187,18 +1199,25 @@ mod tests {
       </html>
     "#;
 
-    let main_only = transform(html, true);
-    assert!(main_only.contains("Main Page Title"));
-    assert!(main_only.contains("Section Header"));
-    assert!(main_only.contains("Article Title"));
-    assert!(main_only.contains("Main body"));
-    assert!(main_only.contains("Article body"));
-    assert!(!main_only.contains("Site Banner"));
-    assert!(!main_only.contains("Topbar class header"));
-    assert!(!main_only.contains("In-main nav"));
-    assert!(!main_only.contains("Home / Docs"));
-    assert!(!main_only.contains("In-main ad"));
-    assert!(!main_only.contains("Share links"));
+    let preserved = transform_with_section_headers(html, true, true);
+    assert!(preserved.contains("Main Page Title"));
+    assert!(preserved.contains("Section Header"));
+    assert!(preserved.contains("Article Title"));
+    assert!(preserved.contains("Main body"));
+    assert!(preserved.contains("Article body"));
+    assert!(!preserved.contains("Site Banner"));
+    assert!(!preserved.contains("Topbar class header"));
+    assert!(!preserved.contains("In-main nav"));
+    assert!(!preserved.contains("Home / Docs"));
+    assert!(!preserved.contains("In-main ad"));
+    assert!(!preserved.contains("Share links"));
+
+    let legacy = transform_with_section_headers(html, true, false);
+    assert!(!legacy.contains("Main Page Title"));
+    assert!(!legacy.contains("Section Header"));
+    assert!(!legacy.contains("Article Title"));
+    assert!(legacy.contains("Main body"));
+    assert!(legacy.contains("Article body"));
   }
 
   #[test]

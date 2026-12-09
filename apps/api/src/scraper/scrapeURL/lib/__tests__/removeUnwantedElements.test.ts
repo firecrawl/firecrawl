@@ -1,11 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { scrapeOptions } from "../../../../controllers/v2/types";
 
 vi.mock("@mendable/firecrawl-rs", () => ({
   transformHtml: vi.fn().mockRejectedValue(new Error("force cheerio fallback")),
 }));
 
-import { htmlTransform } from "../removeUnwantedElements";
+import { logger } from "../../../../lib/logger";
+import {
+  getOnlyMainContentSectionHeadersMode,
+  htmlTransform,
+} from "../removeUnwantedElements";
 
 const baseOptions = scrapeOptions.parse({ onlyMainContent: true });
 
@@ -72,7 +76,8 @@ describe("htmlTransform cheerio fallback", () => {
     expect(mainOnly).toContain("Kept self main");
   });
 
-  it("preserves headers inside main and article while stripping top-level headers and non-header chrome", async () => {
+  describe("ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE", () => {
+    const originalMode = process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE;
     const html = `
       <html>
         <body>
@@ -95,21 +100,85 @@ describe("htmlTransform cheerio fallback", () => {
       </html>
     `;
 
-    const mainOnly = await htmlTransform(
-      html,
-      "https://example.com",
-      baseOptions,
-    );
-    expect(mainOnly).toContain("Main Page Title");
-    expect(mainOnly).toContain("Section Header");
-    expect(mainOnly).toContain("Article Title");
-    expect(mainOnly).toContain("Main body");
-    expect(mainOnly).toContain("Article body");
-    expect(mainOnly).not.toContain("Site Banner");
-    expect(mainOnly).not.toContain("Topbar class header");
-    expect(mainOnly).not.toContain("In-main nav");
-    expect(mainOnly).not.toContain("Home / Docs");
-    expect(mainOnly).not.toContain("In-main ad");
-    expect(mainOnly).not.toContain("Share links");
+    afterEach(() => {
+      if (originalMode === undefined) {
+        delete process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE;
+      } else {
+        process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE = originalMode;
+      }
+      vi.restoreAllMocks();
+    });
+
+    it("defaults to shadow mode and logs shape-only diff while serving legacy output", async () => {
+      delete process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE;
+      expect(getOnlyMainContentSectionHeadersMode()).toBe("shadow");
+
+      const infoSpy = vi.spyOn(logger, "info").mockImplementation(() => logger);
+      const mainOnly = await htmlTransform(
+        html,
+        "https://example.com",
+        baseOptions,
+      );
+
+      expect(mainOnly).not.toContain("Main Page Title");
+      expect(mainOnly).not.toContain("Section Header");
+      expect(mainOnly).not.toContain("Article Title");
+      expect(mainOnly).toContain("Main body");
+      expect(mainOnly).toContain("Article body");
+
+      const shadowCall = infoSpy.mock.calls.find(
+        ([msg]) => msg === "only_main_content_section_headers_shadow",
+      );
+      expect(shadowCall).toBeDefined();
+      const meta = shadowCall?.[1] as Record<string, unknown>;
+      expect(meta.canonicalLog).toBe(
+        "only_main_content_section_headers_shadow",
+      );
+      expect(meta.mode).toBe("shadow");
+      expect(Number(meta.html_len_delta)).toBeGreaterThan(0);
+      expect(meta.h1_count_delta).toBe(2);
+      expect(meta.heading_count_delta).toBe(3);
+      expect(typeof meta.shadow_duration_ms).toBe("number");
+      expect(JSON.stringify(meta)).not.toContain("Main Page Title");
+    });
+
+    it("preserves headers inside main and article in enforce mode while stripping top-level headers and non-header chrome", async () => {
+      process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE = "enforce";
+      const mainOnly = await htmlTransform(
+        html,
+        "https://example.com",
+        baseOptions,
+      );
+
+      expect(mainOnly).toContain("Main Page Title");
+      expect(mainOnly).toContain("Section Header");
+      expect(mainOnly).toContain("Article Title");
+      expect(mainOnly).toContain("Main body");
+      expect(mainOnly).toContain("Article body");
+      expect(mainOnly).not.toContain("Site Banner");
+      expect(mainOnly).not.toContain("Topbar class header");
+      expect(mainOnly).not.toContain("In-main nav");
+      expect(mainOnly).not.toContain("Home / Docs");
+      expect(mainOnly).not.toContain("In-main ad");
+      expect(mainOnly).not.toContain("Share links");
+    });
+
+    it("serves legacy output without shadow logging in off mode", async () => {
+      process.env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE = "off";
+      const infoSpy = vi.spyOn(logger, "info").mockImplementation(() => logger);
+
+      const mainOnly = await htmlTransform(
+        html,
+        "https://example.com",
+        baseOptions,
+      );
+      expect(mainOnly).not.toContain("Main Page Title");
+      expect(mainOnly).toContain("Main body");
+      expect(
+        infoSpy.mock.calls.some(
+          ([msg]) => msg === "only_main_content_section_headers_shadow",
+        ),
+      ).toBe(false);
+    });
   });
 });
