@@ -137,9 +137,9 @@ describe("checkAndUpdateURLForMap", () => {
     expect(result.urlObj.hash).toBe("");
   });
 
-  it("strips hash fragments while preserving query params when ignoreQueryParameters is false", () => {
+  it("strips hash fragments and trailing slash before query params when ignoreQueryParameters is false", () => {
     const result = checkAndUpdateURLForMap(
-      "https://example.com/page?a=1#section",
+      "https://example.com/page/?a=1#section",
       false,
     );
     expect(result.url).toBe("https://example.com/page?a=1");
@@ -184,7 +184,7 @@ describe("removeDuplicateUrls", () => {
     ]);
   });
 
-  it("should deduplicate URLs differing only by hash fragment", () => {
+  it("should deduplicate URLs differing only by hash fragment and strip hashes", () => {
     expect(
       removeDuplicateUrls([
         "https://example.com/page1",
@@ -194,10 +194,22 @@ describe("removeDuplicateUrls", () => {
 
     expect(
       removeDuplicateUrls([
+        "http://example.com/page1",
         "https://example.com/page1#section1",
-        "https://example.com/page1",
       ]),
     ).toEqual(["https://example.com/page1"]);
+  });
+
+  it("should keep URLs on different ports distinct", () => {
+    expect(
+      removeDuplicateUrls([
+        "https://example.com:8080/page1#a",
+        "https://example.com:8443/page1#b",
+      ]),
+    ).toEqual([
+      "https://example.com:8080/page1",
+      "https://example.com:8443/page1",
+    ]);
   });
 
   it("should prefer https over http", () => {

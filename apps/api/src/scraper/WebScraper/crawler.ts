@@ -956,7 +956,7 @@ export class WebCrawler {
         if (error instanceof ScrapeJobTimeoutError) {
           throw error;
         }
-        this.logger.debug(`Failed to fetch sitemap from ${targetSitemapUrl}`, {
+        this.logger.debug("Failed to fetch sitemap", {
           method: "tryFetchSitemapLinks",
           sitemapUrl: targetSitemapUrl,
           error,
