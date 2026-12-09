@@ -658,6 +658,7 @@ describe("crawl lifecycle hooks", () => {
   });
 
   it("strips non-route section anchors before validating source and redirected crawl URLs", async () => {
+    installHooks();
     mocks.getCrawl.mockResolvedValue({
       ...baseStoredCrawl(),
       originUrl: "https://example.com/tutorial/commands/",
