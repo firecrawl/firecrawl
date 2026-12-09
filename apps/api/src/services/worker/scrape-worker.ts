@@ -1359,16 +1359,19 @@ async function addKickoffSitemapJob(
     return;
   }
 
+  const zeroDataRetention =
+    sourceJob.data.zeroDataRetention ||
+    (sc.zeroDataRetention ?? false) ||
+    crawler.zeroDataRetention === true;
   const jobId = uuidv7();
   await _addScrapeJobToBullMQ(
     {
       mode: "kickoff_sitemap" as const,
-      ctx: sourceJob.data.ctx,
+      ctx: sourceJob.data.ctx
+        ? { ...sourceJob.data.ctx, zeroDataRetention }
+        : undefined,
       team_id: sourceJob.data.team_id,
-      zeroDataRetention:
-        sourceJob.data.zeroDataRetention ||
-        (sc.zeroDataRetention ?? false) ||
-        crawler.zeroDataRetention === true,
+      zeroDataRetention,
       sitemapUrl,
       origin: sourceJob.data.origin,
       integration: sourceJob.data.integration,
