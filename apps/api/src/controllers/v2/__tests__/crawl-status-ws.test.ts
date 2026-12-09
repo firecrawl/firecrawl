@@ -209,6 +209,8 @@ describe("crawlStatusWSController", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(mocks.getCrawlJobs.mock.calls.length).toBe(pollCallsBeforeClose);
     expect(vi.getTimerCount()).toBe(0);
+    expect(ws.listenerCount("close")).toBe(0);
+    expect(ws.listenerCount("error")).toBe(0);
   });
 
   it("stops polling when readyState moves past OPEN without a close event", async () => {

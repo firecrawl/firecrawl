@@ -87,6 +87,7 @@ async function crawlStatusWS(
       timer = undefined;
     }
     ws.off("close", stop);
+    ws.off("error", stop);
   };
 
   const isStopped = () => finished || ws.readyState > 1;
