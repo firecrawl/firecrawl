@@ -221,15 +221,43 @@ export function redactedErrorLogMeta(error: unknown): RedactedErrorLogMeta {
   ) {
     meta.errorCode = code;
   }
-  const frames = localFrames(error)
-    .split("\n")
-    .map(line => line.trim())
-    .filter(Boolean)
-    .slice(0, 10);
+  const frames = appFrames(error).slice(0, 10);
   if (frames.length > 0) {
     meta.stack = frames.join("\n");
   }
   return meta;
+}
+
+const STRICT_FRAME =
+  /^\s+at (?:((?:async )?(?:new )?[A-Za-z_$<][\w$.<>]*(?: \[as [\w$]+\])?) \(([^()\s]+:\d+:\d+)\)|([^()\s]+:\d+:\d+))$/;
+
+/** Frames in node internals or under the working directory, with identifier-only function names. Empty when the stack header no longer matches the error. */
+function appFrames(error: unknown): Array<string> {
+  if (!(error instanceof Error) || typeof error.stack !== "string") {
+    return [];
+  }
+  const header = String(error);
+  if (!error.stack.startsWith(header)) {
+    return [];
+  }
+  const root = process.cwd() + "/";
+  const frames: Array<string> = [];
+  for (const line of error.stack.slice(header.length).split("\n")) {
+    const match = STRICT_FRAME.exec(line);
+    const location = match?.[2] ?? match?.[3];
+    if (
+      location === undefined ||
+      !(
+        location.startsWith("node:") ||
+        location.startsWith(root) ||
+        location.startsWith("file://" + root)
+      )
+    ) {
+      continue;
+    }
+    frames.push(match?.[1] ? `at ${match[1]} (${location})` : `at ${location}`);
+  }
+  return frames;
 }
 
 function safeToString(value: unknown): string {
