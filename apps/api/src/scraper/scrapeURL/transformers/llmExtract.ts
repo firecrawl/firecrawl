@@ -1352,13 +1352,6 @@ export async function performCleanContent(
     return document;
   }
 
-  if (meta.internalOptions.zeroDataRetention) {
-    document.warning =
-      "onlyCleanContent is not supported with zero data retention." +
-      (document.warning ? " " + document.warning : "");
-    return document;
-  }
-
   if (document.markdown === undefined) {
     document.warning =
       "onlyCleanContent requires markdown to be generated first." +
@@ -1472,6 +1465,7 @@ Return the cleaned markdown content preserving the original markdown formatting.
       functionId: "performCleanContent",
       scrapeId: meta.id,
     },
+    zeroDataRetention: meta.internalOptions.zeroDataRetention,
     providerOptions: {
       openai: {
         reasoning: { effort: "minimal" },
@@ -1479,8 +1473,24 @@ Return the cleaned markdown content preserving the original markdown formatting.
     },
   };
 
-  const { extract, warning, totalUsage, model } =
-    await generateCompletions(generationOptions);
+  let completion: Awaited<ReturnType<typeof generateCompletions>>;
+  try {
+    completion = await generateCompletions(generationOptions);
+  } catch (error: unknown) {
+    if (
+      error instanceof CostLimitExceededError ||
+      shouldPropagateFromExtraction(error)
+    ) {
+      throw error;
+    }
+    meta.logger.error("Content cleaning failed", { error });
+    const reason = error instanceof Error ? error.message : String(error);
+    document.warning =
+      `Content cleaning failed: ${reason.slice(0, 300)}. The original markdown has been preserved.` +
+      (document.warning ? " " + document.warning : "");
+    return document;
+  }
+  const { extract, warning, totalUsage, model } = completion;
 
   if (warning) {
     document.warning =
