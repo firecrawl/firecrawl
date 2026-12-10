@@ -200,17 +200,15 @@ function redactedStack(error: unknown): string {
 
 const LOG_IDENTIFIER = /^[A-Za-z0-9_$.:-]{1,64}$/;
 
-/** Error class, code and up to ten local stack frames, without the message or causes. */
-export function redactedErrorLogMeta(error: unknown): {
+export interface RedactedErrorLogMeta {
   errorName?: string;
   errorCode?: string | number;
   stack?: string;
-} {
-  const meta: {
-    errorName?: string;
-    errorCode?: string | number;
-    stack?: string;
-  } = {};
+}
+
+/** Error class, code and up to ten local stack frames, without the message or causes. */
+export function redactedErrorLogMeta(error: unknown): RedactedErrorLogMeta {
+  const meta: RedactedErrorLogMeta = {};
   const name = typeOf(error);
   if (LOG_IDENTIFIER.test(name)) {
     meta.errorName = name;
