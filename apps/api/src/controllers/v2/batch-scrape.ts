@@ -73,6 +73,20 @@ export async function batchScrapeController(
       error: "Job not found",
     });
   }
+  // The appended jobs inherit the target's options, so a zero data retention
+  // request must never join a batch that retains data.
+  if (
+    appendTarget &&
+    zeroDataRetention &&
+    appendTarget.zeroDataRetention !== true &&
+    appendTarget.internalOptions?.zeroDataRetention !== true
+  ) {
+    return res.status(400).json({
+      success: false,
+      error:
+        "Cannot append a zero data retention request to a batch scrape that does not use zero data retention.",
+    });
+  }
 
   const id = req.body.appendToId ?? req.requestId ?? uuidv7();
   const billing: BillingMetadata = req.ctx?.billing ?? {

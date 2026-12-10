@@ -1406,6 +1406,14 @@ export async function scrapeURL(
         internalOptions.zeroDataRetention === true;
       if (zeroDataRetention) {
         options.skipTlsVerification = false;
+        // Downstream checks read either flag, so both must agree.
+        internalOptions = {
+          ...internalOptions,
+          zeroDataRetention: true,
+          ...(internalOptions.ctx
+            ? { ctx: { ...internalOptions.ctx, zeroDataRetention: true } }
+            : {}),
+        };
       }
 
       const meta = await buildMetaObject(
