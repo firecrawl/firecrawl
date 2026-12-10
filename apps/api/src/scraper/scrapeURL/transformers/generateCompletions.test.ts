@@ -389,3 +389,18 @@ describe("performSummary zero data retention", () => {
     expect(lastCallTelemetryEnabled()).toBe(true);
   });
 });
+
+describe("performSummary failure", () => {
+  it("keeps the page and adds a warning when the model call fails", async () => {
+    mocks.generateObject.mockRejectedValueOnce(new Error("upstream failed"));
+
+    const document = await performSummary(makeSummaryMeta(true), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.markdown).toBe("# Page\n\nSome content.");
+    expect(document.summary).toBeUndefined();
+    expect(document.warning).toContain("Summary generation failed");
+  });
+});
