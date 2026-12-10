@@ -1,11 +1,11 @@
 # O3 Web Crawler
 
-A Python tool that uses OpenAI's o3 model and Firecrawl to intelligently crawl websites based on specific objectives.
+A Python tool that uses OpenAI's gpt-6.2-sol model and Firecrawl to intelligently crawl websites based on specific objectives.
 
 ## Features
 
 - Maps website URLs to identify the most relevant pages for your objective
-- Uses OpenAI's o3 model to analyze and rank pages by relevance
+- Uses OpenAI's gpt-6.2-sol model to analyze and rank pages by relevance
 - Extracts specific information from web pages based on your objective
 - Provides detailed, color-coded terminal output to track progress
 
