@@ -1,9 +1,9 @@
 import "dotenv/config";
 import { config } from "./config";
 import { shutdownLogs, shutdownTracing } from "./otel";
-import { recordError } from "./lib/otel-errors";
+import { recordError, redactedErrorLogMeta } from "./lib/otel-errors";
 import { isZeroDataRetentionActive } from "./lib/otel-tracer";
-import { getRoutePattern } from "./lib/http-metrics";
+import { getMatchedRoutePattern, getRoutePattern } from "./lib/http-metrics";
 import type {
   Express,
   NextFunction,
@@ -446,6 +446,10 @@ app.use(
         errorId: id,
         teamId,
         team_id: teamId,
+        route: getMatchedRoutePattern(req),
+        method: req.method,
+        statusCode: 500,
+        ...redactedErrorLogMeta(err),
       });
     } else {
       logger.error(

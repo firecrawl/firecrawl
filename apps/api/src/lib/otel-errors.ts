@@ -198,6 +198,42 @@ function redactedStack(error: unknown): string {
   return parts.join("\n");
 }
 
+const LOG_IDENTIFIER = /^[A-Za-z0-9_$.:-]{1,64}$/;
+
+/** Error class, code and up to ten local stack frames, without the message or causes. */
+export function redactedErrorLogMeta(error: unknown): {
+  errorName?: string;
+  errorCode?: string | number;
+  stack?: string;
+} {
+  const meta: {
+    errorName?: string;
+    errorCode?: string | number;
+    stack?: string;
+  } = {};
+  const name = typeOf(error);
+  if (LOG_IDENTIFIER.test(name)) {
+    meta.errorName = name;
+  }
+  const code: unknown =
+    error instanceof Error && "code" in error ? error.code : undefined;
+  if (
+    (typeof code === "number" && Number.isFinite(code)) ||
+    (typeof code === "string" && LOG_IDENTIFIER.test(code))
+  ) {
+    meta.errorCode = code;
+  }
+  const frames = localFrames(error)
+    .split("\n")
+    .map(line => line.trim())
+    .filter(Boolean)
+    .slice(0, 10);
+  if (frames.length > 0) {
+    meta.stack = frames.join("\n");
+  }
+  return meta;
+}
+
 function safeToString(value: unknown): string {
   try {
     return String(value);
