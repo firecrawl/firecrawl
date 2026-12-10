@@ -36,6 +36,7 @@ import { z } from "zod";
 import {
   generateCompletions,
   generateCrawlerOptionsFromPrompt,
+  performCleanContent,
   performSummary,
 } from "./llmExtract";
 import type { Meta } from "..";
@@ -402,5 +403,57 @@ describe("performSummary failure", () => {
     expect(document.markdown).toBe("# Page\n\nSome content.");
     expect(document.summary).toBeUndefined();
     expect(document.warning).toContain("Summary generation failed");
+  });
+});
+
+function makeCleanContentMeta(zeroDataRetention: boolean): Meta {
+  const meta = makeSummaryMeta(zeroDataRetention);
+  return {
+    ...meta,
+    options: { ...meta.options, formats: [], onlyCleanContent: true },
+  };
+}
+
+describe("performCleanContent zero data retention", () => {
+  beforeEach(() => {
+    mocks.generateObject.mockImplementationOnce(async () => ({
+      object: { cleanedContent: "Cleaned content." },
+      usage: { inputTokens: 1, outputTokens: 1 },
+    }));
+  });
+
+  it("cleans content with telemetry off under zero data retention", async () => {
+    const document = await performCleanContent(makeCleanContentMeta(true), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.markdown).toBe("Cleaned content.");
+    expect(document.warning).toBeUndefined();
+    expect(lastCallTelemetryEnabled()).toBe(false);
+  });
+
+  it("keeps telemetry on without zero data retention", async () => {
+    const document = await performCleanContent(makeCleanContentMeta(false), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.markdown).toBe("Cleaned content.");
+    expect(lastCallTelemetryEnabled()).toBe(true);
+  });
+});
+
+describe("performCleanContent failure", () => {
+  it("keeps the markdown and adds a warning when the model call fails", async () => {
+    mocks.generateObject.mockRejectedValueOnce(new Error("upstream failed"));
+
+    const document = await performCleanContent(makeCleanContentMeta(true), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.markdown).toBe("# Page\n\nSome content.");
+    expect(document.warning).toContain("Content cleaning failed");
   });
 });
