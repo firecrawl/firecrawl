@@ -1,4 +1,3 @@
-import { register } from "prom-client";
 import { afterEach, expect, it, vi } from "vitest";
 
 afterEach(() => {
@@ -11,7 +10,6 @@ it.each(["", "   "])(
   async value => {
     vi.stubEnv("OPENAI_BASE_URL", value);
     vi.resetModules();
-    register.clear();
 
     // Imported before anything else has loaded the config.
     await expect(import("../generic-ai.js")).resolves.toBeDefined();

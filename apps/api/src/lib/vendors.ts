@@ -1,4 +1,4 @@
-import { Counter } from "prom-client";
+import { Counter, register } from "prom-client";
 import type { RequestContext } from "../service/request-context";
 import { logger } from "./logger";
 import { contextAllowedVendors, contextUsOnly } from "./request-context";
@@ -54,11 +54,20 @@ export type VendorEvaluation = {
 };
 
 // Fixed labels only: never put team IDs or request data here.
-const vendorCheckTotal = new Counter({
-  name: "firecrawl_vendor_check_total",
-  help: "Vendor checks by vendor and whether the request context would deny the call",
-  labelNames: ["vendor", "would_deny", "reason"] as const,
-});
+const VENDOR_CHECK_METRIC = "firecrawl_vendor_check_total";
+type VendorCheckLabel = "vendor" | "would_deny" | "reason";
+
+// Reused when already registered, so re-importing this module does not throw.
+const registeredVendorCheckTotal =
+  register.getSingleMetric(VENDOR_CHECK_METRIC);
+const vendorCheckTotal: Counter<VendorCheckLabel> =
+  registeredVendorCheckTotal instanceof Counter
+    ? registeredVendorCheckTotal
+    : new Counter({
+        name: VENDOR_CHECK_METRIC,
+        help: "Vendor checks by vendor and whether the request context would deny the call",
+        labelNames: ["vendor", "would_deny", "reason"] as const,
+      });
 
 /** Decides whether a resolved region and vendor list would deny a vendor. Pure; operator-hosted vendors skip both the allowed list and the region check, since the operator runs them. */
 function evaluateVendor(
