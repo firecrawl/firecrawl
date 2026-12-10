@@ -1276,22 +1276,11 @@ export interface FeedbackMissingContent {
   description?: string;
 }
 
-export interface FeedbackAdditionalResultItem {
-  /** 0-based index (0-7) of the entry in `data.additionalResults`. */
-  index: number;
-  helpful: boolean;
-  reason?: string;
-}
-
 export interface SearchFeedbackRequest {
   rating: FeedbackRating;
   valuableSources?: FeedbackValuableSource[];
   missingContent?: FeedbackMissingContent[];
   querySuggestions?: string;
-  /** Whether supplemental structured records in `data.additionalResults` were helpful. */
-  enrichmentHelpful?: boolean;
-  /** Optional per-item feedback on up to 8 entries in `data.additionalResults` (unique 0-based index 0-7). */
-  additionalResultsFeedback?: FeedbackAdditionalResultItem[];
   integration?: string | null;
   origin?: string;
 }
