@@ -690,7 +690,7 @@ async function processJob(
               Infinity,
               maxDepth,
             );
-            linkLogger.debug("Discovered " + links.links.length + " links...", {
+            linkLogger.debug("Discovered links", {
               linksLength: links.links.length,
             });
 
