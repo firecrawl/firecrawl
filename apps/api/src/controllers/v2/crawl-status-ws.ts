@@ -1,12 +1,11 @@
 import { RateLimiterMode } from "../../types";
-import {
+import type {
   CrawlStatusParams,
   CrawlStatusResponse,
   Document,
   ErrorResponse,
   RequestWithAuth,
 } from "./types";
-import { WebSocket } from "ws";
 import { v7 as uuidv7 } from "uuid";
 import { logger } from "../../lib/logger";
 import {
@@ -16,10 +15,15 @@ import {
   getCrawlJobs,
   getDoneJobsOrdered,
 } from "../../lib/crawl-redis";
-import { getJobs, PseudoJob } from "./crawl-status";
+import type { PseudoJob } from "./crawl-status";
+import { getJobs } from "./crawl-status";
 import { getConcurrencyLimitedJobs } from "../../lib/concurrency-limit";
-import { scrapeQueue, NuQJobStatus } from "../../services/worker/nuq-router";
-import { service, type Caller } from "../../service";
+import type { NuQJobStatus } from "../../services/worker/nuq-router";
+import { scrapeQueue } from "../../services/worker/nuq-router";
+import { z } from "zod";
+import { service } from "../../service";
+
+const callerOrgSchema = z.object({ orgId: z.string().nullable() });
 
 type ErrorMessage = {
   type: "error";
@@ -40,90 +44,202 @@ type DoneMessage = { type: "done" };
 
 type Message = ErrorMessage | CatchupMessage | DoneMessage | DocumentMessage;
 
-function send(ws: WebSocket, msg: Message) {
+export type CrawlStatusSocket = {
+  readonly readyState: number;
+  send(data: string, cb?: (err?: Error) => void): void;
+  close(code?: number, data?: string): void;
+  once(event: "close" | "error", listener: () => void): void;
+  off(event: "close" | "error", listener: () => void): void;
+};
+
+function send(ws: CrawlStatusSocket, msg: Message): Promise<void> | undefined {
   if (ws.readyState === 1) {
-    return new Promise((resolve, reject) => {
+    return new Promise<void>((resolve, reject) => {
       ws.send(JSON.stringify(msg), err => {
-        if (err) reject(err);
-        else resolve(null);
+        if (err) {
+          reject(err);
+        } else {
+          resolve();
+        }
       });
     });
   }
 }
 
-function close(ws: WebSocket, code: number, msg: Message) {
+function close(ws: CrawlStatusSocket, code: number, msg: Message) {
   if (ws.readyState <= 1) {
     ws.close(code, JSON.stringify(msg));
   }
 }
 
 async function crawlStatusWS(
-  ws: WebSocket,
+  ws: CrawlStatusSocket,
   req: RequestWithAuth<CrawlStatusParams, undefined, undefined>,
 ) {
+  let doneJobIDs = new Set<string>();
+  let finished = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const stop = () => {
+    finished = true;
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    ws.off("close", stop);
+    ws.off("error", stop);
+  };
+
+  const isStopped = () => finished || ws.readyState > 1;
+
+  const finish = (code: number, msg: Message) => {
+    stop();
+    close(ws, code, msg);
+  };
+
+  ws.once("close", stop);
+  ws.once("error", stop);
+
+  if (isStopped()) {
+    stop();
+    return;
+  }
+
   const sc = await getCrawl(req.params.jobId);
+  if (isStopped()) {
+    stop();
+    return;
+  }
+
   if (!sc) {
-    return close(ws, 1008, { type: "error", error: "Job not found" });
+    return finish(1008, { type: "error", error: "Job not found" });
   }
 
   if (sc.team_id !== req.auth.team_id) {
-    return close(ws, 3003, { type: "error", error: "Forbidden" });
+    return finish(3003, { type: "error", error: "Forbidden" });
   }
 
-  let doneJobIDs = new Set<string>();
-  let finished = false;
+  const scheduleLoop = () => {
+    if (isStopped()) {
+      stop();
+      return;
+    }
+
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (isStopped()) {
+        stop();
+        return;
+      }
+
+      loop().catch((error: unknown) => {
+        logger.error("Crawl status WS polling failed", {
+          error,
+          jobId: req.params.jobId,
+        });
+        finish(1011, { type: "error", error: "Polling failed" });
+      });
+    }, 1000);
+  };
 
   const loop = async () => {
-    if (finished) return;
+    if (isStopped()) {
+      stop();
+      return;
+    }
 
-    const jobIDs = await getCrawlJobs(req.params.jobId);
+    const [currentCrawl, jobIDs] = await Promise.all([
+      getCrawl(req.params.jobId),
+      getCrawlJobs(req.params.jobId),
+    ]);
 
-    if (jobIDs.length === doneJobIDs.size) {
-      return close(ws, 1000, { type: "done" });
+    if (isStopped()) {
+      stop();
+      return;
+    }
+
+    if (!currentCrawl || currentCrawl.cancelled) {
+      return finish(1000, { type: "done" });
     }
 
     const notDoneJobIDs = jobIDs.filter(x => !doneJobIDs.has(x));
+    if (notDoneJobIDs.length === 0) {
+      return finish(1000, { type: "done" });
+    }
 
-    const newlyDoneJobIDs: string[] = (
+    const newlyDoneJobIDs: Array<string> = (
       await scrapeQueue.getJobsWithStatuses(notDoneJobIDs, [
         "completed",
         "failed",
       ])
     ).map(x => x.id);
 
-    const newlyDoneJobs: PseudoJob<any>[] = await getJobs(
-      newlyDoneJobIDs,
-      logger,
-    );
+    if (isStopped()) {
+      stop();
+      return;
+    }
 
-    for (const job of newlyDoneJobs) {
-      if (job.returnvalue) {
-        send(ws, {
-          type: "document",
-          data: job.returnvalue,
-        });
-      } else {
-        // Crawl errors are ignored.
+    if (newlyDoneJobIDs.length > 0) {
+      const newlyDoneJobs: Array<PseudoJob<Document>> = await getJobs(
+        newlyDoneJobIDs,
+        logger,
+      );
+
+      if (isStopped()) {
+        stop();
+        return;
+      }
+
+      for (const job of newlyDoneJobs) {
+        if (isStopped()) {
+          stop();
+          return;
+        }
+
+        if (job.returnvalue) {
+          void send(ws, {
+            type: "document",
+            data: job.returnvalue,
+          })?.catch((error: unknown) => {
+            logger.warn("Failed to send crawl document over WebSocket", {
+              error,
+              jobId: req.params.jobId,
+            });
+          });
+        } else {
+          // Crawl errors are ignored.
+        }
+      }
+
+      for (const id of newlyDoneJobIDs) {
+        doneJobIDs.add(id);
       }
     }
 
-    for (const id of newlyDoneJobIDs) doneJobIDs.add(id);
-    setTimeout(loop, 1000);
+    scheduleLoop();
   };
 
-  setTimeout(loop, 1000);
-
-  let [_doneJobIDs, jobIDs, throttledJobsSet] = await Promise.all([
+  const [_doneJobIDs, initialJobIDs, throttledJobsSet] = await Promise.all([
     getDoneJobsOrdered(req.params.jobId),
     getCrawlJobs(req.params.jobId),
     getConcurrencyLimitedJobs(req.auth.team_id),
   ]);
+  if (isStopped()) {
+    stop();
+    return;
+  }
+
+  let jobIDs = initialJobIDs;
 
   doneJobIDs = new Set(_doneJobIDs);
   const jobs = new Map((await scrapeQueue.getJobs(jobIDs)).map(x => [x.id, x]));
+  if (isStopped()) {
+    stop();
+    return;
+  }
 
-  const validJobStatuses: [string, NuQJobStatus][] = [];
-  const validJobIDs: string[] = [];
+  const validJobStatuses: Array<[string, NuQJobStatus]> = [];
+  const validJobIDs: Array<string> = [];
 
   for (const id of jobIDs) {
     if (throttledJobsSet.has(id)) {
@@ -140,6 +256,10 @@ async function crawlStatusWS(
 
   // Check if the crawl failed during kickoff (e.g. queue full)
   const crawlError = await getCrawlError(req.params.jobId);
+  if (isStopped()) {
+    stop();
+    return;
+  }
 
   let status: Exclude<CrawlStatusResponse, ErrorResponse>["status"] =
     sc.cancelled
@@ -155,9 +275,22 @@ async function crawlStatusWS(
   jobIDs = validJobIDs; // Use validJobIDs instead of jobIDs for further processing
 
   const doneJobs = await getJobs([...doneJobIDs], logger);
-  const data = doneJobs.map(x => x.returnvalue);
+  if (isStopped()) {
+    stop();
+    return;
+  }
+
+  const data = doneJobs
+    .map(x => x.returnvalue)
+    .filter((doc): doc is Document => doc !== null);
 
   if (status === "failed" && crawlError) {
+    const expiresAt = (await getCrawlExpiry(req.params.jobId)).toISOString();
+    if (isStopped()) {
+      stop();
+      return;
+    }
+
     await send(ws, {
       type: "catchup",
       data: {
@@ -167,12 +300,17 @@ async function crawlStatusWS(
         total: 0,
         completed: 0,
         creditsUsed: 0,
-        expiresAt: (await getCrawlExpiry(req.params.jobId)).toISOString(),
+        expiresAt,
         data: [],
       },
     });
-    finished = true;
-    return close(ws, 1000, { type: "done" });
+    return finish(1000, { type: "done" });
+  }
+
+  const expiresAt = (await getCrawlExpiry(req.params.jobId)).toISOString();
+  if (isStopped()) {
+    stop();
+    return;
   }
 
   await send(ws, {
@@ -183,26 +321,47 @@ async function crawlStatusWS(
       total: jobIDs.length,
       completed: doneJobIDs.size,
       creditsUsed: jobIDs.length,
-      expiresAt: (await getCrawlExpiry(req.params.jobId)).toISOString(),
-      data: data,
+      expiresAt,
+      data,
     },
   });
 
-  if (status !== "scraping") {
-    finished = true;
-    return close(ws, 1000, { type: "done" });
+  if (isStopped()) {
+    stop();
+    return;
   }
+
+  if (status !== "scraping") {
+    return finish(1000, { type: "done" });
+  }
+
+  scheduleLoop();
 }
 
 // Basically just middleware and error wrapping
 export async function crawlStatusWSController(
-  ws: WebSocket,
+  ws: CrawlStatusSocket,
   req: RequestWithAuth<CrawlStatusParams, undefined, undefined>,
 ) {
+  let closed = ws.readyState > 1;
+  const onClose = () => {
+    closed = true;
+  };
+  ws.once("close", onClose);
+  ws.once("error", onClose);
+
   try {
+    if (closed || ws.readyState > 1) {
+      return;
+    }
+
     const auth = await service.modules.auth.authenticate(req, {
       kind: RateLimiterMode.CrawlStatus,
     });
+
+    if (closed || ws.readyState > 1) {
+      return;
+    }
 
     if (!auth.ok) {
       return close(ws, 3000, {
@@ -211,20 +370,23 @@ export async function crawlStatusWSController(
       });
     }
 
-    const caller = auth.caller as Caller & { orgId?: string | null };
+    const orgParsed = callerOrgSchema.safeParse(auth.caller);
     req.caller = auth.caller;
-    req.auth = { team_id: caller.teamId, org_id: caller.orgId ?? null };
+    req.auth = {
+      team_id: auth.caller.teamId,
+      org_id: orgParsed.success ? orgParsed.data.orgId : null,
+    };
 
     await crawlStatusWS(ws, req);
-  } catch (err) {
+  } catch (error) {
     const id = uuidv7();
-    let verbose = JSON.stringify(err);
+    let verbose = JSON.stringify(error);
     if (verbose === "{}") {
-      if (err instanceof Error) {
+      if (error instanceof Error) {
         verbose = JSON.stringify({
-          message: err.message,
-          name: err.name,
-          stack: err.stack,
+          message: error.message,
+          name: error.name,
+          stack: error.stack,
         });
       }
     }
@@ -241,5 +403,8 @@ export async function crawlStatusWSController(
       type: "error",
       error: service.modules.messages.errorContact(id),
     });
+  } finally {
+    ws.off("close", onClose);
+    ws.off("error", onClose);
   }
 }

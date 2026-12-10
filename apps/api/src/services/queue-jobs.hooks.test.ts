@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BaseScrapeOptions } from "../controllers/v2/types";
 import type { ScrapeJobData } from "../types";
 
 const mocks = vi.hoisted(() => {
@@ -13,13 +14,13 @@ const mocks = vi.hoisted(() => {
 
   const redis = {
     zremrangebyscore: vi.fn(async () => 0),
-    zrangebyscore: vi.fn(async (): Promise<string[]> => []),
-    zrange: vi.fn(async (): Promise<string[]> => []),
+    zrangebyscore: vi.fn(async (): Promise<Array<string>> => []),
+    zrange: vi.fn(async (): Promise<Array<string>> => []),
     zcount: vi.fn(async () => 0),
     zadd: vi.fn(async () => 1),
     zrem: vi.fn(async () => 1),
-    zpopmin: vi.fn(async (): Promise<string[]> => []),
-    zscan: vi.fn(async (): Promise<[string, string[]]> => ["0", []]),
+    zpopmin: vi.fn(async (): Promise<Array<string>> => []),
+    zscan: vi.fn(async (): Promise<[string, Array<string>]> => ["0", []]),
     get: vi.fn(async (): Promise<string | null> => null),
     del: vi.fn(async () => 1),
     pipeline: vi.fn(() => pipeline),
@@ -32,16 +33,18 @@ const mocks = vi.hoisted(() => {
     resolveJobBackend: vi.fn(async (): Promise<"pg" | "fdb"> => "pg"),
     fdbEnqueueScrapeJobs: vi.fn(),
     addJob: vi.fn(async (id: string, data: any) => ({ id, data })),
-    addJobs: vi.fn(async (jobs: any[]) =>
+    addJobs: vi.fn(async (jobs: Array<any>) =>
       jobs.map(job => ({ id: job.id, data: job.data })),
     ),
     promoteJobFromBacklogOrAdd: vi.fn(async (id: string, data: any) => ({
       id,
       data,
     })),
-    getBackloggedJobIDsOfOwner: vi.fn(async (): Promise<string[]> => []),
-    getJobsFromBacklog: vi.fn(async (): Promise<any[]> => []),
-    getJobs: vi.fn(async (): Promise<any[]> => []),
+    getBackloggedJobIDsOfOwner: vi.fn(async (): Promise<Array<string>> => []),
+    getJobsFromBacklog: vi.fn(
+      async (_ids: Array<string>): Promise<Array<any>> => [],
+    ),
+    getJobs: vi.fn(async (): Promise<Array<any>> => []),
     getACUCTeam: vi.fn(async () => ({ concurrency_limit: 2 })),
     getCrawl: vi.fn(async (): Promise<any> => null),
     abTestJob: vi.fn(),
@@ -151,6 +154,19 @@ function installHooks(hooks?: HookHandlers, report = vi.fn()) {
   return report;
 }
 
+const defaultScrapeOptions: BaseScrapeOptions = {
+  formats: [{ type: "markdown" }],
+  onlyMainContent: true,
+  onlyCleanContent: false,
+  waitFor: 0,
+  mobile: false,
+  removeBase64Images: true,
+  fastMode: false,
+  blockAds: true,
+  proxy: "auto",
+  checkPromptInjection: false,
+};
+
 function makeScrapeJob(
   overrides: Partial<Extract<ScrapeJobData, { mode: "single_urls" }>> = {},
 ): ScrapeJobData {
@@ -161,7 +177,7 @@ function makeScrapeJob(
     zeroDataRetention: false,
     origin: "api",
     apiKeyId: 12,
-    scrapeOptions: {} as any,
+    scrapeOptions: defaultScrapeOptions,
     ctx: requestContext({
       teamId: "team-1",
       zeroDataRetention: false,
@@ -252,7 +268,7 @@ describe("queue and concurrency hooks", () => {
   });
 
   it("emits concurrency.limited on PG backlog and job.enqueued upon promotion", async () => {
-    const events: string[] = [];
+    const events: Array<string> = [];
     installHooks({
       "concurrency.limited": event => {
         events.push(`limited:${event.ctx.teamId}:${event.limit}`);
@@ -286,8 +302,11 @@ describe("queue and concurrency hooks", () => {
 
     await concurrentJobDone({
       id: "active-2",
+      status: "active",
+      createdAt: new Date(),
+      priority: 0,
       data: queuedJob,
-    } as any);
+    });
 
     expect(events).toEqual([
       "limited:team-1:2",
@@ -296,7 +315,7 @@ describe("queue and concurrency hooks", () => {
   });
 
   it("emits concurrency.limited for PG batch overflow and both hooks for FDB backlogged enqueues", async () => {
-    const events: string[] = [];
+    const events: Array<string> = [];
     const report = installHooks({
       "job.enqueued": event => {
         events.push(`enqueued:${event.jobId}:${event.kind}`);
@@ -362,7 +381,7 @@ describe("queue and concurrency hooks", () => {
   });
 
   it("emits concurrency.limited for PG crawl-limit backlogs and job.enqueued for reconciler promotions", async () => {
-    const events: string[] = [];
+    const events: Array<string> = [];
     installHooks({
       "concurrency.limited": event => {
         events.push(`limited:${event.ctx.teamId}:${event.limit}`);
@@ -418,5 +437,27 @@ describe("queue and concurrency hooks", () => {
       "enqueued:drift-job:scrape",
       "enqueued:drain-job:batchScrape",
     ]);
+  });
+
+  it("carries the team concurrency budget across drift recovery chunks", async () => {
+    installHooks();
+    mocks.getACUCTeam.mockResolvedValue({ concurrency_limit: 1001 });
+    const ids = Array.from({ length: 1500 }, (_, i) => `drift-${i}`);
+    mocks.getBackloggedJobIDsOfOwner.mockResolvedValueOnce(ids);
+    mocks.getJobsFromBacklog.mockImplementation(async (chunk: Array<string>) =>
+      chunk.map(id => ({ id, data: makeScrapeJob(), priority: 0 })),
+    );
+
+    const summary = await reconcileConcurrencyQueue({ teamId: "team-1" });
+
+    expect(
+      mocks.getJobsFromBacklog.mock.calls.map(([chunk]) => chunk.length),
+    ).toEqual([1000, 500]);
+    expect(mocks.promoteJobFromBacklogOrAdd).toHaveBeenCalledTimes(1001);
+    expect(summary).toMatchObject({
+      teamsWithDrift: 1,
+      jobsStarted: 1001,
+      jobsRequeued: 499,
+    });
   });
 });

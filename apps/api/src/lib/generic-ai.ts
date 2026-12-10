@@ -5,12 +5,13 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOllama } from "ollama-ai-provider-v2";
 import { withUsageTelemetry } from "./ai-usage-telemetry";
 import { UsOnlyUnavailableError } from "../scraper/scrapeURL/error";
-import {
-  service,
-  type LlmModel,
-  type LlmModelOptions,
-  type LlmProvider,
-  type LlmProviderName,
+import { contextUsOnly } from "./request-context";
+import { service } from "../service";
+import type {
+  LlmModel,
+  LlmModelOptions,
+  LlmProvider,
+  LlmProviderName,
 } from "../service";
 
 function once<T>(create: () => T): () => T {
@@ -45,16 +46,13 @@ function usOnlyUnavailable(feature = "The model this request needs") {
 }
 
 /** Built-in LLM providers registered by `coreParts()`. */
-export const coreLlmProviders: readonly LlmProvider[] = Object.freeze([
+export const coreLlmProviders: ReadonlyArray<LlmProvider> = Object.freeze([
   {
     name: "openai",
     enabled: () =>
       Boolean(config.OPENAI_API_KEY?.trim() || config.OPENAI_BASE_URL?.trim()),
     model(modelName, options) {
-      if (
-        options?.ctx?.usOnly === true ||
-        options?.teamFlags?.usOnly === true
-      ) {
+      if (contextUsOnly(options?.ctx, { flags: options?.teamFlags })) {
         throw usOnlyUnavailable(options?.feature);
       }
       const client = getOpenAIClient();
@@ -67,10 +65,7 @@ export const coreLlmProviders: readonly LlmProvider[] = Object.freeze([
     name: "ollama",
     enabled: () => Boolean(config.OLLAMA_BASE_URL?.trim()),
     model(modelName, options) {
-      if (
-        options?.ctx?.usOnly === true ||
-        options?.teamFlags?.usOnly === true
-      ) {
+      if (contextUsOnly(options?.ctx, { flags: options?.teamFlags })) {
         throw usOnlyUnavailable(options?.feature);
       }
       return getOllamaClient()(modelName);
@@ -100,6 +95,7 @@ export function getModel(
     registered.model(modelName, {
       ctx: options?.ctx,
       teamFlags: options?.teamFlags,
+      teamId: options?.teamId,
       feature: options?.feature,
     }),
   );

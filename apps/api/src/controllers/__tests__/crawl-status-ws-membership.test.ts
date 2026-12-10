@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -35,13 +36,13 @@ import { crawlStatusWSController as controller } from "../v2/crawl-status-ws";
 import { createService, replaceService } from "../../service/service";
 
 function makeSocket() {
-  return {
+  return Object.assign(new EventEmitter(), {
     readyState: 1,
     send: vi.fn((_data: string, callback: (error?: Error) => void) =>
       callback(),
     ),
     close: vi.fn(),
-  };
+  });
 }
 
 function makeRequest() {
