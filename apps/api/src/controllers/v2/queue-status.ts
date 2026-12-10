@@ -1,6 +1,9 @@
-import { RequestWithAuth } from "./types";
-import { Response } from "express";
-import { redisEvictConnection } from "../../services/redis";
+import type { DefaultRequestParams, RequestWithAuth } from "./types";
+import type { Response } from "express";
+import {
+  redisEvictConnection,
+  warnEvictReadFailure,
+} from "../../services/redis";
 import { isFdbTeam } from "../../services/worker/nuq-router";
 import {
   nuqFdbHealthCheck,
@@ -29,7 +32,7 @@ type QueueStatusResponse = {
 const FDB_OPTIONAL_COUNT_TIMEOUT_MS = 500;
 
 export async function queueStatusController(
-  req: RequestWithAuth<{}, undefined, QueueStatusResponse>,
+  req: RequestWithAuth<DefaultRequestParams, undefined, QueueStatusResponse>,
   res: Response<QueueStatusResponse>,
 ) {
   const ctx = requestContext({
@@ -66,7 +69,7 @@ export async function queueStatusController(
         activeJobsOfTeam += fdbActive;
         queuedJobsOfTeam += fdbPending;
       }
-    } catch (error) {
+    } catch (error: unknown) {
       logger.warn("Failed to read FDB queue counts, falling back to Redis", {
         module: "queue-status",
         version: "v2",
@@ -78,9 +81,12 @@ export async function queueStatusController(
   // most-recent-success is written by the scrape worker via redisEvictConnection
   // (REDIS_EVICT_URL), which is a different instance from getRedisConnection()
   // (REDIS_URL). Read it from the same connection it is written to.
-  const mostRecentSuccess = await redisEvictConnection.get(
-    "most-recent-success:" + req.auth.team_id,
-  );
+  const mostRecentSuccess = await redisEvictConnection
+    .get("most-recent-success:" + req.auth.team_id)
+    .catch((error: unknown) => {
+      warnEvictReadFailure("v2.queue-status.mostRecentSuccess", error);
+      return null;
+    });
   const maxConcurrency = await currentLimits().concurrency(ctx);
 
   return res.status(200).json({

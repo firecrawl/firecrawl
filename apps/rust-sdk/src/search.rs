@@ -21,6 +21,9 @@ pub struct SearchOptions {
     /// Search sources to query (web, news, images, alexandria, skills).
     pub sources: Option<Vec<SearchSource>>,
 
+    /// Enable or disable automatic supplemental structured enrichment (`data.additionalResults`).
+    pub enrichment: Option<bool>,
+
     /// Enable Alexandria domain-tool discovery (send alongside `sources: ["alexandria"]`).
     pub domain_tools: Option<bool>,
 
@@ -89,6 +92,23 @@ pub struct SearchData {
     pub tools: Option<Vec<DiscoveredTool>>,
     /// Short skill cards. Present when `skills` was requested.
     pub skills: Option<Vec<SkillCard>>,
+    /// Supplemental structured enrichment records attached alongside web results.
+    pub additional_results: Option<Vec<SearchAdditionalResult>>,
+}
+
+/// Supplemental structured enrichment record returned in `data.additionalResults`.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchAdditionalResult {
+    #[serde(rename = "type")]
+    pub result_type: String,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    pub attribution: Option<String>,
+    pub as_of: Option<String>,
+    pub data: serde_json::Value,
 }
 
 /// Short skill card returned by the `skills` search source.
@@ -378,6 +398,25 @@ mod tests {
         assert!(response.success);
         let web_results = response.data.web.unwrap();
         assert_eq!(web_results.len(), 2);
+        mock.assert();
+    }
+
+    #[tokio::test]
+    async fn test_search_injects_sdk_origin() {
+        let mut server = mockito::Server::new_async().await;
+
+        let mock = server
+            .mock("POST", "/v2/search")
+            .match_body(mockito::Matcher::PartialJson(json!({
+                "origin": format!("rust-sdk@{}", env!("CARGO_PKG_VERSION"))
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({ "success": true, "data": { "web": [] } }).to_string())
+            .create();
+
+        let client = Client::new_selfhosted(server.url(), Some("test_key")).unwrap();
+        client.search("test query", None).await.unwrap();
         mock.assert();
     }
 
