@@ -440,16 +440,24 @@ app.use(
       statusCode: 500,
     });
 
-    logger.error(
-      "Error occurred in request! (" + path + ") -- ID " + id + " -- ",
-      {
-        error: err,
+    if (isZdr) {
+      logger.error("Error occurred in request! -- ID " + id, {
         errorId: id,
-        path,
         teamId: req.acuc?.team_id,
         team_id: req.acuc?.team_id,
-      },
-    );
+      });
+    } else {
+      logger.error(
+        "Error occurred in request! (" + path + ") -- ID " + id + " -- ",
+        {
+          error: err,
+          errorId: id,
+          path,
+          teamId: req.acuc?.team_id,
+          team_id: req.acuc?.team_id,
+        },
+      );
+    }
     res.status(500).json({
       success: false,
       code: "UNKNOWN_ERROR",
