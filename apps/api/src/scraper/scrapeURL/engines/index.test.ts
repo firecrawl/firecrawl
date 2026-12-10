@@ -34,6 +34,7 @@ const makeMeta = (
     forceEngine?: Engine | Array<Engine>;
     maxAge?: number;
     lockdown?: boolean;
+    skipTlsVerification?: boolean;
     formats?: z.input<typeof scrapeOptions>["formats"];
   } = {},
 ): Meta => {
@@ -48,7 +49,7 @@ const makeMeta = (
     ...scrapeOptions.parse({
       formats: overrides.formats ?? [{ type: "markdown" }],
     }),
-    skipTlsVerification: false,
+    skipTlsVerification: overrides.skipTlsVerification ?? false,
     maxAge: overrides.maxAge ?? 0,
   };
   if (overrides.lockdown !== undefined) {
@@ -331,8 +332,15 @@ describe("engine registry integration", () => {
 
   it("gates cache-trait engines on fresh-scrape options outside lockdown", async () => {
     install([
-      makeEngine("custom;cache", { quality: 1000, cache: true }),
-      makeEngine("fetch", { quality: 5 }),
+      makeEngine("custom;cache", {
+        quality: 1000,
+        cache: true,
+        features: { skipTlsVerification: true },
+      }),
+      makeEngine("fetch", {
+        quality: 5,
+        features: { skipTlsVerification: true },
+      }),
     ]);
 
     const fresh = await buildFallbackList(makeMeta({ maxAge: 0 }));
@@ -348,6 +356,15 @@ describe("engine registry integration", () => {
       }),
     );
     expect(customScreenshot.map(e => e.engine)).toEqual(["fetch"]);
+
+    const skipTls = await buildFallbackList(
+      makeMeta({
+        maxAge: 60_000,
+        skipTlsVerification: true,
+        featureFlags: ["skipTlsVerification"],
+      }),
+    );
+    expect(skipTls.map(e => e.engine)).toEqual(["fetch"]);
 
     const lockedDown = await buildFallbackList(
       makeMeta({ maxAge: 0, lockdown: true }),
