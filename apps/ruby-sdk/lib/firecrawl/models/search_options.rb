@@ -5,7 +5,7 @@ module Firecrawl
     # Options for a web search request.
     class SearchOptions
       FIELDS = %i[
-        sources categories include_domains exclude_domains limit tbs location country
+        sources enrichment categories include_domains exclude_domains limit tbs location country
         ignore_invalid_urls timeout highlights scrape_options integration enterprise
       ].freeze
 
@@ -18,6 +18,7 @@ module Firecrawl
       def to_h
         {
           "sources" => sources,
+          "enrichment" => enrichment,
           "categories" => categories,
           "includeDomains" => include_domains,
           "excludeDomains" => exclude_domains,

@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
 // These imports belong to fetchRobotsTxt; policy checks use the real parser.
-vi.mock("../controllers/v2/types", () => ({ scrapeOptions: {} }));
-vi.mock("../scraper/scrapeURL", () => ({ scrapeURL: vi.fn() }));
-vi.mock("../scraper/scrapeURL/engines/fire-engine/available", () => ({
-  useFireEngine: false,
+vi.mock("../controllers/v2/types", () => ({
+  getV2RequestSchemas: vi.fn(),
+  scrapeOptionsAcceptsMaxAge: vi.fn(),
 }));
+vi.mock("../scraper/scrapeURL", () => ({ scrapeURL: vi.fn() }));
 vi.mock("./cost-tracking", () => ({ CostTracking: class {} }));
-vi.mock("../services", () => ({ useIndex: false }));
+vi.mock("../service/service", () => ({ installedService: vi.fn() }));
 
 import { createRobotsChecker, isUrlAllowedByRobots } from "./robots-txt";
 
