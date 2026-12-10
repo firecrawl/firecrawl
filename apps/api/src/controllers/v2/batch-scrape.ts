@@ -51,7 +51,7 @@ export async function batchScrapeController(
   const shouldBill = agentInterop?.shouldBill ?? true;
   const agentRequestId = agentInterop?.requestId;
 
-  const zeroDataRetention =
+  const requestedZeroDataRetention =
     req.ctx?.zeroDataRetention ??
     ((req.body.zeroDataRetention ?? false) ||
       readBooleanField(req.body, "lockdown"));
@@ -79,13 +79,20 @@ export async function batchScrapeController(
     appendTarget?.ctx?.zeroDataRetention === true ||
     appendTarget?.zeroDataRetention === true ||
     appendTarget?.internalOptions?.zeroDataRetention === true;
-  if (appendTarget && zeroDataRetention && !appendTargetZeroDataRetention) {
+  if (
+    appendTarget &&
+    requestedZeroDataRetention &&
+    !appendTargetZeroDataRetention
+  ) {
     return res.status(400).json({
       success: false,
       error:
         "Cannot append a zero data retention request to a batch scrape that does not use zero data retention.",
     });
   }
+
+  const zeroDataRetention =
+    requestedZeroDataRetention || appendTargetZeroDataRetention;
 
   const id = req.body.appendToId ?? req.requestId ?? uuidv7();
   const billing: BillingMetadata = req.ctx?.billing ?? {
@@ -94,7 +101,7 @@ export async function batchScrapeController(
       : { endpoint: "batch_scrape" as const, jobId: id }),
     hostedMcp: req.auth.hostedMcp,
   };
-  const ctx: RequestContext = req.ctx
+  const baseCtx: RequestContext = req.ctx
     ? req.ctx.billing
       ? req.ctx
       : { ...req.ctx, billing }
@@ -108,6 +115,10 @@ export async function batchScrapeController(
         concurrencyLimit: req.acuc?.concurrency_limit,
         rateLimitMultiplier: req.acuc?.rate_limit_multiplier,
       });
+  const ctx: RequestContext =
+    zeroDataRetention && !baseCtx.zeroDataRetention
+      ? { ...baseCtx, zeroDataRetention: true }
+      : baseCtx;
   req.ctx = ctx;
 
   const logger = _logger.child({
@@ -119,14 +130,10 @@ export async function batchScrapeController(
     zeroDataRetention,
   });
 
-  const blockCtx: RequestContext =
-    appendTargetZeroDataRetention && !ctx.zeroDataRetention
-      ? { ...ctx, zeroDataRetention: true }
-      : ctx;
   const shouldCheckBlocklist = !req.requestBlocklistChecked;
   const isBlockedUrl = (url: string): boolean =>
     shouldCheckBlocklist &&
-    service.modules.blocklist.isBlocked(url, blockCtx, {
+    service.modules.blocklist.isBlocked(url, ctx, {
       origin: req.body.origin ?? null,
     });
 
@@ -226,11 +233,11 @@ export async function batchScrapeController(
   }
 
   if (req.body.appendToId) {
-    sc.ctx = blockCtx;
-    sc.internalOptions.ctx = blockCtx;
-    sc.internalOptions.zeroDataRetention = blockCtx.zeroDataRetention === true;
+    sc.ctx = ctx;
+    sc.internalOptions.ctx = ctx;
+    sc.internalOptions.zeroDataRetention = ctx.zeroDataRetention === true;
     // Rolling-deploy compatibility dual-write alongside the ctx fallback.
-    sc.internalOptions.threatProtection = contextThreatProtection(blockCtx);
+    sc.internalOptions.threatProtection = contextThreatProtection(ctx);
     sc.internalOptions.bypassBilling = !shouldBill;
     sc.internalOptions.teamFlags = req.acuc?.flags ?? undefined;
     if (workContactOnly) {
@@ -327,7 +334,7 @@ export async function batchScrapeController(
     data: {
       url: x,
       mode: "single_urls" as const,
-      ctx: blockCtx,
+      ctx,
       team_id: req.auth.team_id,
       crawlerOptions: null,
       scrapeOptions,
@@ -341,7 +348,7 @@ export async function batchScrapeController(
       v1: true,
       webhook: req.body.webhook,
       internalOptions: sc.internalOptions,
-      zeroDataRetention: blockCtx.zeroDataRetention === true,
+      zeroDataRetention: ctx.zeroDataRetention === true,
       apiKeyId: req.acuc?.api_key_id ?? null,
     },
     priority: jobPriority,
@@ -374,7 +381,7 @@ export async function batchScrapeController(
       jobId: id,
       webhook: req.body.webhook,
       v0: false,
-      zeroDataRetention: blockCtx.zeroDataRetention === true,
+      zeroDataRetention: ctx.zeroDataRetention === true,
     });
     await sender?.send(WebhookEvent.BATCH_SCRAPE_STARTED, { success: true });
   }
