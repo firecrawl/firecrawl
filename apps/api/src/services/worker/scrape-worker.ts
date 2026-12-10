@@ -725,7 +725,15 @@ async function processJob(
               if (remainingLimit <= 0) {
                 break;
               }
-              if (await lockURL(job.data.crawl_id, sc, link)) {
+              if (
+                await lockURL(
+                  job.data.crawl_id,
+                  sc,
+                  link,
+                  logger,
+                  ctx.zeroDataRetention,
+                )
+              ) {
                 remainingLimit--;
                 const jobPriority =
                   discoveredJobPriority ??
@@ -1433,11 +1441,16 @@ async function processKickoffJob(
     logger.debug("Locking URL...");
     const kickoffZeroDataRetention =
       ctx.zeroDataRetention || crawler.zeroDataRetention === true;
+    const kickoffHookCtx: RequestContext =
+      kickoffZeroDataRetention && !ctx.zeroDataRetention
+        ? { ...ctx, zeroDataRetention: true }
+        : ctx;
     await lockURL(
       job.data.crawl_id,
       sc,
       job.data.url,
-      logger.child({ zeroDataRetention: kickoffZeroDataRetention }),
+      logger,
+      kickoffZeroDataRetention,
     );
     const jobId = uuidv7();
     logger.debug("Adding scrape job to Redis...", { jobId });
@@ -1535,15 +1548,13 @@ async function processKickoffJob(
       sc,
       crawler,
       job.data.url,
-      kickoffZeroDataRetention && !ctx.zeroDataRetention
-        ? { ...ctx, zeroDataRetention: true }
-        : ctx,
+      kickoffHookCtx,
     );
 
     indexLinks = await applyCrawlLinksHook(indexLinks, {
       crawlId: job.data.crawl_id,
       ctx: {
-        ...ctx,
+        ...kickoffHookCtx,
         orgId: ctx.orgId ?? crawlContext(sc).orgId,
       },
       from: job.data.url,
@@ -1603,6 +1614,7 @@ async function processKickoffJob(
         job.data.crawl_id,
         sc,
         jobs.map(x => ({ id: x.jobId, url: x.data.url })),
+        kickoffZeroDataRetention,
       );
       const lockedJobs = jobs.filter(x =>
         lockedIds.find(y => y.id === x.jobId),
@@ -1781,6 +1793,7 @@ async function processKickoffSitemapJob(
         job.data.crawl_id,
         sc,
         jobs.map(x => ({ id: x.jobId, url: x.data.url })),
+        ctx.zeroDataRetention || crawler.zeroDataRetention === true,
       );
       const winningIds = new Set(urls.map(x => x.id));
       await addCrawlJobs(

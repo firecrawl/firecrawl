@@ -780,8 +780,10 @@ export async function lockURL(
   sc: StoredCrawl,
   url: string,
   __logger: Logger = _logger,
+  callerZeroDataRetention = false,
 ): Promise<boolean> {
-  const zeroDataRetention = crawlContext(sc).zeroDataRetention;
+  const zeroDataRetention =
+    crawlContext(sc).zeroDataRetention || callerZeroDataRetention;
   // Only ever add the flag: a ZDR caller's logger must stay suppressed.
   const logger = zeroDataRetention
     ? __logger.child({ zeroDataRetention: true })
@@ -1070,6 +1072,7 @@ export async function lockURLsIndividually(
   id: string,
   sc: StoredCrawl,
   jobs: Array<{ id: string; url: string }>,
+  zeroDataRetention = false,
 ) {
   const out: typeof jobs = [];
   if (jobs.length === 0) {
@@ -1094,7 +1097,7 @@ export async function lockURLsIndividually(
         break;
       }
     }
-    if (await lockURL(id, sc, job.url)) {
+    if (await lockURL(id, sc, job.url, _logger, zeroDataRetention)) {
       out.push(job);
       remainingLimit--;
     }

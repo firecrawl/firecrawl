@@ -104,3 +104,16 @@ describe.each([
     });
   },
 );
+
+it("lockURL honors the caller's ZDR flag on a non-ZDR crawl", async () => {
+  failure.mode = "reject";
+  const { logger, lines } = capturingLogger();
+  await expect(
+    lockURL("crawl-1", crawl(false), "https://example.com/a", logger, true),
+  ).rejects.toThrow();
+  const failures = lines.filter(x => x.level === "error");
+  expect(failures.length).toBeGreaterThan(0);
+  for (const line of failures) {
+    expect(line.zeroDataRetention).toBe(true);
+  }
+});
