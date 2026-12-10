@@ -6,7 +6,7 @@ export function parseApi(api: string) {
 
   // remove the fc- prefix
   // re add all the dashes based on the uuidv4 format
-  // 01234567-89ab-cdef-0123-456789abcdef
+  // 01234567-89ab-4cde-8123-456789abcdef
   const uuid = api
     .replace(/^fc-/, "")
     .replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, "$1-$2-$3-$4-$5");
