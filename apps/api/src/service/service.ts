@@ -2,6 +2,7 @@
  * The service: what one deployment of the API is made of, built once from a
  * config and read by the rest of the code.
  */
+import { Agent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import type { TransportableErrorClass } from "../lib/error";
 import { defaultModules } from "./defaults";
 import { buildEngineRegistry } from "./engines";
@@ -526,6 +527,9 @@ export interface RunOptions {
  * far, installs the service, runs `process.start` hooks, then runs the role.
  * The returned promise settles when the role's own start does.
  *
+ * It also makes the pinned undici the default dispatcher, so Node's built-in
+ * fetch does not use the copy bundled with Node.
+ *
  * The check comes before the role runs. A role that loads its code only when
  * it runs can define an owner then, and that owner is checked where it is
  * defined.
@@ -551,6 +555,17 @@ export function run(
     throw new Error("A service is already installed in this process");
   }
   assertEnv();
+  // TODO: remove once the Node runtime bundles an undici with the
+  // GHSA-h5rf-4xrf-76mc fix.
+  // Only Node's bundled direct agent is swapped. Any other dispatcher (Node's
+  // env proxy, or one set up with the pinned undici) is kept as configured.
+  const dispatcher = getGlobalDispatcher();
+  if (
+    dispatcher.constructor.name === "Agent" &&
+    !(dispatcher instanceof Agent)
+  ) {
+    setGlobalDispatcher(new Agent());
+  }
   installed = next;
   startedRole = role;
   stopRun = undefined;

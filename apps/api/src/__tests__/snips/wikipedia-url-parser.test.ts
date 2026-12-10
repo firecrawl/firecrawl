@@ -1,6 +1,7 @@
 import {
   parseWikimediaUrl,
   isWikimediaUrl,
+  wikimediaResponseAttributes,
 } from "../../scraper/scrapeURL/engines/wikipedia";
 
 describe("Wikipedia URL parser", () => {
@@ -333,5 +334,37 @@ describe("Wikipedia URL parser", () => {
         false,
       );
     });
+  });
+});
+
+describe("wikimediaResponseAttributes", () => {
+  it("records the status and rate limit headers of a throttled response", () => {
+    expect(
+      wikimediaResponseAttributes(
+        "wikipedia",
+        429,
+        new Headers({
+          "Retry-After": "30",
+          "X-RateLimit-Remaining": "0",
+          "RateLimit-Reset": "12",
+          "Content-Type": "application/json",
+        }),
+      ),
+    ).toEqual({
+      "wikipedia.http_status": 429,
+      "wikipedia.retry_after": "30",
+      "wikipedia.x_ratelimit_remaining": "0",
+      "wikipedia.ratelimit_reset": "12",
+    });
+  });
+
+  it("records only the status when no rate limit headers are present", () => {
+    expect(
+      wikimediaResponseAttributes(
+        "wikipedia.auth",
+        200,
+        new Headers({ "Content-Type": "application/json" }),
+      ),
+    ).toEqual({ "wikipedia.auth.http_status": 200 });
   });
 });

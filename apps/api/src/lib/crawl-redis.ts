@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { InternalOptions } from "../scraper/scrapeURL";
 import type { ScrapeOptions, TeamFlags } from "../controllers/v2/types";
-import type { RequestContext } from "../service/request-context";
+import type { DataPolicy, RequestContext } from "../service/request-context";
 import type { WebhookConfig } from "../services/webhook/types";
 import type { JobCrawlerOptions } from "../types";
 import { WebCrawler } from "../scraper/WebScraper/crawler";
@@ -12,7 +12,8 @@ import { logger as _logger } from "./logger";
 import { getAdjustedMaxDepth } from "../scraper/WebScraper/utils/maxDepthUtils";
 import type { Logger } from "winston";
 import { withSpan, setSpanAttributes } from "./otel-tracer";
-import { crawlContext } from "./request-context";
+import { recordError } from "./otel-errors";
+import { contextUsOnly, crawlContext } from "./request-context";
 import {
   firstPipelineError,
   reportPipelineError,
@@ -473,6 +474,11 @@ export async function repairCrawlJobDoneMarkers(__logger: Logger = _logger) {
     try {
       await repairCrawlJobDoneMarkersOn(redis, __logger);
     } catch (error: unknown) {
+      recordError(error, {
+        source: "worker",
+        worker: "nuq-reconciler-worker",
+        zdr: true,
+      });
       __logger.error("Crawl completion marker repair failed on a store", {
         module: "crawl-redis",
         method: "repairCrawlJobDoneMarkers",
@@ -774,7 +780,14 @@ export async function lockURL(
   sc: StoredCrawl,
   url: string,
   __logger: Logger = _logger,
+  callerZeroDataRetention = false,
 ): Promise<boolean> {
+  const zeroDataRetention =
+    crawlContext(sc).zeroDataRetention || callerZeroDataRetention;
+  // Only ever add the flag: a ZDR caller's logger must stay suppressed.
+  const logger = zeroDataRetention
+    ? __logger.child({ zeroDataRetention: true })
+    : __logger;
   return await withSpan(
     "firecrawl-redis-lock-url",
     async span => {
@@ -830,7 +843,7 @@ export async function lockURL(
         }
         lastError = attemptError;
 
-        __logger.error("Redis pipeline command failed", {
+        logger.error("Redis pipeline command failed", {
           module: "crawl-redis",
           method: "lockURL",
           crawlId: id,
@@ -881,7 +894,7 @@ export async function lockURL(
           }
           uniqueLastError = attemptError;
 
-          __logger.error("Redis pipeline command failed", {
+          logger.error("Redis pipeline command failed", {
             module: "crawl-redis",
             method: "lockURL",
             crawlId: id,
@@ -919,7 +932,7 @@ export async function lockURL(
               break;
             }
 
-            __logger.error("Redis pipeline command failed", {
+            logger.error("Redis pipeline command failed", {
               module: "crawl-redis",
               method: "lockURL",
               crawlId: id,
@@ -941,7 +954,7 @@ export async function lockURL(
       setSpanAttributes(span, { "crawl.url_locked": res });
       return res;
     },
-    { zeroDataRetention: crawlContext(sc).zeroDataRetention },
+    { zeroDataRetention },
   );
 }
 
@@ -963,6 +976,7 @@ export async function lockURLs(
     module: "crawl-redis",
     method: "lockURLs",
     teamId: sc.team_id,
+    ...(crawlContext(sc).zeroDataRetention && { zeroDataRetention: true }),
   });
 
   // Add to visited_unique set
@@ -1058,12 +1072,34 @@ export async function lockURLsIndividually(
   id: string,
   sc: StoredCrawl,
   jobs: Array<{ id: string; url: string }>,
+  zeroDataRetention = false,
 ) {
   const out: typeof jobs = [];
+  if (jobs.length === 0) {
+    return out;
+  }
+
+  const limit = sc.crawlerOptions?.limit;
+  const redis = typeof limit === "number" ? await crawlStateStore(id) : null;
+  let remainingLimit =
+    typeof limit === "number" && redis
+      ? limit - (await redis.scard("crawl:" + id + ":visited_unique"))
+      : Infinity;
+  if (remainingLimit <= 0) {
+    return out;
+  }
 
   for (const job of jobs) {
-    if (await lockURL(id, sc, job.url)) {
+    if (remainingLimit <= 0 && typeof limit === "number" && redis) {
+      remainingLimit =
+        limit - (await redis.scard("crawl:" + id + ":visited_unique"));
+      if (remainingLimit <= 0) {
+        break;
+      }
+    }
+    if (await lockURL(id, sc, job.url, _logger, zeroDataRetention)) {
       out.push(job);
+      remainingLimit--;
     }
   }
 
@@ -1076,6 +1112,7 @@ export function crawlToCrawler(
   teamFlags?: TeamFlags,
   newBase?: string,
   crawlerOptions?: StoredCrawlerOptions | null,
+  teamDataPolicy?: DataPolicy,
 ): WebCrawler {
   const ctx = crawlContext(sc);
   const effectiveFlags = teamFlags ?? ctx.flags;
@@ -1103,7 +1140,13 @@ export function crawlToCrawler(
               (sc.crawlerOptions?.ignoreRobotsTxt ?? false)))
         : (sc.crawlerOptions?.ignoreRobotsTxt ?? false);
 
-  const zeroDataRetention = ctx.zeroDataRetention || forcedScrapeZdr;
+  const robotsUserAgent =
+    effectiveFlags && effectiveFlags.customRobotsAgent !== "allowed"
+      ? undefined
+      : (ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent);
+
+  const zeroDataRetention =
+    ctx.zeroDataRetention || forcedScrapeZdr || lockdown;
   const initialUrl = sc.originUrl ?? "";
 
   const crawler = new WebCrawler({
@@ -1132,13 +1175,14 @@ export function crawlToCrawler(
     maxDiscoveryDepth: sc.crawlerOptions?.maxDiscoveryDepth,
     currentDiscoveryDepth: crawlerOptions?.currentDiscoveryDepth ?? 0,
     zeroDataRetention,
-    usOnly:
-      ctx.usOnly === true ||
-      ctx.flags?.usOnly === true ||
-      teamFlags?.usOnly === true,
+    usOnly: contextUsOnly(ctx, {
+      flags: teamFlags,
+      dataPolicy: teamDataPolicy,
+    }),
+    dataPolicy: teamDataPolicy ?? ctx.dataPolicy,
     location: sc.scrapeOptions?.location,
     headers: sc.scrapeOptions?.headers,
-    robotsUserAgent: ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent,
+    robotsUserAgent,
     lockdown,
   });
 

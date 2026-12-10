@@ -47,6 +47,7 @@ pub struct FilterLinksCall {
 pub struct FilterLinksResult {
   pub links: Vec<String>,
   pub denial_reasons: HashMap<String, String>,
+  pub matched_exclude_indices: HashMap<String, u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -150,9 +151,16 @@ fn crawl_scope(initial_url: &Url) -> CrawlScope {
   let path = initial_url.path();
 
   if path.ends_with('/') {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+      return CrawlScope {
+        prefix: "/".to_string(),
+        exact: None,
+      };
+    }
     return CrawlScope {
-      prefix: path.to_string(),
-      exact: None,
+      prefix: format!("{trimmed}/"),
+      exact: Some(trimmed.to_string()),
     };
   }
 
@@ -292,6 +300,7 @@ pub fn filter_links(data: FilterLinksCall) -> Result<FilterLinksResult, String> 
     return Ok(FilterLinksResult {
       links: Vec::new(),
       denial_reasons: HashMap::new(),
+      matched_exclude_indices: HashMap::new(),
     });
   }
 
@@ -300,10 +309,14 @@ pub fn filter_links(data: FilterLinksCall) -> Result<FilterLinksResult, String> 
     Url::parse(&data.initial_url).map_err(|e| format!("Initial URL parse error: {e}"))?;
   let scope = crawl_scope(&initial_url);
 
-  let excludes_regex: Vec<PathRegex> = data
+  let excludes_regex: Vec<(u32, PathRegex)> = data
     .excludes
     .iter()
-    .filter_map(|e| compile_path_regex(e).ok())
+    .enumerate()
+    .filter_map(|(idx, e)| {
+      let idx = u32::try_from(idx).ok()?;
+      compile_path_regex(e).ok().map(|r| (idx, r))
+    })
     .collect();
   let includes_regex: Vec<PathRegex> = data
     .includes
@@ -319,6 +332,7 @@ pub fn filter_links(data: FilterLinksCall) -> Result<FilterLinksResult, String> 
 
   let mut result_links = Vec::new();
   let mut denial_reasons = HashMap::new();
+  let mut matched_exclude_indices = HashMap::new();
 
   for link in data.links {
     if result_links.len() >= limit {
@@ -369,11 +383,11 @@ pub fn filter_links(data: FilterLinksCall) -> Result<FilterLinksResult, String> 
         path
       };
 
-      if !excludes_regex.is_empty()
-        && excludes_regex
-          .iter()
-          .any(|r| r.is_match(match_target.as_bytes()))
+      if let Some((idx, _)) = excludes_regex
+        .iter()
+        .find(|(_, r)| r.is_match(match_target.as_bytes()))
       {
+        matched_exclude_indices.insert(link.clone(), *idx);
         denial_reasons.insert(link, EXCLUDE_PATTERN.to_string());
         continue;
       }
@@ -402,11 +416,11 @@ pub fn filter_links(data: FilterLinksCall) -> Result<FilterLinksResult, String> 
         continue;
       }
 
-      if !excludes_regex.is_empty()
-        && excludes_regex
-          .iter()
-          .any(|r| r.is_match(url_str.as_bytes()))
+      if let Some((idx, _)) = excludes_regex
+        .iter()
+        .find(|(_, r)| r.is_match(url_str.as_bytes()))
       {
+        matched_exclude_indices.insert(link.clone(), *idx);
         denial_reasons.insert(link, EXCLUDE_PATTERN.to_string());
         continue;
       }
@@ -448,6 +462,7 @@ pub fn filter_links(data: FilterLinksCall) -> Result<FilterLinksResult, String> 
   Ok(FilterLinksResult {
     links: result_links,
     denial_reasons,
+    matched_exclude_indices,
   })
 }
 
@@ -505,6 +520,38 @@ pub fn validate_regexes(patterns: Vec<String>) -> Vec<RegexValidationError> {
         pattern,
         error: e.to_string(),
       }),
+    })
+    .collect()
+}
+
+/// Match each target string against path regex patterns compiled with the same
+/// linear-time engine as `filter_links`. Returns the index of the first
+/// matching pattern per target, or `None` when no pattern matches.
+pub fn match_path_patterns(patterns: Vec<String>, targets: Vec<String>) -> Vec<Option<u32>> {
+  if targets.is_empty() {
+    return Vec::new();
+  }
+
+  let compiled: Vec<(u32, PathRegex)> = patterns
+    .iter()
+    .enumerate()
+    .filter_map(|(idx, p)| {
+      let idx = u32::try_from(idx).ok()?;
+      compile_path_regex(p).ok().map(|r| (idx, r))
+    })
+    .collect();
+
+  if compiled.is_empty() {
+    return vec![None; targets.len()];
+  }
+
+  targets
+    .iter()
+    .map(|target| {
+      compiled
+        .iter()
+        .find(|(_, r)| r.is_match(target.as_bytes()))
+        .map(|(idx, _)| *idx)
     })
     .collect()
 }
@@ -850,11 +897,19 @@ mod tests {
   fn test_crawl_scope_directory_seed() {
     let scope = scope_of("https://example.com/docs/");
     assert_eq!(scope.prefix, "/docs/");
-    assert_eq!(scope.exact, None);
+    assert_eq!(scope.exact.as_deref(), Some("/docs"));
 
+    assert!(is_within_crawl_scope("/docs", &scope));
+    assert!(is_within_crawl_scope("/docs/", &scope));
     assert!(is_within_crawl_scope("/docs/guide.md", &scope));
-    assert!(!is_within_crawl_scope("/docs", &scope));
+    assert!(!is_within_crawl_scope("/docsearch", &scope));
     assert!(!is_within_crawl_scope("/docsearch/x", &scope));
+
+    let multi = scope_of("https://example.com/docs///");
+    assert_eq!(multi.prefix, "/docs/");
+    assert_eq!(multi.exact.as_deref(), Some("/docs"));
+    assert!(is_within_crawl_scope("/docs", &multi));
+    assert!(is_within_crawl_scope("/docs/guide.md", &multi));
   }
 
   #[test]
@@ -1386,5 +1441,126 @@ mod tests {
     .unwrap();
     assert!(!result.allowed);
     assert_eq!(result.denial_reason.unwrap(), "EXTERNAL_LINK");
+  }
+
+  #[test]
+  fn test_filter_links_reports_matched_exclude_indices() {
+    let data = FilterLinksCall {
+      links: vec![
+        "https://example.com/ok".to_string(),
+        "https://example.com/admin/panel".to_string(),
+        "https://other.example.org/blocked".to_string(),
+      ],
+      limit: Some(10),
+      includes: vec![],
+      // Index 0 is invalid and skipped; indices 1 and 2 must keep their original positions.
+      excludes: vec![
+        "[unclosed".to_string(),
+        "^/admin".to_string(),
+        r"other\.example\.org".to_string(),
+      ],
+      ignore_robots_txt: true,
+      robots_txt: "".to_string(),
+      max_depth: 10,
+      base_url: "https://example.com".to_string(),
+      initial_url: "https://example.com".to_string(),
+      regex_on_full_url: false,
+      allow_backward_crawling: true,
+      allow_external_content_links: true,
+      allow_subdomains: false,
+      robots_user_agent: None,
+    };
+
+    let result = filter_links(data).unwrap();
+    assert_eq!(result.links, vec!["https://example.com/ok"]);
+    assert_eq!(
+      result.denial_reasons.get("https://example.com/admin/panel"),
+      Some(&"EXCLUDE_PATTERN".to_string())
+    );
+    assert_eq!(
+      result
+        .matched_exclude_indices
+        .get("https://example.com/admin/panel"),
+      Some(&1)
+    );
+    assert_eq!(
+      result
+        .denial_reasons
+        .get("https://other.example.org/blocked"),
+      Some(&"EXCLUDE_PATTERN".to_string())
+    );
+    assert_eq!(
+      result
+        .matched_exclude_indices
+        .get("https://other.example.org/blocked"),
+      Some(&2)
+    );
+    assert!(
+      !result
+        .matched_exclude_indices
+        .contains_key("https://example.com/ok")
+    );
+  }
+
+  #[test]
+  fn test_match_path_patterns_preserves_indices_and_handles_nested_quantifiers() {
+    let patterns = vec![
+      "[invalid".to_string(),
+      "^/(a+)+b$".to_string(),
+      "^/admin".to_string(),
+    ];
+    let long_non_match = format!("/{}!", "a".repeat(40));
+    let targets = vec![
+      long_non_match,
+      "/admin/users".to_string(),
+      "/aaaab".to_string(),
+    ];
+
+    let matches = match_path_patterns(patterns, targets);
+    assert_eq!(matches, vec![None, Some(2), Some(1)]);
+    assert_eq!(match_path_patterns(vec!["^/a".to_string()], vec![]), vec![]);
+    assert_eq!(
+      match_path_patterns(vec!["[invalid".to_string()], vec!["/a".to_string()]),
+      vec![None]
+    );
+  }
+
+  #[test]
+  fn test_filter_links_trailing_slash_seed_allows_canonical_path() {
+    let data = FilterLinksCall {
+      links: vec![
+        "https://example.com/docs".to_string(),
+        "https://example.com/docs/".to_string(),
+        "https://example.com/docs/guide".to_string(),
+        "https://example.com/docsearch".to_string(),
+      ],
+      limit: Some(10),
+      includes: vec![],
+      excludes: vec![],
+      ignore_robots_txt: true,
+      robots_txt: "".to_string(),
+      max_depth: 10,
+      base_url: "https://example.com".to_string(),
+      initial_url: "https://example.com/docs/".to_string(),
+      regex_on_full_url: false,
+      allow_backward_crawling: false,
+      allow_external_content_links: false,
+      allow_subdomains: false,
+      robots_user_agent: None,
+    };
+
+    let result = filter_links(data).unwrap();
+    assert_eq!(
+      result.links,
+      vec![
+        "https://example.com/docs",
+        "https://example.com/docs/",
+        "https://example.com/docs/guide",
+      ]
+    );
+    assert_eq!(
+      result.denial_reasons.get("https://example.com/docsearch"),
+      Some(&"BACKWARD_CRAWLING".to_string())
+    );
   }
 }

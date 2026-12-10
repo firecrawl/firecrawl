@@ -16,6 +16,7 @@ import {
   getRoutePattern,
 } from "../lib/http-metrics";
 import { z } from "zod";
+import { ERROR_CODE_FAULT_DOMAIN } from "../lib/error";
 import { UNSUPPORTED_SITE_MESSAGE } from "../lib/strings";
 import { lookup as lookupGeoIp } from "geoip-country";
 import { claimIdempotencyKey } from "../lib/idempotency";
@@ -484,7 +485,9 @@ export function requestTimingMiddleware(version: string) {
         errorCode = getErrorMetricCode(
           res,
           body,
-          candidate => activeService?.errors.classFor(candidate) !== undefined,
+          candidate =>
+            Object.hasOwn(ERROR_CODE_FAULT_DOMAIN, candidate) ||
+            activeService?.errors.classFor(candidate) !== undefined,
         );
         httpRequestErrorsTotal
           .labels(version, req.method, route, status, errorCode)

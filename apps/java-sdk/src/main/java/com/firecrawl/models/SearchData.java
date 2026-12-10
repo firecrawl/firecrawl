@@ -14,6 +14,7 @@ public class SearchData {
     private List<Map<String, Object>> web;
     private List<Map<String, Object>> news;
     private List<Map<String, Object>> images;
+    private List<Map<String, Object>> additionalResults;
 
     /** Web search results. */
     public List<Map<String, Object>> getWeb() { return web; }
@@ -27,11 +28,16 @@ public class SearchData {
     public List<Map<String, Object>> getImages() { return images; }
     public void setImages(List<Map<String, Object>> images) { this.images = images; }
 
+    /** Supplemental structured enrichment results. */
+    public List<Map<String, Object>> getAdditionalResults() { return additionalResults; }
+    public void setAdditionalResults(List<Map<String, Object>> additionalResults) { this.additionalResults = additionalResults; }
+
     @Override
     public String toString() {
         int webCount = web != null ? web.size() : 0;
         int newsCount = news != null ? news.size() : 0;
         int imageCount = images != null ? images.size() : 0;
-        return "SearchData{web=" + webCount + ", news=" + newsCount + ", images=" + imageCount + "}";
+        int additionalCount = additionalResults != null ? additionalResults.size() : 0;
+        return "SearchData{web=" + webCount + ", news=" + newsCount + ", images=" + imageCount + ", additionalResults=" + additionalCount + "}";
     }
 }

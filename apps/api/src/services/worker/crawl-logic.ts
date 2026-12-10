@@ -332,6 +332,7 @@ export async function finishCrawlSuper(job: FinishCrawlJob) {
         jobId: crawlId,
         webhook,
         v0: false,
+        zeroDataRetention,
       });
       if (sender) {
         if (sc.crawlerOptions !== null) {
