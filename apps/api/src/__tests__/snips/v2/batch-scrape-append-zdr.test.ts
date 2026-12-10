@@ -92,16 +92,33 @@ describe("v2 batch scrape append zero data retention", () => {
     expect(mocks.addScrapeJobs).not.toHaveBeenCalled();
   });
 
-  it("accepts an append onto a zero data retention batch", async () => {
-    mocks.getCrawl.mockResolvedValue(storedBatch(true));
+  it.each([
+    ["top-level and internal flags", storedBatch(true)],
+    [
+      "stored context only",
+      {
+        ...storedBatch(false),
+        ctx: { teamId: "team-1", zeroDataRetention: true },
+      },
+    ],
+  ])(
+    "keeps zero data retention on jobs appended to a batch flagged by its %s",
+    async (_, target) => {
+      mocks.getCrawl.mockResolvedValue(target);
 
-    const res = await append(false);
+      const res = await append(false);
 
-    expect(res.status).toBe(200);
-    expect(mocks.addScrapeJobs).toHaveBeenCalledTimes(1);
-    const [jobs] = mocks.addScrapeJobs.mock.calls[0];
-    expect(jobs[0].data).toMatchObject({
-      internalOptions: { zeroDataRetention: true },
-    });
-  });
+      expect(res.status).toBe(200);
+      expect(mocks.addScrapeJobs).toHaveBeenCalledTimes(1);
+      const [jobs] = mocks.addScrapeJobs.mock.calls[0];
+      expect(jobs[0].data).toMatchObject({
+        zeroDataRetention: true,
+        ctx: { zeroDataRetention: true },
+        internalOptions: {
+          zeroDataRetention: true,
+          ctx: { zeroDataRetention: true },
+        },
+      });
+    },
+  );
 });

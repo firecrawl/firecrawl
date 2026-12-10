@@ -228,6 +228,7 @@ export async function batchScrapeController(
   if (req.body.appendToId) {
     sc.ctx = blockCtx;
     sc.internalOptions.ctx = blockCtx;
+    sc.internalOptions.zeroDataRetention = blockCtx.zeroDataRetention === true;
     // Rolling-deploy compatibility dual-write alongside the ctx fallback.
     sc.internalOptions.threatProtection = contextThreatProtection(blockCtx);
     sc.internalOptions.bypassBilling = !shouldBill;
@@ -326,7 +327,7 @@ export async function batchScrapeController(
     data: {
       url: x,
       mode: "single_urls" as const,
-      ctx,
+      ctx: blockCtx,
       team_id: req.auth.team_id,
       crawlerOptions: null,
       scrapeOptions,
@@ -340,7 +341,7 @@ export async function batchScrapeController(
       v1: true,
       webhook: req.body.webhook,
       internalOptions: sc.internalOptions,
-      zeroDataRetention,
+      zeroDataRetention: blockCtx.zeroDataRetention === true,
       apiKeyId: req.acuc?.api_key_id ?? null,
     },
     priority: jobPriority,
