@@ -78,6 +78,7 @@ export async function batchScrapeController(
   if (
     appendTarget &&
     zeroDataRetention &&
+    appendTarget.ctx?.zeroDataRetention !== true &&
     appendTarget.zeroDataRetention !== true &&
     appendTarget.internalOptions?.zeroDataRetention !== true
   ) {
