@@ -431,20 +431,21 @@ app.use(
       req.ctx?.zeroDataRetention !== false ||
       req.acuc?.flags?.forceZDR === true ||
       bodyZdr;
+    const teamId = req.ctx?.teamId ?? req.caller?.teamId ?? req.acuc?.team_id;
     recordError(err, {
       source: "http",
       zdr: isZdr,
       route: getRoutePattern(req) ?? path,
       errorId: id,
-      teamId: req.ctx?.teamId ?? req.caller?.teamId ?? req.acuc?.team_id,
+      teamId,
       statusCode: 500,
     });
 
     if (isZdr) {
       logger.error("Error occurred in request! -- ID " + id, {
         errorId: id,
-        teamId: req.acuc?.team_id,
-        team_id: req.acuc?.team_id,
+        teamId,
+        team_id: teamId,
       });
     } else {
       logger.error(
@@ -453,8 +454,8 @@ app.use(
           error: err,
           errorId: id,
           path,
-          teamId: req.acuc?.team_id,
-          team_id: req.acuc?.team_id,
+          teamId,
+          team_id: teamId,
         },
       );
     }
