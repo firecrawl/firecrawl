@@ -1,10 +1,12 @@
 import { Writable } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger, format, transports } from "winston";
 import { z } from "zod";
 import { baseScrapeOptions } from "../controllers/v2/types";
 import type { StoredCrawl } from "./crawl-redis";
 import { lockURL, lockURLs } from "./crawl-redis";
+
+const failure = vi.hoisted(() => ({ mode: "reject" }));
 
 vi.mock("./crawl-state-store", () => {
   const failingRedis = {
@@ -12,8 +14,11 @@ vi.mock("./crawl-state-store", () => {
       sadd() {},
       expire() {},
       length: 0,
-      exec: async () => {
-        throw new Error("redis down");
+      exec: async (): Promise<Array<[Error | null, unknown]>> => {
+        if (failure.mode === "reject") {
+          throw new Error("redis down");
+        }
+        return [[new Error("command failed"), null]];
       },
     }),
   };
@@ -52,9 +57,18 @@ const crawl = (zeroDataRetention: boolean): StoredCrawl => ({
   zeroDataRetention,
 });
 
-describe.each([true, false])(
-  "URL lock failure logs carry zeroDataRetention=%s",
-  zeroDataRetention => {
+describe.each([
+  { mode: "reject", zeroDataRetention: true },
+  { mode: "reject", zeroDataRetention: false },
+  { mode: "command-error", zeroDataRetention: true },
+  { mode: "command-error", zeroDataRetention: false },
+])(
+  "URL lock failure logs ($mode) carry zeroDataRetention=$zeroDataRetention",
+  ({ mode, zeroDataRetention }) => {
+    beforeEach(() => {
+      failure.mode = mode;
+    });
+
     it("lockURL", async () => {
       const { logger, lines } = capturingLogger();
       await expect(
