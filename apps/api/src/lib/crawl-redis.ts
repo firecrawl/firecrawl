@@ -780,7 +780,14 @@ export async function lockURL(
   sc: StoredCrawl,
   url: string,
   __logger: Logger = _logger,
+  callerZeroDataRetention = false,
 ): Promise<boolean> {
+  const zeroDataRetention =
+    crawlContext(sc).zeroDataRetention || callerZeroDataRetention;
+  // Only ever add the flag: a ZDR caller's logger must stay suppressed.
+  const logger = zeroDataRetention
+    ? __logger.child({ zeroDataRetention: true })
+    : __logger;
   return await withSpan(
     "firecrawl-redis-lock-url",
     async span => {
@@ -836,7 +843,7 @@ export async function lockURL(
         }
         lastError = attemptError;
 
-        __logger.error("Redis pipeline command failed", {
+        logger.error("Redis pipeline command failed", {
           module: "crawl-redis",
           method: "lockURL",
           crawlId: id,
@@ -887,7 +894,7 @@ export async function lockURL(
           }
           uniqueLastError = attemptError;
 
-          __logger.error("Redis pipeline command failed", {
+          logger.error("Redis pipeline command failed", {
             module: "crawl-redis",
             method: "lockURL",
             crawlId: id,
@@ -925,7 +932,7 @@ export async function lockURL(
               break;
             }
 
-            __logger.error("Redis pipeline command failed", {
+            logger.error("Redis pipeline command failed", {
               module: "crawl-redis",
               method: "lockURL",
               crawlId: id,
@@ -947,7 +954,7 @@ export async function lockURL(
       setSpanAttributes(span, { "crawl.url_locked": res });
       return res;
     },
-    { zeroDataRetention: crawlContext(sc).zeroDataRetention },
+    { zeroDataRetention },
   );
 }
 
@@ -969,6 +976,7 @@ export async function lockURLs(
     module: "crawl-redis",
     method: "lockURLs",
     teamId: sc.team_id,
+    ...(crawlContext(sc).zeroDataRetention && { zeroDataRetention: true }),
   });
 
   // Add to visited_unique set
@@ -1064,6 +1072,7 @@ export async function lockURLsIndividually(
   id: string,
   sc: StoredCrawl,
   jobs: Array<{ id: string; url: string }>,
+  zeroDataRetention = false,
 ) {
   const out: typeof jobs = [];
   if (jobs.length === 0) {
@@ -1088,7 +1097,7 @@ export async function lockURLsIndividually(
         break;
       }
     }
-    if (await lockURL(id, sc, job.url)) {
+    if (await lockURL(id, sc, job.url, _logger, zeroDataRetention)) {
       out.push(job);
       remainingLimit--;
     }

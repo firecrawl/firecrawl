@@ -374,6 +374,7 @@ export async function batchScrapeController(
       jobId: id,
       webhook: req.body.webhook,
       v0: false,
+      zeroDataRetention: blockCtx.zeroDataRetention === true,
     });
     await sender?.send(WebhookEvent.BATCH_SCRAPE_STARTED, { success: true });
   }
