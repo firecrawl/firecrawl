@@ -435,7 +435,7 @@ app.use(
     recordError(err, {
       source: "http",
       zdr: isZdr,
-      route: getRoutePattern(req) ?? path,
+      route: isZdr ? getMatchedRoutePattern(req) : getRoutePattern(req),
       errorId: id,
       teamId,
       statusCode: 500,
