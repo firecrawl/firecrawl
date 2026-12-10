@@ -1,5 +1,27 @@
 ## CHANGELOG
 
+## [2.23.0] - 2026-11-30
+
+### Added
+
+- `ScrapeOptions::video_options` takes `VideoOptions` with an optional
+  `max_resolution` (`VideoMaxResolution`, 144p to 2160p) that caps the video
+  rendition height. It is sent as `maxResolution` on the video format object
+  and omitted when unset, which returns best quality.
+
+## [2.22.0] - 2026-11-17
+
+### Added
+
+- `ProductVariant` includes optional `gtin`, `mpn` and `condition`.
+
+### Changed
+
+- `ProductAvailability::in_stock` is now `Option<bool>`. It is `None` when the
+  page does not state whether the product is in stock, including when the key
+  is missing. Code that reads it as a `bool` must handle `None`, which means
+  unknown stock.
+
 ## [2.21.10] - 2026-11-04
 
 ### Added

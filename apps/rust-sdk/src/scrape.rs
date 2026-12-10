@@ -8,6 +8,7 @@ use crate::client::Client;
 use crate::types::{
     fold_format_options, unfold_format_options, Action, AttributeSelector, ChangeTrackingOptions,
     Document, Format, JsonOptions, LocationConfig, ProfileConfig, ProxyType, ScreenshotOptions,
+    VideoOptions,
 };
 use crate::{AuditMetadata, FirecrawlError};
 
@@ -108,6 +109,9 @@ pub struct ScrapeOptions {
 
     /// Attribute selectors for extraction.
     pub attribute_selectors: Option<Vec<AttributeSelector>>,
+
+    /// Video format options. Setting them adds the video format when it is not listed.
+    pub video_options: Option<VideoOptions>,
 
     /// Enable Alexandria domain-tool discovery for this scrape.
     pub domain_tools: Option<bool>,
@@ -746,6 +750,39 @@ mod tests {
     }
 
     #[test]
+    fn test_video_options_serialize_max_resolution() {
+        let options = ScrapeOptions {
+            formats: Some(vec![Format::Video]),
+            video_options: Some(VideoOptions {
+                max_resolution: Some(crate::VideoMaxResolution::P480),
+            }),
+            ..Default::default()
+        };
+
+        let payload = serde_json::to_value(&options).unwrap();
+        assert_eq!(
+            payload["formats"],
+            json!([{ "type": "video", "maxResolution": "480p" }])
+        );
+        assert!(payload.get("videoOptions").is_none());
+
+        let restored: ScrapeOptions = serde_json::from_value(payload).unwrap();
+        assert_eq!(
+            restored.video_options.and_then(|o| o.max_resolution),
+            Some(crate::VideoMaxResolution::P480)
+        );
+
+        let plain = ScrapeOptions {
+            formats: Some(vec![Format::Video]),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(plain).unwrap()["formats"],
+            json!(["video"])
+        );
+    }
+
+    #[test]
     fn test_json_options_serialize_as_json_format() {
         let options = ScrapeOptions {
             formats: Some(vec![Format::Markdown, Format::Json]),
@@ -1001,6 +1038,25 @@ mod tests {
 
         assert!(document.markdown.is_some());
         assert!(document.markdown.unwrap().contains("Example Domain"));
+        mock.assert();
+    }
+
+    #[tokio::test]
+    async fn test_scrape_injects_sdk_origin() {
+        let mut server = mockito::Server::new_async().await;
+
+        let mock = server
+            .mock("POST", "/v2/scrape")
+            .match_body(mockito::Matcher::PartialJson(json!({
+                "origin": format!("rust-sdk@{}", env!("CARGO_PKG_VERSION"))
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({ "success": true, "data": { "markdown": "# ok" } }).to_string())
+            .create();
+
+        let client = Client::new_selfhosted(server.url(), Some("test_key")).unwrap();
+        client.scrape("https://example.com", None).await.unwrap();
         mock.assert();
     }
 

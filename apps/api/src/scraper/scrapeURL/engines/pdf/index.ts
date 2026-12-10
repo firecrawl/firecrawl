@@ -1,10 +1,11 @@
-import { Meta } from "../..";
+import type { Meta } from "../..";
 import { config } from "../../../../config";
-import { EngineScrapeResult } from "..";
+import type { EngineScrapeResult } from "..";
 import {
   downloadFile,
   fetchFileGuardingProxyFailure,
   fetchFileToBuffer,
+  fileSizeLimitReason,
 } from "../utils/downloadFile";
 import { safeMarkdownToHtml } from "./markdownToHtml";
 import {
@@ -53,11 +54,18 @@ export {
 export function getIneligibleReason(
   result: Awaited<ReturnType<typeof processPdf>>,
 ): string | null {
-  if (result.pdfType !== "TextBased") return `pdfType=${result.pdfType}`;
-  if (result.confidence < 0.95) return `confidence=${result.confidence}`;
-  if (result.isComplex) return "complex layout (tables/columns)";
-  if (!result.markdown?.length)
+  if (result.pdfType !== "TextBased") {
+    return `pdfType=${result.pdfType}`;
+  }
+  if (result.confidence < 0.95) {
+    return `confidence=${result.confidence}`;
+  }
+  if (result.isComplex) {
+    return "complex layout (tables/columns)";
+  }
+  if (!result.markdown?.length) {
     return "empty markdown (unexpected for TextBased)";
+  }
   return null;
 }
 
@@ -86,11 +94,11 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
   if (
     hasFilePrefetchEngine() &&
     meta.internalOptions.forceEngine === undefined &&
-    meta.pdfPrefetch == null
+    (meta.pdfPrefetch === undefined || meta.pdfPrefetch === null)
   ) {
     if (
-      meta.documentPrefetch != null ||
-      meta.imagePrefetch != null ||
+      (meta.documentPrefetch !== undefined && meta.documentPrefetch !== null) ||
+      (meta.imagePrefetch !== undefined && meta.imagePrefetch !== null) ||
       !meta.featureFlags.has("pdf")
     ) {
       throw new EngineUnsuccessfulError("pdf");
@@ -103,7 +111,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
   const mode: PDFMode = getPDFMode(meta.options.parsers);
 
   const prefetch =
-    meta.pdfPrefetch != null
+    meta.pdfPrefetch !== undefined && meta.pdfPrefetch !== null
       ? await completeTruncatedHandoff(
           meta,
           meta.pdfPrefetch,
@@ -117,7 +125,9 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
       try {
         const prefetchSize = (await stat(prefetch.filePath)).size;
         if (prefetchSize > PDF_DOWNLOAD_MAX_FILE_SIZE) {
-          throw new UnsupportedFileError("File exceeds size limit");
+          throw new UnsupportedFileError(
+            fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
+          );
         }
         const content = (await readFile(prefetch.filePath)).toString("base64");
         consumed = true;
@@ -133,7 +143,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
         if (consumed || prefetch !== meta.pdfPrefetch) {
           try {
             await unlink(prefetch.filePath);
-          } catch (error) {
+          } catch (error: unknown) {
             meta.logger?.warn("Failed to clean up temporary PDF file", {
               error,
               tempFilePath: prefetch.filePath,
@@ -156,7 +166,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
     );
 
     if (!isPdfBuffer(file.buffer)) {
-      if (meta.pdfPrefetch == null) {
+      if (meta.pdfPrefetch === undefined || meta.pdfPrefetch === null) {
         if (!meta.featureFlags.has("pdf")) {
           throw new EngineUnsuccessfulError("pdf");
         }
@@ -208,7 +218,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
     }
 
     if (!isPdfBuffer(header.subarray(0, headerBytesRead))) {
-      if (meta.pdfPrefetch == null) {
+      if (meta.pdfPrefetch === undefined || meta.pdfPrefetch === null) {
         if (!meta.featureFlags.has("pdf")) {
           throw new EngineUnsuccessfulError("pdf");
         }
@@ -269,7 +279,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
         ) {
           throw new PDFOCRRequiredError(detection.pdfType);
         }
-      } catch (error) {
+      } catch (error: unknown) {
         if (
           error instanceof PDFOCRRequiredError ||
           error instanceof AbortManagerThrownError
@@ -351,7 +361,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
           );
           result = { markdown: pdfResult.markdown, html };
         }
-      } catch (error) {
+      } catch (error: unknown) {
         if (
           error instanceof PDFOCRRequiredError ||
           error instanceof AbortManagerThrownError
@@ -414,7 +424,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
   } finally {
     try {
       await unlink(tempFilePath);
-    } catch (error) {
+    } catch (error: unknown) {
       meta.logger?.warn("Failed to clean up temporary PDF file", {
         error,
         tempFilePath,
@@ -424,5 +434,5 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
 }
 
 export function pdfMaxReasonableTime(_meta: Meta): number {
-  return 120000;
+  return 120_000;
 }
