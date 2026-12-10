@@ -94,7 +94,7 @@ def scrape(
         return Document(**normalized)
 
 
-MAX_ALEXANDRIA_CALLS = 10
+MAX_ALEXANDRIA_CALLS = 20
 # Matches the API's default and maximum execution timeout for Alexandria calls.
 MAX_ALEXANDRIA_TIMEOUT_MS = 120_000
 # Extra time for the API to deliver a response after its execution deadline.

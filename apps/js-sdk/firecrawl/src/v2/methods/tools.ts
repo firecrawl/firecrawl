@@ -13,7 +13,7 @@ import {
   throwForBadResponse,
 } from "../utils/errorHandler";
 
-const ALEXANDRIA_MAX_CALLS = 10;
+const ALEXANDRIA_MAX_CALLS = 20;
 // Matches the API's default and maximum execution timeout for Alexandria calls.
 const ALEXANDRIA_MAX_TIMEOUT_MS = 120_000;
 // Extra time for the API to deliver a response after its execution deadline.
