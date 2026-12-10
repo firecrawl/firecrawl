@@ -14,7 +14,8 @@ vi.mock("../../../services/redis", () => {
     return added;
   };
   return {
-    redisEvictConnection: {
+    redisCrawlStateFallbackConnection: undefined,
+    redisCrawlStateConnection: {
       sadd: async (key: string, value: string) => sadd(key, value),
       expire: async () => 1,
       pipeline: () => {

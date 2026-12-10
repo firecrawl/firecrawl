@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({ sets: new Map<string, Set<string>>() }));
 
 vi.mock("../services/redis", () => ({
-  redisEvictConnection: {
+  redisCrawlStateFallbackConnection: undefined,
+  redisCrawlStateConnection: {
     pipeline: () => {
       const commands: Array<() => number> = [];
       const pipeline = {
