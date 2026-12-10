@@ -75,13 +75,11 @@ export async function batchScrapeController(
   }
   // The appended jobs inherit the target's options, so a zero data retention
   // request must never join a batch that retains data.
-  if (
-    appendTarget &&
-    zeroDataRetention &&
-    appendTarget.ctx?.zeroDataRetention !== true &&
-    appendTarget.zeroDataRetention !== true &&
-    appendTarget.internalOptions?.zeroDataRetention !== true
-  ) {
+  const appendTargetZeroDataRetention =
+    appendTarget?.ctx?.zeroDataRetention === true ||
+    appendTarget?.zeroDataRetention === true ||
+    appendTarget?.internalOptions?.zeroDataRetention === true;
+  if (appendTarget && zeroDataRetention && !appendTargetZeroDataRetention) {
     return res.status(400).json({
       success: false,
       error:
@@ -122,7 +120,7 @@ export async function batchScrapeController(
   });
 
   const blockCtx: RequestContext =
-    appendTarget?.zeroDataRetention === true && !ctx.zeroDataRetention
+    appendTargetZeroDataRetention && !ctx.zeroDataRetention
       ? { ...ctx, zeroDataRetention: true }
       : ctx;
   const shouldCheckBlocklist = !req.requestBlocklistChecked;
