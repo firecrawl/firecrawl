@@ -3,15 +3,6 @@
 
 export const NOT_A_VENDOR = "not a vendor";
 
-/** Third-party services core can send request data to. */
-export const VENDORS = [
-  "openai",
-  "ollama",
-  "wikimedia-enterprise",
-  "duckduckgo",
-  "searxng",
-] as const;
-
 type Reviewed = Readonly<
   Record<string, readonly [vendor: string, reason: string]>
 >;
@@ -29,14 +20,19 @@ export const DEPENDENCIES = {
   "@dqbd/tiktoken": ["not a vendor", "local token counting"],
   "@mendable/firecrawl-rs": ["not a vendor", "local native helpers"],
   "@opentelemetry/api": ["not a vendor", "local tracing API"],
+  "@opentelemetry/api-logs": ["not a vendor", "local logging API"],
+  "@opentelemetry/exporter-logs-otlp-proto": [
+    "not a vendor",
+    "exports logs to the operator's OTLP endpoint",
+  ],
   "@opentelemetry/exporter-trace-otlp-proto": [
     "not a vendor",
     "exports traces to the operator's OTLP endpoint",
   ],
   "@opentelemetry/resources": ["not a vendor", "local tracing setup"],
   "@opentelemetry/sdk-trace-node": ["not a vendor", "local tracing setup"],
+  "@opentelemetry/sdk-logs": ["not a vendor", "local logging setup"],
   "@opentelemetry/semantic-conventions": ["not a vendor", "tracing constants"],
-  "@types/ws": ["not a vendor", "type definitions"],
   ai: [
     "not a vendor",
     "model-agnostic AI SDK; providers are reviewed separately",
@@ -84,14 +80,12 @@ export const DEPENDENCIES = {
   "tough-cookie": ["not a vendor", "local cookie jar"],
   turndown: ["not a vendor", "local HTML to Markdown conversion"],
   typescript: ["not a vendor", "compiler"],
-  "typescript-7": ["not a vendor", "compiler"],
   undici: [
     "not a vendor",
     "HTTP client for target sites and operator services",
   ],
   uuid: ["not a vendor", "local id generation"],
   winston: ["not a vendor", "local logging"],
-  ws: ["not a vendor", "WebSocket client and server"],
   xml2js: ["not a vendor", "local XML parsing"],
   zod: ["not a vendor", "local schema validation"],
 } as const satisfies Reviewed;
@@ -161,6 +155,10 @@ export const ENV_KEYS = {
   OPENAI_API_KEY: ["openai", "key for the OpenAI-compatible model API"],
   OPENAI_BASE_URL: ["openai", "base URL for the OpenAI-compatible model API"],
   OTEL_EXPORTER_OTLP_ENDPOINT: ["not a vendor", "operator's tracing collector"],
+  OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: [
+    "not a vendor",
+    "operator's log collector",
+  ],
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: [
     "not a vendor",
     "operator's tracing collector",
