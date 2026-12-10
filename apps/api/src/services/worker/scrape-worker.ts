@@ -731,7 +731,7 @@ async function processJob(
                   sc,
                   link,
                   logger,
-                  ctx.zeroDataRetention,
+                  ctx.zeroDataRetention || crawler.zeroDataRetention === true,
                 )
               ) {
                 remainingLimit--;
