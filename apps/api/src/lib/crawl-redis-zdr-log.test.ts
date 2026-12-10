@@ -58,48 +58,48 @@ const crawl = (zeroDataRetention: boolean): StoredCrawl => ({
 });
 
 describe.each([
-  { mode: "reject", zeroDataRetention: true },
-  { mode: "reject", zeroDataRetention: false },
-  { mode: "command-error", zeroDataRetention: true },
-  { mode: "command-error", zeroDataRetention: false },
+  { mode: "reject", parent: false, stored: true, expected: true },
+  { mode: "reject", parent: false, stored: false, expected: false },
+  { mode: "reject", parent: true, stored: false, expected: true },
+  { mode: "command-error", parent: false, stored: true, expected: true },
+  { mode: "command-error", parent: false, stored: false, expected: false },
+  { mode: "command-error", parent: true, stored: false, expected: true },
 ])(
-  "URL lock failure logs ($mode) carry zeroDataRetention=$zeroDataRetention",
-  ({ mode, zeroDataRetention }) => {
+  "URL lock failure logs ($mode, ZDR caller=$parent, ZDR crawl=$stored)",
+  ({ mode, parent, stored, expected }) => {
     beforeEach(() => {
       failure.mode = mode;
     });
 
-    it("lockURL", async () => {
+    async function failureLines(
+      lock: (
+        logger: ReturnType<typeof capturingLogger>["logger"],
+      ) => Promise<boolean>,
+    ) {
       const { logger, lines } = capturingLogger();
       await expect(
-        lockURL(
-          "crawl-1",
-          crawl(zeroDataRetention),
-          "https://example.com/a",
-          logger,
-        ),
+        lock(parent ? logger.child({ zeroDataRetention: true }) : logger),
       ).rejects.toThrow();
       const failures = lines.filter(x => x.level === "error");
       expect(failures.length).toBeGreaterThan(0);
+      return failures;
+    }
+
+    it("lockURL", async () => {
+      const failures = await failureLines(logger =>
+        lockURL("crawl-1", crawl(stored), "https://example.com/a", logger),
+      );
       for (const line of failures) {
-        expect(line.zeroDataRetention).toBe(zeroDataRetention);
+        expect(line.zeroDataRetention === true).toBe(expected);
       }
     });
 
     it("lockURLs", async () => {
-      const { logger, lines } = capturingLogger();
-      await expect(
-        lockURLs(
-          "crawl-1",
-          crawl(zeroDataRetention),
-          ["https://example.com/a"],
-          logger,
-        ),
-      ).rejects.toThrow();
-      const failures = lines.filter(x => x.level === "error");
-      expect(failures.length).toBeGreaterThan(0);
+      const failures = await failureLines(logger =>
+        lockURLs("crawl-1", crawl(stored), ["https://example.com/a"], logger),
+      );
       for (const line of failures) {
-        expect(line.zeroDataRetention).toBe(zeroDataRetention);
+        expect(line.zeroDataRetention === true).toBe(expected);
       }
     });
   },

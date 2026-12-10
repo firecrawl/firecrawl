@@ -1431,7 +1431,14 @@ async function processKickoffJob(
     );
 
     logger.debug("Locking URL...");
-    await lockURL(job.data.crawl_id, sc, job.data.url);
+    const kickoffZeroDataRetention =
+      ctx.zeroDataRetention || crawler.zeroDataRetention === true;
+    await lockURL(
+      job.data.crawl_id,
+      sc,
+      job.data.url,
+      logger.child({ zeroDataRetention: kickoffZeroDataRetention }),
+    );
     const jobId = uuidv7();
     logger.debug("Adding scrape job to Redis...", { jobId });
     await addScrapeJob(
@@ -1479,8 +1486,7 @@ async function processKickoffJob(
         jobId: job.data.crawl_id,
         webhook: job.data.webhook,
         v0: Boolean(!job.data.v1),
-        zeroDataRetention:
-          ctx.zeroDataRetention || crawler.zeroDataRetention === true,
+        zeroDataRetention: kickoffZeroDataRetention,
       });
       if (sender) {
         void sender.send(WebhookEvent.CRAWL_STARTED, { success: true });
@@ -1529,7 +1535,9 @@ async function processKickoffJob(
       sc,
       crawler,
       job.data.url,
-      ctx,
+      kickoffZeroDataRetention && !ctx.zeroDataRetention
+        ? { ...ctx, zeroDataRetention: true }
+        : ctx,
     );
 
     indexLinks = await applyCrawlLinksHook(indexLinks, {

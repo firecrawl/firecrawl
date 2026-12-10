@@ -782,7 +782,10 @@ export async function lockURL(
   __logger: Logger = _logger,
 ): Promise<boolean> {
   const zeroDataRetention = crawlContext(sc).zeroDataRetention;
-  const logger = __logger.child({ zeroDataRetention });
+  // Only ever add the flag: a ZDR caller's logger must stay suppressed.
+  const logger = zeroDataRetention
+    ? __logger.child({ zeroDataRetention: true })
+    : __logger;
   return await withSpan(
     "firecrawl-redis-lock-url",
     async span => {
@@ -971,7 +974,7 @@ export async function lockURLs(
     module: "crawl-redis",
     method: "lockURLs",
     teamId: sc.team_id,
-    zeroDataRetention: crawlContext(sc).zeroDataRetention,
+    ...(crawlContext(sc).zeroDataRetention && { zeroDataRetention: true }),
   });
 
   // Add to visited_unique set
