@@ -36,7 +36,14 @@ import { z } from "zod";
 import {
   generateCompletions,
   generateCrawlerOptionsFromPrompt,
+  performSummary,
 } from "./llmExtract";
+import type { Meta } from "..";
+import {
+  applyScrapeOptionsDefaults,
+  scrapeOptions,
+} from "../../../controllers/v2/types";
+import { AbortManager } from "../lib/abortManager";
 import { CostTracking } from "../../../lib/cost-tracking";
 import { coreLlmProviders } from "../../../lib/generic-ai";
 import { jsonRecordSchema } from "../../../lib/json-types";
@@ -103,6 +110,37 @@ function lastCallTelemetry() {
   return {
     functionId: parsed.data.functionId,
     metadata: parsed.data.metadata,
+  };
+}
+
+const telemetryEnabledSchema = z.object({ isEnabled: z.boolean() });
+
+function lastCallTelemetryEnabled(): boolean {
+  return telemetryEnabledSchema.parse(lastCall().telemetry).isEnabled;
+}
+
+function makeSummaryMeta(zeroDataRetention: boolean): Meta {
+  return {
+    id: "test-scrape",
+    url: "https://example.com",
+    ctx: { teamId: "test-team", zeroDataRetention },
+    state: {},
+    options: {
+      ...applyScrapeOptionsDefaults(scrapeOptions.parse({})),
+      formats: [{ type: "summary" }],
+    },
+    internalOptions: { zeroDataRetention, teamId: "test-team", orgId: null },
+    logger: noopLogger,
+    abort: new AbortManager(),
+    featureFlags: new Set(),
+    mock: null,
+    imageOcrEnabled: async () => false,
+    pdfPrefetch: undefined,
+    documentPrefetch: undefined,
+    imagePrefetch: undefined,
+    fetchPrefetch: undefined,
+    costTracking: new CostTracking(),
+    threatDecisions: [],
   };
 }
 
@@ -319,5 +357,50 @@ describe("generateCompletions telemetry metadata", () => {
       jobKind: "monitor",
       feature: "monitor_search_judge",
     });
+  });
+});
+
+describe("performSummary zero data retention", () => {
+  beforeEach(() => {
+    mocks.generateObject.mockImplementationOnce(async () => ({
+      object: { summary: "A short summary." },
+      usage: { inputTokens: 1, outputTokens: 1 },
+    }));
+  });
+
+  it("summarizes with telemetry off under zero data retention", async () => {
+    const document = await performSummary(makeSummaryMeta(true), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.summary).toBe("A short summary.");
+    expect(document.warning).toBeUndefined();
+    expect(lastCallTelemetryEnabled()).toBe(false);
+  });
+
+  it("keeps telemetry on without zero data retention", async () => {
+    const document = await performSummary(makeSummaryMeta(false), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.summary).toBe("A short summary.");
+    expect(lastCallTelemetryEnabled()).toBe(true);
+  });
+});
+
+describe("performSummary failure", () => {
+  it("keeps the page and adds a warning when the model call fails", async () => {
+    mocks.generateObject.mockRejectedValueOnce(new Error("upstream failed"));
+
+    const document = await performSummary(makeSummaryMeta(true), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.markdown).toBe("# Page\n\nSome content.");
+    expect(document.summary).toBeUndefined();
+    expect(document.warning).toContain("Summary generation failed");
   });
 });
