@@ -236,13 +236,16 @@ function appFrames(error: unknown): Array<string> {
   if (!(error instanceof Error) || typeof error.stack !== "string") {
     return [];
   }
-  const header = String(error);
-  if (!error.stack.startsWith(header)) {
+  const header = safeToString(error);
+  const rest = error.stack.startsWith(header)
+    ? error.stack.slice(header.length)
+    : "";
+  if (!rest.startsWith("\n    at ")) {
     return [];
   }
   const root = process.cwd() + "/";
   const frames: Array<string> = [];
-  for (const line of error.stack.slice(header.length).split("\n")) {
+  for (const line of rest.split("\n")) {
     const match = STRICT_FRAME.exec(line);
     const location = match?.[2] ?? match?.[3];
     if (
