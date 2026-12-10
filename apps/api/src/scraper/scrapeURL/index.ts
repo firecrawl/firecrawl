@@ -1407,13 +1407,13 @@ export async function scrapeURL(
       if (zeroDataRetention) {
         options.skipTlsVerification = false;
         // Downstream checks read either flag, so both must agree.
-        internalOptions = {
-          ...internalOptions,
-          zeroDataRetention: true,
-          ...(internalOptions.ctx
-            ? { ctx: { ...internalOptions.ctx, zeroDataRetention: true } }
-            : {}),
-        };
+        internalOptions = { ...internalOptions, zeroDataRetention: true };
+        if (internalOptions.ctx) {
+          internalOptions.ctx = {
+            ...internalOptions.ctx,
+            zeroDataRetention: true,
+          };
+        }
       }
 
       const meta = await buildMetaObject(
