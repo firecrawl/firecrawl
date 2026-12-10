@@ -18,8 +18,8 @@ import {
   HOSTS,
   NOT_A_VENDOR,
   TEST_ONLY_DEPENDENCIES,
-  VENDORS,
 } from "./reviewed-vendors.mts";
+import { VENDORS } from "../src/lib/vendor-registry.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const SRC = join(ROOT, "src");
@@ -58,7 +58,7 @@ function where(node: ts.Node): string {
 
 const problems: Array<string> = [];
 
-const vendorIds = new Set<string>([NOT_A_VENDOR, ...VENDORS]);
+const vendorIds = new Set<string>([NOT_A_VENDOR, ...Object.keys(VENDORS)]);
 const usedVendorIds = new Set<string>();
 function checkReviewed(
   list: string,
@@ -77,7 +77,7 @@ function checkReviewed(
 checkReviewed("DEPENDENCIES", DEPENDENCIES);
 checkReviewed("HOSTS", HOSTS);
 checkReviewed("ENV_KEYS", ENV_KEYS);
-for (const vendor of VENDORS) {
+for (const vendor of Object.keys(VENDORS)) {
   if (!usedVendorIds.has(vendor)) {
     problems.push(`VENDORS: ${vendor} has no reviewed entry`);
   }
