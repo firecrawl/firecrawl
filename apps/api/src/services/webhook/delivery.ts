@@ -77,6 +77,7 @@ export class WebhookSender {
       teamId: context.teamId,
       jobId: context.jobId,
       isV0: context.v0,
+      ...(context.zeroDataRetention ? { zeroDataRetention: true } : {}),
     });
   }
 

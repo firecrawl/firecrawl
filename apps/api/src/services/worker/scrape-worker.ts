@@ -665,6 +665,11 @@ async function processJob(
       }
 
       if (crawler && sc) {
+        const linkZeroDataRetention =
+          ctx.zeroDataRetention || crawler.zeroDataRetention === true;
+        const linkLogger = linkZeroDataRetention
+          ? logger.child({ zeroDataRetention: true })
+          : logger;
         if (!sc.cancelled) {
           const scCrawlerOptions = getStoredCrawlerOptions(sc);
           const baseUrl =
@@ -685,7 +690,7 @@ async function processJob(
               Infinity,
               maxDepth,
             );
-            logger.debug("Discovered " + links.links.length + " links...", {
+            linkLogger.debug("Discovered " + links.links.length + " links...", {
               linksLength: links.links.length,
             });
 
@@ -697,6 +702,7 @@ async function processJob(
                 crawlId: job.data.crawl_id,
                 ctx: {
                   ...ctx,
+                  zeroDataRetention: linkZeroDataRetention,
                   orgId: ctx.orgId ?? crawlContext(sc).orgId,
                 },
                 from: baseUrl,
@@ -730,8 +736,8 @@ async function processJob(
                   job.data.crawl_id,
                   sc,
                   link,
-                  logger,
-                  ctx.zeroDataRetention || crawler.zeroDataRetention === true,
+                  linkLogger,
+                  linkZeroDataRetention,
                 )
               ) {
                 remainingLimit--;
@@ -741,14 +747,14 @@ async function processJob(
                     discoveredPriorityCtx,
                     job.data.crawl_id ? 20 : 10,
                     error => {
-                      logger.error("Failed to determine job priority", {
+                      linkLogger.error("Failed to determine job priority", {
                         error,
                       });
                     },
                   ));
                 const jobId = uuidv7();
 
-                logger.debug(
+                linkLogger.debug(
                   "Determined job priority " +
                     jobPriority +
                     " for URL " +
@@ -795,8 +801,8 @@ async function processJob(
                   jobPriority,
                 );
 
-                await addCrawlJob(job.data.crawl_id, jobId, logger);
-                logger.debug("Added job for URL " + JSON.stringify(link), {
+                await addCrawlJob(job.data.crawl_id, jobId, linkLogger);
+                linkLogger.debug("Added job for URL " + JSON.stringify(link), {
                   jobPriority,
                   url: link,
                   newJobId: jobId,
