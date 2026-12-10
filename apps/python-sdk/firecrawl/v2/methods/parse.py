@@ -112,6 +112,10 @@ def _prepare_file_payload(
     resolved_filename = resolved_filename.strip()
     resolved_content_type = (
         content_type
+        # Python's own table first: on Windows guess_type() also reads the registry, where
+        # Excel maps .csv to application/vnd.ms-excel and Word maps .rtf to application/msword.
+        # strict=False adds Python's common types (.rtf on Python < 3.13).
+        or mimetypes.MimeTypes().guess_type(resolved_filename, strict=False)[0]
         or mimetypes.guess_type(resolved_filename)[0]
         or "application/octet-stream"
     )
