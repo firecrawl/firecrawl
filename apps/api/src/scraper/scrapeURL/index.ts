@@ -1396,14 +1396,22 @@ export async function scrapeURL(
   internalOptions: InternalOptions,
   costTracking: CostTracking,
 ): Promise<ScrapeUrlResponse> {
+  const zeroDataRetention =
+    internalOptions.ctx?.zeroDataRetention === true ||
+    internalOptions.zeroDataRetention === true;
+  if (zeroDataRetention) {
+    // Downstream checks read either flag, so both must agree.
+    internalOptions = { ...internalOptions, zeroDataRetention: true };
+    if (internalOptions.ctx) {
+      internalOptions.ctx = { ...internalOptions.ctx, zeroDataRetention: true };
+    }
+  }
+
   return withSpan(
     "scrape.pipeline",
     async span => {
       // ZDR always verifies TLS, for every engine, even when the request asks
       // to skip verification.
-      const zeroDataRetention =
-        internalOptions.ctx?.zeroDataRetention === true ||
-        internalOptions.zeroDataRetention === true;
       if (zeroDataRetention) {
         options.skipTlsVerification = false;
       }
@@ -2047,6 +2055,6 @@ export async function scrapeURL(
         return failedResponse;
       }
     },
-    { zeroDataRetention: internalOptions.zeroDataRetention },
+    { zeroDataRetention },
   );
 }

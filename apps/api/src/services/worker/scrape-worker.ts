@@ -665,6 +665,11 @@ async function processJob(
       }
 
       if (crawler && sc) {
+        const linkZeroDataRetention =
+          ctx.zeroDataRetention || crawler.zeroDataRetention === true;
+        const linkLogger = linkZeroDataRetention
+          ? logger.child({ zeroDataRetention: true })
+          : logger;
         if (!sc.cancelled) {
           const scCrawlerOptions = getStoredCrawlerOptions(sc);
           const baseUrl =
@@ -685,7 +690,7 @@ async function processJob(
               Infinity,
               maxDepth,
             );
-            logger.debug("Discovered " + links.links.length + " links...", {
+            linkLogger.debug("Discovered links", {
               linksLength: links.links.length,
             });
 
@@ -697,6 +702,7 @@ async function processJob(
                 crawlId: job.data.crawl_id,
                 ctx: {
                   ...ctx,
+                  zeroDataRetention: linkZeroDataRetention,
                   orgId: ctx.orgId ?? crawlContext(sc).orgId,
                 },
                 from: baseUrl,
@@ -725,7 +731,15 @@ async function processJob(
               if (remainingLimit <= 0) {
                 break;
               }
-              if (await lockURL(job.data.crawl_id, sc, link)) {
+              if (
+                await lockURL(
+                  job.data.crawl_id,
+                  sc,
+                  link,
+                  linkLogger,
+                  linkZeroDataRetention,
+                )
+              ) {
                 remainingLimit--;
                 const jobPriority =
                   discoveredJobPriority ??
@@ -733,14 +747,14 @@ async function processJob(
                     discoveredPriorityCtx,
                     job.data.crawl_id ? 20 : 10,
                     error => {
-                      logger.error("Failed to determine job priority", {
+                      linkLogger.error("Failed to determine job priority", {
                         error,
                       });
                     },
                   ));
                 const jobId = uuidv7();
 
-                logger.debug(
+                linkLogger.debug(
                   "Determined job priority " +
                     jobPriority +
                     " for URL " +
@@ -787,8 +801,8 @@ async function processJob(
                   jobPriority,
                 );
 
-                await addCrawlJob(job.data.crawl_id, jobId, logger);
-                logger.debug("Added job for URL " + JSON.stringify(link), {
+                await addCrawlJob(job.data.crawl_id, jobId, linkLogger);
+                linkLogger.debug("Added job for URL " + JSON.stringify(link), {
                   jobPriority,
                   url: link,
                   newJobId: jobId,
@@ -1431,7 +1445,19 @@ async function processKickoffJob(
     );
 
     logger.debug("Locking URL...");
-    await lockURL(job.data.crawl_id, sc, job.data.url);
+    const kickoffZeroDataRetention =
+      ctx.zeroDataRetention || crawler.zeroDataRetention === true;
+    const kickoffHookCtx: RequestContext =
+      kickoffZeroDataRetention && !ctx.zeroDataRetention
+        ? { ...ctx, zeroDataRetention: true }
+        : ctx;
+    await lockURL(
+      job.data.crawl_id,
+      sc,
+      job.data.url,
+      logger,
+      kickoffZeroDataRetention,
+    );
     const jobId = uuidv7();
     logger.debug("Adding scrape job to Redis...", { jobId });
     await addScrapeJob(
@@ -1479,6 +1505,7 @@ async function processKickoffJob(
         jobId: job.data.crawl_id,
         webhook: job.data.webhook,
         v0: Boolean(!job.data.v1),
+        zeroDataRetention: kickoffZeroDataRetention,
       });
       if (sender) {
         void sender.send(WebhookEvent.CRAWL_STARTED, { success: true });
@@ -1527,13 +1554,13 @@ async function processKickoffJob(
       sc,
       crawler,
       job.data.url,
-      ctx,
+      kickoffHookCtx,
     );
 
     indexLinks = await applyCrawlLinksHook(indexLinks, {
       crawlId: job.data.crawl_id,
       ctx: {
-        ...ctx,
+        ...kickoffHookCtx,
         orgId: ctx.orgId ?? crawlContext(sc).orgId,
       },
       from: job.data.url,
@@ -1593,6 +1620,7 @@ async function processKickoffJob(
         job.data.crawl_id,
         sc,
         jobs.map(x => ({ id: x.jobId, url: x.data.url })),
+        kickoffZeroDataRetention,
       );
       const lockedJobs = jobs.filter(x =>
         lockedIds.find(y => y.id === x.jobId),
@@ -1771,6 +1799,7 @@ async function processKickoffSitemapJob(
         job.data.crawl_id,
         sc,
         jobs.map(x => ({ id: x.jobId, url: x.data.url })),
+        ctx.zeroDataRetention || crawler.zeroDataRetention === true,
       );
       const winningIds = new Set(urls.map(x => x.id));
       await addCrawlJobs(

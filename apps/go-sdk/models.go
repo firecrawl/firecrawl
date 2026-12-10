@@ -807,14 +807,26 @@ type GetMonitorCheckOptions struct {
 	AutoPaginate *bool
 }
 
+// SearchAdditionalResult is a supplemental structured record returned alongside web search results.
+type SearchAdditionalResult struct {
+	Type        string                 `json:"type"`
+	URL         string                 `json:"url,omitempty"`
+	Title       string                 `json:"title,omitempty"`
+	Summary     string                 `json:"summary,omitempty"`
+	Attribution *string                `json:"attribution,omitempty"`
+	AsOf        *string                `json:"asOf,omitempty"`
+	Data        map[string]interface{} `json:"data"`
+}
+
 // SearchData represents the result of a search request.
 type SearchData struct {
-	Warning string                   `json:"warning,omitempty"`
-	Web     []map[string]interface{} `json:"web,omitempty"`
-	News    []map[string]interface{} `json:"news,omitempty"`
-	Images  []map[string]interface{} `json:"images,omitempty"`
-	Tools   []DiscoveredTool         `json:"tools,omitempty"`
-	Skills  []SkillCard              `json:"skills,omitempty"`
+	Warning           string                   `json:"warning,omitempty"`
+	Web               []map[string]interface{} `json:"web,omitempty"`
+	News              []map[string]interface{} `json:"news,omitempty"`
+	Images            []map[string]interface{} `json:"images,omitempty"`
+	Tools             []DiscoveredTool         `json:"tools,omitempty"`
+	Skills            []SkillCard              `json:"skills,omitempty"`
+	AdditionalResults []SearchAdditionalResult `json:"additionalResults,omitempty"`
 }
 
 // SkillCard is a short skill card from the skills search source.

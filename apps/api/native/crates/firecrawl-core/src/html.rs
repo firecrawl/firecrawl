@@ -1173,6 +1173,10 @@ fn transform_document_with(
     &Url::parse(&opts.url)?,
   )?)?;
 
+  while let Ok(x) = document.select_first("template") {
+    x.as_node().detach();
+  }
+
   if !opts.include_tags.is_empty() {
     let new_document = parse_html().one("<div></div>").document_node;
     let root = new_document
@@ -2326,5 +2330,37 @@ mod tests {
     let sibling_res = checked(&sibling_aside_in_rescued_nav, true);
     assert!(!sibling_res.main_content_misfired);
     assert!(sibling_res.text_before_chars > 0 && sibling_res.text_before_chars < 50);
+  }
+
+  #[test]
+  fn strips_inert_template_elements() {
+    let html = r#"<html><body>
+      <main><h1>Documentation</h1><p>Visible body content.</p></main>
+      <template id="app-config">{"settings":{"theme":"light"}}</template>
+      <template><p>Inert template markup</p></template>
+    </body></html>"#;
+
+    for only_main in [true, false] {
+      let out = transform(html, only_main);
+      assert!(out.contains("Visible body content."));
+      assert!(!out.contains("<template"));
+      assert!(!out.contains("settings"));
+      assert!(!out.contains("Inert template markup"));
+    }
+
+    let included = transform_html(TransformHtmlOptions {
+      html: html.to_string(),
+      url: "https://example.com".to_string(),
+      include_tags: vec!["p".to_string(), "template".to_string()],
+      exclude_tags: Vec::new(),
+      only_main_content: false,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+    })
+    .expect("transform_html should succeed");
+    assert!(included.contains("Visible body content."));
+    assert!(!included.contains("<template"));
+    assert!(!included.contains("settings"));
+    assert!(!included.contains("Inert template markup"));
   }
 }
