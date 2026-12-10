@@ -428,7 +428,7 @@ app.use(
       (req.body as { zeroDataRetention?: unknown }).zeroDataRetention === true;
     const isZdr =
       isZeroDataRetentionActive() ||
-      req.ctx?.zeroDataRetention === true ||
+      req.ctx?.zeroDataRetention !== false ||
       req.acuc?.flags?.forceZDR === true ||
       bodyZdr;
     recordError(err, {
