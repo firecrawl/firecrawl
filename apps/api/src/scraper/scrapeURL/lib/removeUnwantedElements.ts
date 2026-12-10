@@ -1,10 +1,14 @@
 // TODO: refactor
 
-import { AnyNode, Cheerio, load } from "cheerio"; // rustified
-import { ScrapeOptions } from "../../../controllers/v2/types";
-import { transformHtml } from "@mendable/firecrawl-rs";
+import type { AnyNode, Cheerio } from "cheerio";
+import { load } from "cheerio"; // rustified
+import type { ScrapeOptions } from "../../../controllers/v2/types";
+import type {
+  TransformHtmlCheckedResult,
+  TransformHtmlOptions,
+} from "@mendable/firecrawl-rs";
+import { transformHtml, transformHtmlChecked } from "@mendable/firecrawl-rs";
 import { logger } from "../../../lib/logger";
-import { queryOMCESignatures } from "../../../services/index";
 
 const excludeNonMainTags = [
   "header",
@@ -23,6 +27,7 @@ const excludeNonMainTags = [
   ".aside",
   "#sidebar",
   ".modal",
+  ".modal-container",
   ".popup",
   "#modal",
   ".overlay",
@@ -49,6 +54,7 @@ const excludeNonMainTags = [
   ".cookie",
   "#cookie",
   '[aria-label="Cookie consent" i]',
+  '[role="dialog"][aria-hidden="true"]',
   ".grecaptcha-badge",
   '[data-original-tag="iframe"][src*="google.com/recaptcha/"]',
   '[data-original-tag="iframe"][src*="recaptcha.net/recaptcha/"]',
@@ -63,8 +69,303 @@ const emptyNonMainFrames = [
   '[data-original-tag="iframe"][src*="youtube-nocookie.com/embed/"]',
 ];
 
+// CMS-declared main content containers: nothing inside them is stripped as non-main.
+const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
+
+// Headers inside main or article are section headers, not site-wide banners.
+const headerNonMainSelectors = new Set(["header", ".header", "#header"]);
+const headerContentAncestors = "main, article";
+
+const HAS_MAIN_OR_ARTICLE_RE = /<(?:main|article)\b/i;
+const HAS_HEADER_CANDIDATE_RE = /(?:<header\b|\bheader\b)/i;
+const HAS_BOILERPLATE_CANDIDATE_RE =
+  /(?:href\s*=\s*["']#|headerlink|header-anchor|anchor-link|hash-link|doc-anchor|mdx-header-anchor|td-heading-self-link|sl-anchor-link|role\s*=\s*["'](?:navigation|complementary|banner|contentinfo)["']|data-agent-docs-index|chat-assistant-sheet|table-of-contents|theme-doc-toc|bd-toc|breadcrumb|aria-hidden\s*=\s*["']true["']|aria-label\s*=\s*["'](?:table of contents|on this page|breadcrumb))/i;
+const H1_TAG_RE = /<h1\b/gi;
+const HEADING_TAG_RE = /<h[1-6]\b/gi;
+
+const PERMALINK_CLASSES = new Set([
+  "headerlink",
+  "header-anchor",
+  "anchor",
+  "anchor-link",
+  "hash-link",
+  "doc-anchor",
+  "mdx-header-anchor",
+  "td-heading-self-link",
+  "sl-anchor-link",
+]);
+
+const PERMALINK_LABEL_PREFIXES = [
+  "permanent link",
+  "permalink",
+  "link to this heading",
+  "link to this section",
+  "link for this heading",
+  "direct link to",
+  "navigate to header",
+  "heading self-link",
+  "anchor link",
+  "section titled",
+];
+
+const SKIP_LINK_CLASSES = new Set([
+  "skip-link",
+  "skip-to-content",
+  "skip-to-content-link",
+  "skip-main-content",
+  "sl-skip-link",
+  "md-skip",
+  "vpskiplink",
+  "mw-jump-link",
+]);
+
+const SKIP_LINK_TEXTS = new Set([
+  "skip to content",
+  "skip to main content",
+  "skip to main",
+  "skip to primary content",
+  "skip to page content",
+  "skip to article",
+  "skip to article content",
+  "skip to navigation",
+  "skip to search",
+  "skip navigation",
+  "jump to content",
+  "jump to main content",
+  "jump to navigation",
+  "jump to search",
+]);
+
+const SR_ONLY_CLASSES = new Set(["sr-only", "visually-hidden"]);
+
+const BOILERPLATE_MAIN_SELECTOR = [
+  '[role="navigation"]',
+  '[role="complementary"]',
+  ".breadcrumb",
+  "#breadcrumb",
+  '[aria-label="Breadcrumb" i]',
+  '[aria-label="Breadcrumbs" i]',
+  '[aria-label="Table of contents" i]',
+  '[aria-label="On this page" i]',
+  "#table-of-contents",
+  ".table-of-contents",
+  ".theme-doc-toc-mobile",
+  ".theme-doc-toc-desktop",
+  ".bd-toc",
+  "[data-agent-docs-index]",
+  '.sr-only[aria-hidden="true"]',
+  '.visually-hidden[aria-hidden="true"]',
+  "#chat-assistant-sheet",
+].join(", ");
+
+const BOILERPLATE_OUTSIDE_CONTENT_SELECTOR =
+  '[role="banner"], [role="contentinfo"]';
+
+const BOILERPLATE_PROTECTED_DESCENDANTS = "main, article, h1";
+
+export type OnlyMainContentSectionHeadersMode = "off" | "shadow" | "enforce";
+export type OnlyMainContentBoilerplateMode = "off" | "shadow" | "enforce";
+export type OnlyMainContentMisfireFallbackMode = "off" | "shadow" | "enforce";
+
+export function getOnlyMainContentSectionHeadersMode(
+  env: Record<string, string | undefined> = process.env,
+): OnlyMainContentSectionHeadersMode {
+  const raw = env.ONLY_MAIN_CONTENT_SECTION_HEADERS_MODE?.trim().toLowerCase();
+  if (raw === "off" || raw === "enforce" || raw === "shadow") {
+    return raw;
+  }
+  return "shadow";
+}
+
+export function getOnlyMainContentBoilerplateMode(
+  env: Record<string, string | undefined> = process.env,
+): OnlyMainContentBoilerplateMode {
+  const raw = env.ONLY_MAIN_CONTENT_BOILERPLATE_MODE?.trim().toLowerCase();
+  if (raw === "off" || raw === "enforce" || raw === "shadow") {
+    return raw;
+  }
+  return "shadow";
+}
+
+export function getOnlyMainContentMisfireFallbackMode(
+  env: Record<string, string | undefined> = process.env,
+): OnlyMainContentMisfireFallbackMode {
+  const raw = env.ONLY_MAIN_CONTENT_MISFIRE_FALLBACK?.trim().toLowerCase();
+  if (raw === "off" || raw === "enforce" || raw === "shadow") {
+    return raw;
+  }
+  return "shadow";
+}
+
+function countTagMatches(html: string, pattern: RegExp): number {
+  return html.match(pattern)?.length ?? 0;
+}
+
+function isTagBoundary(code: number): boolean {
+  return (
+    code === 62 ||
+    code === 32 ||
+    code === 9 ||
+    code === 10 ||
+    code === 13 ||
+    code === 47
+  );
+}
+
+function countHeadingAnchors(html: string): number {
+  const lower = html.toLowerCase();
+  let count = 0;
+  let pos = 0;
+  let unclosedMask = 0;
+
+  while (pos < lower.length) {
+    const openIdx = lower.indexOf("<h", pos);
+    if (openIdx === -1 || openIdx + 3 >= lower.length) {
+      break;
+    }
+    const levelCode = lower.charCodeAt(openIdx + 2);
+    const afterCode = lower.charCodeAt(openIdx + 3);
+    if (levelCode < 49 || levelCode > 54 || !isTagBoundary(afterCode)) {
+      pos = openIdx + 2;
+      continue;
+    }
+    const tagEnd = lower.indexOf(">", openIdx + 3);
+    if (tagEnd === -1) {
+      break;
+    }
+    const bit = 1 << (levelCode - 49);
+    if ((unclosedMask & bit) !== 0) {
+      pos = tagEnd + 1;
+      continue;
+    }
+    const closeTag = `</h${lower[openIdx + 2]}>`;
+    const closeIdx = lower.indexOf(closeTag, tagEnd + 1);
+    if (closeIdx === -1) {
+      unclosedMask |= bit;
+      pos = tagEnd + 1;
+      continue;
+    }
+    let scan = tagEnd + 1;
+    while (scan < closeIdx) {
+      const aIdx = lower.indexOf("<a", scan);
+      if (aIdx === -1 || aIdx >= closeIdx) {
+        break;
+      }
+      if (aIdx + 2 < closeIdx && isTagBoundary(lower.charCodeAt(aIdx + 2))) {
+        count++;
+      }
+      scan = aIdx + 2;
+    }
+    pos = closeIdx + closeTag.length;
+  }
+
+  return count;
+}
+
+function hasClassToken(
+  attribs: Record<string, string> | undefined,
+  targets: Set<string>,
+): boolean {
+  const cls = attribs?.class;
+  if (!cls) {
+    return false;
+  }
+  return cls.split(/\s+/).some(tok => targets.has(tok.toLowerCase()));
+}
+
+function hasPermalinkLabel(
+  attribs: Record<string, string> | undefined,
+): boolean {
+  if (!attribs) {
+    return false;
+  }
+  for (const key of ["aria-label", "title"]) {
+    const val = attribs[key]?.trim().toLowerCase();
+    if (val && PERMALINK_LABEL_PREFIXES.some(p => val.startsWith(p))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPermalinkOnlyText(text: string, allowEmpty: boolean): boolean {
+  let visibleGlyphs = 0;
+  for (const ch of text) {
+    if (/\s/.test(ch)) {
+      continue;
+    }
+    const cp = ch.codePointAt(0);
+    if (cp === undefined) {
+      continue;
+    }
+    if (
+      cp === 0x20_0b ||
+      cp === 0x20_0c ||
+      cp === 0x20_0d ||
+      cp === 0x20_60 ||
+      cp === 0xfe_ff ||
+      cp === 0xad ||
+      cp === 0xfe_0e ||
+      cp === 0xfe_0f
+    ) {
+      continue;
+    }
+    const isPua =
+      (cp >= 0xe0_00 && cp <= 0xf8_ff) ||
+      (cp >= 0xf_00_00 && cp <= 0xf_ff_fd) ||
+      (cp >= 0x10_00_00 && cp <= 0x10_ff_fd);
+    const isSymbol =
+      cp === 0xb6 ||
+      cp === 0x23 ||
+      cp === 0xa7 ||
+      cp === 0x1_f5_17 ||
+      cp === 0x26_d3 ||
+      cp === 0x26_93;
+    if (isPua || isSymbol) {
+      visibleGlyphs++;
+      if (visibleGlyphs > 2) {
+        return false;
+      }
+      continue;
+    }
+    return false;
+  }
+  return allowEmpty || visibleGlyphs > 0;
+}
+
+function extractVisibleText(root: AnyNode, skipSrOnly: boolean): string {
+  let out = "";
+  const stack: Array<AnyNode> =
+    "children" in root && Array.isArray(root.children)
+      ? [...root.children].reverse()
+      : [];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) {
+      continue;
+    }
+    if (node.type === "text") {
+      out += node.data;
+      continue;
+    }
+    if (node.type === "tag") {
+      if (node.name.toLowerCase() === "svg") {
+        continue;
+      }
+      if (skipSrOnly && hasClassToken(node.attribs, SR_ONLY_CLASSES)) {
+        continue;
+      }
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        stack.push(node.children[i]);
+      }
+    }
+  }
+  return out;
+}
+
 const forceIncludeMainTags = [
   "#main",
+  ...mainContentRoots,
   ".swoogo-cols",
   ".swoogo-text",
   ".swoogo-table-div",
@@ -79,56 +380,26 @@ const forceIncludeMainTags = [
   ".swoogo-agenda",
 ];
 
-export const htmlTransform = async (
+interface TransformHtmlFlags {
+  preserveSectionHeaders: boolean;
+  stripPermalinksAndBoilerplate: boolean;
+}
+
+const transformHtmlCheerio = (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
-) => {
-  let omceSignatures: string[] | undefined = undefined;
-
-  if (scrapeOptions.__experimental_omce) {
-    try {
-      const hostname =
-        scrapeOptions.__experimental_omceDomain || new URL(url).hostname;
-      omceSignatures = await queryOMCESignatures(hostname);
-      logger.info("Got OMCE signatures", { signatures: omceSignatures.length });
-    } catch (error) {
-      logger.warn("Failed to get omce signatures.", {
-        error,
-        scrapeURL: url,
-        module: "scrapeURL",
-        method: "htmlTransform",
-      });
-    }
-  }
-
-  try {
-    return await transformHtml({
-      html,
-      url,
-      includeTags: (scrapeOptions.includeTags ?? [])
-        .map(x => x.trim())
-        .filter(x => x.length !== 0),
-      excludeTags: (scrapeOptions.excludeTags ?? [])
-        .map(x => x.trim())
-        .filter(x => x.length !== 0),
-      onlyMainContent: scrapeOptions.onlyMainContent,
-      omceSignatures,
-    });
-  } catch (error) {
-    logger.warn("Failed to call html-transformer! Falling back to cheerio...", {
-      error,
-      module: "scrapeURL",
-      method: "htmlTransform",
-    });
-  }
-
+  flags: TransformHtmlFlags,
+): string => {
   let soup = load(html);
+
+  // Strip inert <template> subtrees before includeTags so selectors like "p" cannot clone them.
+  soup("template").remove();
 
   // remove unwanted elements
   if (
     scrapeOptions.includeTags &&
-    scrapeOptions.includeTags.filter(x => x.trim().length !== 0).length > 0
+    scrapeOptions.includeTags.some(x => x.trim().length !== 0)
   ) {
     // Create a new root element to hold the tags to keep
     const newRoot = load("<div></div>")("div");
@@ -145,7 +416,7 @@ export const htmlTransform = async (
 
   if (
     scrapeOptions.excludeTags &&
-    scrapeOptions.excludeTags.filter(x => x.trim().length !== 0).length > 0
+    scrapeOptions.excludeTags.some(x => x.trim().length !== 0)
   ) {
     scrapeOptions.excludeTags.forEach(tag => {
       let elementsToRemove: Cheerio<AnyNode>;
@@ -177,15 +448,134 @@ export const htmlTransform = async (
   }
 
   if (scrapeOptions.onlyMainContent) {
+    const forceIncludeFilter = forceIncludeMainTags
+      .map(x => `:not(${x}):not(:has(${x}))`)
+      .join("");
+    const mainContentRootSelector = mainContentRoots.join(",");
+
     excludeNonMainTags.forEach(tag => {
-      const elementsToRemove = soup(tag).filter(
-        forceIncludeMainTags.map(x => ":not(:has(" + x + "))").join(""),
-      );
+      const ancestorSelector =
+        flags.preserveSectionHeaders && headerNonMainSelectors.has(tag)
+          ? `${mainContentRootSelector}, ${headerContentAncestors}`
+          : mainContentRootSelector;
+      const elementsToRemove = soup(tag)
+        .filter(forceIncludeFilter)
+        .filter((_, el) => soup(el).parents(ancestorSelector).length === 0);
 
       elementsToRemove.remove();
     });
 
     soup(emptyNonMainFrames.join(",")).empty();
+
+    if (flags.stripPermalinksAndBoilerplate) {
+      const forceIncludeSelector = forceIncludeMainTags.join(", ");
+
+      soup("h1 a, h2 a, h3 a, h4 a, h5 a, h6 a").each((_, el) => {
+        const $el = soup(el);
+        if (
+          $el.is(forceIncludeSelector) ||
+          $el.find(forceIncludeSelector).length > 0 ||
+          $el.find("img, picture").length > 0
+        ) {
+          return;
+        }
+        const href = (el.attribs.href ?? "").trim();
+        const isFragment = href.startsWith("#");
+        const hasPermClass = hasClassToken(el.attribs, PERMALINK_CLASSES);
+        if (!isFragment && !(hasPermClass && href.includes("#"))) {
+          return;
+        }
+        const hasMarker = hasPermClass || hasPermalinkLabel(el.attribs);
+        const visibleText = extractVisibleText(el, false);
+        let shouldRemove = isPermalinkOnlyText(visibleText, hasMarker);
+        if (!shouldRemove && hasMarker) {
+          const nonSrText = extractVisibleText(el, true);
+          if (isPermalinkOnlyText(nonSrText, true)) {
+            const heading = $el.closest("h1, h2, h3, h4, h5, h6")[0];
+            if (
+              heading &&
+              extractVisibleText(heading, true).trim().length >
+                nonSrText.trim().length
+            ) {
+              shouldRemove = true;
+            }
+          }
+        }
+        if (shouldRemove) {
+          $el.remove();
+        }
+      });
+
+      soup('.sl-heading-wrapper > a.sl-anchor-link[href^="#"]').each(
+        (_, el) => {
+          const $el = soup(el);
+          if (
+            $el.is(forceIncludeSelector) ||
+            $el.find(forceIncludeSelector).length > 0 ||
+            $el.find("img, picture").length > 0
+          ) {
+            return;
+          }
+          if (isPermalinkOnlyText(extractVisibleText(el, true), true)) {
+            $el.remove();
+          }
+        },
+      );
+
+      soup('a[href^="#"]').each((_, el) => {
+        const $el = soup(el);
+        if (
+          $el.closest("pre, code").length > 0 ||
+          $el.parents(mainContentRootSelector).length > 0 ||
+          $el.is(forceIncludeSelector) ||
+          $el.find(forceIncludeSelector).length > 0 ||
+          $el.find("img, picture").length > 0
+        ) {
+          return;
+        }
+        const byClass = hasClassToken(el.attribs, SKIP_LINK_CLASSES);
+        const byText =
+          !byClass &&
+          SKIP_LINK_TEXTS.has(
+            extractVisibleText(el, false)
+              .replaceAll(/\s+/g, " ")
+              .trim()
+              .toLowerCase(),
+          );
+        if (byClass || byText) {
+          $el.remove();
+        }
+      });
+
+      soup(BOILERPLATE_MAIN_SELECTOR).each((_, el) => {
+        const $el = soup(el);
+        if (
+          $el.parents(mainContentRootSelector).length > 0 ||
+          $el.is(forceIncludeSelector) ||
+          $el.find(forceIncludeSelector).length > 0 ||
+          $el.is(BOILERPLATE_PROTECTED_DESCENDANTS) ||
+          $el.find(BOILERPLATE_PROTECTED_DESCENDANTS).length > 0
+        ) {
+          return;
+        }
+        $el.remove();
+      });
+
+      const outsideAncestorSelector = `${mainContentRootSelector}, ${headerContentAncestors}`;
+      soup(BOILERPLATE_OUTSIDE_CONTENT_SELECTOR).each((_, el) => {
+        const $el = soup(el);
+        if (
+          $el.parents(outsideAncestorSelector).length > 0 ||
+          $el.is(forceIncludeSelector) ||
+          $el.find(forceIncludeSelector).length > 0 ||
+          $el.is(BOILERPLATE_PROTECTED_DESCENDANTS) ||
+          $el.find(BOILERPLATE_PROTECTED_DESCENDANTS).length > 0
+        ) {
+          return;
+        }
+        $el.remove();
+      });
+    }
   }
 
   // always return biggest image
@@ -194,7 +584,7 @@ export const htmlTransform = async (
       const tok = x.trim().split(" ");
       return {
         url: tok[0],
-        size: parseInt((tok[1] ?? "1x").slice(0, -1), 10),
+        size: Number.parseInt((tok[1] ?? "1x").slice(0, -1), 10),
         isX: (tok[1] ?? "").endsWith("x"),
       };
     });
@@ -216,14 +606,286 @@ export const htmlTransform = async (
   soup("img[src]").each((_, el) => {
     try {
       el.attribs.src = new URL(el.attribs.src, url).href;
-    } catch (_) {}
+    } catch {
+      // Leave malformed src unchanged.
+    }
   });
   soup("a[href]").each((_, el) => {
     try {
       el.attribs.href = new URL(el.attribs.href, url).href;
-    } catch (_) {}
+    } catch {
+      // Leave malformed href unchanged.
+    }
   });
 
-  const cleanedHtml = soup.html();
-  return cleanedHtml;
+  return soup.html();
+};
+
+type MisfireFallbackStatus = "recovered" | "no_recovery" | "error";
+
+interface MisfireTelemetryMeta {
+  canonicalLog: "only_main_content_misfire";
+  module: "scrapeURL";
+  method: "htmlTransform";
+  mode: Exclude<OnlyMainContentMisfireFallbackMode, "off">;
+  fallback_status: MisfireFallbackStatus;
+  text_before_chars: number;
+  text_after_chars: number;
+  retention_percent: number;
+  baseline_html_len: number;
+  fallback_html_len?: number;
+  html_len_delta?: number;
+  fallback_text_chars?: number;
+  text_chars_delta?: number;
+  shadow_duration_ms?: number;
+}
+
+const logMisfireTelemetry = (
+  mode: Exclude<OnlyMainContentMisfireFallbackMode, "off">,
+  result: TransformHtmlCheckedResult,
+  fallbackStatus: MisfireFallbackStatus,
+  shadowDurationMs?: number,
+): void => {
+  const meta: MisfireTelemetryMeta = {
+    canonicalLog: "only_main_content_misfire",
+    module: "scrapeURL",
+    method: "htmlTransform",
+    mode,
+    fallback_status: fallbackStatus,
+    text_before_chars: result.textBeforeChars,
+    text_after_chars: result.textAfterChars,
+    retention_percent: result.retentionPercent,
+    baseline_html_len: result.baselineHtmlLen,
+  };
+  if (fallbackStatus !== "error") {
+    const fallbackHtmlLen = result.fallbackHtmlLen ?? result.baselineHtmlLen;
+    const fallbackTextChars = result.fallbackTextChars ?? result.textAfterChars;
+    meta.fallback_html_len = fallbackHtmlLen;
+    meta.html_len_delta = fallbackHtmlLen - result.baselineHtmlLen;
+    meta.fallback_text_chars = fallbackTextChars;
+    meta.text_chars_delta = fallbackTextChars - result.textAfterChars;
+  }
+  if (shadowDurationMs !== undefined) {
+    meta.shadow_duration_ms = shadowDurationMs;
+  }
+  logger.info("only_main_content_misfire", meta);
+};
+
+const runMisfireFallbackShadow = async (
+  opts: TransformHtmlOptions,
+  baselineResult: TransformHtmlCheckedResult,
+): Promise<void> => {
+  const startedAt = performance.now();
+  try {
+    const candidate = await transformHtmlChecked(opts, true);
+    const shadowDurationMs =
+      Math.round((performance.now() - startedAt) * 100) / 100;
+    if (candidate.mainContentMisfired) {
+      logMisfireTelemetry("shadow", candidate, "recovered", shadowDurationMs);
+    } else {
+      logMisfireTelemetry(
+        "shadow",
+        baselineResult,
+        "no_recovery",
+        shadowDurationMs,
+      );
+    }
+  } catch {
+    const shadowDurationMs =
+      Math.round((performance.now() - startedAt) * 100) / 100;
+    logMisfireTelemetry("shadow", baselineResult, "error", shadowDurationMs);
+  }
+};
+
+const transformHtmlSingle = async (
+  html: string,
+  url: string,
+  scrapeOptions: ScrapeOptions,
+  flags: TransformHtmlFlags,
+  suppressFallbackWarn = false,
+  misfireMode: OnlyMainContentMisfireFallbackMode = "off",
+): Promise<string> => {
+  const opts: TransformHtmlOptions = {
+    html,
+    url,
+    includeTags: (scrapeOptions.includeTags ?? [])
+      .map(x => x.trim())
+      .filter(x => x.length !== 0),
+    excludeTags: (scrapeOptions.excludeTags ?? [])
+      .map(x => x.trim())
+      .filter(x => x.length !== 0),
+    onlyMainContent: scrapeOptions.onlyMainContent,
+    preserveSectionHeaders: flags.preserveSectionHeaders,
+    stripPermalinksAndBoilerplate: flags.stripPermalinksAndBoilerplate,
+  };
+
+  try {
+    if (!opts.onlyMainContent || misfireMode === "off") {
+      return await transformHtml(opts);
+    }
+    const result = await transformHtmlChecked(opts, misfireMode === "enforce");
+    if (result.mainContentMisfired) {
+      if (misfireMode === "enforce") {
+        logMisfireTelemetry("enforce", result, "recovered");
+      } else {
+        // Run fallback measurement detached so shadow mode adds no scrape latency.
+        void runMisfireFallbackShadow(opts, result).catch(() => {});
+      }
+    }
+    return result.html;
+  } catch (error: unknown) {
+    if (!suppressFallbackWarn) {
+      logger.warn(
+        "Failed to call html-transformer! Falling back to cheerio...",
+        {
+          error,
+          module: "scrapeURL",
+          method: "htmlTransform",
+        },
+      );
+    }
+  }
+
+  return transformHtmlCheerio(html, url, scrapeOptions, flags);
+};
+
+const runSectionHeadersShadow = async (
+  html: string,
+  url: string,
+  scrapeOptions: ScrapeOptions,
+  baseline: string,
+  stripPermalinksAndBoilerplate: boolean,
+): Promise<void> => {
+  const startedAt = performance.now();
+  const candidate = await transformHtmlSingle(
+    html,
+    url,
+    scrapeOptions,
+    { preserveSectionHeaders: true, stripPermalinksAndBoilerplate },
+    true,
+  );
+  const shadowDurationMs =
+    Math.round((performance.now() - startedAt) * 100) / 100;
+
+  if (candidate !== baseline) {
+    const baselineH1Count = countTagMatches(baseline, H1_TAG_RE);
+    const candidateH1Count = countTagMatches(candidate, H1_TAG_RE);
+    const baselineHeadingCount = countTagMatches(baseline, HEADING_TAG_RE);
+    const candidateHeadingCount = countTagMatches(candidate, HEADING_TAG_RE);
+
+    logger.info("only_main_content_section_headers_shadow", {
+      canonicalLog: "only_main_content_section_headers_shadow",
+      mode: "shadow",
+      baseline_html_len: baseline.length,
+      candidate_html_len: candidate.length,
+      html_len_delta: candidate.length - baseline.length,
+      baseline_h1_count: baselineH1Count,
+      candidate_h1_count: candidateH1Count,
+      h1_count_delta: candidateH1Count - baselineH1Count,
+      baseline_heading_count: baselineHeadingCount,
+      candidate_heading_count: candidateHeadingCount,
+      heading_count_delta: candidateHeadingCount - baselineHeadingCount,
+      shadow_duration_ms: shadowDurationMs,
+    });
+  }
+};
+
+const runBoilerplateShadow = async (
+  html: string,
+  url: string,
+  scrapeOptions: ScrapeOptions,
+  baseline: string,
+  preserveSectionHeaders: boolean,
+): Promise<void> => {
+  const startedAt = performance.now();
+  const candidate = await transformHtmlSingle(
+    html,
+    url,
+    scrapeOptions,
+    { preserveSectionHeaders, stripPermalinksAndBoilerplate: true },
+    true,
+  );
+  const shadowDurationMs =
+    Math.round((performance.now() - startedAt) * 100) / 100;
+
+  if (candidate !== baseline) {
+    const baselineHeadingCount = countTagMatches(baseline, HEADING_TAG_RE);
+    const candidateHeadingCount = countTagMatches(candidate, HEADING_TAG_RE);
+    const baselineHeadingAnchorCount = countHeadingAnchors(baseline);
+    const candidateHeadingAnchorCount = countHeadingAnchors(candidate);
+
+    logger.info("only_main_content_boilerplate_shadow", {
+      canonicalLog: "only_main_content_boilerplate_shadow",
+      mode: "shadow",
+      baseline_html_len: baseline.length,
+      candidate_html_len: candidate.length,
+      html_len_delta: candidate.length - baseline.length,
+      baseline_heading_count: baselineHeadingCount,
+      candidate_heading_count: candidateHeadingCount,
+      heading_count_delta: candidateHeadingCount - baselineHeadingCount,
+      baseline_heading_anchor_count: baselineHeadingAnchorCount,
+      candidate_heading_anchor_count: candidateHeadingAnchorCount,
+      heading_anchor_count_delta:
+        candidateHeadingAnchorCount - baselineHeadingAnchorCount,
+      shadow_duration_ms: shadowDurationMs,
+    });
+  }
+};
+
+export const htmlTransform = async (
+  html: string,
+  url: string,
+  scrapeOptions: ScrapeOptions,
+) => {
+  if (!scrapeOptions.onlyMainContent) {
+    return transformHtmlSingle(html, url, scrapeOptions, {
+      preserveSectionHeaders: false,
+      stripPermalinksAndBoilerplate: false,
+    });
+  }
+
+  const sectionHeadersMode = getOnlyMainContentSectionHeadersMode();
+  const boilerplateMode = getOnlyMainContentBoilerplateMode();
+  const misfireMode = getOnlyMainContentMisfireFallbackMode();
+  const enforceSectionHeaders = sectionHeadersMode === "enforce";
+  const enforceBoilerplate = boilerplateMode === "enforce";
+
+  const baseline = await transformHtmlSingle(
+    html,
+    url,
+    scrapeOptions,
+    {
+      preserveSectionHeaders: enforceSectionHeaders,
+      stripPermalinksAndBoilerplate: enforceBoilerplate,
+    },
+    false,
+    misfireMode,
+  );
+
+  if (
+    sectionHeadersMode === "shadow" &&
+    HAS_MAIN_OR_ARTICLE_RE.test(html) &&
+    HAS_HEADER_CANDIDATE_RE.test(html)
+  ) {
+    // Run detached so shadow comparison never adds latency to the scrape path.
+    void runSectionHeadersShadow(
+      html,
+      url,
+      scrapeOptions,
+      baseline,
+      enforceBoilerplate,
+    ).catch(() => {});
+  }
+
+  if (boilerplateMode === "shadow" && HAS_BOILERPLATE_CANDIDATE_RE.test(html)) {
+    void runBoilerplateShadow(
+      html,
+      url,
+      scrapeOptions,
+      baseline,
+      enforceSectionHeaders,
+    ).catch(() => {});
+  }
+
+  return baseline;
 };

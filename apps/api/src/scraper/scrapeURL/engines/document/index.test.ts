@@ -10,7 +10,9 @@ vi.mock("../utils/downloadFile", () => ({
   fetchFileToBuffer: vi.fn(),
   fetchFileGuardingProxyFailure: vi.fn(),
 }));
-vi.mock("../fire-engine/available", () => ({ useFireEngine: false }));
+vi.mock("../utils/specialtyHandler", () => ({
+  hasFilePrefetchEngine: () => false,
+}));
 vi.mock("../pdf/markdownToHtml", () => ({
   safeMarkdownToHtml: vi.fn(async (markdown: string) => `<p>${markdown}</p>`),
 }));

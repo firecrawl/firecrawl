@@ -17,6 +17,7 @@ vi.mock("../../../lib/crawl-redis", () => ({
   getDoneJobsOrderedUntil: vi.fn(),
   getLastDoneJobTimestamp: vi.fn().mockResolvedValue(null),
   isCrawlKickoffFinished: vi.fn(),
+  getCrawlRobotsBlockedCount: vi.fn().mockResolvedValue(0),
 }));
 
 vi.mock("../../../services/worker/nuq-router", () => ({
@@ -26,18 +27,6 @@ vi.mock("../../../services/worker/nuq-router", () => ({
     getGroupNumericStats: mocks.getGroupNumericStats,
     getGroupJobs: mocks.getGroupJobs,
   },
-}));
-
-vi.mock("../../../services/redis", () => ({
-  redisEvictConnection: { scard: vi.fn().mockResolvedValue(0) },
-}));
-
-vi.mock("../../../lib/request-credits-store", () => ({
-  readRequestCredits: vi.fn().mockResolvedValue(3),
-}));
-
-vi.mock("../../../lib/gcs-jobs", () => ({
-  getJobFromGCS: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("../../../lib/logger", () => ({
@@ -50,27 +39,37 @@ vi.mock("../../../lib/logger", () => ({
   },
 }));
 
+import express from "express";
+import request from "supertest";
+import { afterAll, beforeAll } from "vitest";
+import { jsonObjectSchema } from "../../../lib/json-types";
+import type { JsonObject } from "../../../lib/json-types";
+import { queueJobStore } from "../../../service/defaults";
+import { createService, replaceService } from "../../../service/service";
 import { crawlStatusController } from "../crawl-status";
+
+beforeAll(() => {
+  replaceService(
+    createService(
+      {
+        modules: {
+          jobStore: {
+            ...queueJobStore(),
+            usage: vi.fn().mockResolvedValue(3),
+          },
+        },
+      },
+      { core: { name: "core" }, logger: { error: vi.fn() } },
+    ),
+  );
+});
+
+afterAll(() => {
+  replaceService(undefined);
+});
 
 const TEAM_ID = "11111111-1111-1111-1111-111111111111";
 const JOB_ID = "22222222-2222-4222-8222-222222222222";
-
-function makeReq(query: Record<string, string> = {}) {
-  return {
-    params: { jobId: JOB_ID },
-    query,
-    auth: { team_id: TEAM_ID },
-    protocol: "http",
-    host: "localhost",
-  } as any;
-}
-
-function makeRes() {
-  const res: any = { status: vi.fn(), json: vi.fn() };
-  res.status.mockReturnValue(res);
-  res.json.mockReturnValue(res);
-  return res;
-}
 
 const doc = (url: string) => ({
   id: url,
@@ -106,10 +105,28 @@ function mockCrawl(options: {
   );
 }
 
-async function getStatus(query: Record<string, string> = {}) {
-  const res = makeRes();
-  await crawlStatusController(makeReq(query), res);
-  return res.json.mock.calls[0][0];
+async function getStatusResponse(
+  query: Record<string, string | Array<string>> = {},
+): Promise<{ status: number; body: JsonObject }> {
+  const app = express();
+  app.get("/v2/crawl/:jobId", async (req, res) => {
+    const authedReq = Object.assign(req, {
+      auth: { team_id: TEAM_ID },
+    });
+    await crawlStatusController(authedReq, res);
+  });
+  const response = await request(app)
+    .get(`/v2/crawl/${JOB_ID}`)
+    .query(query)
+    .set("Host", "localhost");
+  const parsed: unknown = JSON.parse(response.text);
+  return { status: response.status, body: jsonObjectSchema.parse(parsed) };
+}
+
+async function getStatus(
+  query: Record<string, string> = {},
+): Promise<JsonObject> {
+  return (await getStatusResponse(query)).body;
 }
 
 describe("crawl status next cursor", () => {
@@ -226,5 +243,80 @@ describe("crawl status next cursor", () => {
     const first = await getStatus({ limit: "2" });
     expect(first.data).toHaveLength(2);
     expect(first.next).toBeUndefined();
+  });
+
+  it("rejects invalid skip and limit query parameters with 400", async () => {
+    mockCrawl({ cancelled: false, groupStatus: "completed" });
+
+    const invalidQueries: Array<Record<string, string | Array<string>>> = [
+      { skip: "-1" },
+      { skip: "abc" },
+      { skip: "1.5" },
+      { skip: "10abc" },
+      { skip: "" },
+      { skip: String(Number.MAX_SAFE_INTEGER) },
+      { skip: ["1", "2"] },
+      { limit: "-5" },
+      { limit: "abc" },
+      { limit: "2.5" },
+      { limit: "5abc" },
+      { limit: "" },
+      { limit: "999999999999999999999999" },
+      { limit: ["1", "2"] },
+    ];
+
+    for (const query of invalidQueries) {
+      mocks.getGroupJobs.mockClear();
+      const response = await getStatusResponse(query);
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(mocks.getGroupJobs).not.toHaveBeenCalled();
+    }
+  });
+
+  it("clamps oversized limit before querying getGroupJobs and reflects the clamped limit in next", async () => {
+    const allDocs = Array.from({ length: 150 }, (_, i) =>
+      doc(`https://example.com/${i}`),
+    );
+    mockCrawl({ cancelled: false, groupStatus: "completed", completed: 150 });
+    mocks.getGroupJobs.mockClear();
+    mocks.getGroupJobs.mockImplementation(
+      async (_id: string, _status: string, limit: number, offset: number) =>
+        allDocs.slice(offset, offset + limit),
+    );
+
+    const response = await getStatusResponse({ limit: "10000" });
+    expect(response.status).toBe(200);
+    expect(mocks.getGroupJobs).toHaveBeenCalledWith(
+      JOB_ID,
+      "completed",
+      100,
+      0,
+      expect.anything(),
+    );
+    expect(response.body.data).toHaveLength(100);
+    expect(response.body.next).toBe(
+      `http://localhost/v2/crawl/${JOB_ID}?skip=100&limit=100`,
+    );
+  });
+
+  it("handles limit=0 without querying getGroupJobs or emitting a looping next cursor", async () => {
+    mockCrawl({ cancelled: false, groupStatus: "completed", completed: 2 });
+    mocks.getGroupJobs.mockClear();
+
+    const completed = await getStatusResponse({ limit: "0" });
+    expect(completed.status).toBe(200);
+    expect(completed.body.data).toEqual([]);
+    expect(mocks.getGroupJobs).not.toHaveBeenCalled();
+    expect(completed.body.next).toBeUndefined();
+
+    mockCrawl({ cancelled: false, groupStatus: "active", completed: 2 });
+    mocks.getGroupJobs.mockClear();
+
+    const scraping = await getStatusResponse({ limit: "0" });
+    expect(scraping.status).toBe(200);
+    expect(scraping.body.data).toEqual([]);
+    expect(mocks.getGroupJobs).not.toHaveBeenCalled();
+    expect(scraping.body.next).toBeUndefined();
   });
 });
