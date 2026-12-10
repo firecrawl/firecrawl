@@ -1479,6 +1479,8 @@ async function processKickoffJob(
         jobId: job.data.crawl_id,
         webhook: job.data.webhook,
         v0: Boolean(!job.data.v1),
+        zeroDataRetention:
+          ctx.zeroDataRetention || crawler.zeroDataRetention === true,
       });
       if (sender) {
         void sender.send(WebhookEvent.CRAWL_STARTED, { success: true });

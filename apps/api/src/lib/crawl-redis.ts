@@ -781,6 +781,8 @@ export async function lockURL(
   url: string,
   __logger: Logger = _logger,
 ): Promise<boolean> {
+  const zeroDataRetention = crawlContext(sc).zeroDataRetention;
+  const logger = __logger.child({ zeroDataRetention });
   return await withSpan(
     "firecrawl-redis-lock-url",
     async span => {
@@ -836,7 +838,7 @@ export async function lockURL(
         }
         lastError = attemptError;
 
-        __logger.error("Redis pipeline command failed", {
+        logger.error("Redis pipeline command failed", {
           module: "crawl-redis",
           method: "lockURL",
           crawlId: id,
@@ -887,7 +889,7 @@ export async function lockURL(
           }
           uniqueLastError = attemptError;
 
-          __logger.error("Redis pipeline command failed", {
+          logger.error("Redis pipeline command failed", {
             module: "crawl-redis",
             method: "lockURL",
             crawlId: id,
@@ -925,7 +927,7 @@ export async function lockURL(
               break;
             }
 
-            __logger.error("Redis pipeline command failed", {
+            logger.error("Redis pipeline command failed", {
               module: "crawl-redis",
               method: "lockURL",
               crawlId: id,
@@ -947,7 +949,7 @@ export async function lockURL(
       setSpanAttributes(span, { "crawl.url_locked": res });
       return res;
     },
-    { zeroDataRetention: crawlContext(sc).zeroDataRetention },
+    { zeroDataRetention },
   );
 }
 
@@ -969,6 +971,7 @@ export async function lockURLs(
     module: "crawl-redis",
     method: "lockURLs",
     teamId: sc.team_id,
+    zeroDataRetention: crawlContext(sc).zeroDataRetention,
   });
 
   // Add to visited_unique set
