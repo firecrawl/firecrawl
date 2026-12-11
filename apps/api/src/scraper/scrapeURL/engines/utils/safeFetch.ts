@@ -1,10 +1,20 @@
 import { Socket } from "node:net";
 import { config } from "../../../../config";
-import { Agent, interceptors, ProxyAgent } from "undici";
+import { Agent, interceptors, Pool, ProxyAgent } from "undici";
 import type { Dispatcher } from "undici";
 import { CookieJar } from "tough-cookie";
 import { cookie } from "http-cookie-agent/undici";
-import IPAddr from "ipaddr.js";
+import {
+  assertSafeOutboundUrl,
+  createSafeLookup,
+  InsecureConnectionError,
+  isIPPrivate,
+  resolvePublicOutboundAddresses,
+} from "../../../../lib/outbound-url";
+export {
+  InsecureConnectionError,
+  isIPPrivate,
+} from "../../../../lib/outbound-url";
 
 // Node's certificate verification errors, which rejectUnauthorized: false
 // suppresses. CRL and OpenSSL hostname codes are omitted: Node never checks those.
@@ -30,45 +40,26 @@ export const TLS_CERT_ERROR_CODES = new Set([
   "UNSPECIFIED",
   "ERR_TLS_CERT_ALTNAME_INVALID",
 ]);
-export class InsecureConnectionError extends Error {
-  constructor() {
-    super("Connection violated security rules.");
-  }
-}
-
-export function isIPPrivate(address: string): boolean {
-  if (!IPAddr.isValid(address)) {
-    return false;
-  }
-
-  const addr = IPAddr.parse(address);
-  return addr.range() !== "unicast";
-}
 
 /**
  * Reject private IP literals and localhost names before dispatch, on the
- * initial request and every redirect hop. With PROXY_SERVER set, the socket
- * check below never sees the destination, so this is the only local guard.
- * Other hostnames are resolved proxy-side and must be filtered by the proxy.
+ * initial request and every redirect hop. DNS is checked by the direct socket
+ * lookup or pinned to an IP literal in the proxy CONNECT request below.
  */
 export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeInterceptor =
   dispatch => (options, handler) => {
-    if (config.ALLOW_LOCAL_WEBHOOKS === true || options.origin === undefined) {
-      return dispatch(options, handler);
-    }
-
     let privateTarget = false;
 
     try {
-      const origin =
-        options.origin instanceof URL
-          ? options.origin
-          : new URL(options.origin.toString());
-      const hostname = origin.hostname.replaceAll(/^\[|\]$/g, "");
-      privateTarget =
-        isIPPrivate(hostname) || /(^|\.)localhost\.?$/.test(hostname);
+      if (options.origin === undefined) {
+        throw new InsecureConnectionError();
+      }
+      assertSafeOutboundUrl(
+        options.origin.toString(),
+        config.ALLOW_LOCAL_WEBHOOKS === true,
+      );
     } catch {
-      // Let Undici report malformed origins through its normal path.
+      privateTarget = true;
     }
 
     if (privateTarget) {
@@ -91,33 +82,135 @@ export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeIntercep
     return dispatch(options, handler);
   };
 
+// ProxyAgent passes CONNECT headers as a plain record, including proxy auth.
+function isHeaderRecord(
+  headers: Dispatcher.DispatchOptions["headers"],
+): headers is Record<string, string | Array<string> | undefined> {
+  return (
+    typeof headers === "object" &&
+    headers !== null &&
+    !Array.isArray(headers) &&
+    !(Symbol.iterator in headers)
+  );
+}
+
+// ProxyAgent's clientFactory is used only for its HTTP(S) CONNECT transport.
+// Resolve the destination here, immediately before opening each tunnel, and
+// send an IP literal so the proxy cannot resolve the hostname a second time.
+const pinProxyTargets: Dispatcher.DispatcherComposeInterceptor =
+  dispatch => (options, handler) => {
+    if (config.ALLOW_LOCAL_WEBHOOKS === true) {
+      return dispatch(options, handler);
+    }
+
+    void (async () => {
+      if (options.method !== "CONNECT" || !isHeaderRecord(options.headers)) {
+        throw new InsecureConnectionError();
+      }
+      const destination = new URL(`http://${options.path}`);
+      const [address] = await resolvePublicOutboundAddresses(destination);
+      const host =
+        address.family === 6 ? `[${address.address}]` : address.address;
+      const authority = `${host}:${destination.port || "80"}`;
+      dispatch(
+        {
+          ...options,
+          path: authority,
+          // The tunneled request's Host and TLS SNI remain the original host.
+          headers: { ...options.headers, host: authority },
+        },
+        handler,
+      );
+    })().catch((error: unknown) => {
+      const failure =
+        error instanceof Error ? error : new InsecureConnectionError();
+      const compatibleHandler = handler as typeof handler & {
+        onResponseError?: (controller: unknown, error: Error) => void;
+      };
+      if (typeof compatibleHandler.onError === "function") {
+        compatibleHandler.onError(failure);
+      } else {
+        compatibleHandler.onResponseError?.(null, failure);
+      }
+    });
+    return true;
+  };
+
+function proxyUri(proxyServer: string): string {
+  return proxyServer.includes("://") ? proxyServer : "http://" + proxyServer;
+}
+
+function failDispatch(handler: Dispatcher.DispatchHandler, error: Error) {
+  const compatibleHandler = handler as typeof handler & {
+    onResponseError?: (controller: unknown, error: Error) => void;
+  };
+  if (typeof compatibleHandler.onError === "function") {
+    compatibleHandler.onError(error);
+  } else {
+    compatibleHandler.onResponseError?.(null, error);
+  }
+}
+
+// Proxies other than HTTP(S) CONNECT resolve the destination themselves, so
+// the tunnel cannot be pinned. Check each request and redirect hop's DNS
+// answers before handing it to such a proxy.
+const checkTargetsBeforeUnpinnedProxy: Dispatcher.DispatcherComposeInterceptor =
+  dispatch => (options, handler) => {
+    if (config.ALLOW_LOCAL_WEBHOOKS === true) {
+      return dispatch(options, handler);
+    }
+    void (async () => {
+      if (options.origin === undefined) {
+        throw new InsecureConnectionError();
+      }
+      await resolvePublicOutboundAddresses(options.origin.toString());
+      dispatch(options, handler);
+    })().catch((error: unknown) =>
+      failDispatch(
+        handler,
+        error instanceof Error ? error : new InsecureConnectionError(),
+      ),
+    );
+    return true;
+  };
+
 function createBaseAgent(skipTlsVerification: boolean) {
   const baseAgent = config.PROXY_SERVER
     ? new ProxyAgent({
-        uri: config.PROXY_SERVER.includes("://")
-          ? config.PROXY_SERVER
-          : "http://" + config.PROXY_SERVER,
+        uri: proxyUri(config.PROXY_SERVER),
         token: config.PROXY_USERNAME
           ? `Basic ${Buffer.from(config.PROXY_USERNAME + ":" + (config.PROXY_PASSWORD ?? "")).toString("base64")}`
           : undefined,
         requestTls: {
           rejectUnauthorized: !skipTlsVerification, // Only bypass SSL verification if explicitly requested
         },
+        proxyTunnel: true,
+        clientFactory: (origin, options) =>
+          new Pool(origin, options).compose(pinProxyTargets),
       })
     : new Agent({
         connect: {
+          lookup: createSafeLookup(() => config.ALLOW_LOCAL_WEBHOOKS === true),
           rejectUnauthorized: !skipTlsVerification, // Only bypass SSL verification if explicitly requested
         },
       });
 
   // Add redirect interceptor for handling redirects
+  const pinned =
+    !config.PROXY_SERVER || /^https?:\/\//i.test(proxyUri(config.PROXY_SERVER));
   return baseAgent.compose(
+    ...(pinned ? [] : [checkTargetsBeforeUnpinnedProxy]),
     rejectPrivateIPLiteralTargets,
     interceptors.redirect({ maxRedirections: 5000 }),
   );
 }
 
 function attachSecurityCheck(agent: Dispatcher) {
+  // The proxy is operator-configured infrastructure and may itself be local.
+  // Its remoteAddress is not the target; pinProxyTargets checks that instead.
+  if (config.PROXY_SERVER) {
+    return;
+  }
   agent.on("connect", (_, targets) => {
     const client = targets.at(-1);
     if (!client) {

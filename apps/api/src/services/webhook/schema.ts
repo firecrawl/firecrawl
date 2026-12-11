@@ -1,6 +1,12 @@
 import { z } from "zod";
+import { isSafeOutboundUrl } from "../../lib/outbound-url";
 
 const BLACKLISTED_WEBHOOK_HEADERS = ["x-firecrawl-signature"];
+
+// Same environment variable config.ALLOW_LOCAL_WEBHOOKS parses. Read directly
+// so packages that only describe routes never load config.
+const allowLocalWebhooks = () =>
+  z.stringbool().safeParse(process.env.ALLOW_LOCAL_WEBHOOKS).data === true;
 
 export function createWebhookSchema<T extends [string, ...Array<string>]>(
   events: T,
@@ -12,7 +18,12 @@ export function createWebhookSchema<T extends [string, ...Array<string>]>(
     x => (typeof x === "string" ? { url: x } : x),
     z
       .strictObject({
-        url: z.url(),
+        url: z
+          .url({ abort: true })
+          .refine(
+            value => isSafeOutboundUrl(value, allowLocalWebhooks()),
+            "Webhook URL must use HTTP(S) and target a public address",
+          ),
         headers: z.record(z.string(), z.string()).prefault({}),
         metadata: z.record(z.string(), z.string()).prefault({}),
         events: z.array(z.enum(events)).prefault([...events]),

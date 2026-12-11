@@ -2,6 +2,12 @@ import type { Logger } from "winston";
 import { z } from "zod";
 import { config } from "../../config";
 import {
+  assertNoPrivateResolution,
+  assertNoPrivateResolutionAll,
+  InsecureConnectionError,
+  stripMetadataRequestHeaders,
+} from "../../lib/outbound-url";
+import {
   withSpan,
   setSpanAttributes,
   recordSpanException,
@@ -798,6 +804,21 @@ async function scrapeURLLoopIterInner(
       },
       engine,
     );
+
+    // The fetch engine connects only to validated addresses. Engines that open
+    // their own sockets get their landed URL re-checked even when it matches
+    // the request, before any processing or fallback sees the body.
+    if (
+      !meta.internalOptions.uploadedFile &&
+      engineResult.url &&
+      engine !== "fetch"
+    ) {
+      await assertNoPrivateResolution(
+        engineResult.url,
+        config.ALLOW_LOCAL_WEBHOOKS === true,
+      );
+    }
+
     onStatusCode(engineResult.statusCode);
 
     const hasMarkdown = hasFormatOfType(meta.options.formats, "markdown");
@@ -1143,6 +1164,7 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
                 // catch-all branch and get reported as an unexpected error.
               } else if (endsEngineLoop(error.error)) {
                 if (!handledByFallbackHook) {
+                  snipeAbortController.abort();
                   throw error.error;
                 }
                 meta.logger.warn(
@@ -1410,6 +1432,38 @@ export async function scrapeURL(
   return withSpan(
     "scrape.pipeline",
     async span => {
+      if (options.headers) {
+        options.headers = stripMetadataRequestHeaders(options.headers);
+      }
+
+      // Covers discovered URLs and queued jobs that bypass request schemas.
+      // Engines must still enforce this at connection time.
+      if (!internalOptions.uploadedFile) {
+        try {
+          await assertNoPrivateResolutionAll(
+            [url, rewriteUrl(url) ?? url],
+            config.ALLOW_LOCAL_WEBHOOKS === true,
+          );
+        } catch (error) {
+          setSpanAttributes(span, {
+            "scrape.success": false,
+            "scrape.blocked_by_destination_policy": true,
+            "scrape.error_type": "InsecureConnectionError",
+          });
+          _logger.warn("Scrape destination rejected by policy", {
+            scrapeId: id,
+            host: URL.canParse(url) ? new URL(url).hostname : undefined,
+          });
+          return {
+            success: false,
+            error:
+              error instanceof InsecureConnectionError
+                ? error
+                : new InsecureConnectionError(),
+          };
+        }
+      }
+
       // ZDR always verifies TLS, for every engine, even when the request asks
       // to skip verification.
       if (zeroDataRetention) {
@@ -1458,8 +1512,13 @@ export async function scrapeURL(
           );
           meta.abort.throwIfAborted();
           if (plan.url && plan.url !== meta.url) {
+            const rewrittenUrl = rewriteUrl(plan.url);
+            await assertNoPrivateResolutionAll(
+              [plan.url, rewrittenUrl ?? plan.url],
+              config.ALLOW_LOCAL_WEBHOOKS === true,
+            );
             meta.url = plan.url;
-            meta.rewrittenUrl = rewriteUrl(plan.url);
+            meta.rewrittenUrl = rewrittenUrl;
           }
           if (plan.unnormalizedSourceURL !== undefined) {
             meta.internalOptions.unnormalizedSourceURL =

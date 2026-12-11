@@ -56,6 +56,7 @@ export const createTestIdUrl = () =>
 if (isLocalUrl(TEST_SUITE_WEBSITE)) {
   if (TEST_SELF_HOST) {
     config.ALLOW_LOCAL_WEBHOOKS = true;
+    process.env.ALLOW_LOCAL_WEBHOOKS = "true";
   } else {
     throw new Error(
       "TEST_SUITE_WEBSITE cannot be a local address while testing in production",

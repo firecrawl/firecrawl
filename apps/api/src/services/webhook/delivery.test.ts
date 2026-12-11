@@ -251,6 +251,51 @@ describe("webhook delivery", () => {
       );
     });
 
+    it("drops cloud metadata request headers before any delivery", async () => {
+      const deliverCalls: Array<WebhookDelivery> = [];
+      const customWebhooks: WebhooksModule = {
+        async signingSecret() {
+          return undefined;
+        },
+        async deliver(_ctx, delivery) {
+          deliverCalls.push(delivery);
+          return { delivered: false, queued: true };
+        },
+      };
+
+      await withService(
+        testService(defaultModules(), parts, { webhooks: customWebhooks }),
+        async () => {
+          const sender = await createWebhookSender({
+            teamId: "team-1",
+            jobId: "crawl-1",
+            webhook: {
+              url: "https://hooks.example.com/events",
+              headers: {
+                Authorization: "Bearer tok",
+                "Metadata-Flavor": "Google",
+                "X-aws-ec2-metadata-token": "t",
+              },
+              metadata: {},
+              events: ["completed"],
+            },
+            v0: false,
+          });
+
+          await sender!.send(WebhookEvent.CRAWL_COMPLETED, {
+            success: true,
+            data: [],
+            awaitWebhook: true,
+          });
+
+          expect(deliverCalls).toHaveLength(1);
+          expect(deliverCalls[0].headers).toEqual({
+            Authorization: "Bearer tok",
+          });
+        },
+      );
+    });
+
     it("resolves SELF_HOSTED_WEBHOOK_URL and SELF_HOSTED_WEBHOOK_HMAC_SECRET through directWebhooks", async () => {
       config.SELF_HOSTED_WEBHOOK_URL = "https://hooks.example.com/{{JOB_ID}}";
       config.SELF_HOSTED_WEBHOOK_HMAC_SECRET = "env-secret";

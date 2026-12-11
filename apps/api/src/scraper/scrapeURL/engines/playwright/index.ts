@@ -4,6 +4,7 @@ import type { EngineScrapeResult } from "..";
 import type { Meta } from "../..";
 import { robustFetch } from "../../lib/fetch";
 import { getInnerJson } from "@mendable/firecrawl-rs";
+import { InsecureConnectionError } from "../../../../lib/outbound-url";
 
 export async function scrapeURLWithPlaywright(
   meta: Meta,
@@ -34,10 +35,15 @@ export async function scrapeURLWithPlaywright(
       contentType: z.string().optional(),
       // Optional: older playwright-service builds don't send it.
       url: z.string().optional(),
+      unsafeDestination: z.boolean().optional(),
     }),
     mock: meta.mock,
     abort: meta.abort.asSignal(),
   });
+
+  if (response.unsafeDestination) {
+    throw new InsecureConnectionError();
+  }
 
   if (response.contentType?.includes("application/json")) {
     response.content = await getInnerJson(response.content);

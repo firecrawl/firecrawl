@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { InsecureConnectionError } from "./outbound-url";
 import {
   ActionError,
   AgentIndexOnlyError,
@@ -486,6 +487,12 @@ describe("the wire form of every class", () => {
       "DNSResolutionError",
       () => new DNSResolutionError("nowhere.example"),
       { hostname: "nowhere.example" },
+    ],
+    [
+      "SCRAPE_UNSAFE_DESTINATION",
+      "InsecureConnectionError",
+      () => new InsecureConnectionError(),
+      {},
     ],
     [
       "SCRAPE_NO_CACHED_DATA",

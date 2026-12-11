@@ -27,7 +27,6 @@ import {
 } from "./lib";
 import request from "./lib";
 import crypto from "node:crypto";
-import { z } from "zod";
 
 let identity: Identity;
 
@@ -53,12 +52,6 @@ beforeAll(async () => {
 
 describe("Scrape tests", () => {
   const base = TEST_SUITE_WEBSITE;
-  const parsedAllowLocal = z
-    .stringbool()
-    .safeParse(process.env.ALLOW_LOCAL_WEBHOOKS);
-  const playwrightAllowsLocalTargets = parsedAllowLocal.success
-    ? parsedAllowLocal.data
-    : false;
 
   concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
     "works",
@@ -290,7 +283,7 @@ describe("Scrape tests", () => {
     TEST_SELF_HOST &&
       HAS_PLAYWRIGHT &&
       ALLOW_TEST_SUITE_WEBSITE &&
-      playwrightAllowsLocalTargets,
+      config.ALLOW_LOCAL_WEBHOOKS === true,
   )(
     "playwright allows local-network targets when ALLOW_LOCAL_WEBHOOKS is enabled",
     async () => {
@@ -308,9 +301,9 @@ describe("Scrape tests", () => {
   );
 
   concurrentIf(
-    TEST_SELF_HOST && HAS_PLAYWRIGHT && !playwrightAllowsLocalTargets,
+    TEST_SELF_HOST && HAS_PLAYWRIGHT && config.ALLOW_LOCAL_WEBHOOKS !== true,
   )(
-    "playwright blocks local-network targets resolved via DNS",
+    "blocks DNS-resolved local-network targets before the Playwright handoff",
     async () => {
       const raw = await scrapeRaw(
         {
@@ -320,12 +313,9 @@ describe("Scrape tests", () => {
         identity,
       );
 
-      expect(raw.statusCode).toBe(200);
-      expect(raw.body.success).toBe(true);
-      expect(raw.body.data?.metadata?.statusCode).toBe(403);
-      expect(raw.body.data?.metadata?.error).toContain(
-        "Blocked insecure target URL",
-      );
+      expect(raw.statusCode).toBe(403);
+      expect(raw.body.success).toBe(false);
+      expect(raw.body.code).toBe("SCRAPE_UNSAFE_DESTINATION");
     },
     scrapeTimeout,
   );

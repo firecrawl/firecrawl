@@ -24,6 +24,10 @@ export {
   parseHostname,
 } from "../lib/url-utils";
 export { countries } from "../lib/validate-country";
+export {
+  isSafeOutboundUrl,
+  stripMetadataRequestHeaders,
+} from "../lib/outbound-url";
 export { currentLimits, resolveJobPriority } from "../lib/limits";
 export { integrationSchema, resolveIntegration } from "../utils/integration";
 export { createWebhookSchema, webhookSchema } from "../services/webhook/schema";
