@@ -1133,6 +1133,29 @@ func (c *Client) GetConcurrency(ctx context.Context) (*ConcurrencyCheck, error) 
 	return &resp, nil
 }
 
+// GetQueueStatus returns the current queue counts for the authenticated team.
+func (c *Client) GetQueueStatus(ctx context.Context) (*QueueStatus, error) {
+	raw, err := c.http.get(ctx, "/v2/team/queue-status")
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		QueueStatus
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, &FirecrawlError{Message: fmt.Sprintf("failed to decode response: %v", err)}
+	}
+	if !resp.Success {
+		if resp.Error == "" {
+			resp.Error = "queue status request was not successful"
+		}
+		return nil, &FirecrawlError{Message: resp.Error}
+	}
+	return &resp.QueueStatus, nil
+}
+
 // GetCreditUsage gets current credit usage.
 func (c *Client) GetCreditUsage(ctx context.Context) (*CreditUsage, error) {
 	raw, err := c.http.get(ctx, "/v2/team/credit-usage")

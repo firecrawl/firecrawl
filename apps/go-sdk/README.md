@@ -387,6 +387,13 @@ fmt.Printf("Using %d of %d\n", concurrency.Concurrency, concurrency.MaxConcurren
 // Check credit usage
 credits, err := client.GetCreditUsage(ctx)
 fmt.Printf("Remaining: %d of %d\n", credits.RemainingCredits, credits.PlanCredits)
+
+// Check the team's queue without starting a crawl
+queue, err := client.GetQueueStatus(ctx)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Printf("Active: %d, waiting: %d\n", queue.ActiveJobsInQueue, queue.WaitingJobsInQueue)
 ```
 
 ## Error Handling
