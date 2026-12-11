@@ -62,11 +62,15 @@ const DENIAL_REASON_BY_KEY: ReadonlyMap<string, DenialReason> = new Map(
 );
 
 function normalizeSitemapUrl(url: string): string {
+  const protocol = /^https?:\/\//.exec(url)?.[0] ?? "";
+  // Custom-port services must keep their protocol in the sitemap key,
+  // just as they do in the crawl's URL lock.
+  const customProtocol = protocol && new URL(url).port !== "" ? protocol : "";
   let normalized = url.replace(/^https?:\/\//, "").replace(/^www\./, "");
   if (normalized.endsWith("/")) {
     normalized = normalized.slice(0, -1);
   }
-  return normalized;
+  return customProtocol + normalized;
 }
 
 interface FilterLinksResult {
