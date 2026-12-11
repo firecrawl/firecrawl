@@ -288,12 +288,14 @@ impl Engine {
     self.browser.is_some()
   }
 
-  /// Run for the life of a long-lived process (`serve`, `mcp`): whenever the
-  /// engine goes idle after doing work, hand freed memory back to the system.
+  /// Release idle browser and memory resources in long-lived processes.
   pub async fn trim_memory_when_idle(self: Arc<Self>) {
     use std::sync::atomic::Ordering;
     loop {
       tokio::time::sleep(Duration::from_secs(2)).await;
+      if let Some(browser) = &self.browser {
+        browser.close_if_idle().await;
+      }
       if self.in_flight.load(Ordering::SeqCst) == 0 && self.dirty.swap(false, Ordering::SeqCst) {
         let _ = tokio::task::spawn_blocking(crate::mem::release_free_memory).await;
       }
