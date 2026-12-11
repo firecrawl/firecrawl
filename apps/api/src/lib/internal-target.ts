@@ -108,36 +108,28 @@ function errorCode(result: PromiseSettledResult<unknown>): string | undefined {
     : undefined;
 }
 
-type ResolvConf = { search: Array<string>; ndots: number };
+let searchDomains: Array<string> | undefined;
 
-let resolvConf: ResolvConf | undefined;
-
-function readResolvConf(): ResolvConf {
-  if (resolvConf) {
-    return resolvConf;
+/** The resolv.conf search list. getaddrinfo tries it after a failed absolute query whatever the dot count. */
+function readResolvConf(): Array<string> {
+  if (searchDomains) {
+    return searchDomains;
   }
-  const conf: ResolvConf = { search: [], ndots: 1 };
+  let search: Array<string> = [];
   try {
     for (const line of fs
       .readFileSync("/etc/resolv.conf", "utf8")
       .split("\n")) {
       const [keyword, ...values] = line.trim().split(/\s+/);
       if (keyword === "search" || keyword === "domain") {
-        conf.search = values.map(value => normalizeHost(value)).filter(Boolean);
-      } else if (keyword === "options") {
-        for (const value of values) {
-          const match = /^ndots:(\d+)$/.exec(value);
-          if (match) {
-            conf.ndots = Number(match[1]);
-          }
-        }
+        search = values.map(value => normalizeHost(value)).filter(Boolean);
       }
     }
   } catch {
     // No resolv.conf: no search list to apply.
   }
-  resolvConf = conf;
-  return conf;
+  searchDomains = search;
+  return search;
 }
 
 type Answers = {
@@ -176,10 +168,7 @@ async function lookupAnswers(
   }
   // Direct queries skip the resolv.conf search list, which is how short
   // cluster names resolve, so expand it here on the same resolver.
-  const { search, ndots } = readResolvConf();
-  if (host.split(".").length - 1 >= ndots) {
-    return direct;
-  }
+  const search = readResolvConf();
   const expanded = await Promise.all(
     search.map(suffix => queryHost(`${host}.${suffix}`)),
   );

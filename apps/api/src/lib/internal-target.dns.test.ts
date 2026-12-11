@@ -35,7 +35,7 @@ const notFound = () =>
 describe("isInternalDestination", () => {
   beforeAll(() => {
     vi.spyOn(fs, "readFileSync").mockReturnValue(
-      "search ns.svc.cluster.local svc.cluster.local\noptions ndots:5\n",
+      "search ns.svc.cluster.local svc.cluster.local\n",
     );
   });
 
