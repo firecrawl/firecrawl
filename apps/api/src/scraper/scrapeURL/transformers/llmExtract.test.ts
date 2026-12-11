@@ -1,6 +1,9 @@
 import { vi } from "vitest";
 import type { extractData as extractDataFn } from "../lib/jsonExtract";
-import type { encoding_for_model as encodingForModelFn } from "@dqbd/tiktoken";
+import type {
+  encoding_for_model as encodingForModelFn,
+  get_encoding as getEncodingFn,
+} from "@dqbd/tiktoken";
 import { createLogger } from "winston";
 
 vi.mock("../lib/jsonExtract", async importOriginal => {
@@ -24,7 +27,7 @@ import {
   trimToTokenLimit,
 } from "./llmExtract";
 import { extractData } from "../lib/jsonExtract";
-import { encoding_for_model } from "@dqbd/tiktoken";
+import { encoding_for_model, get_encoding } from "@dqbd/tiktoken";
 import type { Tiktoken } from "@dqbd/tiktoken";
 import type { InternalOptions, Meta } from "..";
 import type { Document } from "../../../controllers/v2/types";
@@ -39,6 +42,14 @@ import { createService, replaceService } from "../../../service/service";
 
 vi.mock("@dqbd/tiktoken", () => ({
   encoding_for_model: vi.fn(),
+  // gpt-6-luna has no published tiktoken encoding; the trim path falls back
+  // to get_encoding("o200k_base"). A 4-chars-per-token stub is enough for
+  // budget-sizing tests.
+  get_encoding: vi.fn(() => ({
+    encode: (s: string) => new Uint32Array(Math.ceil(s.length / 4)),
+    decode: (tokens: Uint32Array) => new Uint8Array(tokens.length * 4),
+    free: () => {},
+  })),
 }));
 
 function makeBaseMeta(overrides: {
@@ -491,5 +502,64 @@ describe("performLLMExtract empty-result handling", () => {
     expect(result.warning).toContain(
       "JSON extraction did not produce a result",
     );
+  });
+});
+
+describe("selectModelForSchema (#6273)", () => {
+  it("never defaults to a model OpenAI has dated for shutdown", async () => {
+    const { selectModelForSchema } = await import("./llmExtract");
+    const recursive = {
+      type: "object",
+      properties: { child: { $ref: "#/definitions/node" } },
+      definitions: { node: { type: "object" } },
+    };
+    const cases = [
+      selectModelForSchema(undefined),
+      selectModelForSchema({ type: "object", properties: {} }),
+      selectModelForSchema(recursive),
+    ];
+    for (const { modelName } of cases) {
+      // gpt-4o-mini and gpt-4.1 snapshots shut down January 14, 2027.
+      expect(["gpt-4o-mini", "gpt-4.1"]).not.toContain(modelName);
+      const { modelPriceByName } = await import("./llmExtract");
+      expect(
+        modelPriceByName.has(modelName),
+        `${modelName} must be priced in model-prices.ts so cost tracking works`,
+      ).toBe(true);
+    }
+  });
+});
+
+describe("gpt-6-luna support (cubic review on #6303)", () => {
+  it("trims with a real encoding instead of the character fallback", async () => {
+    // gpt-6-luna is not a tiktoken model, so trimToTokenLimit falls back to
+    // get_encoding("o200k_base"). Restore the real get_encoding (the module
+    // stub above only models budget sizing and its decode returns zero
+    // bytes), so this checks the actual token-slice + decode round-trip.
+    const { get_encoding: realGetEncoding } = await vi.importActual<{
+      get_encoding: typeof getEncodingFn;
+    }>("@dqbd/tiktoken");
+    vi.mocked(get_encoding).mockImplementation(name => realGetEncoding(name));
+
+    const { trimToTokenLimit } = await import("./llmExtract");
+    // Dense JSON-ish text so the candidate exceeds the token budget and the
+    // encode -> slice -> decode path actually runs.
+    const text = "[1,2,3,4,5,6,7,8,9,10],".repeat(200);
+    const result = trimToTokenLimit(text, 100, "gpt-6-luna");
+    expect(result.warning ?? "").not.toContain(
+      "Failed to derive number of LLM tokens",
+    );
+    expect(result.numTokens).toBeLessThanOrEqual(100);
+    // A real decode of a token prefix is byte-identical to the input's
+    // prefix (all-ASCII here), which the stubbed encoder could never produce.
+    expect(text.startsWith(result.text)).toBe(true);
+  });
+
+  it("prices inputs above 272K tokens at the higher tier", async () => {
+    const { calculateCost } = await import("./llmExtract");
+    const below = calculateCost("gpt-6-luna", 272_000, 1000);
+    expect(below).toBeCloseTo((272_000 * 0.1 + 1000 * 0.5) / 1e6, 10);
+    const above = calculateCost("gpt-6-luna", 300_000, 1000);
+    expect(above).toBeCloseTo((300_000 * 0.2 + 1000 * 0.75) / 1e6, 10);
   });
 });
