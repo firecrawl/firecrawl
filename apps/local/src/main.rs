@@ -206,7 +206,7 @@ async fn launch_mcp(engine: Arc<Engine>) -> Result<(), String> {
   let package = std::env::var("FIRECRAWL_MCP_PACKAGE")
     .ok()
     .filter(|p| !p.trim().is_empty())
-    .unwrap_or_else(|| "firecrawl-mcp".to_string());
+    .unwrap_or_else(|| "firecrawl-mcp@latest".to_string());
   let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
   let mut command = tokio::process::Command::new(npx);
   command
