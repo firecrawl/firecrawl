@@ -110,7 +110,7 @@ function errorCode(result: PromiseSettledResult<unknown>): string | undefined {
 
 let searchDomains: Array<string> | undefined;
 
-/** The resolv.conf search list. getaddrinfo tries it after a failed absolute query whatever the dot count. */
+/** The resolv.conf search list, tried here only after the absolute name has no answer, whatever its dot count. */
 function readResolvConf(): Array<string> {
   if (searchDomains) {
     return searchDomains;
