@@ -178,6 +178,7 @@ vi.mock("../../scraper/WebScraper/crawler", () => ({
 }));
 
 vi.mock("../../scraper/crawler/sitemap", () => ({
+  SITEMAP_FETCH_TIMEOUT_MS: 120_000,
   scrapeSitemap: mocks.scrapeSitemap,
 }));
 
@@ -308,7 +309,7 @@ describe("crawl lifecycle hooks", () => {
       },
       "crawl.links": (links, info) => {
         order.push(`links:${info.id}:${info.from}`);
-        return links.filter(url => !url.endsWith("-drop"));
+        return links.filter((url) => !url.endsWith("-drop"));
       },
     });
 
@@ -336,7 +337,7 @@ describe("crawl lifecycle hooks", () => {
     ]);
     expect(mocks.addScrapeJobs).toHaveBeenCalledTimes(1);
     const queuedUrls = mocks.addScrapeJobs.mock.calls[0][0].map(
-      job => job.data.url,
+      (job) => job.data.url,
     );
     expect(queuedUrls).toEqual(["https://example.com/seeded-keep"]);
   });
@@ -346,7 +347,7 @@ describe("crawl lifecycle hooks", () => {
     installHooks({
       "crawl.links": (links, info) => {
         seenFrom.push(`${info.id}:${info.from}`);
-        return links.filter(url => url.includes("/keep"));
+        return links.filter((url) => url.includes("/keep"));
       },
     });
 
@@ -376,9 +377,35 @@ describe("crawl lifecycle hooks", () => {
     expect(seenFrom).toEqual(["crawl-2:https://example.com/sitemap.xml"]);
     expect(mocks.addScrapeJobs).toHaveBeenCalledTimes(1);
     const queuedUrls = mocks.addScrapeJobs.mock.calls[0][0].map(
-      job => job.data.url,
+      (job) => job.data.url,
     );
     expect(queuedUrls).toEqual(["https://example.com/keep"]);
+  });
+
+  it("gives the crawl sitemap fetch a deadline signal", async () => {
+    mocks.getCrawl.mockResolvedValue(baseStoredCrawl());
+    mocks.scrapeSitemap.mockResolvedValue({ urls: [], sitemaps: [] });
+
+    await processJobInternal(
+      makeNuqJob("sitemap-deadline", {
+        mode: "kickoff_sitemap",
+        crawl_id: "crawl-deadline",
+        sitemapUrl: "https://example.com/sitemap.xml.gz",
+        team_id: "team-1",
+        zeroDataRetention: false,
+        origin: "api",
+        v1: true,
+        apiKeyId: 1,
+        ctx: requestContext({ teamId: "team-1", zeroDataRetention: false }),
+      }),
+    );
+
+    expect(mocks.scrapeSitemap).toHaveBeenCalledTimes(1);
+    const [options] = mocks.scrapeSitemap.mock.calls[0] as unknown as [
+      { abort?: AbortSignal },
+    ];
+    expect(options.abort).toBeInstanceOf(AbortSignal);
+    expect(options.abort?.aborted).toBe(false);
   });
 
   it("transforms page-discovered links through crawl.links during single_urls crawl scrapes", async () => {
@@ -386,7 +413,7 @@ describe("crawl lifecycle hooks", () => {
     installHooks({
       "crawl.links": (links, info) => {
         seen.push({ id: info.id, from: info.from, count: links.length });
-        return links.filter(url => url !== "https://example.com/skip");
+        return links.filter((url) => url !== "https://example.com/skip");
       },
     });
 
@@ -435,7 +462,7 @@ describe("crawl lifecycle hooks", () => {
 
   it("revalidates hook-added crawl.links URLs against crawler scope before queueing", async () => {
     installHooks({
-      "crawl.links": links => [
+      "crawl.links": (links) => [
         ...links,
         "https://out-of-scope.example.org/nope",
         "https://example.com/safe-added",
@@ -454,7 +481,7 @@ describe("crawl lifecycle hooks", () => {
     });
     mocks.crawler.filterLinks.mockImplementation(
       async (links: Array<string>) => ({
-        links: links.filter(url => url.startsWith("https://example.com/")),
+        links: links.filter((url) => url.startsWith("https://example.com/")),
         robotsBlocked: [],
         denialReasons: new Map(),
       }),
@@ -475,16 +502,15 @@ describe("crawl lifecycle hooks", () => {
     await processJobInternal(sitemapJob);
 
     expect(mocks.addScrapeJobs).toHaveBeenCalledTimes(1);
-    expect(mocks.addScrapeJobs.mock.calls[0][0].map(j => j.data.url)).toEqual([
-      "https://example.com/from-sitemap",
-      "https://example.com/safe-added",
-    ]);
+    expect(mocks.addScrapeJobs.mock.calls[0][0].map((j) => j.data.url)).toEqual(
+      ["https://example.com/from-sitemap", "https://example.com/safe-added"],
+    );
   });
 
   it("awaits crawl.finished for both crawl and batchScrape (v1 and v0) and propagates rejections", async () => {
     const events: Array<CrawlFinished> = [];
     installHooks({
-      "crawl.finished": async event => {
+      "crawl.finished": async (event) => {
         events.push(event);
       },
     });
@@ -604,9 +630,9 @@ describe("crawl lifecycle hooks", () => {
       apiKeyId: 1,
     });
     await processJobInternal(sitemapJob);
-    expect(mocks.addScrapeJobs.mock.calls[0][0].map(j => j.data.url)).toEqual([
-      "https://example.com/sitemap-plain",
-    ]);
+    expect(mocks.addScrapeJobs.mock.calls[0][0].map((j) => j.data.url)).toEqual(
+      ["https://example.com/sitemap-plain"],
+    );
 
     installHooks();
     mocks.startWebScraperPipeline.mockResolvedValue({
