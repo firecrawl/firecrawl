@@ -346,6 +346,7 @@ describe("coreParts", () => {
         SCRAPE_SITE_RESTRICTION_BLOCKED: "core",
         SCRAPE_SSL_ERROR: "core",
         SCRAPE_TIMEOUT: "core",
+        SCRAPE_UNSAFE_DESTINATION: "core",
         SCRAPE_UNSUPPORTED_FILE_ERROR: "core",
         SCRAPE_ZDR_VIOLATION_ERROR: "core",
         THIRD_PARTY_DATA_ENRICHMENT_NOT_ENABLED: "core",
