@@ -16,6 +16,7 @@ import {
   throwForBadResponse,
   isRetryableError,
 } from "../utils/errorHandler";
+import { cancelJob } from "../utils/cancelJob";
 
 export async function startBatchScrape(
   http: HttpClient,
@@ -128,21 +129,15 @@ export async function getBatchScrapeStatus(
   }
 }
 
+/**
+ * Cancel a batch scrape job. Resolves `false` when the API answers 409 because
+ * the batch scrape already finished, so there is nothing left to cancel.
+ */
 export async function cancelBatchScrape(
   http: HttpClient,
   jobId: string,
 ): Promise<boolean> {
-  try {
-    const res = await http.delete<{ status: string }>(
-      `/v2/batch/scrape/${jobId}`,
-    );
-    if (res.status !== 200) throwForBadResponse(res, "cancel batch scrape");
-    return res.data?.status === "cancelled";
-  } catch (err: any) {
-    if (err?.isAxiosError)
-      return normalizeAxiosError(err, "cancel batch scrape");
-    throw err;
-  }
+  return cancelJob(http, `/v2/batch/scrape/${jobId}`, "cancel batch scrape");
 }
 
 export async function getBatchScrapeErrors(

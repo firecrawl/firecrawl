@@ -12,6 +12,7 @@ import {
 import { HttpClient } from "../utils/httpClient";
 import { ensureNoV1Options, ensureValidScrapeOptions } from "../utils/validation";
 import { normalizeAxiosError, throwForBadResponse, isRetryableError } from "../utils/errorHandler";
+import { cancelJob } from "../utils/cancelJob";
 import type { HttpClient as _Http } from "../utils/httpClient";
 import { fetchAllPages } from "../utils/pagination";
 
@@ -119,18 +120,7 @@ export async function getCrawlStatus(
  * crawl already finished, so there is nothing left to cancel.
  */
 export async function cancelCrawl(http: HttpClient, jobId: string): Promise<boolean> {
-  try {
-    const res = await http.delete<{ status: string }>(`/v2/crawl/${jobId}`);
-    if (res.status === 409) return false;
-    if (res.status !== 200) throwForBadResponse(res, "cancel crawl");
-    return res.data?.status === "cancelled";
-  } catch (err: any) {
-    if (err?.isAxiosError) {
-      if (err.response?.status === 409) return false;
-      return normalizeAxiosError(err, "cancel crawl");
-    }
-    throw err;
-  }
+  return cancelJob(http, `/v2/crawl/${jobId}`, "cancel crawl");
 }
 
 function abortReason(signal: AbortSignal): unknown {
