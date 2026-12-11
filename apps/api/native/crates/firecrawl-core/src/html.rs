@@ -1174,7 +1174,19 @@ fn transform_document_with(
   )?)?;
 
   while let Ok(x) = document.select_first("template") {
-    x.as_node().detach();
+    let node = x.as_node().clone();
+    drop(x);
+
+    if let Some(contents) = node
+      .as_element()
+      .and_then(|element| element.template_contents.clone())
+    {
+      for child in contents.children().collect::<Vec<_>>() {
+        node.insert_before(child);
+      }
+    }
+
+    node.detach();
   }
 
   if !opts.include_tags.is_empty() {
@@ -1790,6 +1802,31 @@ mod tests {
 
     assert!(out.contains("<div></div><div></div>"));
     assert!(out.contains("<p>first</p><p>second</p>"));
+  }
+
+  #[test]
+  fn preserves_template_content_including_nested_templates() {
+    let html = r#"
+      <html>
+        <body>
+          <main>
+            <p>Visible summary</p>
+            <template id="history-item">
+              <p><strong>Full history text</strong> of the period.</p>
+              <template><p>Nested template text</p></template>
+            </template>
+          </main>
+        </body>
+      </html>
+    "#;
+
+    for only_main_content in [true, false] {
+      let out = transform(html, only_main_content);
+      assert!(out.contains("Visible summary"), "{out}");
+      assert!(out.contains("Full history text"), "{out}");
+      assert!(out.contains("Nested template text"), "{out}");
+      assert!(!out.contains("<template"), "{out}");
+    }
   }
 
   #[test]
