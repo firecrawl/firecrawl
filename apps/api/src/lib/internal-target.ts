@@ -1,6 +1,8 @@
 import { promises as dnsPromises } from "node:dns";
+import fs from "node:fs";
 import IPAddr from "ipaddr.js";
 import { config } from "../config";
+import { logger } from "./logger";
 
 // Labelled unicast by ipaddr.js but not globally routable.
 const NON_GLOBAL_IPV6_PREFIXES = [
@@ -106,57 +108,108 @@ function errorCode(result: PromiseSettledResult<unknown>): string | undefined {
     : undefined;
 }
 
-async function systemLookup(host: string): Promise<Array<string>> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    const results = await Promise.race([
-      dnsPromises.lookup(host, { all: true }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("DNS lookup timed out")),
-          DNS_TIMEOUT_MS,
-        );
-      }),
-    ]);
-    return results.map(result => result.address);
-  } finally {
-    clearTimeout(timer);
+type ResolvConf = { search: Array<string>; ndots: number };
+
+let resolvConf: ResolvConf | undefined;
+
+function readResolvConf(): ResolvConf {
+  if (resolvConf) {
+    return resolvConf;
   }
+  const conf: ResolvConf = { search: [], ndots: 1 };
+  try {
+    for (const line of fs
+      .readFileSync("/etc/resolv.conf", "utf8")
+      .split("\n")) {
+      const [keyword, ...values] = line.trim().split(/\s+/);
+      if (keyword === "search" || keyword === "domain") {
+        conf.search = values.map(value => normalizeHost(value)).filter(Boolean);
+      } else if (keyword === "options") {
+        for (const value of values) {
+          const match = /^ndots:(\d+)$/.exec(value);
+          if (match) {
+            conf.ndots = Number(match[1]);
+          }
+        }
+      }
+    }
+  } catch {
+    // No resolv.conf: no search list to apply.
+  }
+  resolvConf = conf;
+  return conf;
+}
+
+type Answers = {
+  addresses: Array<string>;
+  definitive: boolean;
+  noAnswer: boolean;
+};
+
+function isNoAnswer(answer: PromiseSettledResult<Array<string>>): boolean {
+  return NO_ANSWER_CODES.has(errorCode(answer) ?? "");
+}
+
+async function queryHost(host: string): Promise<Answers> {
+  const answers = await Promise.allSettled([
+    resolver.resolve4(host),
+    resolver.resolve6(host),
+  ]);
+  return {
+    addresses: answers.flatMap(answer =>
+      answer.status === "fulfilled" ? answer.value : [],
+    ),
+    definitive: answers.every(
+      answer => answer.status === "fulfilled" || isNoAnswer(answer),
+    ),
+    noAnswer: answers.every(isNoAnswer),
+  };
 }
 
 /** Addresses for the host, and whether the answer is definitive enough to cache. */
 async function lookupAnswers(
   host: string,
 ): Promise<{ addresses: Array<string>; definitive: boolean }> {
-  const answers = await Promise.allSettled([
-    resolver.resolve4(host),
-    resolver.resolve6(host),
-  ]);
-  const addresses = answers.flatMap(answer =>
-    answer.status === "fulfilled" ? answer.value : [],
-  );
-  const noAnswer = answers.every(answer =>
-    NO_ANSWER_CODES.has(errorCode(answer) ?? ""),
-  );
-  if (addresses.length > 0 || !noAnswer) {
-    return {
-      addresses,
-      definitive: answers.every(
-        answer =>
-          answer.status === "fulfilled" ||
-          NO_ANSWER_CODES.has(errorCode(answer) ?? ""),
-      ),
-    };
+  const direct = await queryHost(host);
+  if (!direct.noAnswer) {
+    return direct;
   }
   // Direct queries skip the resolv.conf search list, which is how short
-  // cluster names resolve; getaddrinfo applies it.
-  try {
-    return { addresses: await systemLookup(host), definitive: true };
-  } catch (error) {
-    const code =
-      error instanceof Error && "code" in error ? String(error.code) : "";
-    return { addresses: [], definitive: NO_ANSWER_CODES.has(code) };
+  // cluster names resolve, so expand it here on the same resolver.
+  const { search, ndots } = readResolvConf();
+  if (host.split(".").length - 1 >= ndots) {
+    return direct;
   }
+  const expanded = await Promise.all(
+    search.map(suffix => queryHost(`${host}.${suffix}`)),
+  );
+  return {
+    addresses: expanded.flatMap(answer => answer.addresses),
+    definitive: expanded.every(answer => answer.definitive),
+  };
+}
+
+const inFlight = new Map<string, Promise<boolean>>();
+
+async function lookupIsInternal(host: string): Promise<boolean> {
+  const startedAt = Date.now();
+  const { addresses, definitive } = await lookupAnswers(host);
+  const internal = addresses.some(isInternalAddress);
+  if (internal || definitive) {
+    if (dnsCache.size >= DNS_CACHE_MAX_ENTRIES) {
+      dnsCache.clear();
+    }
+    dnsCache.set(host, {
+      internal,
+      expiresAt: Date.now() + DNS_CACHE_TTL_MS,
+    });
+  } else {
+    logger.debug("Destination DNS check was inconclusive", {
+      module: "internal-target",
+      durationMs: Date.now() - startedAt,
+    });
+  }
+  return internal;
 }
 
 /**
@@ -168,20 +221,16 @@ async function resolvesToInternalAddress(hostname: string): Promise<boolean> {
   if (!host || IPAddr.isValid(host)) {
     return false;
   }
-  const now = Date.now();
   const cached = dnsCache.get(host);
-  if (cached && cached.expiresAt > now) {
+  if (cached && cached.expiresAt > Date.now()) {
     return cached.internal;
   }
-  const { addresses, definitive } = await lookupAnswers(host);
-  const internal = addresses.some(isInternalAddress);
-  if (internal || definitive) {
-    if (dnsCache.size >= DNS_CACHE_MAX_ENTRIES) {
-      dnsCache.clear();
-    }
-    dnsCache.set(host, { internal, expiresAt: now + DNS_CACHE_TTL_MS });
+  let pending = inFlight.get(host);
+  if (!pending) {
+    pending = lookupIsInternal(host).finally(() => inFlight.delete(host));
+    inFlight.set(host, pending);
   }
-  return internal;
+  return pending;
 }
 
 /** Full destination check on one or more URLs: literal, hostname rules, then DNS once per host. */

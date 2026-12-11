@@ -1,16 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type dnsModule from "node:dns";
+import fs from "node:fs";
 
 const dns = vi.hoisted(() => ({
   resolve4: vi.fn<(host: string) => Promise<Array<string>>>(),
   resolve6: vi.fn<(host: string) => Promise<Array<string>>>(),
-  lookup:
-    vi.fn<
-      (
-        host: string,
-        options: { all: true },
-      ) => Promise<Array<{ address: string; family: number }>>
-    >(),
 }));
 
 vi.mock("node:dns", async importOriginal => {
@@ -21,7 +23,7 @@ vi.mock("node:dns", async importOriginal => {
   }
   return {
     ...actual,
-    promises: { ...actual.promises, Resolver, lookup: dns.lookup },
+    promises: { ...actual.promises, Resolver },
   };
 });
 
@@ -31,11 +33,19 @@ const notFound = () =>
   Promise.reject(Object.assign(new Error("not found"), { code: "ENOTFOUND" }));
 
 describe("isInternalDestination", () => {
+  beforeAll(() => {
+    vi.spyOn(fs, "readFileSync").mockReturnValue(
+      "search ns.svc.cluster.local svc.cluster.local\noptions ndots:5\n",
+    );
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
   beforeEach(() => {
     dns.resolve4.mockReset();
     dns.resolve6.mockReset();
-    dns.lookup.mockReset();
-    dns.lookup.mockImplementation(notFound);
   });
 
   it("flags a name whose A answer is private", async () => {
@@ -70,16 +80,19 @@ describe("isInternalDestination", () => {
     ).resolves.toBe(false);
   });
 
-  it("falls back to the system resolver for names the direct query cannot find", async () => {
-    dns.resolve4.mockImplementation(notFound);
+  it("expands the resolv.conf search list for names the direct query cannot find", async () => {
+    dns.resolve4.mockImplementation(host =>
+      host === "api-service.example-ns.svc.cluster.local"
+        ? Promise.resolve(["10.96.0.10"])
+        : notFound(),
+    );
     dns.resolve6.mockImplementation(notFound);
-    dns.lookup.mockResolvedValue([{ address: "10.96.0.10", family: 4 }]);
     await expect(
       isInternalDestination("http://api-service.example-ns/"),
     ).resolves.toBe(true);
   });
 
-  it("does not consult the system resolver when the direct query errors otherwise", async () => {
+  it("does not expand the search list when the direct query errors otherwise", async () => {
     dns.resolve4.mockRejectedValue(
       Object.assign(new Error("timeout"), { code: "ETIMEOUT" }),
     );
@@ -87,7 +100,7 @@ describe("isInternalDestination", () => {
     await expect(
       isInternalDestination("https://slow.example.org/"),
     ).resolves.toBe(false);
-    expect(dns.lookup).not.toHaveBeenCalled();
+    expect(dns.resolve4).toHaveBeenCalledTimes(1);
   });
 
   it("flags literals and internal names without a lookup", async () => {
