@@ -208,7 +208,7 @@ resp, err := client.StartCrawl(ctx, "https://example.com", &firecrawl.CrawlOptio
 	Limit: firecrawl.Int(50),
 })
 
-// Check status
+// Check status. Once the crawl has finished, Data holds every page of results.
 status, err := client.GetCrawlStatus(ctx, resp.ID)
 
 // Cancel
@@ -261,7 +261,7 @@ for _, u := range job.RobotsBlocked {
 
 // Or manage manually
 resp, err := client.StartBatchScrape(ctx, urls, nil)
-status, err := client.GetBatchScrapeStatus(ctx, resp.ID)
+status, err := client.GetBatchScrapeStatus(ctx, resp.ID) // every page once finished
 errs, err := client.GetBatchScrapeErrors(ctx, resp.ID)
 fmt.Println(len(errs.Errors), "URLs failed,", len(errs.RobotsBlocked), "blocked by robots.txt")
 _, err = client.CancelBatchScrape(ctx, resp.ID)
