@@ -143,6 +143,8 @@ pub struct EngineConfig {
   pub policy: NetworkPolicy,
   pub user_agent: Option<String>,
   pub browser: BrowserMode,
+  /// Rendered pages may only read: see [`crate::browser::BrowserPool`].
+  pub read_only: bool,
 }
 
 pub struct Engine {
@@ -259,7 +261,7 @@ impl Engine {
       .unwrap_or_else(|| crate::fetch::USER_AGENT.to_string());
     let browser = match cfg.browser {
       BrowserMode::Never => None,
-      _ => BrowserPool::new(cfg.policy, &user_agent, 6),
+      _ => BrowserPool::new(cfg.policy, cfg.read_only, &user_agent, 6),
     };
     Ok(Self {
       fetcher: Fetcher::new(cfg.policy, cfg.user_agent.as_deref())?,
