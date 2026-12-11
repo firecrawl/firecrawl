@@ -16,6 +16,7 @@ from .v2.types import (
     PdfBlockItem,
     PdfPageBlocks,
     PdfPage,
+    RawFile,
     
     # Scrape types
     ScrapeFormats,
@@ -123,6 +124,7 @@ __all__ = [
     'PdfBlockItem',
     'PdfPageBlocks',
     'PdfPage',
+    'RawFile',
     
     # Scrape types
     'ScrapeFormats',

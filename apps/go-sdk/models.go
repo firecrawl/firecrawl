@@ -7,6 +7,8 @@ type Document struct {
 	Markdown       string                   `json:"markdown,omitempty"`
 	HTML           string                   `json:"html,omitempty"`
 	RawHTML        string                   `json:"rawHtml,omitempty"`
+	RawBase64      string                   `json:"rawBase64,omitempty"`
+	RawFile        *RawFile                 `json:"rawFile,omitempty"`
 	JSON           interface{}              `json:"json,omitempty"`
 	Summary        string                   `json:"summary,omitempty"`
 	Metadata       map[string]interface{}   `json:"metadata,omitempty"`
@@ -31,6 +33,16 @@ type Document struct {
 	// Tools contains domain tools discovered during the scrape, present only
 	// when domainTools is enabled.
 	Tools []DiscoveredTool `json:"tools,omitempty"`
+}
+
+// RawFile is a signed download link for the original file bytes, valid until ExpiresAt.
+type RawFile struct {
+	URL         string `json:"url"`
+	ExpiresAt   string `json:"expiresAt"`
+	SizeBytes   int64  `json:"sizeBytes"`
+	ContentType string `json:"contentType"`
+	Filename    string `json:"filename"`
+	SHA256      string `json:"sha256"`
 }
 
 // PDFParser configures PDF parsing. Use in ScrapeOptions.Parsers / ParseOptions.Parsers.

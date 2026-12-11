@@ -16,6 +16,7 @@ import {
 } from "./wikipedia";
 import { hasFormatOfType } from "../../../lib/format-utils";
 import type { PdfMetadata } from "./pdf/types";
+import type { RawFile } from "../../../controllers/v2/types";
 import { AgentIndexOnlyError, NoCachedDataError } from "../error";
 import { hasCustomRequestContext } from "../lib/request-context";
 import { FILE_FEATURE_FLAGS } from "../lib/handoffFeatureFlags";
@@ -40,6 +41,7 @@ export interface EngineScrapeResult {
 
   html: string;
   rawBase64?: string;
+  rawFile?: RawFile;
   markdown?: string;
   statusCode: number;
   error?: string;
@@ -310,7 +312,10 @@ async function selectFallbackList(
     minAge?: number;
     lockdown?: boolean;
   };
-  if (hasFormatOfType(meta.options.formats, "rawBase64")) {
+  if (
+    hasFormatOfType(meta.options.formats, "rawBase64") ||
+    hasFormatOfType(meta.options.formats, "rawFile")
+  ) {
     if (meta.internalOptions.agentIndexOnly) {
       throw new AgentIndexOnlyError();
     }

@@ -805,7 +805,15 @@ async function scrapeURLLoopIterInner(
     const hasSummary = hasFormatOfType(meta.options.formats, "summary");
     const hasQuestion = hasFormatOfType(meta.options.formats, "question");
     const hasQuery = hasFormatOfType(meta.options.formats, "query");
-    const hasRawBase64 = hasFormatOfType(meta.options.formats, "rawBase64");
+    const rawBase64Format = hasFormatOfType(meta.options.formats, "rawBase64");
+    const hasRawFileFormat =
+      hasFormatOfType(meta.options.formats, "rawFile") !== undefined;
+    const hasRawFormat = rawBase64Format !== undefined || hasRawFileFormat;
+    const hasRawOutput = hasRawFileFormat
+      ? engineResult.rawFile !== undefined
+      : engineResult.rawBase64 !== undefined ||
+        (rawBase64Format?.overflow === "link" &&
+          engineResult.rawFile !== undefined);
     const needsMarkdown =
       meta.needsMarkdown ||
       hasMarkdown ||
@@ -818,8 +826,8 @@ async function scrapeURLLoopIterInner(
     const htmlSize = engineResult.html?.length ?? 0;
     const shouldSkipMarkdownCheck = htmlSize > MAX_HTML_SIZE_FOR_MARKDOWN_CHECK;
 
-    if (hasRawBase64) {
-      checkMarkdown = engineResult.rawBase64 !== undefined ? "rawBase64" : "";
+    if (hasRawFormat) {
+      checkMarkdown = hasRawOutput ? "raw" : "";
     } else if (
       meta.internalOptions.teamId === "sitemap" ||
       meta.internalOptions.teamId === "robots-txt"
@@ -873,8 +881,8 @@ async function scrapeURLLoopIterInner(
       service.engines.get(engine)?.allowEmptyContent === true &&
       isGoodStatusCode &&
       hasNoPageError;
-    const hasRequiredOutput = hasRawBase64
-      ? engineResult.rawBase64 !== undefined
+    const hasRequiredOutput = hasRawFormat
+      ? hasRawOutput
       : allowsEmptyContent || isLongEnough || !isGoodStatusCode;
     const isLikelyProxyError = [401, 403, 429].includes(
       engineResult.statusCode,
@@ -1351,6 +1359,7 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
       warning: engineResult.warning,
       rawHtml: engineResult.html,
       rawBase64: engineResult.rawBase64,
+      rawFile: engineResult.rawFile,
       screenshot: engineResult.screenshot,
       actions: engineResult.actions,
       metadata,

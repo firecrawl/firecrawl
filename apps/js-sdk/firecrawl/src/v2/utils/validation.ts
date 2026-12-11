@@ -14,6 +14,13 @@ import { isZodSchema, zodSchemaToJsonSchema, looksLikeZodShape } from "../../uti
 
 export function ensureValidFormats(formats?: FormatOption[]): void {
   if (!formats) return;
+  const isRawFormat = (fmt: FormatOption) => {
+    const type = typeof fmt === "string" ? fmt : (fmt as { type?: string }).type;
+    return type === "rawBase64" || type === "rawFile";
+  };
+  if (formats.length > 1 && formats.some(isRawFormat)) {
+    throw new Error("rawBase64 and rawFile must be the only format in the request");
+  }
   for (const fmt of formats) {
     if (typeof fmt === "string") {
       if (fmt === "json") {
