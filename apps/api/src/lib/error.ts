@@ -54,6 +54,7 @@ export interface ErrorCodes {
   UNSUPPORTED_FILE_TYPE: true;
   CRAWL_DENIAL: true;
   UNSUPPORTED_SITE: true;
+  SCRAPE_UNSAFE_DESTINATION: true;
   MAP_FAILED: true;
   BAD_REQUEST_INVALID_JSON: true;
   BAD_REQUEST: true;
@@ -145,6 +146,7 @@ export const ERROR_CODE_FAULT_DOMAIN: Readonly<Record<ErrorCode, FaultDomain>> =
     UNSUPPORTED_FILE_TYPE: "client_error",
     CRAWL_DENIAL: "target_blocked",
     UNSUPPORTED_SITE: "target_blocked",
+    SCRAPE_UNSAFE_DESTINATION: "client_error",
     MAP_FAILED: "platform_error",
     BAD_REQUEST_INVALID_JSON: "client_error",
     BAD_REQUEST: "client_error",
@@ -864,6 +866,44 @@ export class UnsupportedSiteError extends TransportableError {
     data: ReturnType<typeof this.prototype.serialize>,
   ) {
     const x = new UnsupportedSiteError();
+    x.stack = data.stack;
+    return x;
+  }
+}
+
+export class UnsafeDestinationError extends TransportableError {
+  static readonly codes: ReadonlyArray<ErrorCode> = [
+    "SCRAPE_UNSAFE_DESTINATION",
+  ];
+
+  constructor() {
+    super(
+      "SCRAPE_UNSAFE_DESTINATION",
+      "The URL points to a private, local or internal network address, which cannot be scraped.",
+    );
+  }
+
+  get endsEngineLoop(): boolean {
+    return true;
+  }
+
+  get stopsCrawlRetry(): boolean {
+    return true;
+  }
+
+  get httpStatus(): number {
+    return 403;
+  }
+
+  serialize() {
+    return super.serialize();
+  }
+
+  static deserialize(
+    _: ErrorCode,
+    data: ReturnType<typeof this.prototype.serialize>,
+  ) {
+    const x = new UnsafeDestinationError();
     x.stack = data.stack;
     return x;
   }

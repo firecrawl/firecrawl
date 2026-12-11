@@ -45,6 +45,7 @@ import {
   SitemapError,
   TransportableError,
   UnknownError,
+  UnsafeDestinationError,
   UnsupportedSiteError,
 } from "./error";
 import type { ErrorCode } from "./error";
@@ -346,6 +347,12 @@ describe("the wire form of every class", () => {
       "UNSUPPORTED_SITE",
       "UnsupportedSiteError",
       () => new UnsupportedSiteError(),
+      {},
+    ],
+    [
+      "SCRAPE_UNSAFE_DESTINATION",
+      "UnsafeDestinationError",
+      () => new UnsafeDestinationError(),
       {},
     ],
     [

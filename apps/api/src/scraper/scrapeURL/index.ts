@@ -78,7 +78,12 @@ import {
   isFormatUnavailable,
   isTransportableError,
   ScrapeJobTimeoutError,
+  UnsafeDestinationError,
 } from "../../lib/error";
+import {
+  isInternalDestination,
+  isInternalTargetBlockingEnabled,
+} from "../../lib/internal-target";
 import { htmlTransform } from "./lib/removeUnwantedElements";
 import { rewriteUrl } from "./lib/rewriteUrl";
 import {
@@ -1537,6 +1542,26 @@ export async function scrapeURL(
         setSpanAttributes(span, {
           "scrape.is_precrawl": true,
         });
+      }
+
+      if (isInternalTargetBlockingEnabled()) {
+        const destinations = [meta.url, meta.rewrittenUrl].filter(
+          (x): x is string => typeof x === "string" && x.length > 0,
+        );
+        for (const destination of destinations) {
+          if (await isInternalDestination(destination)) {
+            meta.logger.warn("Refusing scrape of internal destination");
+            setSpanAttributes(span, {
+              "scrape.unsafe_destination": true,
+            });
+            return {
+              success: false,
+              error: new UnsafeDestinationError(),
+              threatDecisions: meta.threatDecisions,
+              state: meta.state,
+            };
+          }
+        }
       }
 
       if (

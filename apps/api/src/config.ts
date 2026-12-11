@@ -141,6 +141,7 @@ const configSchema = z.object({
   SELF_HOSTED_WEBHOOK_HMAC_SECRET: z.string().optional(),
   DISABLE_WEBHOOK_DELIVERY: z.stringbool().optional(),
   ALLOW_LOCAL_WEBHOOKS: z.stringbool().optional(),
+  BLOCK_INTERNAL_TARGETS: z.stringbool().optional(),
 
   // Firecrawl Features
   FIRECRAWL_DEBUG_FILTER_LINKS: z.stringbool().optional(),

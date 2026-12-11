@@ -8,6 +8,10 @@ import {
   isIPPrivate,
 } from "../../scraper/scrapeURL/engines/utils/safeFetch";
 import { service } from "../../service";
+import {
+  isInternalHostname,
+  isInternalTargetBlockingEnabled,
+} from "../../lib/internal-target";
 import type {
   WebhookContext,
   WebhookDelivery,
@@ -139,7 +143,10 @@ export class WebhookSender {
     scrapeId?: string,
   ): Promise<Omit<WebhookSendResult, "attempted">> {
     const webhookHost = new URL(this.config.url).hostname;
-    if (isIPPrivate(webhookHost) && config.ALLOW_LOCAL_WEBHOOKS !== true) {
+    if (
+      (isIPPrivate(webhookHost) && config.ALLOW_LOCAL_WEBHOOKS !== true) ||
+      (isInternalTargetBlockingEnabled() && isInternalHostname(webhookHost))
+    ) {
       this.logger.warn("Aborting webhook call to private IP address", {
         webhookHost,
       });

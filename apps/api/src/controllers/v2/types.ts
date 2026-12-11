@@ -4,6 +4,10 @@ import { config } from "../../config";
 import { z } from "zod";
 import { protocolIncluded, checkUrl } from "../../lib/validateUrl";
 import { hasReachableHost } from "../../lib/url-utils";
+import {
+  isInternalTargetBlockingEnabled,
+  isInternalUrl,
+} from "../../lib/internal-target";
 import { countries } from "../../lib/validate-country";
 import { addPathRegexIssues, pathPatternsSchema } from "../../lib/crawl-regex";
 import { addStrictSchemaIssue } from "../../lib/openai-strict-schema";
@@ -72,6 +76,10 @@ export const URL = z
     // 8.8.8.8 was rejected while 169.254.169.254 passed.
     return hasReachableHost(x);
   }, "URL must have a valid top-level domain or be an IP address")
+  .refine(
+    x => !isInternalTargetBlockingEnabled() || !isInternalUrl(x),
+    "URL must not point to a private, local or internal network address",
+  )
   .refine(x => {
     try {
       checkUrl(x);

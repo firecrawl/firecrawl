@@ -10,6 +10,7 @@ import {
   SitemapError,
   TransportableError,
   UnknownError,
+  UnsafeDestinationError,
   UnsupportedSiteError,
 } from "./error";
 import type { ErrorCode, TransportableErrorClass } from "./error";
@@ -84,6 +85,7 @@ export const coreErrors: Array<TransportableErrorClass> = [
   SitemapError,
   CrawlDenialError,
   UnsupportedSiteError,
+  UnsafeDestinationError,
   PromptInjectionDetectedError,
   PaywalledContentError,
   JsonExtractionContentTooLargeError,

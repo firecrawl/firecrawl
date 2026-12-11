@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  isInternalTargetBlockingEnabled,
+  isInternalUrl,
+} from "../../lib/internal-target";
 
 const BLACKLISTED_WEBHOOK_HEADERS = ["x-firecrawl-signature"];
 
@@ -23,6 +27,10 @@ export function createWebhookSchema<T extends [string, ...Array<string>]>(
             blacklistedLower.has(key.toLowerCase()),
           ),
         `The following headers are not allowed: ${BLACKLISTED_WEBHOOK_HEADERS.join(", ")}`,
+      )
+      .refine(
+        obj => !isInternalTargetBlockingEnabled() || !isInternalUrl(obj.url),
+        "Webhook URL must not point to a private, local or internal network address",
       ),
   );
 }
