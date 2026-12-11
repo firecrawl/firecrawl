@@ -36,7 +36,7 @@ import { CostTracking } from "../../../lib/cost-tracking";
 
 const noopLogger = createLogger({ silent: true });
 
-function run() {
+function run(modelId = "gpt-4o-mini") {
   return generateCompletions({
     logger: noopLogger,
     options: {
@@ -46,7 +46,7 @@ function run() {
       },
     },
     markdown: "page",
-    model: new MockLanguageModelV3({ modelId: "gpt-4o-mini" }),
+    model: new MockLanguageModelV3({ modelId }),
     retryModel: new MockLanguageModelV3({ modelId: "gpt-4.1-mini" }),
     costTrackingOptions: { costTracking: new CostTracking(), metadata: {} },
     metadata: { teamId: "test-team" },
@@ -135,5 +135,55 @@ describe("generateCompletions at the output token limit", () => {
 
     expect(result.extract).toEqual({ items: ["a"] });
     expect(mocks.generateText).not.toHaveBeenCalled();
+  });
+});
+
+describe("generateCompletions output cap", () => {
+  it("passes the model's documented output limit to generateObject", async () => {
+    mocks.generateObject.mockResolvedValueOnce({
+      object: { items: ["a"] },
+      usage: { inputTokens: 1, outputTokens: 1 },
+    });
+
+    await run();
+
+    expect(mocks.generateObject).toHaveBeenCalledTimes(1);
+    expect(mocks.generateObject.mock.calls[0][0]).toMatchObject({
+      // gpt-4o-mini max_output_tokens in lib/model-prices.ts
+      maxOutputTokens: 16_384,
+    });
+  });
+
+  it("falls back to 4096 output tokens for unknown models", async () => {
+    mocks.generateObject.mockResolvedValueOnce({
+      object: { items: ["a"] },
+      usage: { inputTokens: 1, outputTokens: 1 },
+    });
+
+    await run("not-a-model");
+
+    expect(mocks.generateObject).toHaveBeenCalledTimes(1);
+    expect(mocks.generateObject.mock.calls[0][0]).toMatchObject({
+      maxOutputTokens: 4096,
+    });
+  });
+
+  it("recalculates the cap for the fallback model on quota retry", async () => {
+    mocks.generateObject.mockRejectedValueOnce(new Error("Quota exceeded"));
+    mocks.generateObject.mockResolvedValueOnce({
+      object: { items: ["a"] },
+      usage: { inputTokens: 1, outputTokens: 1 },
+    });
+
+    await run();
+
+    expect(mocks.generateObject).toHaveBeenCalledTimes(2);
+    expect(mocks.generateObject.mock.calls[0][0]).toMatchObject({
+      maxOutputTokens: 16_384,
+    });
+    expect(mocks.generateObject.mock.calls[1][0]).toMatchObject({
+      // gpt-4.1-mini max_output_tokens in lib/model-prices.ts
+      maxOutputTokens: 32_768,
+    });
   });
 });
