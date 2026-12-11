@@ -1,3 +1,4 @@
+import io
 import json
 import pytest
 
@@ -100,3 +101,10 @@ class TestParseRequestPreparation:
         payload = json.loads(fields["options"])
         assert "minAge" not in payload
         assert "min_age" not in payload
+
+
+def test_parse_request_handles_integer_stream_name():
+    stream = io.BytesIO(b"plain text")
+    stream.name = 123
+    _, files = _prepare_parse_request(stream)
+    assert files["file"] == ("upload", b"plain text", "application/octet-stream")
