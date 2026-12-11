@@ -5,9 +5,11 @@ import net, { AddressInfo } from 'node:net';
 import { LookupAddress } from 'node:dns';
 import { Server } from 'proxy-chain';
 import {
+  classifyHost,
   pinnedLookup,
   resolvePublicAddresses,
   ssrfPrepareRequest,
+  stripMetadataRequestHeaders,
 } from './ssrf';
 
 const PUBLIC_IP = '8.8.8.8';
@@ -84,9 +86,15 @@ test('resolvePublicAddresses rejects non-unicast addresses', async () => {
     '::1',
     '::ffff:127.0.0.1',
     '::ffff:169.254.169.254',
+    '64:ff9b:1::a9fe:a9fe',
+    'fec0::1',
+    '3fff::1',
   ]) {
     assert.equal(await resolvePublicAddresses(ip), null, ip);
   }
+  assert.deepEqual(await resolvePublicAddresses('::ffff:8.8.8.8'), [
+    { address: '::ffff:808:808', family: 6 },
+  ]);
   assert.deepEqual(await resolvePublicAddresses('8.8.8.8'), [
     { address: '8.8.8.8', family: 4 },
   ]);
@@ -154,8 +162,8 @@ test('proxy returns 403 for a host that resolves to a private address', async ()
 });
 
 test('proxy does not resolve the host again at connect time (DNS rebinding)', async () => {
-  // The check sees a public address. A second lookup of "localhost" through
-  // the system resolver would return loopback, as a rebinding record would.
+  // The check sees a public address. A second lookup of "127.0.0.1.nip.io"
+  // through the system resolver would return loopback, as a rebinding record would.
   const target = await startTarget();
   let calls = 0;
   const proxy = await startProxy(async () => {
@@ -165,7 +173,7 @@ test('proxy does not resolve the host again at connect time (DNS rebinding)', as
   try {
     const status = await requestViaProxy(
       proxy.port,
-      `http://localhost:${target.port}/`,
+      `http://127.0.0.1.nip.io:${target.port}/`,
     );
     assert.notEqual(status, 200);
     assert.equal(calls, 1);
@@ -184,4 +192,126 @@ test('with an upstream proxy, no dnsLookup is pinned', async () => {
   });
   const result = await prepare({ hostname: 'example.test' } as never);
   assert.deepEqual(result, { upstreamProxyUrl: 'http://proxy.internal:8080' });
+});
+
+test('resolvePublicAddresses rejects internal hosts in any URL notation', async () => {
+  const neverResolve = async (): Promise<LookupAddress[]> => {
+    throw new Error('should not resolve');
+  };
+  for (const url of [
+    'http://2130706433/',
+    'http://0x7f.1/',
+    'http://127.1/',
+    'http://0251.0376.0251.0376/',
+    'http://0xa9fea9fe/',
+    'http://0.0.0.0/',
+    'http://[::ffff:a9fe:a9fe]/',
+    'http://[64:ff9b::a9fe:a9fe]/',
+    'http://[fd00:ec2::254]/',
+    'http://metadata.google.internal/',
+    'http://METADATA.GOOGLE.INTERNAL./',
+    'http://kubernetes.default.svc/',
+    'http://redis.default.svc.cluster.local/',
+    'http://api.localhost/',
+  ]) {
+    const { hostname } = new URL(url);
+    assert.equal(
+      await resolvePublicAddresses(hostname, neverResolve),
+      null,
+      url,
+    );
+  }
+});
+
+test('resolvePublicAddresses rejects names whose DNS answer is internal', async () => {
+  for (const [host, address] of [
+    ['169.254.169.254.nip.io', '169.254.169.254'],
+    ['127.0.0.1.sslip.io', '127.0.0.1'],
+    ['mapped.test', '::ffff:10.0.0.1'],
+  ]) {
+    const resolve = async () => [
+      { address, family: address.includes(':') ? 6 : 4 },
+    ];
+    assert.equal(await resolvePublicAddresses(host, resolve), null, host);
+  }
+});
+
+test('stripMetadataRequestHeaders drops cloud metadata headers in any case', () => {
+  assert.deepEqual(
+    stripMetadataRequestHeaders({
+      'Metadata-Flavor': 'Google',
+      'X-aws-ec2-metadata-token': 't',
+      'x-google-metadata-request': 'True',
+      Metadata: 'true',
+      'X-aws-ec2-metadata-token-ttl-seconds': '1',
+      Accept: 'text/html',
+    }),
+    { Accept: 'text/html' },
+  );
+});
+
+test('classifyHost tells a failed lookup apart from a private answer', async () => {
+  const failing = async (): Promise<LookupAddress[]> => {
+    throw new Error('lookup failed');
+  };
+  assert.deepEqual(await classifyHost('example.test', failing), {
+    kind: 'unresolved',
+  });
+  assert.deepEqual(await classifyHost('example.test', async () => []), {
+    kind: 'unresolved',
+  });
+  assert.deepEqual(
+    await classifyHost('example.test', async () => [
+      { address: '10.0.0.1', family: 4 },
+    ]),
+    { kind: 'private' },
+  );
+  assert.deepEqual(await classifyHost('metadata.google.internal', failing), {
+    kind: 'private',
+  });
+});
+
+test('the proxy reports private denials and keeps lookup failures apart', async () => {
+  const denied: string[] = [];
+  const prepare = (resolve: () => Promise<LookupAddress[]>) =>
+    ssrfPrepareRequest({
+      allowLocal: false,
+      resolve,
+      onDenied: (host) => denied.push(host),
+    });
+  await assert.rejects(
+    prepare(async () => [{ address: '10.0.0.1', family: 4 }])({
+      hostname: 'private.test',
+    } as never),
+    (error: { statusCode?: number }) => error.statusCode === 403,
+  );
+  await assert.rejects(
+    prepare(async () => {
+      throw new Error('lookup failed');
+    })({ hostname: 'flaky.test' } as never),
+    (error: { statusCode?: number }) => error.statusCode === 502,
+  );
+  assert.deepEqual(denied, ['private.test']);
+});
+
+test('the proxy asks for the context token before classifying a host', async () => {
+  let lookups = 0;
+  const prepare = ssrfPrepareRequest({
+    allowLocal: false,
+    requireToken: true,
+    resolve: async () => {
+      lookups++;
+      return [{ address: PUBLIC_IP, family: 4 }];
+    },
+  });
+  assert.deepEqual(
+    await prepare({ hostname: 'example.test', username: '' } as never),
+    { requestAuthentication: true },
+  );
+  assert.equal(lookups, 0);
+  const result = await prepare({
+    hostname: 'example.test',
+    username: 'token',
+  } as never);
+  assert.ok('dnsLookup' in result);
 });
