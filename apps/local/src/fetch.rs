@@ -1,7 +1,7 @@
 //! Plain HTTP fetch: one shared connection pool, guarded DNS, guarded
 //! redirects, a body size cap and charset-aware decoding.
 
-use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use bytes::BytesMut;
 use futures::StreamExt;
@@ -12,6 +12,7 @@ use reqwest::{
 };
 use url::Url;
 
+use crate::dns;
 use crate::guard::{self, Blocked, NetworkPolicy};
 
 /// Looks like a browser to naive checks, and names itself so a site owner can
@@ -131,9 +132,9 @@ impl Resolve for GuardedResolver {
   fn resolve(&self, name: Name) -> Resolving {
     let policy = self.policy;
     Box::pin(async move {
-      let host = name.as_str().to_string();
-      let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
-      let allowed: Vec<SocketAddr> = resolved
+      let host = name.as_str();
+      let resolved = dns::lookup(host, 0).await?;
+      let allowed: Vec<_> = resolved
         .into_iter()
         .filter(|a| guard::check_ip(a.ip(), policy).is_ok())
         .collect();
@@ -296,6 +297,25 @@ fn classify(e: reqwest::Error) -> FetchError {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[tokio::test]
+  async fn guarded_resolver_applies_policy_to_system_answers() {
+    let name = || "localhost".parse().unwrap();
+    let public = GuardedResolver {
+      policy: NetworkPolicy::PublicOnly,
+    };
+    let Err(error) = public.resolve(name()).await else {
+      panic!("loopback DNS answers must be rejected in public-only mode");
+    };
+    assert!(error.is::<Blocked>());
+
+    let private = GuardedResolver {
+      policy: NetworkPolicy::AllowPrivate,
+    };
+    let answers: Vec<_> = private.resolve(name()).await.unwrap().collect();
+    assert!(!answers.is_empty());
+    assert!(answers.iter().all(|addr| addr.ip().is_loopback()));
+  }
 
   #[test]
   fn charset_header_wins() {
