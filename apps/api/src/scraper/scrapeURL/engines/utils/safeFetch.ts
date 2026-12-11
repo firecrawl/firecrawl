@@ -5,6 +5,10 @@ import type { Dispatcher } from "undici";
 import { CookieJar } from "tough-cookie";
 import { cookie } from "http-cookie-agent/undici";
 import IPAddr from "ipaddr.js";
+import {
+  isInternalHostname,
+  isInternalTargetBlockingEnabled,
+} from "../../../../lib/internal-target";
 
 // Node's certificate verification errors, which rejectUnauthorized: false
 // suppresses. CRL and OpenSSL hostname codes are omitted: Node never checks those.
@@ -53,7 +57,11 @@ export function isIPPrivate(address: string): boolean {
  */
 export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeInterceptor =
   dispatch => (options, handler) => {
-    if (config.ALLOW_LOCAL_WEBHOOKS === true || options.origin === undefined) {
+    const blockInternalNames = isInternalTargetBlockingEnabled();
+    if (
+      (config.ALLOW_LOCAL_WEBHOOKS === true && !blockInternalNames) ||
+      options.origin === undefined
+    ) {
       return dispatch(options, handler);
     }
 
@@ -65,8 +73,9 @@ export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeIntercep
           ? options.origin
           : new URL(options.origin.toString());
       const hostname = origin.hostname.replaceAll(/^\[|\]$/g, "");
-      privateTarget =
-        isIPPrivate(hostname) || /(^|\.)localhost\.?$/.test(hostname);
+      privateTarget = blockInternalNames
+        ? isInternalHostname(hostname)
+        : isIPPrivate(hostname) || /(^|\.)localhost\.?$/.test(hostname);
     } catch {
       // Let Undici report malformed origins through its normal path.
     }

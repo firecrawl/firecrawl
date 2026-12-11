@@ -106,7 +106,28 @@ function errorCode(result: PromiseSettledResult<unknown>): string | undefined {
     : undefined;
 }
 
-async function lookupAnswers(host: string): Promise<Array<string>> {
+async function systemLookup(host: string): Promise<Array<string>> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const results = await Promise.race([
+      dnsPromises.lookup(host, { all: true }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("DNS lookup timed out")),
+          DNS_TIMEOUT_MS,
+        );
+      }),
+    ]);
+    return results.map(result => result.address);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Addresses for the host, and whether the answer is definitive enough to cache. */
+async function lookupAnswers(
+  host: string,
+): Promise<{ addresses: Array<string>; definitive: boolean }> {
   const answers = await Promise.allSettled([
     resolver.resolve4(host),
     resolver.resolve6(host),
@@ -114,19 +135,27 @@ async function lookupAnswers(host: string): Promise<Array<string>> {
   const addresses = answers.flatMap(answer =>
     answer.status === "fulfilled" ? answer.value : [],
   );
-  if (
-    addresses.length > 0 ||
-    !answers.every(answer => NO_ANSWER_CODES.has(errorCode(answer) ?? ""))
-  ) {
-    return addresses;
+  const noAnswer = answers.every(answer =>
+    NO_ANSWER_CODES.has(errorCode(answer) ?? ""),
+  );
+  if (addresses.length > 0 || !noAnswer) {
+    return {
+      addresses,
+      definitive: answers.every(
+        answer =>
+          answer.status === "fulfilled" ||
+          NO_ANSWER_CODES.has(errorCode(answer) ?? ""),
+      ),
+    };
   }
   // Direct queries skip the resolv.conf search list, which is how short
   // cluster names resolve; getaddrinfo applies it.
   try {
-    const results = await dnsPromises.lookup(host, { all: true });
-    return results.map(result => result.address);
-  } catch {
-    return [];
+    return { addresses: await systemLookup(host), definitive: true };
+  } catch (error) {
+    const code =
+      error instanceof Error && "code" in error ? String(error.code) : "";
+    return { addresses: [], definitive: NO_ANSWER_CODES.has(code) };
   }
 }
 
@@ -144,11 +173,14 @@ async function resolvesToInternalAddress(hostname: string): Promise<boolean> {
   if (cached && cached.expiresAt > now) {
     return cached.internal;
   }
-  const internal = (await lookupAnswers(host)).some(isInternalAddress);
-  if (dnsCache.size >= DNS_CACHE_MAX_ENTRIES) {
-    dnsCache.clear();
+  const { addresses, definitive } = await lookupAnswers(host);
+  const internal = addresses.some(isInternalAddress);
+  if (internal || definitive) {
+    if (dnsCache.size >= DNS_CACHE_MAX_ENTRIES) {
+      dnsCache.clear();
+    }
+    dnsCache.set(host, { internal, expiresAt: now + DNS_CACHE_TTL_MS });
   }
-  dnsCache.set(host, { internal, expiresAt: now + DNS_CACHE_TTL_MS });
   return internal;
 }
 
