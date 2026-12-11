@@ -292,6 +292,13 @@ describe("trimToTokenLimit", () => {
     expect(result.warning).toContain("Failed to derive number of LLM tokens");
   });
 
+  it("should keep the previous warning when the text fits", () => {
+    const result = trimToTokenLimit("short text", 1000, "gpt-4o", "earlier");
+
+    expect(result.text).toBe("short text");
+    expect(result.warning).toBe("earlier");
+  });
+
   it("should handle empty text", () => {
     const result = trimToTokenLimit("", 10, "gpt-4o");
 
