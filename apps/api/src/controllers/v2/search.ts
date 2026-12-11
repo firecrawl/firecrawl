@@ -171,7 +171,7 @@ async function searchControllerInner(
     const requestedFormats = req.body.scrapeOptions?.formats ?? [];
     let imagesWarning: string | undefined;
 
-    const agentInterop = readAgentInterop(req.body);
+    const agentInterop = readAgentInterop(req);
     const enterpriseModes = readEnterpriseModes(req.body);
     const shouldBill = agentInterop?.shouldBill ?? true;
     const agentRequestId = agentInterop?.requestId ?? null;
