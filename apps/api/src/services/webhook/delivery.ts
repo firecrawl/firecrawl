@@ -9,7 +9,7 @@ import {
 } from "../../scraper/scrapeURL/engines/utils/safeFetch";
 import { service } from "../../service";
 import {
-  isInternalHostname,
+  isInternalDestination,
   isInternalTargetBlockingEnabled,
 } from "../../lib/internal-target";
 import type {
@@ -143,11 +143,17 @@ export class WebhookSender {
     scrapeId?: string,
   ): Promise<Omit<WebhookSendResult, "attempted">> {
     const webhookHost = new URL(this.config.url).hostname;
-    if (
-      (isIPPrivate(webhookHost) && config.ALLOW_LOCAL_WEBHOOKS !== true) ||
-      (isInternalTargetBlockingEnabled() && isInternalHostname(webhookHost))
-    ) {
+    if (isIPPrivate(webhookHost) && config.ALLOW_LOCAL_WEBHOOKS !== true) {
       this.logger.warn("Aborting webhook call to private IP address", {
+        webhookHost,
+      });
+      return { delivered: false, skipped: true };
+    }
+    if (
+      isInternalTargetBlockingEnabled() &&
+      (await isInternalDestination(this.config.url))
+    ) {
+      this.logger.warn("Aborting webhook call to internal destination", {
         webhookHost,
       });
       return { delivered: false, skipped: true };

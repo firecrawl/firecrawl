@@ -6,6 +6,7 @@ import {
   isInternalTargetBlockingEnabled,
   isInternalUrl,
 } from "./internal-target";
+import { webhookSchema } from "../services/webhook/schema";
 
 describe("isInternalAddress", () => {
   it.each([
@@ -110,9 +111,34 @@ describe("isInternalTargetBlockingEnabled", () => {
     expect(isInternalTargetBlockingEnabled()).toBe(true);
   });
 
-  it("yields to ALLOW_LOCAL_WEBHOOKS", () => {
+  it("stays on when ALLOW_LOCAL_WEBHOOKS is also set", () => {
     config.BLOCK_INTERNAL_TARGETS = true;
     config.ALLOW_LOCAL_WEBHOOKS = true;
-    expect(isInternalTargetBlockingEnabled()).toBe(false);
+    expect(isInternalTargetBlockingEnabled()).toBe(true);
+  });
+});
+
+describe("webhookSchema", () => {
+  const block = config.BLOCK_INTERNAL_TARGETS;
+
+  afterEach(() => {
+    config.BLOCK_INTERNAL_TARGETS = block;
+  });
+
+  it("rejects internal webhook URLs when blocking is on", () => {
+    config.BLOCK_INTERNAL_TARGETS = true;
+    expect(webhookSchema.safeParse("http://169.254.169.254/hook").success).toBe(
+      false,
+    );
+    expect(webhookSchema.safeParse("https://hooks.example.com/").success).toBe(
+      true,
+    );
+  });
+
+  it("accepts internal webhook URLs when blocking is off", () => {
+    config.BLOCK_INTERNAL_TARGETS = false;
+    expect(webhookSchema.safeParse("http://169.254.169.254/hook").success).toBe(
+      true,
+    );
   });
 });

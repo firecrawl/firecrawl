@@ -26,10 +26,7 @@ const DNS_TIMEOUT_MS = 2000;
 
 /** Whether outbound destination validation is enforced for this deployment. */
 export function isInternalTargetBlockingEnabled(): boolean {
-  return (
-    config.BLOCK_INTERNAL_TARGETS === true &&
-    config.ALLOW_LOCAL_WEBHOOKS !== true
-  );
+  return config.BLOCK_INTERNAL_TARGETS === true;
 }
 
 function normalizeHost(hostname: string): string {

@@ -87,6 +87,7 @@ const parts: CoreParts = { core: { name: "core" }, logger: { error: vi.fn() } };
 describe("webhook delivery", () => {
   const originalDisable = config.DISABLE_WEBHOOK_DELIVERY;
   const originalAllowLocal = config.ALLOW_LOCAL_WEBHOOKS;
+  const originalBlockInternal = config.BLOCK_INTERNAL_TARGETS;
   const originalSelfHostedUrl = config.SELF_HOSTED_WEBHOOK_URL;
   const originalSelfHostedSecret = config.SELF_HOSTED_WEBHOOK_HMAC_SECRET;
 
@@ -101,6 +102,7 @@ describe("webhook delivery", () => {
   afterEach(() => {
     config.DISABLE_WEBHOOK_DELIVERY = originalDisable;
     config.ALLOW_LOCAL_WEBHOOKS = originalAllowLocal;
+    config.BLOCK_INTERNAL_TARGETS = originalBlockInternal;
     config.SELF_HOSTED_WEBHOOK_URL = originalSelfHostedUrl;
     config.SELF_HOSTED_WEBHOOK_HMAC_SECRET = originalSelfHostedSecret;
   });
@@ -304,6 +306,45 @@ describe("webhook delivery", () => {
             jobId: "job-1",
             webhook: {
               url: "http://127.0.0.1:8080/hook",
+              headers: {},
+              metadata: {},
+              events: ["completed"],
+            },
+            v0: false,
+          });
+
+          const result = await sender!.send(WebhookEvent.CRAWL_COMPLETED, {
+            success: true,
+            data: [],
+            awaitWebhook: true,
+          });
+          expect(result).toEqual({
+            attempted: true,
+            delivered: false,
+            skipped: true,
+          });
+          expect(deliver).not.toHaveBeenCalled();
+          expect(mocks.fetch).not.toHaveBeenCalled();
+        },
+      );
+    });
+
+    it("skips internal hostnames when BLOCK_INTERNAL_TARGETS is set", async () => {
+      config.BLOCK_INTERNAL_TARGETS = true;
+      const deliver = vi.fn(async () => ({ delivered: true }));
+      await withService(
+        testService(defaultModules(), parts, {
+          webhooks: {
+            signingSecret: async () => undefined,
+            deliver,
+          },
+        }),
+        async () => {
+          const sender = await createWebhookSender({
+            teamId: "team-1",
+            jobId: "job-1",
+            webhook: {
+              url: "http://metadata.google.internal/hook",
               headers: {},
               metadata: {},
               events: ["completed"],
