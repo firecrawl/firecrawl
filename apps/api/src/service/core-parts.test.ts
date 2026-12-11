@@ -360,6 +360,7 @@ describe("coreParts", () => {
       engines: {
         document: "core",
         fetch: "core",
+        flaresolverr: "core",
         pdf: "core",
         playwright: "core",
         wikipedia: "core",
