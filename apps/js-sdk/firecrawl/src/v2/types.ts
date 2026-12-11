@@ -2251,6 +2251,10 @@ export class SdkError extends Error {
   chargeId?: string;
   /** Present when the API needs an out-of-band step first, such as accepting provider terms. */
   requiresAction?: RequiresAction;
+  /** Parsed Retry-After delay in seconds when returned on rate-limited or deferred responses. */
+  retryAfter?: number;
+  /** Parsed RateLimit-Reset / X-RateLimit-Reset header normalized to Unix epoch seconds. */
+  rateLimitReset?: number;
   constructor(
     message: string,
     status?: number,
