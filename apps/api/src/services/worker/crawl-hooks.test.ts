@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
+import type { ErrorRequestHandler } from "express";
 import request from "supertest";
+import { ZodError } from "zod";
 import type { BaseScrapeOptions, TeamFlags } from "../../controllers/v2/types";
 import type {
   crawlToCrawler,
@@ -233,8 +235,14 @@ import { requestContext } from "../../lib/request-context";
 import { crawlController } from "../../controllers/v2/crawl";
 import { buildV2RequestSchemas } from "../../controllers/v2/types";
 import { drexLinkFilter } from "../../extensions/drex-link-filter";
-import { authMiddleware } from "../../routes/shared";
+import {
+  authMiddleware,
+  idempotencyMiddleware,
+  restrictedOptionsCountryCheck,
+  wrap,
+} from "../../routes/shared";
 import { RateLimiterMode } from "../../types";
+import { unrestrictedPolicy } from "../../service/defaults";
 import type { CrawlFinished, HookHandlers } from "../../service/hooks";
 import { openRequest } from "../../service/http";
 import { createService, replaceService } from "../../service/service";
@@ -308,6 +316,19 @@ const baseStoredCrawl = () => ({
   ctx: requestContext({ teamId: "team-1", zeroDataRetention: false }),
 });
 
+const sendValidationError: ErrorRequestHandler = (
+  error: unknown,
+  _req,
+  res,
+  next,
+) => {
+  if (error instanceof ZodError) {
+    res.status(400).json({ details: error.issues });
+  } else {
+    next(error);
+  }
+};
+
 describe("crawl lifecycle hooks", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -339,6 +360,83 @@ describe("crawl lifecycle hooks", () => {
     replaceService(undefined);
     vi.restoreAllMocks();
   });
+
+  it.each([
+    ["with permission", true, false],
+    ["without permission", false, false],
+    ["with permission and independently forced ZDR", true, true],
+  ] as const)(
+    "rejects both crawl Safe Mode opt-out spellings %s before admission",
+    async (_name, allowBypassSafeMode, forcedZdr) => {
+      const flags: TeamFlags = {
+        safeMode: true,
+        safeModeConfig: { lockdown: true, allowBypassSafeMode },
+        ...(forcedZdr && { scrapeZDR: "forced" }),
+      };
+      const caller = { teamId: "team-1", chunk: { team_id: "team-1", flags } };
+      const policy = unrestrictedPolicy();
+      const admit = vi.spyOn(policy, "admit");
+      const accepted = vi.fn();
+      const fetcher = vi.fn<typeof fetch>();
+      replaceService(
+        createService(
+          {
+            modules: {
+              auth: { authenticate: async () => ({ ok: true, caller }) },
+              policy,
+            },
+            extensions: [
+              drexLinkFilter({ apiKey: "fake-key", fetcher }),
+              {
+                name: "acceptance-probe",
+                hooks: { "request.accepted": accepted },
+              },
+            ],
+          },
+          {
+            core: { name: "core" },
+            logger: { error: vi.fn() },
+            buildRequestSchemas: buildV2RequestSchemas,
+          },
+        ),
+      );
+
+      const app = express();
+      app.use(express.json());
+      app.post(
+        "/v2/crawl",
+        authMiddleware(RateLimiterMode.Crawl),
+        restrictedOptionsCountryCheck,
+        openRequest("crawl", { authorizeState: { mcpCredits: true } }),
+        idempotencyMiddleware,
+        wrap(crawlController),
+      );
+      app.use(sendValidationError);
+
+      for (const [options, path] of [
+        [{ safeMode: false }, []],
+        [{ scrapeOptions: { safeMode: false } }, ["scrapeOptions"]],
+      ] as const) {
+        const response = await request(app)
+          .post("/v2/crawl")
+          .send({
+            url: "https://example.com",
+            linkFilter: { goal: "drex-rejected-safe-mode-opt-out-marker" },
+            ...options,
+          });
+
+        expect(response.status).toBe(400);
+        expect(response.body).toMatchObject({
+          details: [{ code: "unrecognized_keys", path, keys: ["safeMode"] }],
+        });
+      }
+      expect(admit).not.toHaveBeenCalled();
+      expect(accepted).not.toHaveBeenCalled();
+      expect(mocks.saveCrawl).not.toHaveBeenCalled();
+      expect(mocks.addScrapeJobToBullMQ).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps goals out of forced-ZDR and lockdown crawl records and jobs while filtering ordinary opted-in crawls", async () => {
     const stored = new Map<string, string>();
@@ -380,7 +478,10 @@ describe("crawl lifecycle hooks", () => {
       },
       {
         policy: "lockdown",
-        flags: { safeMode: true, safeModeConfig: { lockdown: true } },
+        flags: {
+          safeMode: true,
+          safeModeConfig: { lockdown: true, allowBypassSafeMode: true },
+        },
         goal: "drex-lockdown-synthetic-marker",
       },
     ];
@@ -518,6 +619,7 @@ describe("crawl lifecycle hooks", () => {
           job => !Object.hasOwn(job.data.crawlerOptions ?? {}, "linkFilter"),
         ),
       ).toBe(true);
+      mocks.crawlToCrawler.mockClear();
       await Promise.all(kickoffJobs.map(job => processJobInternal(job)));
 
       const rootJobs = mocks.addScrapeJob.mock.calls.map(([data, id]) =>
@@ -540,6 +642,14 @@ describe("crawl lifecycle hooks", () => {
       expect(queued(replies[1].body.id)).toEqual([candidates[1]]);
       expect(queued(replies[2].body.id)).toEqual(candidates);
       expect(queued(replies[3].body.id)).toEqual(candidates);
+      const lockdownId = replies[settings.length - 1].body.id;
+      const workerLockdown = mocks.crawlToCrawler.mock.calls.findIndex(
+        ([id]) => id === lockdownId,
+      );
+      expect(mocks.crawlToCrawler.mock.results[workerLockdown]).toMatchObject({
+        type: "return",
+        value: { lockdown: true, zeroDataRetention: true },
+      });
       expect(fetcher).toHaveBeenCalledTimes(2);
       for (const [_, init] of fetcher.mock.calls) {
         for (const goal of restrictedGoals) {
