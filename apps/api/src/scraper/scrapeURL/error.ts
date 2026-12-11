@@ -5,7 +5,7 @@ import { TransportableError } from "../../lib/error";
 import { logsMessages } from "../../service/defaults";
 import { installedService } from "../../service/service";
 import type { Meta } from ".";
-import type { Engine, FeatureFlag } from "./engines";
+import type { Engine, EngineScrapeResult, FeatureFlag } from "./engines";
 
 const defaultMessages = logsMessages();
 const messages = () => installedService()?.modules.messages ?? defaultMessages;
@@ -1085,6 +1085,21 @@ export class EngineUnsuccessfulError extends Error {
 
   constructor(engine: Engine) {
     super(`Engine ${engine} was unsuccessful`);
+  }
+}
+
+/**
+ * The target answered with a transient server error on the first attempt. The
+ * next engine gets a try; the response is kept to return if none does better.
+ */
+export class EngineTransientStatusError extends EngineUnsuccessfulError {
+  name = "EngineTransientStatusError";
+
+  constructor(
+    engine: Engine,
+    public result: EngineScrapeResult,
+  ) {
+    super(engine);
   }
 }
 
