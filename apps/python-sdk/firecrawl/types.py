@@ -29,9 +29,6 @@ from .v2.types import (
     CrawlRequest,
     CrawlJob,
     CrawlResponse,
-    CrawlParamsRequest,
-    CrawlParamsData,
-    CrawlParamsResponse,
     CrawlErrorsResponse,
     ActiveCrawlsResponse,
     
@@ -135,11 +132,7 @@ __all__ = [
     # Crawl types
     'CrawlRequest',
     'CrawlJob',
-    'CrawlJobData',
     'CrawlResponse',
-    'CrawlParamsRequest',
-    'CrawlParamsData',
-    'CrawlParamsResponse',
     'CrawlErrorsResponse',
     'ActiveCrawlsResponse',
     
