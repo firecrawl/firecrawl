@@ -59,7 +59,7 @@ import {
 import { requestContext } from "../../lib/request-context";
 import type { HookHandlers, ResponsePayload } from "../../service/hooks";
 import { createService, replaceService } from "../../service/service";
-import { mapController } from "./map";
+import { getIgnoredMapCrawlOptions, mapController } from "./map";
 import type { MapResponse } from "./types";
 
 function installHooks(
@@ -813,6 +813,110 @@ describe("map lifecycle hooks", () => {
         { url: "https://blog.example.com/changes/blog-only" },
         { url: "https://example.com/changes/hook" },
       ]);
+    });
+
+    it("warns and logs ignoredCrawlOptions when crawl-only options are passed to /v2/map", async () => {
+      let ignoredCrawlOptions: ReadonlyArray<string> | undefined;
+      installHooks({
+        "map.finished": event => {
+          ignoredCrawlOptions = event.options?.ignoredCrawlOptions;
+        },
+      });
+
+      const res = await postMap({
+        url: "https://example.com/some/path",
+        sitemap: "skip",
+        includePaths: ["^/blog/.*"],
+        delay: 1,
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.warning).toEqual(
+        expect.stringContaining(
+          "have no effect on /map, so remove them from the request: includePaths, delay.",
+        ),
+      );
+      expect(res.body.warning).toEqual(expect.stringContaining("base domain"));
+      expect(ignoredCrawlOptions).toEqual(["includePaths", "delay"]);
+
+      ignoredCrawlOptions = undefined;
+      const clean = await postMap({
+        url: "https://example.com",
+        sitemap: "skip",
+      });
+      expect(clean.status).toBe(200);
+      expect(clean.body.warning).toBeUndefined();
+      expect(ignoredCrawlOptions).toBeUndefined();
+
+      ignoredCrawlOptions = undefined;
+      let capturedParsedFallback: unknown;
+      const parsedApp = express();
+      parsedApp.use(express.json());
+      parsedApp.post(
+        "/v2/map",
+        async (req, res: Response<MapResponse | ResponsePayload>) => {
+          const originalJson = res.json.bind(res);
+          res.json = (payload: MapResponse | ResponsePayload) => {
+            capturedParsedFallback = payload;
+            originalJson(payload);
+            return res;
+          };
+          const authedReq = Object.assign(req, {
+            auth: { team_id: "team-map-1" },
+            ctx: { teamId: "team-map-1", zeroDataRetention: false },
+          });
+          await mapController(authedReq, res);
+        },
+      );
+      const parsedRes = await request(parsedApp).post("/v2/map").send({
+        url: "https://example.com",
+        origin: "api",
+        integration: null,
+        includeSubdomains: true,
+        ignoreQueryParameters: true,
+        sitemap: "skip",
+        limit: 5000,
+        filterByPath: true,
+        includePaths: [],
+        excludePaths: [],
+        regexOnFullURL: false,
+        deduplicateSimilarURLs: true,
+        ignoreRobotsTxt: false,
+        allowExternalLinks: false,
+        allowSubdomains: false,
+      });
+      expect(parsedRes.status).toBe(200);
+      expect(
+        jsonRecordSchema.parse(capturedParsedFallback).warning,
+      ).toBeUndefined();
+      expect(ignoredCrawlOptions).toBeUndefined();
+    });
+
+    it("getIgnoredMapCrawlOptions handles non-objects, undefined values, prototype properties, and excludes robotsUserAgent", () => {
+      expect(getIgnoredMapCrawlOptions(null)).toBeUndefined();
+      expect(getIgnoredMapCrawlOptions(undefined)).toBeUndefined();
+      expect(getIgnoredMapCrawlOptions("string")).toBeUndefined();
+      expect(getIgnoredMapCrawlOptions(["includePaths"])).toBeUndefined();
+      expect(
+        getIgnoredMapCrawlOptions({
+          includePaths: undefined,
+          robotsUserAgent: "CustomBot/1.0",
+        }),
+      ).toBeUndefined();
+
+      const inherited: unknown = Object.create({
+        includePaths: ["^/blog/.*"],
+        delay: 1,
+      });
+      expect(getIgnoredMapCrawlOptions(inherited)).toBeUndefined();
+
+      expect(
+        getIgnoredMapCrawlOptions({
+          includePaths: ["^/blog/.*"],
+          robotsUserAgent: "CustomBot/1.0",
+          delay: 1,
+        }),
+      ).toEqual(["includePaths", "delay"]);
     });
   });
 });

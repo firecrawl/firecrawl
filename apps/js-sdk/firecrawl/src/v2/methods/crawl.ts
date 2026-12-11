@@ -52,11 +52,17 @@ function prepareCrawlPayload(request: CrawlRequest): Record<string, unknown> {
 export async function startCrawl(http: HttpClient, request: CrawlRequest): Promise<CrawlResponse> {
   const payload = prepareCrawlPayload(request);
   try {
-    const res = await http.post<{ success: boolean; id: string; url: string; error?: string }>("/v2/crawl", payload);
+    const res = await http.post<CrawlResponse & { success: boolean; error?: string }>("/v2/crawl", payload);
     if (res.status !== 200 || !res.data?.success) {
       throwForBadResponse(res, "start crawl");
     }
-    return { id: res.data.id, url: res.data.url };
+    const { id, url, promptGeneratedOptions, finalCrawlerOptions } = res.data;
+    return {
+      id,
+      url,
+      ...(promptGeneratedOptions && { promptGeneratedOptions }),
+      ...(finalCrawlerOptions && { finalCrawlerOptions }),
+    };
   } catch (err: any) {
     if (err?.isAxiosError) return normalizeAxiosError(err, "start crawl");
     throw err;
@@ -274,10 +280,18 @@ export async function crawlParamsPreview(http: HttpClient, url: string, prompt: 
   if (!url || !url.trim()) throw new Error("URL cannot be empty");
   if (!prompt || !prompt.trim()) throw new Error("Prompt cannot be empty");
   try {
-    const res = await http.post<{ success: boolean; data?: Record<string, unknown>; warning?: string }>("/v2/crawl/params-preview", { url: url.trim(), prompt });
+    const res = await http.post<{
+      success: boolean;
+      data?: Record<string, unknown>;
+      warning?: string;
+      warnings?: string[];
+      replacement?: string;
+    }>("/v2/crawl/params-preview", { url: url.trim(), prompt });
     if (res.status !== 200 || !res.data?.success) throwForBadResponse(res, "crawl params preview");
-    const data = res.data.data || {};
-    if (res.data.warning) (data as any).warning = res.data.warning;
+    const data: Record<string, unknown> = { ...(res.data.data || {}) };
+    if (res.data.warning) data.warning = res.data.warning;
+    if (res.data.warnings) data.warnings = res.data.warnings;
+    if (res.data.replacement) data.replacement = res.data.replacement;
     return data;
   } catch (err: any) {
     if (err?.isAxiosError) return normalizeAxiosError(err, "crawl params preview");

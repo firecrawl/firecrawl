@@ -11,4 +11,8 @@ export {
 export { getURLDepth } from "../scraper/WebScraper/utils/maxDepthUtils";
 export { applyMapCollectHook, applyMapFilterHook } from "../lib/map-utils";
 export { performCosineSimilarity } from "../lib/map-cosine";
-export { mapController } from "../controllers/v2/map";
+export {
+  formatIgnoredMapCrawlOptionsWarning,
+  getIgnoredMapCrawlOptions,
+  mapController,
+} from "../controllers/v2/map";
