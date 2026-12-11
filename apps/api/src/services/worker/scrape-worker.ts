@@ -47,7 +47,12 @@ import { getV2RequestSchemas } from "../../controllers/v2/types";
 import { hasFormatOfType } from "../../lib/format-utils";
 import { createWebhookSender, WebhookEvent } from "../webhook/index";
 import { startWebScraperPipeline } from "../../main/runWebScraper";
-import { crawlContext, jobContext } from "../../lib/request-context";
+import {
+  contextAllowedVendors,
+  contextUsOnly,
+  crawlContext,
+  jobContext,
+} from "../../lib/request-context";
 import { recordScrapeJobFinished } from "../../lib/job-metrics";
 import type {} from "../../lib/billing-state";
 import { service } from "../../service";
@@ -284,9 +289,32 @@ async function applyCrawlLinksHook(
     return links;
   }
   const existing = new Set(links);
+  const livePolicy = crawler.dataPolicy;
+  let dataPolicy = livePolicy ?? ctx.dataPolicy;
+  if (livePolicy && ctx.dataPolicy) {
+    // A live policy can tighten the limits accepted with the crawl.
+    const storedVendors = contextAllowedVendors(ctx);
+    const liveVendors = livePolicy.allowedVendors;
+    dataPolicy = {
+      region:
+        ctx.dataPolicy.region === "us"
+          ? "us"
+          : (livePolicy.region ?? ctx.dataPolicy.region),
+      allowedVendors:
+        storedVendors && liveVendors
+          ? storedVendors.filter(vendor => liveVendors.includes(vendor))
+          : (storedVendors ?? liveVendors),
+    };
+  }
   const hookInfo: CrawlLinksHookInfo = {
     id: crawlId,
-    ctx,
+    ctx: {
+      ...ctx,
+      zeroDataRetention:
+        ctx.zeroDataRetention || crawler.zeroDataRetention === true,
+      usOnly: contextUsOnly(ctx) || crawler.usOnly,
+      dataPolicy,
+    },
     from,
   };
   if (crawlerOptions !== undefined) {

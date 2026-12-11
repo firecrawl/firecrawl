@@ -1,7 +1,6 @@
 import type { Response } from "express";
 import { v7 as uuidv7 } from "uuid";
 import type {
-  CrawlRequest,
   CrawlResponse,
   DefaultRequestParams,
   ErrorResponse,
@@ -27,6 +26,7 @@ import {
 import type {} from "../../lib/billing-state";
 import { finalizeResponse, service } from "../../service";
 import type { RequestContext, ResponsePayload } from "../../service";
+import type { CrawlRequest } from "../../service/request";
 import type { BillingMetadata } from "../../lib/billing-types";
 import { withZeroDataRetention } from "../../lib/otel-tracer";
 import { getErrorHttpResponse } from "../../lib/error";
@@ -43,7 +43,7 @@ import {
 
 type FinalCrawlerOptions = Omit<
   CrawlRequest,
-  "url" | "scrapeOptions" | "prompt"
+  "url" | "scrapeOptions" | "prompt" | "linkFilter"
 > & {
   url: undefined;
   scrapeOptions: undefined;
@@ -107,8 +107,9 @@ export async function crawlController(
   // Default to no cap when unset.
   const remainingCredits = req.account?.remainingCredits ?? Infinity;
 
+  const { linkFilter: _linkFilter, ...body } = req.body;
   const crawlerOptions: FinalCrawlerOptions = {
-    ...req.body,
+    ...body,
     url: undefined,
     scrapeOptions: undefined,
     prompt: undefined,

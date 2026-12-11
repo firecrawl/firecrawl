@@ -69,6 +69,32 @@ export function requestContext(facts: {
   return ctx;
 }
 
+const forcedAllowZdrSchema = z.object({ allowZDR: z.literal("forced") });
+const lockdownFlagSchema = z.object({ lockdown: z.literal(true) });
+
+export function resolveCrawlRetention(
+  ctx: Pick<RequestContext, "zeroDataRetention" | "lockdown">,
+  flags: TeamFlags | null | undefined,
+  scrapeOptions: unknown,
+  safeModeBypassed?: boolean,
+) {
+  const lockdown =
+    ctx.lockdown ??
+    (lockdownFlagSchema.safeParse(scrapeOptions).success ||
+      (Boolean(flags?.safeMode) &&
+        !safeModeBypassed &&
+        flags?.safeModeConfig?.lockdown === true));
+  return {
+    lockdown,
+    zeroDataRetention:
+      ctx.zeroDataRetention ||
+      lockdown ||
+      flags?.scrapeZDR === "forced" ||
+      flags?.forceZDR === true ||
+      forcedAllowZdrSchema.safeParse(flags).success,
+  };
+}
+
 /**
  * The context a scrape job runs under. A payload written before the context
  * existed has none, so the same facts are taken from the fields that have

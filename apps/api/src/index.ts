@@ -44,6 +44,7 @@ import { installedService, runProcessStop } from "./service/service";
 import { initializeApiStartupDependencies } from "./lib/api-startup";
 import responseTime from "response-time";
 import { notFoundHandler } from "./lib/not-found";
+import { warnOnUnsupportedProtocol } from "./lib/request-validation-log";
 import { startRole } from "./main";
 
 declare global {
@@ -360,12 +361,7 @@ app.use(
       // In zod v4, ZodError uses 'issues' instead of 'errors'
       const issues = err.issues;
 
-      if (
-        Array.isArray(issues) &&
-        issues.some(x => x.message === "URL uses unsupported protocol")
-      ) {
-        logger.warn("Unsupported protocol error: " + JSON.stringify(req.body));
-      }
+      warnOnUnsupportedProtocol(issues, req, getMatchedRoutePattern(req));
 
       // Check for unrecognized_keys errors and replace with custom message
       const hasUnrecognizedKeys = issues.some(

@@ -13,7 +13,11 @@ import { getAdjustedMaxDepth } from "../scraper/WebScraper/utils/maxDepthUtils";
 import type { Logger } from "winston";
 import { withSpan, setSpanAttributes } from "./otel-tracer";
 import { recordError } from "./otel-errors";
-import { contextUsOnly, crawlContext } from "./request-context";
+import {
+  contextUsOnly,
+  crawlContext,
+  resolveCrawlRetention,
+} from "./request-context";
 import {
   firstPipelineError,
   reportPipelineError,
@@ -94,14 +98,6 @@ const storedCrawlSchema = z.custom<StoredCrawl>(
     safeParseLogged(storedCrawlPayloadSchema, value, "crawl-redis.storedCrawl")
       .success,
 );
-
-const forcedAllowZdrSchema = z.object({
-  allowZDR: z.literal("forced"),
-});
-
-const lockdownFlagSchema = z.object({
-  lockdown: z.literal(true),
-});
 
 export async function saveCrawl(id: string, crawl: StoredCrawl) {
   const { zeroDataRetention } = crawlContext(crawl);
@@ -1119,16 +1115,12 @@ export function crawlToCrawler(
   const safeModeConfig = effectiveFlags?.safeModeConfig;
   const safeModeActive =
     Boolean(effectiveFlags?.safeMode) && !sc.internalOptions?.safeModeBypassed;
-  const forcedScrapeZdr =
-    effectiveFlags?.scrapeZDR === "forced" ||
-    effectiveFlags?.forceZDR === true ||
-    forcedAllowZdrSchema.safeParse(effectiveFlags).success;
-
-  const lockdown =
-    ctx.lockdown !== undefined
-      ? ctx.lockdown
-      : lockdownFlagSchema.safeParse(sc.scrapeOptions).success ||
-        (safeModeActive && safeModeConfig?.lockdown === true);
+  const { lockdown, zeroDataRetention } = resolveCrawlRetention(
+    ctx,
+    effectiveFlags,
+    sc.scrapeOptions,
+    sc.internalOptions?.safeModeBypassed,
+  );
 
   const ignoreRobotsTxt =
     ctx.ignoreRobotsTxt !== undefined
@@ -1145,8 +1137,6 @@ export function crawlToCrawler(
       ? undefined
       : (ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent);
 
-  const zeroDataRetention =
-    ctx.zeroDataRetention || forcedScrapeZdr || lockdown;
   const initialUrl = sc.originUrl ?? "";
 
   const crawler = new WebCrawler({
