@@ -26,7 +26,7 @@ rayon = "1.10"
 mime = "0.3"
 napi = { version = "3.12.0", features = ["serde-json", "tokio_rt"] }
 napi-derive = "3.6.2"
-nodesig = { git = "https://github.com/firecrawl/nodesig" }
+nodesig = { git = "https://github.com/firecrawl/nodesig", rev = "b8ebc4a710810dbc36e189d9a0df87b877702b3c" }
 nom = "8"
 psl = "2"
 redis = { version = "1", features = ["tokio-comp"] }
