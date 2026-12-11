@@ -29,6 +29,18 @@ describe("parseQueryOperators", () => {
     expect(operators.sites).toEqual(["a.com", "b.com/docs"]);
     expect(operators.intitle).toEqual([]);
   });
+
+  it("reads a leading-dot site: as a domain suffix", () => {
+    const plan = planOperatorQuery("site:.es -site:.com.mx bicicletas");
+    expect(plan.operators.sites).toEqual(["es"]);
+    expect(plan.operators.excludedSites).toEqual(["com.mx"]);
+    expect(matchesQueryOperators({ url: "https://www.shop.es/a" }, plan)).toBe(
+      true,
+    );
+    expect(
+      matchesQueryOperators({ url: "https://www.shop.com.mx/a" }, plan),
+    ).toBe(false);
+  });
 });
 
 describe("planOperatorQuery", () => {
