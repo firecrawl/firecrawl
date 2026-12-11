@@ -2293,7 +2293,7 @@ class ConcurrencyCheck(BaseModel):
     """Current concurrency and limits for the team/API key."""
 
     concurrency: int
-    max_concurrency: int
+    max_concurrency: Optional[int] = None
 
 
 class CreditUsage(BaseModel):
@@ -2326,7 +2326,7 @@ class QueueStatusResponse(BaseModel):
     jobs_in_queue: int
     active_jobs_in_queue: int
     waiting_jobs_in_queue: int
-    max_concurrency: int
+    max_concurrency: Optional[int] = None
     most_recent_success: Optional[datetime] = None
 
 
