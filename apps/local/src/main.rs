@@ -61,7 +61,11 @@ enum Command {
     #[arg(long, short = 'c', default_value_t = 16)]
     concurrency: usize,
     /// Refuse localhost and private-network targets.
-    #[arg(long)]
+    #[arg(
+      long,
+      env = "FIRECRAWL_LOCAL_PUBLIC_ONLY",
+      value_parser = clap::builder::BoolishValueParser::new()
+    )]
     public_only: bool,
     /// Override the User-Agent header.
     #[arg(long, env = "FIRECRAWL_LOCAL_USER_AGENT")]
@@ -95,7 +99,11 @@ enum Command {
     #[arg(long)]
     ignore_robots: bool,
     /// Refuse localhost and private-network targets.
-    #[arg(long)]
+    #[arg(
+      long,
+      env = "FIRECRAWL_LOCAL_PUBLIC_ONLY",
+      value_parser = clap::builder::BoolishValueParser::new()
+    )]
     public_only: bool,
   },
   /// List a site's URLs from its sitemaps and start page.
@@ -106,6 +114,13 @@ enum Command {
     search: Option<String>,
     #[arg(long, short = 'l', default_value_t = 5000)]
     limit: usize,
+    /// Refuse localhost and private-network targets.
+    #[arg(
+      long,
+      env = "FIRECRAWL_LOCAL_PUBLIC_ONLY",
+      value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    public_only: bool,
   },
   /// Search the web through Firecrawl cloud.
   Search {
@@ -137,7 +152,11 @@ enum Command {
   /// Run as an MCP server over stdio, for AI agents.
   Mcp {
     /// Refuse localhost and private-network targets.
-    #[arg(long)]
+    #[arg(
+      long,
+      env = "FIRECRAWL_LOCAL_PUBLIC_ONLY",
+      value_parser = clap::builder::BoolishValueParser::new()
+    )]
     public_only: bool,
   },
   /// Add Firecrawl to the AI coding tools on this machine.
@@ -453,8 +472,13 @@ async fn run(cli: Cli) -> ExitCode {
         }
       }
     }
-    Command::Map { url, search, limit } => {
-      let Some(engine) = local_engine(false, browser) else {
+    Command::Map {
+      url,
+      search,
+      limit,
+      public_only,
+    } => {
+      let Some(engine) = local_engine(public_only, browser) else {
         return ExitCode::FAILURE;
       };
       let opts = MapOptions {

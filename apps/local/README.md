@@ -151,7 +151,7 @@ Run `firecrawl-local <command> --help` for every option. The ones you will reach
 
 - **scrape.** `--markdown` prints only the markdown, `--format` picks output formats, `--full-page` keeps navigation and footers, and `--timeout` sets the per-page limit in milliseconds.
 - **crawl.** `--limit` caps the page count (default 100), `--max-depth` caps link depth, `--include` and `--exclude` take path regexes, `--entire-domain` follows links outside the start path, and `--out` writes markdown files instead of JSON.
-- **map.** `--search` keeps only URLs containing some text, and `--limit` caps the count.
+- **map.** `--search` keeps only URLs containing some text, `--limit` caps the count, and `--public-only` refuses private addresses.
 - **serve.** `--port` (default 3002), `--host`, `--token` and `--allow-private`, covered in [Security](#security).
 - **Any command.** `--browser auto|never|always` decides when to use Chrome.
 
@@ -189,7 +189,7 @@ An unrecognised value counts as `off`. `login` always talks to Firecrawl, becaus
 
 The defaults differ between the tools you run yourself and the API server, because the API takes requests from other programs.
 
-- **`scrape`, `crawl`, `map` and `mcp`** run for the person at the keyboard, so they can reach `localhost` and your private network. `scrape`, `crawl` and `mcp` take `--public-only` to refuse those addresses.
+- **`scrape`, `crawl`, `map` and `mcp`** run for the person at the keyboard, so they can reach `localhost` and your private network. They take `--public-only`, or `FIRECRAWL_LOCAL_PUBLIC_ONLY=true`, to refuse those addresses.
 - **`serve`** listens on `127.0.0.1` and refuses localhost and private addresses unless you pass `--allow-private`. Binding another address with `--host` requires `--token`, and requests are checked against an allowed Host list that `--allowed-host` adds to.
 - **Always refused.** Link-local and cloud metadata addresses are blocked in every mode, including after redirects and DNS resolution.
 
@@ -221,6 +221,7 @@ Do not use `seccomp=unconfined` for this. It removes the whole filter from a con
 | `FIRECRAWL_CHROME_PATH` | Path to the Chrome or Chromium to use |
 | `FIRECRAWL_LOCAL_TOKEN` | Bearer token for `serve`, same as `--token` |
 | `FIRECRAWL_LOCAL_ALLOW_PRIVATE` | Let `serve` callers reach private addresses, same as `--allow-private` |
+| `FIRECRAWL_LOCAL_PUBLIC_ONLY` | `true` or `1` refuses private addresses in `scrape`, `crawl`, `map` and `mcp`, same as `--public-only` |
 | `FIRECRAWL_LOCAL_USER_AGENT` | Override the User-Agent |
 | `FIRECRAWL_LOCAL_SCROLL` | Scroll rendered pages before reading them |
 | `FIRECRAWL_LOCAL_HOME` | Folder for Firecrawl Local's own files, such as its install ID |
