@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import express from "express";
+import request from "supertest";
 import type { BaseScrapeOptions } from "../../controllers/v2/types";
+import type {
+  crawlToCrawler,
+  getCrawl,
+  saveCrawl,
+  StoredCrawl,
+} from "../../lib/crawl-redis";
+import type { DataPolicy } from "../../service";
 import type { ScrapeJobData, ScrapeJobSingleUrls } from "../../types";
 import type { NuQJob } from "./nuq";
 
@@ -11,6 +20,7 @@ const mocks = vi.hoisted(() => {
     usOnly: false,
     setBaseUrl: vi.fn(),
     isRobotsAllowed: vi.fn(() => true),
+    getRobotsTxt: vi.fn(async () => undefined),
     filterURL: vi.fn(async () => ({ allowed: true })),
     extractLinksFromContent: vi.fn(async (): Promise<Array<string>> => []),
     filterLinks: vi.fn(async (links: Array<string>) => ({
@@ -23,7 +33,11 @@ const mocks = vi.hoisted(() => {
   return {
     crawler,
     getCrawl: vi.fn(),
-    crawlToCrawler: vi.fn(() => crawler),
+    crawlToCrawler: vi.fn<
+      (...args: Parameters<typeof crawlToCrawler>) => typeof crawler & {
+        dataPolicy?: DataPolicy;
+      }
+    >(() => crawler),
     lockURL: vi.fn(async () => true),
     lockURLsIndividually: vi.fn(
       async (
@@ -42,7 +56,9 @@ const mocks = vi.hoisted(() => {
     finishCrawl: vi.fn(async () => undefined),
     getCrawlJobs: vi.fn(async (): Promise<Array<string>> => []),
     getDoneJobsOrderedLength: vi.fn(async () => 0),
-    saveCrawl: vi.fn(async () => undefined),
+    saveCrawl: vi.fn<(id: string, crawl: StoredCrawl) => Promise<void>>(
+      async () => undefined,
+    ),
     setCrawlError: vi.fn(async () => undefined),
     queryIndexAtSplitLevel: vi.fn(async (): Promise<Array<string>> => []),
     generateURLSplits: vi.fn((url: string) => [url]),
@@ -64,7 +80,7 @@ const mocks = vi.hoisted(() => {
         }>,
       ) => true,
     ),
-    addScrapeJobToBullMQ: vi.fn(async (..._args: Array<unknown>) => ({
+    addScrapeJobToBullMQ: vi.fn(async (_data: ScrapeJobData, _id: string) => ({
       id: "sitemap-job",
     })),
     getACUCTeam: vi.fn(async () => ({ flags: null })),
@@ -97,7 +113,8 @@ const mocks = vi.hoisted(() => {
       sadd: vi.fn(async () => 1),
       expire: vi.fn(async () => 1),
       scard: vi.fn(async () => 0),
-      set: vi.fn(async () => "OK"),
+      set: vi.fn(async (_key: string, _value: string) => "OK"),
+      get: vi.fn<(key: string) => Promise<string | null>>(),
     },
   };
 });
@@ -174,7 +191,13 @@ vi.mock("../../scraper/WebScraper/crawler", () => ({
   DenialReason: {
     ROBOTS_TXT: "robots",
   },
-  WebCrawler: class {},
+  WebCrawler: class {
+    readonly dataPolicy?: DataPolicy;
+
+    constructor({ dataPolicy }: { dataPolicy?: DataPolicy }) {
+      this.dataPolicy = dataPolicy;
+    }
+  },
 }));
 
 vi.mock("../../scraper/crawler/sitemap", () => ({
@@ -193,9 +216,14 @@ vi.mock("../../controllers/v2/crawl-status", () => ({
 }));
 
 import { requestContext } from "../../lib/request-context";
+import { crawlController } from "../../controllers/v2/crawl";
+import { buildV2RequestSchemas } from "../../controllers/v2/types";
+import { drexLinkFilter } from "../../extensions/drex-link-filter";
 import type { CrawlFinished, HookHandlers } from "../../service/hooks";
+import { openRequest } from "../../service/http";
 import { createService, replaceService } from "../../service/service";
 import { finishCrawlSuper } from "./crawl-logic";
+import { crawlGroup } from "./nuq-router";
 import { processJobInternal } from "./scrape-worker";
 
 const defaultScrapeOptions: BaseScrapeOptions = {
@@ -293,6 +321,259 @@ describe("crawl lifecycle hooks", () => {
 
   afterEach(() => {
     replaceService(undefined);
+    vi.restoreAllMocks();
+  });
+
+  it("accepts, persists, and queues independent Drex and ordinary crawls", async () => {
+    const stored = new Map<string, string>();
+    const actual = await vi.importActual<{
+      saveCrawl: typeof saveCrawl;
+      getCrawl: typeof getCrawl;
+    }>("../../lib/crawl-redis");
+    mocks.saveCrawl.mockImplementation(actual.saveCrawl);
+    mocks.getCrawl.mockImplementation(actual.getCrawl);
+    mocks.redisEvictConnection.set.mockImplementation(async (key, value) => {
+      stored.set(key, value);
+      return "OK";
+    });
+    mocks.redisEvictConnection.get.mockImplementation(
+      async key => stored.get(key) ?? null,
+    );
+    vi.spyOn(crawlGroup, "addGroup").mockImplementation(
+      async (id, ownerId, ttl = 0) => ({
+        id,
+        ownerId,
+        ttl,
+        createdAt: new Date(),
+        status: "active",
+      }),
+    );
+
+    const root = "https://example.com";
+    const candidates = [root + "/relevant", root + "/other"];
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      const { state } = JSON.parse(String(init?.body));
+      const firstGoal = state.goal === "find pricing";
+      return Response.json({
+        answers: {
+          link_0: { type: "noul", noul: firstGoal ? 0.8 : 0 },
+          link_1: { type: "noul", noul: firstGoal ? 0 : 0.4 },
+        },
+      });
+    });
+
+    replaceService(
+      createService(
+        { extensions: [drexLinkFilter({ apiKey: "fake-key", fetcher })] },
+        {
+          core: { name: "core" },
+          logger: { error: vi.fn() },
+          buildRequestSchemas: buildV2RequestSchemas,
+        },
+      ),
+    );
+    const app = express();
+    app.use(express.json());
+    app.post(
+      "/v2/crawl",
+      (req, _res, next) => {
+        Object.assign(req, {
+          caller: { teamId: "team-1" },
+          auth: { team_id: "team-1" },
+        });
+        next();
+      },
+      openRequest("crawl"),
+      crawlController,
+    );
+
+    mocks.startWebScraperPipeline.mockResolvedValue({
+      success: true,
+      document: {
+        rawHtml: "<a href='/relevant'>Relevant</a><a href='/other'>Other</a>",
+        metadata: { url: root, sourceURL: root, statusCode: 200 },
+      },
+    });
+    mocks.crawler.extractLinksFromContent.mockResolvedValue(candidates);
+
+    try {
+      const settings = [
+        { goal: "find pricing", threshold: 0.5 },
+        { goal: "find docs", threshold: 0.4 },
+        undefined,
+        { goal: "vendor became disallowed", threshold: 1 },
+      ];
+      const replies = await Promise.all(
+        settings.map(linkFilter =>
+          request(app)
+            .post("/v2/crawl")
+            .send({ url: root, sitemap: "skip", linkFilter }),
+        ),
+      );
+      for (const [index, reply] of replies.entries()) {
+        expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+        expect((await actual.getCrawl(reply.body.id))?.ctx?.linkFilter).toEqual(
+          settings[index],
+        );
+      }
+
+      const kickoffJobs = mocks.addScrapeJobToBullMQ.mock.calls.flatMap(
+        ([data, id]) =>
+          data.mode === "kickoff"
+            ? [makeNuqJob(id, structuredClone(data))]
+            : [],
+      );
+      expect(kickoffJobs).toHaveLength(settings.length);
+      expect(
+        kickoffJobs.every(
+          job => !Object.hasOwn(job.data.crawlerOptions ?? {}, "linkFilter"),
+        ),
+      ).toBe(true);
+      await Promise.all(kickoffJobs.map(job => processJobInternal(job)));
+
+      const rootJobs = mocks.addScrapeJob.mock.calls.map(([data, id]) =>
+        makeNuqJob(String(id), structuredClone(data)),
+      );
+      expect(rootJobs).toHaveLength(settings.length);
+      mocks.crawlToCrawler.mockImplementation(id =>
+        id === replies[3].body.id
+          ? { ...mocks.crawler, dataPolicy: { allowedVendors: [] } }
+          : mocks.crawler,
+      );
+      mocks.addScrapeJob.mockClear();
+      await Promise.all(rootJobs.map(job => processJobInternal(job)));
+      const queued = (id: string) =>
+        mocks.addScrapeJob.mock.calls
+          .map(([job]) => job)
+          .filter(job => job.crawl_id === id)
+          .map(job => job.url);
+      expect(queued(replies[0].body.id)).toEqual([candidates[0]]);
+      expect(queued(replies[1].body.id)).toEqual([candidates[1]]);
+      expect(queued(replies[2].body.id)).toEqual(candidates);
+      expect(queued(replies[3].body.id)).toEqual(candidates);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      mocks.getCrawl.mockReset();
+      mocks.crawlToCrawler.mockImplementation(() => mocks.crawler);
+      mocks.saveCrawl.mockReset().mockResolvedValue(undefined);
+      mocks.redisEvictConnection.set.mockReset().mockResolvedValue("OK");
+      mocks.redisEvictConnection.get.mockReset();
+    }
+  });
+
+  it("keeps all candidates when the stored request denies Drex and the live crawler allows it", async () => {
+    const { crawlToCrawler: buildCrawler } = await vi.importActual<{
+      crawlToCrawler: typeof crawlToCrawler;
+    }>("../../lib/crawl-redis");
+    const base = baseStoredCrawl();
+    const saved = {
+      ...base,
+      scrapeOptions: defaultScrapeOptions,
+      internalOptions: {
+        ...base.internalOptions,
+        teamId: base.team_id,
+        orgId: null,
+      },
+    } satisfies StoredCrawl;
+    const ctx = {
+      ...saved.ctx,
+      linkFilter: { goal: "find pricing", threshold: 0.5 },
+      dataPolicy: { allowedVendors: ["openai", "anthropic"] },
+    };
+    const livePolicy = { allowedVendors: ["openai", "nace"] };
+    const liveCrawler = buildCrawler(
+      "crawl-policy",
+      { ...saved, ctx },
+      undefined,
+      saved.originUrl,
+      saved.crawlerOptions,
+      livePolicy,
+    );
+    const lookupTeam = vi.fn(async () => ({ dataPolicy: livePolicy }));
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        answers: {
+          link_0: { type: "noul", noul: 1 },
+          link_1: { type: "noul", noul: 0 },
+        },
+      }),
+    );
+    const observeLinks = vi.fn();
+    replaceService(
+      createService(
+        {
+          modules: {
+            auth: {
+              authenticate: vi.fn(),
+              lookupTeam,
+            },
+          },
+          extensions: [
+            drexLinkFilter({ apiKey: "fake-key", fetcher }),
+            {
+              name: "observe-links",
+              hooks: {
+                "crawl.links": (links, info) => {
+                  observeLinks(links, info);
+                  return links;
+                },
+              },
+            },
+          ],
+        },
+        { core: { name: "core" }, logger: { error: vi.fn() } },
+      ),
+    );
+    const candidates = [
+      saved.originUrl + "/relevant",
+      saved.originUrl + "/other",
+    ];
+    mocks.getCrawl.mockResolvedValue({ ...saved, ctx });
+    mocks.crawlToCrawler.mockImplementationOnce(() => ({
+      ...mocks.crawler,
+      dataPolicy: liveCrawler.dataPolicy,
+    }));
+    mocks.crawler.extractLinksFromContent.mockResolvedValue(candidates);
+    mocks.startWebScraperPipeline.mockResolvedValue({
+      success: true,
+      document: {
+        rawHtml: "<a href='/relevant'>Relevant</a><a href='/other'>Other</a>",
+        metadata: {
+          url: saved.originUrl,
+          sourceURL: saved.originUrl,
+          statusCode: 200,
+        },
+      },
+    });
+
+    await processJobInternal(
+      makeNuqJob("scrape-policy", {
+        ...makeFinishData({
+          team_id: ctx.teamId,
+          v1: true,
+          zeroDataRetention: false,
+        }),
+        crawl_id: "crawl-policy",
+        crawlerOptions: saved.crawlerOptions,
+        ctx: structuredClone(ctx),
+      }),
+    );
+
+    expect(lookupTeam).toHaveBeenCalledWith(ctx.teamId);
+    expect(liveCrawler.dataPolicy).toEqual(livePolicy);
+    expect(mocks.crawlToCrawler.mock.calls[0]?.[5]).toEqual(livePolicy);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(mocks.addScrapeJob.mock.calls.map(([job]) => job.url)).toEqual(
+      candidates,
+    );
+    expect(observeLinks).toHaveBeenCalledWith(
+      candidates,
+      expect.objectContaining({
+        ctx: expect.objectContaining({
+          dataPolicy: { allowedVendors: ["openai"] },
+        }),
+      }),
+    );
   });
 
   it("runs crawl.kickoff then crawl.links in order and transforms enqueued kickoff URLs", async () => {
