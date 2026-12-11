@@ -427,6 +427,10 @@ def wait_for_crawl_completion(
     start_time = time.monotonic()
     
     while True:
+        # Stop before another status request once the deadline has been reached.
+        if timeout is not None and (time.monotonic() - start_time) >= timeout:
+            raise CrawlJobTimeoutError(job_id, timeout)
+
         crawl_job = get_crawl_status(
             client,
             job_id,
@@ -438,11 +442,15 @@ def wait_for_crawl_completion(
             return crawl_job
         
         # Check timeout
-        if timeout is not None and (time.monotonic() - start_time) > timeout:
+        if timeout is not None and (time.monotonic() - start_time) >= timeout:
             raise CrawlJobTimeoutError(job_id, timeout)
         
-        # Wait before next poll
-        time.sleep(poll_interval)
+        # Wait before next poll, but never past the timeout
+        if timeout is not None:
+            remaining = timeout - (time.monotonic() - start_time)
+            time.sleep(max(0, min(remaining, poll_interval)))
+        else:
+            time.sleep(poll_interval)
 
 
 def crawl(
