@@ -30,6 +30,35 @@ describe("calculateCost", () => {
     );
   });
 
+  it.each([
+    ["gpt-4o-mini", 0.1125],
+    ["openai/gpt-4o-mini", 0.1125],
+    ["gpt-4.1-nano", 0.0625],
+    ["google/gemini-2.0-flash-001", 0.09375],
+  ] as const)(
+    "uses the configured cache-read price for %s",
+    (model, expected) => {
+      expect(calculateCost(model, 1_000_000, 0, 500_000)).toBeCloseTo(
+        expected,
+        10,
+      );
+    },
+  );
+
+  it.each([-1, 0.5, 1_000_001, Number.NaN, Number.POSITIVE_INFINITY])(
+    "does not discount input with an inconsistent cache-read count of %s",
+    cacheReads => {
+      expect(
+        calculateCost("gpt-4o-mini", 1_000_000, 0, cacheReads),
+      ).toBeCloseTo(0.15, 10);
+    },
+  );
+
+  it("uses the full input rate when the model has no cache-read price", () => {
+    const model = "fireworks_ai/accounts/fireworks/models/gpt-oss-20b";
+    expect(calculateCost(model, 1_000_000, 0, 500_000)).toBeCloseTo(0.05, 10);
+  });
+
   it("keeps tiered pricing for gemini-2.5-pro", () => {
     // Up to 200k input tokens: $1.25 in / $10 out per 1M.
     expect(calculateCost("gemini-2.5-pro", 200_000, 0)).toBeCloseTo(0.25, 10);
@@ -47,6 +76,19 @@ describe("calculateCost", () => {
       10,
     );
   });
+
+  it.each([
+    [200_000, 0.16625],
+    [200_001, 0.2962525],
+  ])(
+    "uses total input %i to choose the Gemini tier without losing the configured cache rate",
+    (input, expected) => {
+      expect(calculateCost("gemini-2.5-pro", input, 1000, 100_000)).toBeCloseTo(
+        expected,
+        10,
+      );
+    },
+  );
 
   it("warns once and returns 0 for an unknown model", () => {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => logger);
