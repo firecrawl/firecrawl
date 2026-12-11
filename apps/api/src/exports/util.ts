@@ -18,6 +18,10 @@ export {
 } from "../lib/secret-compare";
 export { UNSUPPORTED_SITE_MESSAGE } from "../lib/strings";
 export {
+  isInternalTargetBlockingEnabled,
+  isInternalUrl,
+} from "../lib/internal-target";
+export {
   extractBaseDomain,
   hasReachableHost,
   isBaseDomain,

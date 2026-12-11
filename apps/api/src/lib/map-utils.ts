@@ -17,7 +17,11 @@ import {
 import { performCosineSimilarityV2 } from "./map-cosine";
 import type { Logger } from "winston";
 import { logger as _logger } from "./logger";
-import { UnsupportedSiteError } from "./error";
+import { UnsafeDestinationError, UnsupportedSiteError } from "./error";
+import {
+  isInternalDestination,
+  isInternalTargetBlockingEnabled,
+} from "./internal-target";
 import { requestContext } from "./request-context";
 import type { HookPoints, MapState } from "../service/hooks";
 import type { RequestContext } from "../service/request-context";
@@ -504,9 +508,19 @@ export async function getMapResults({
       });
 
   const originalUrl = url;
+  if (isInternalTargetBlockingEnabled() && (await isInternalDestination(url))) {
+    throw new UnsafeDestinationError();
+  }
   const resolvedUrl = indexOnly
     ? url
     : await resolveRedirects(url, abort, mock);
+  if (
+    isInternalTargetBlockingEnabled() &&
+    resolvedUrl !== url &&
+    (await isInternalDestination(resolvedUrl))
+  ) {
+    throw new UnsafeDestinationError();
+  }
 
   const blocklist = installedService()?.modules.blocklist;
   if (
