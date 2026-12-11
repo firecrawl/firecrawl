@@ -2,6 +2,7 @@
 Batch scraping functionality for Firecrawl v2 API.
 """
 
+import re
 import time
 from typing import Optional, List, Callable, Dict, Any, Union
 from ..types import (
@@ -26,6 +27,15 @@ def _parse_batch_scrape_documents(data_list: Optional[List[Any]]) -> List[Docume
             normalized = normalize_document_input(doc)
             documents.append(Document(**normalized))
     return documents
+
+
+_BATCH_JOB_ID_IN_URL = re.compile(r"/v2/batch/scrape/([^/?#]+)")
+
+
+def _batch_job_id_from_next_url(next_url: str) -> Optional[str]:
+    """Return the batch scrape job id from a status page URL, if the URL contains one."""
+    match = _BATCH_JOB_ID_IN_URL.search(next_url or "")
+    return match.group(1) if match else None
 
 
 def _parse_batch_scrape_status_response(body: Dict[str, Any]) -> Dict[str, Any]:
@@ -145,6 +155,7 @@ def get_batch_scrape_status(
         )
 
     return BatchScrapeJob(
+        id=job_id,
         status=payload["status"],
         completed=payload["completed"],
         total=payload["total"],
@@ -184,6 +195,7 @@ def get_batch_scrape_status_page(
     payload = _parse_batch_scrape_status_response(body)
 
     return BatchScrapeJob(
+        id=_batch_job_id_from_next_url(next_url),
         status=payload["status"],
         completed=payload["completed"],
         total=payload["total"],
