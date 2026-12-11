@@ -1,5 +1,5 @@
 import { describe, test, expect, vi } from "vitest";
-import { startCrawl } from "../../../v2/methods/crawl";
+import { crawlParamsPreview, startCrawl } from "../../../v2/methods/crawl";
 
 function makeHttp(data: Record<string, unknown>) {
   return {
@@ -49,6 +49,28 @@ describe("v2 startCrawl response", () => {
     expect(res).toStrictEqual({
       id: "job",
       url: "https://api.firecrawl.dev/v2/crawl/job",
+    });
+  });
+
+  test("crawlParamsPreview forwards deprecation warnings and replacement", async () => {
+    const http = makeHttp({
+      success: true,
+      data: { url: "https://example.com", includePaths: ["^/blog/.*"] },
+      warnings: ["POST /v2/crawl/params-preview is deprecated."],
+      replacement: "/v2/crawl",
+    });
+
+    const res = await crawlParamsPreview(
+      http,
+      "https://example.com",
+      "only the blog",
+    );
+
+    expect(res).toStrictEqual({
+      url: "https://example.com",
+      includePaths: ["^/blog/.*"],
+      warnings: ["POST /v2/crawl/params-preview is deprecated."],
+      replacement: "/v2/crawl",
     });
   });
 });
