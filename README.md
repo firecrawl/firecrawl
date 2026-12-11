@@ -72,7 +72,7 @@ Firecrawl Cloud runs everything Firecrawl Local does at scale, with no browser o
 - **From the source.** With [Alexandria](#alexandria), your agent calls data providers for company filings, court records, research papers and more.
 - **Clean Markdown or structured data.** Plus screenshots and more, so your AI agents spend fewer tokens.
 
-[Firecrawl Keyless](https://www.firecrawl.dev/blog/firecrawl-keyless-launch) gives you 1,000 free credits a month with no API key or signup across MCP, the CLI and the API. For an API key, sign up at [firecrawl.dev](https://firecrawl.dev) and try it in the [playground](https://firecrawl.dev/playground).
+[Firecrawl Keyless](https://www.firecrawl.dev/blog/firecrawl-keyless-launch) works with no API key or signup across MCP, the CLI and the API, capped per IP address per day. A free account adds 1,000 credits a month. For an API key, sign up at [firecrawl.dev](https://firecrawl.dev) and try it in the [playground](https://firecrawl.dev/playground).
 
 ### Search
 
