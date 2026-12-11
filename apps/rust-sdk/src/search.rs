@@ -85,9 +85,9 @@ struct SearchRequest {
 pub struct SearchData {
     /// Web search results (may include scraped documents).
     pub web: Option<Vec<SearchResultOrDocument>>,
-    /// News search results.
+    /// News search results, including scraped content in each result's `document`.
     pub news: Option<Vec<SearchResultNews>>,
-    /// Image search results.
+    /// Image search results, including scraped page content in each result's `document`.
     pub images: Option<Vec<SearchResultImage>>,
     pub tools: Option<Vec<DiscoveredTool>>,
     /// Short skill cards. Present when `skills` was requested.
