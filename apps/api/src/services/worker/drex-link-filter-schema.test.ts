@@ -256,6 +256,126 @@ describe("Drex link hook", () => {
   );
 
   it.each([
+    [429, "1"],
+    [503, "Tue, 01 Dec 2026 00:00:01 GMT"],
+    [529, "1"],
+    [503, "Tuesday, 01-Dec-26 00:00:01 GMT"],
+    [503, "Tue Dec  1 00:00:01 2026"],
+  ] as const)(
+    "waits for a %i Retry-After of %s before retrying",
+    async (status, retryAfter) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+      const { accept, filter, fetcher } = setup();
+      await accept({ goal });
+      fetcher
+        .mockResolvedValueOnce(
+          new Response(null, {
+            status,
+            headers: { "Retry-After": retryAfter },
+          }),
+        )
+        .mockResolvedValueOnce(scores(0, 1));
+      const pending = filter();
+
+      await vi.advanceTimersByTimeAsync(999);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toEqual([links[1]]);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    "1.5",
+    "-1",
+    "invalid",
+    "2026-12-01T12:00:00Z",
+    "Tue, 31 Feb 2026 00:00:01 GMT",
+  ])(
+    "uses the short backoff for an invalid Retry-After of %s",
+    async retryAfter => {
+      vi.useFakeTimers();
+      const { accept, filter, fetcher } = setup();
+      await accept({ goal });
+      fetcher
+        .mockResolvedValueOnce(
+          new Response(null, {
+            status: 429,
+            headers: { "Retry-After": retryAfter },
+          }),
+        )
+        .mockResolvedValueOnce(scores(0, 1));
+      const pending = filter();
+
+      await vi.advanceTimersByTimeAsync(99);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(await pending).toEqual([links[1]]);
+    },
+  );
+
+  it.each(["0", "Mon, 30 Nov 2026 00:00:00 GMT"])(
+    "retries with no backoff when Retry-After is %s",
+    async retryAfter => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+      const { accept, filter, fetcher } = setup();
+      await accept({ goal });
+      fetcher
+        .mockResolvedValueOnce(
+          new Response(null, {
+            status: 429,
+            headers: { "Retry-After": retryAfter },
+          }),
+        )
+        .mockResolvedValueOnce(scores(0, 1));
+      const settled = vi.fn();
+      const pending = Promise.resolve(filter()).then(settled);
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(settled).toHaveBeenCalledWith([links[1]]);
+      await pending;
+    },
+  );
+
+  it.each(["4", "5"])(
+    "returns the original links when Retry-After %s reaches or exceeds the remaining budget",
+    async retryAfter => {
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "performance"],
+      });
+      const { accept, filter, fetcher } = setup();
+      await accept({ goal });
+      fetcher.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            setTimeout(() => {
+              resolve(
+                new Response(null, {
+                  status: 529,
+                  headers: { "Retry-After": retryAfter },
+                }),
+              );
+            }, 1000);
+          }),
+      );
+      const settled = vi.fn();
+      const pending = Promise.resolve(filter()).then(settled);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(settled).toHaveBeenCalledTimes(1);
+      expect(settled.mock.calls[0][0]).toBe(links);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await pending;
+    },
+  );
+
+  it.each([
     [
       "non-retryable HTTP",
       () => new Response("raw provider body", { status: 401 }),

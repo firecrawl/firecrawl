@@ -105,6 +105,10 @@ export const HOSTS = {
     "wikimedia-enterprise",
     "login for the article API",
   ],
+  "console.nace.ai": [
+    "nace",
+    "Drex POST /v1/systemone sends the opted-in crawl goal and full candidate URLs with an operator-supplied bearer key, rejects redirects, and skips under zero retention or when the vendor allowlist or US-only policy denies Nace",
+  ],
   "docs.firecrawl.dev": [
     "not a vendor",
     "documentation link in user-facing messages",

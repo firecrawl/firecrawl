@@ -24,6 +24,9 @@ const ENDPOINT = "https://console.nace.ai/v1/systemone";
 const BATCH_SIZE = 512;
 const PAGE_TIMEOUT_MS = 5000;
 const RETRYABLE = new Set([429, 503, 529]);
+// HTTP-date includes IMF-fixdate and the two obsolete recipient formats.
+const HTTP_DATE =
+  /^(?:(?:[A-Za-z]{3}, (\d{2}) [A-Za-z]{3} \d{4}|[A-Za-z]+, (\d{2})-[A-Za-z]{3}-\d{2}) \d{2}:\d{2}:\d{2} GMT|[A-Za-z]{3} [A-Za-z]{3} ( \d|\d{2}) \d{2}:\d{2}:\d{2} \d{4})$/;
 const answerSchema = z.object({
   type: z.literal("noul"),
   noul: z.number().finite().min(0).max(1),
@@ -37,12 +40,33 @@ type BatchResult =
   | { reason: "http"; status: number }
   | { reason: "transport" | "timeout" | "invalid_response" };
 
+function retryAfterDelay(value: string | null): number | undefined {
+  if (value === null) {
+    return undefined;
+  }
+  if (/^[0-9]+$/.test(value)) {
+    return Number(value) * 1000;
+  }
+  const match = HTTP_DATE.exec(value);
+  if (!match) {
+    return undefined;
+  }
+  // asctime has no zone suffix but HTTP dates are always UTC.
+  const date = new Date(value.endsWith("GMT") ? value : value + " GMT");
+  // Date can normalize an out-of-range day, such as February 31.
+  const dayOfMonth = Number(match[1] ?? match[2] ?? match[3]);
+  return date.getUTCDate() === dayOfMonth
+    ? Math.max(0, date.getTime() - Date.now())
+    : undefined;
+}
+
 async function scoreBatch(
   fetcher: typeof fetch,
   apiKey: string,
   goal: string,
   urls: Array<string>,
   signal: AbortSignal,
+  deadline: number,
 ): Promise<BatchResult> {
   const questions = Object.fromEntries(
     urls.map((url, index) => [
@@ -79,13 +103,23 @@ async function scoreBatch(
       if (retries === 2 || !RETRYABLE.has(response.status)) {
         return { reason: "http", status: response.status };
       }
+      const retryAfter = retryAfterDelay(response.headers.get("retry-after"));
+      if (
+        retryAfter !== undefined &&
+        retryAfter >= deadline - performance.now()
+      ) {
+        return { reason: "timeout" };
+      }
+      if (retryAfter === 0) {
+        continue;
+      }
       await new Promise<void>(resolve => {
         const done = () => {
           clearTimeout(timer);
           signal.removeEventListener("abort", done);
           resolve();
         };
-        const timer = setTimeout(done, 100 * (retries + 1));
+        const timer = setTimeout(done, retryAfter ?? 100 * (retries + 1));
         signal.addEventListener("abort", done, { once: true });
         if (signal.aborted) {
           done();
@@ -154,6 +188,7 @@ export function drexLinkFilter({
         }
 
         const controller = new AbortController();
+        const deadline = performance.now() + PAGE_TIMEOUT_MS;
         const timeout = setTimeout(() => controller.abort(), PAGE_TIMEOUT_MS);
         const kept: Array<string> = [];
         try {
@@ -165,6 +200,7 @@ export function drexLinkFilter({
               filter.goal,
               batch,
               controller.signal,
+              deadline,
             );
             if ("reason" in result) {
               logger.warn(
