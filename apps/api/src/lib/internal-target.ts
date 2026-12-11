@@ -106,16 +106,22 @@ async function resolvesToInternalAddress(hostname: string): Promise<boolean> {
   );
 }
 
-/** Full destination check: literal, hostname rules, then the DNS answer. */
-export async function isInternalDestination(url: string): Promise<boolean> {
-  let hostname: string;
-  try {
-    hostname = new URL(url).hostname;
-  } catch {
-    return false;
+/** Full destination check on one or more URLs: literal, hostname rules, then DNS once per host. */
+export async function isInternalDestination(
+  urls: string | Array<string>,
+): Promise<boolean> {
+  const hostnames = new Set<string>();
+  for (const url of Array.isArray(urls) ? urls : [urls]) {
+    try {
+      hostnames.add(normalizeHost(new URL(url).hostname));
+    } catch {
+      continue;
+    }
   }
-  if (isInternalHostname(hostname)) {
+  const hosts = [...hostnames];
+  if (hosts.some(isInternalHostname)) {
     return true;
   }
-  return resolvesToInternalAddress(hostname);
+  const answers = await Promise.all(hosts.map(resolvesToInternalAddress));
+  return answers.includes(true);
 }

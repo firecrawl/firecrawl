@@ -1544,24 +1544,40 @@ export async function scrapeURL(
         });
       }
 
-      if (isInternalTargetBlockingEnabled()) {
-        const destinations = [meta.url, meta.rewrittenUrl].filter(
-          (x): x is string => typeof x === "string" && x.length > 0,
-        );
-        for (const destination of destinations) {
-          if (await isInternalDestination(destination)) {
-            meta.logger.warn("Refusing scrape of internal destination");
-            setSpanAttributes(span, {
-              "scrape.unsafe_destination": true,
-            });
-            return {
-              success: false,
-              error: new UnsafeDestinationError(),
-              threatDecisions: meta.threatDecisions,
-              state: meta.state,
-            };
-          }
+      // Runs before robots.txt, which would otherwise fetch from the destination.
+      if (
+        isInternalTargetBlockingEnabled() &&
+        (await isInternalDestination(
+          [meta.url, meta.rewrittenUrl].filter(
+            (x): x is string => typeof x === "string" && x.length > 0,
+          ),
+        ))
+      ) {
+        if (meta.abortHandle !== undefined) {
+          clearTimeout(meta.abortHandle);
+          meta.abortHandle = undefined;
         }
+        meta.abort.dispose();
+        meta.logger.warn("Refusing scrape of internal destination");
+        meta.logger.debug("scrapeURL metrics", {
+          module: "scrapeURL/metrics",
+          timeTaken: Date.now() - startTime,
+          maxAgeValid: (getOptionMaxAge(meta.options) ?? 0) > 0,
+          success: false,
+          indexHit: false,
+        });
+        setSpanAttributes(span, {
+          "scrape.success": false,
+          "scrape.error": "UnsafeDestinationError",
+          "scrape.unsafe_destination": true,
+          "scrape.duration_ms": Date.now() - startTime,
+        });
+        return {
+          success: false,
+          error: new UnsafeDestinationError(),
+          threatDecisions: meta.threatDecisions,
+          state: meta.state,
+        };
       }
 
       if (

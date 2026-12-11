@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type dnsModule from "node:dns";
 
 const dns = vi.hoisted(() => ({
-  resolve4: vi.fn<(host: string) => Promise<string[]>>(),
-  resolve6: vi.fn<(host: string) => Promise<string[]>>(),
+  resolve4: vi.fn<(host: string) => Promise<Array<string>>>(),
+  resolve6: vi.fn<(host: string) => Promise<Array<string>>>(),
 }));
 
 vi.mock("node:dns", async importOriginal => {
-  const actual = await importOriginal<typeof import("node:dns")>();
+  const actual = await importOriginal<typeof dnsModule>();
   class Resolver {
     resolve4 = dns.resolve4;
     resolve6 = dns.resolve6;

@@ -1,6 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import { z } from "zod";
 import { URL as urlSchemaV2 } from "../v2/types";
+import { config } from "../../config";
 
 /**
  * Pins the ordering these schemas depend on: the string check must run before
@@ -67,5 +68,36 @@ describe.each([["v2", urlSchemaV2]])("%s url schema", (_version, schema) => {
 
     expect(result.success).toBe(false);
     expect(result.error!.issues[0].message).toContain("top-level domain");
+  });
+});
+
+describe("v2 url schema internal destinations", () => {
+  const block = config.BLOCK_INTERNAL_TARGETS;
+
+  afterEach(() => {
+    config.BLOCK_INTERNAL_TARGETS = block;
+  });
+
+  it("rejects internal destinations when BLOCK_INTERNAL_TARGETS is on", () => {
+    config.BLOCK_INTERNAL_TARGETS = true;
+    for (const url of [
+      "http://169.254.169.254/latest/meta-data/",
+      "http://metadata.google.internal/",
+      "http://100.64.0.1/",
+    ]) {
+      const result = urlSchemaV2.safeParse(url);
+      expect(result.success).toBe(false);
+      expect(result.error!.issues[0].message).toBe(
+        "URL must not point to a private, local or internal network address",
+      );
+    }
+    expect(urlSchemaV2.safeParse("https://example.com/").success).toBe(true);
+  });
+
+  it("accepts internal literals when BLOCK_INTERNAL_TARGETS is off", () => {
+    config.BLOCK_INTERNAL_TARGETS = false;
+    expect(
+      urlSchemaV2.safeParse("http://169.254.169.254/latest/meta-data/").success,
+    ).toBe(true);
   });
 });
