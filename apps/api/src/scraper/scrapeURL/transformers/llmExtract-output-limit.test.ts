@@ -137,3 +137,28 @@ describe("generateCompletions at the output token limit", () => {
     expect(mocks.generateText).not.toHaveBeenCalled();
   });
 });
+
+describe("generateCompletions JSON repair", () => {
+  it.each(['{"items": ["a",]}', '{"items": ["a"]} extra text'])(
+    "uses a smaller reasoning budget to repair %s",
+    async text => {
+      respondWith(text, "stop");
+      mocks.generateText.mockResolvedValueOnce({
+        text: '{"items": ["a"]}',
+        usage: { inputTokens: 10, outputTokens: 5 },
+      });
+
+      const result = await run();
+
+      expect(result.extract).toEqual({ items: ["a"] });
+      expect(mocks.generateText).toHaveBeenCalledTimes(1);
+      expect(mocks.generateText).toHaveBeenCalledWith(
+        expect.objectContaining({
+          providerOptions: expect.objectContaining({
+            anthropic: { thinking: { type: "enabled", budgetTokens: 2_048 } },
+          }),
+        }),
+      );
+    },
+  );
+});
