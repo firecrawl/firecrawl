@@ -820,6 +820,8 @@ type SearchAdditionalResult struct {
 
 // SearchData represents the result of a search request.
 type SearchData struct {
+	ID                string                   `json:"id,omitempty"`
+	CreditsUsed       *float64                 `json:"creditsUsed,omitempty"`
 	Warning           string                   `json:"warning,omitempty"`
 	Web               []map[string]interface{} `json:"web,omitempty"`
 	News              []map[string]interface{} `json:"news,omitempty"`
