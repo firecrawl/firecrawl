@@ -148,21 +148,24 @@ describe("drexLinkFilter", () => {
   });
 
   it("validates linkFilter in the crawl request schema", () => {
-    const crawl = getV2RequestSchemas().crawl;
-    expect(
-      crawl.parse({
-        url: "https://example.com",
-        linkFilter: { goal: "pricing", threshold: 0.3 },
-      }).linkFilter,
-    ).toEqual({ goal: "pricing", threshold: 0.3 });
-    for (const linkFilter of [
-      { goal: "" },
-      { goal: "x", threshold: 2 },
-      { goal: "x", other: 1 },
-    ]) {
-      expect(() =>
-        crawl.parse({ url: "https://example.com", linkFilter }),
-      ).toThrow();
-    }
+    const service = serviceWith(drexFetch(() => 1));
+    return withService(service, async () => {
+      const crawl = getV2RequestSchemas().crawl;
+      expect(
+        crawl.parse({
+          url: "https://example.com",
+          linkFilter: { goal: "pricing", threshold: 0.3 },
+        }).linkFilter,
+      ).toEqual({ goal: "pricing", threshold: 0.3 });
+      for (const linkFilter of [
+        { goal: "" },
+        { goal: "x", threshold: 2 },
+        { goal: "x", other: 1 },
+      ]) {
+        expect(() =>
+          crawl.parse({ url: "https://example.com", linkFilter }),
+        ).toThrow();
+      }
+    });
   });
 });
