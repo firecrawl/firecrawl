@@ -177,12 +177,12 @@ def test_alexandria_rejects_invalid_timeout(timeout):
         _prepare_scrape_alexandria_request([NEXT], timeout=timeout)
 
 
-@pytest.mark.parametrize("count", [1, 2, 10])
+@pytest.mark.parametrize("count", [1, 2, 20])
 def test_alexandria_call_boundaries_and_result_errors(count):
     from firecrawl.v2.methods.scrape import _prepare_scrape_alexandria_request, _parse_scrape_alexandria_response
     assert len(_prepare_scrape_alexandria_request([NEXT] * count)["alexandria"]) == count
-    with pytest.raises(ValueError, match="At most 10"):
-        _prepare_scrape_alexandria_request([NEXT] * 11)
+    with pytest.raises(ValueError, match="At most 20"):
+        _prepare_scrape_alexandria_request([NEXT] * 21)
     with pytest.raises(ValueError, match="At least one"):
         _prepare_scrape_alexandria_request([])
     item = {"provider": "p", "capability": "a", "error": {"code": "unavailable", "message": "Unavailable", "status": 503}}

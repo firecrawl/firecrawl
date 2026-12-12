@@ -422,9 +422,9 @@ impl Client {
                 "at least one alexandria call is required".to_string(),
             ));
         }
-        if calls.len() > 10 {
+        if calls.len() > 20 {
             return Err(FirecrawlError::Misuse(
-                "at most 10 alexandria calls are allowed per request".to_string(),
+                "at most 20 alexandria calls are allowed per request".to_string(),
             ));
         }
         for (index, call) in calls.iter().enumerate() {
