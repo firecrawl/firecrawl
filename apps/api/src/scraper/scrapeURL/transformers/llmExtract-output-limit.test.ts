@@ -155,7 +155,7 @@ describe("generateCompletions JSON repair", () => {
       expect(mocks.generateText).toHaveBeenCalledWith(
         expect.objectContaining({
           providerOptions: expect.objectContaining({
-            anthropic: { thinking: { type: "enabled", budgetTokens: 2_048 } },
+            anthropic: { thinking: { type: "enabled", budgetTokens: 2048 } },
           }),
         }),
       );
