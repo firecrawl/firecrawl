@@ -19,6 +19,7 @@ import { parseFormatsController } from "../controllers/v2/parse-formats";
 import { batchScrapeController } from "../controllers/v2/batch-scrape";
 import { crawlController } from "../controllers/v2/crawl";
 import { crawlParamsPreviewController } from "../controllers/v2/crawl-params-preview";
+import { crawlParamsPreviewDeprecationMiddleware } from "../lib/crawl-params-preview-deprecation";
 import { crawlStatusController } from "../controllers/v2/crawl-status";
 import { mapController } from "../controllers/v2/map";
 import { crawlErrorsController } from "../controllers/v2/crawl-errors";
@@ -245,6 +246,7 @@ v2Router.post(
 v2Router.post(
   "/crawl/params-preview",
   authMiddleware(RateLimiterMode.Crawl),
+  crawlParamsPreviewDeprecationMiddleware,
   resolveRequestContext("crawl-params-preview"),
   checkCreditsMiddleware(),
   wrap(crawlParamsPreviewController),
