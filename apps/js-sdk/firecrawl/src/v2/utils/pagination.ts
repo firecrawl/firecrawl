@@ -2,6 +2,22 @@ import type { HttpClient } from "../utils/httpClient";
 import type { Document, PaginationConfig } from "../types";
 
 /**
+ * Apply `maxResults` to documents that are already in hand, such as the first
+ * status page, which arrives before `fetchAllPages` runs.
+ */
+export function capToMaxResults<T>(docs: T[], pagination?: PaginationConfig): T[] {
+  const maxResults = pagination?.maxResults;
+  if (maxResults == null || docs.length <= maxResults) return docs;
+  return docs.slice(0, Math.max(0, maxResults));
+}
+
+/** Whether `docs` already holds as many documents as `maxResults` allows. */
+export function reachedMaxResults(docs: unknown[], pagination?: PaginationConfig): boolean {
+  const maxResults = pagination?.maxResults;
+  return maxResults != null && docs.length >= maxResults;
+}
+
+/**
  * Shared helper to follow `next` URLs and aggregate paginated result arrays.
  */
 export async function fetchAllPages<T = Document>(

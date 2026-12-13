@@ -148,6 +148,55 @@ describe("JS SDK v2 pagination", () => {
       nowSpy.mockRestore();
     }
   });
+
+  describe("maxResults applies to the first status page", () => {
+    const docs = (n: number, prefix: string) =>
+      Array.from({ length: n }, (_, i) => ({ markdown: `${prefix}${i}` }));
+
+    test("crawl: caps the first page and does not fetch more", async () => {
+      const first = { status: 200, data: { success: true, status: "completed", completed: 15, total: 15, next: "https://api/n1", data: docs(10, "a") } };
+      const http = makeHttp((url) => (url.includes("/v2/crawl/") ? first : { status: 200, data: { success: true, next: null, data: docs(5, "b") } }));
+      const res = await getCrawlStatus(http, "job1", { maxResults: 3 });
+      expect(res.data.map((d) => d.markdown)).toEqual(["a0", "a1", "a2"]);
+      expect(res.next).toBeNull();
+      expect(http.get).toHaveBeenCalledTimes(1);
+    });
+
+    test("crawl: caps a single page with no next cursor", async () => {
+      const only = { status: 200, data: { success: true, status: "completed", completed: 10, total: 10, next: null, data: docs(10, "a") } };
+      const res = await getCrawlStatus(makeHttp(() => only), "job1", { maxResults: 3 });
+      expect(res.data.length).toBe(3);
+    });
+
+    test("crawl: maxResults 0 returns no documents", async () => {
+      const only = { status: 200, data: { success: true, status: "completed", completed: 2, total: 2, next: null, data: docs(2, "a") } };
+      const res = await getCrawlStatus(makeHttp(() => only), "job1", { maxResults: 0 });
+      expect(res.data).toEqual([]);
+    });
+
+    test("crawl: autoPaginate=false still caps and keeps next", async () => {
+      const first = { status: 200, data: { success: true, status: "completed", completed: 15, total: 15, next: "https://api/n1", data: docs(10, "a") } };
+      const res = await getCrawlStatus(makeHttp(() => first), "job1", { autoPaginate: false, maxResults: 3 });
+      expect(res.data.length).toBe(3);
+      expect(res.next).toBe("https://api/n1");
+    });
+
+    test("crawl: a first page under the cap still paginates up to it", async () => {
+      const first = { status: 200, data: { success: true, status: "completed", completed: 6, total: 6, next: "https://api/n1", data: docs(2, "a") } };
+      const http = makeHttp((url) => (url.includes("/v2/crawl/") ? first : { status: 200, data: { success: true, next: null, data: docs(4, "b") } }));
+      const res = await getCrawlStatus(http, "job1", { maxResults: 3 });
+      expect(res.data.map((d) => d.markdown)).toEqual(["a0", "a1", "b0"]);
+    });
+
+    test("batch: caps the first page and does not fetch more", async () => {
+      const first = { status: 200, data: { success: true, status: "completed", completed: 15, total: 15, next: "https://api/b1", data: docs(10, "a") } };
+      const http = makeHttp((url) => (url.includes("/v2/batch/scrape/") ? first : { status: 200, data: { success: true, next: null, data: docs(5, "b") } }));
+      const res = await getBatchScrapeStatus(http, "jobB", { maxResults: 3 });
+      expect(res.data.length).toBe(3);
+      expect(res.next).toBeNull();
+      expect(http.get).toHaveBeenCalledTimes(1);
+    });
+  });
 });
 
 

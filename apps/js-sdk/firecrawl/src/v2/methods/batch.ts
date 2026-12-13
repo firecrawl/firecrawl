@@ -10,7 +10,7 @@ import {
 } from "../types";
 import { HttpClient } from "../utils/httpClient";
 import { ensureValidScrapeOptions } from "../utils/validation";
-import { fetchAllPages } from "../utils/pagination";
+import { capToMaxResults, fetchAllPages, reachedMaxResults } from "../utils/pagination";
 import {
   normalizeAxiosError,
   throwForBadResponse,
@@ -90,9 +90,10 @@ export async function getBatchScrapeStatus(
     if (res.status !== 200 || !res.data?.success)
       throwForBadResponse(res, "get batch scrape status");
     const body = res.data;
-    const initialDocs = (body.data || []) as Document[];
+    const initialDocs = capToMaxResults((body.data || []) as Document[], pagination);
     const auto = pagination?.autoPaginate ?? true;
-    if (!auto || !body.next) {
+    const full = reachedMaxResults(initialDocs, pagination);
+    if (!auto || !body.next || full) {
       return {
         id: jobId,
         status: body.status,
@@ -100,7 +101,8 @@ export async function getBatchScrapeStatus(
         total: body.total ?? 0,
         creditsUsed: body.creditsUsed,
         expiresAt: body.expiresAt,
-        next: body.next ?? null,
+        // Auto-pagination never hands back a cursor, including when maxResults stops it early.
+        next: auto ? null : (body.next ?? null),
         data: initialDocs,
       };
     }
