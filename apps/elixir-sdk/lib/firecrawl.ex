@@ -744,7 +744,7 @@ defmodule Firecrawl do
              url: "/monitor/#{monitor_id}/checks/#{check_id}",
              params: to_query(params, @monitor_check_key_mapping)
            ) do
-        {:ok, response} when auto_paginate -> {:ok, paginate_monitor_check_response(response, opts)}
+        {:ok, response} when auto_paginate -> paginate_monitor_check_response(response, opts)
         result -> result
       end
     end
@@ -769,12 +769,17 @@ defmodule Firecrawl do
     data = Map.get(body, "data") || %{}
     pages = Map.get(data, "pages") || []
     next = Map.get(body, "next") || Map.get(data, "next")
-    pages = fetch_monitor_check_pages(next, pages, opts)
-    data = data |> Map.put("pages", pages) |> Map.put("next", nil)
-    %{response | body: body |> Map.put("data", data) |> Map.put("next", nil)}
+    case fetch_monitor_check_pages(next, pages, opts) do
+      {:ok, pages} ->
+        data = data |> Map.put("pages", pages) |> Map.put("next", nil)
+        {:ok, %{response | body: body |> Map.put("data", data) |> Map.put("next", nil)}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
-  defp paginate_monitor_check_response(response, _opts), do: response
+  defp paginate_monitor_check_response(response, _opts), do: {:ok, response}
 
   defp paginate_monitor_check_response!(%Req.Response{body: body} = response, opts) when is_map(body) do
     data = Map.get(body, "data") || %{}
@@ -787,8 +792,8 @@ defmodule Firecrawl do
 
   defp paginate_monitor_check_response!(response, _opts), do: response
 
-  defp fetch_monitor_check_pages(nil, pages, _opts), do: pages
-  defp fetch_monitor_check_pages("", pages, _opts), do: pages
+  defp fetch_monitor_check_pages(nil, pages, _opts), do: {:ok, pages}
+  defp fetch_monitor_check_pages("", pages, _opts), do: {:ok, pages}
 
   defp fetch_monitor_check_pages(next, pages, opts) do
     req = client(opts)
@@ -800,8 +805,11 @@ defmodule Firecrawl do
         next_url = Map.get(body, "next") || Map.get(data, "next")
         fetch_monitor_check_pages(next_url, pages ++ next_pages, opts)
 
-      _ ->
-        pages
+      {:ok, %Req.Response{}} ->
+        {:ok, pages}
+
+      {:error, exception} ->
+        {:error, exception}
     end
   end
 
