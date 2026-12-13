@@ -47,6 +47,7 @@ import { getV2RequestSchemas } from "../../controllers/v2/types";
 import { hasFormatOfType } from "../../lib/format-utils";
 import { createWebhookSender, WebhookEvent } from "../webhook/index";
 import { startWebScraperPipeline } from "../../main/runWebScraper";
+import { checkVendor } from "../../lib/vendors";
 import { crawlContext, jobContext } from "../../lib/request-context";
 import { recordScrapeJobFinished } from "../../lib/job-metrics";
 import type {} from "../../lib/billing-state";
@@ -235,6 +236,7 @@ type CrawlLinksHookInfo = {
   id: string;
   ctx: RequestContext;
   from: string;
+  linkFilter?: NonNullable<StoredCrawl["linkFilter"]> & { site: string };
   crawlerOptions?: JobCrawlerOptions | null;
   bypassBilling?: boolean;
 };
@@ -259,6 +261,7 @@ async function applyCrawlLinksHook(
   links: Array<string>,
   {
     crawlId,
+    sc,
     ctx,
     from,
     crawler,
@@ -269,6 +272,7 @@ async function applyCrawlLinksHook(
     bypassBilling,
   }: {
     crawlId: string;
+    sc: StoredCrawl;
     ctx: RequestContext;
     from: string;
     crawler: WebCrawler;
@@ -294,6 +298,28 @@ async function applyCrawlLinksHook(
   }
   if (bypassBilling !== undefined) {
     hookInfo.bypassBilling = bypassBilling;
+  }
+  if (
+    sc.linkFilter &&
+    !ctx.zeroDataRetention &&
+    !ctx.lockdown &&
+    !crawler.zeroDataRetention &&
+    !crawler.lockdown &&
+    !checkVendor(crawlContext(sc), "nace").wouldDeny &&
+    !checkVendor({ ...ctx, dataPolicy: crawler.dataPolicy }, "nace", {
+      usOnly: crawler.usOnly,
+    }).wouldDeny
+  ) {
+    const crawlLimit = getStoredCrawlerOptions(sc)?.limit;
+    // A crawl can exhaust its budget while a page or sitemap is fetched.
+    if (
+      crawlLimit === undefined ||
+      (await (
+        await crawlStateStore(crawlId)
+      ).scard("crawl:" + crawlId + ":visited_unique")) < crawlLimit
+    ) {
+      hookInfo.linkFilter = { ...sc.linkFilter, site: sc.originUrl ?? from };
+    }
   }
   const transformed = await hooks.transform("crawl.links", links, hookInfo);
   if (transformed.every(url => existing.has(url))) {
@@ -699,6 +725,7 @@ async function processJob(
             let discoveredLinks = links.links;
             if (job.data.crawl_id) {
               discoveredLinks = await applyCrawlLinksHook(discoveredLinks, {
+                sc,
                 crawlId: job.data.crawl_id,
                 ctx: {
                   ...ctx,
@@ -1558,6 +1585,7 @@ async function processKickoffJob(
     );
 
     indexLinks = await applyCrawlLinksHook(indexLinks, {
+      sc,
       crawlId: job.data.crawl_id,
       ctx: {
         ...kickoffHookCtx,
@@ -1741,6 +1769,7 @@ async function processKickoffSitemapJob(
     );
     await recordRobotsBlocked(job.data.crawl_id, sitemapLinks.robotsBlocked);
     const passingURLs = await applyCrawlLinksHook(sitemapLinks.links, {
+      sc: latestCrawl,
       crawlId: job.data.crawl_id,
       ctx: {
         ...ctx,

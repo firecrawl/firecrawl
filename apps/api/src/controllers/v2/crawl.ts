@@ -1,13 +1,14 @@
 import type { Response } from "express";
 import { v7 as uuidv7 } from "uuid";
 import type {
-  CrawlRequest,
   CrawlResponse,
   DefaultRequestParams,
   ErrorResponse,
   RequestWithAuth,
 } from "./types";
 import { getV2RequestSchemas, toV0CrawlerOptions } from "./types";
+import type { CrawlRequest } from "../../service/request";
+import { checkVendor } from "../../lib/vendors";
 import type { StoredCrawl } from "../../lib/crawl-redis";
 import { crawlToCrawler, saveCrawl } from "../../lib/crawl-redis";
 import { _addScrapeJobToBullMQ } from "../../services/queue-jobs";
@@ -43,7 +44,7 @@ import {
 
 type FinalCrawlerOptions = Omit<
   CrawlRequest,
-  "url" | "scrapeOptions" | "prompt"
+  "url" | "scrapeOptions" | "prompt" | "linkFilter"
 > & {
   url: undefined;
   scrapeOptions: undefined;
@@ -60,10 +61,13 @@ export async function crawlController(
   req: RequestWithAuth<DefaultRequestParams, CrawlResponse, CrawlRequest>,
   res: Response<CrawlResponse | ResponsePayload>,
 ) {
-  const preNormalizedBody = toJsonObject(req.rawRequestBody ?? req.body);
+  const { linkFilter: _rawLinkFilter, ...preNormalizedBody } = toJsonObject(
+    req.rawRequestBody ?? req.body,
+  );
   if (!req.ctx) {
     req.body = getV2RequestSchemas().crawl.parse(req.body);
   }
+  const { linkFilter, ...body } = req.body;
   const id = req.requestId ?? uuidv7();
   const zeroDataRetention =
     req.ctx?.zeroDataRetention ?? Boolean(req.body.zeroDataRetention);
@@ -77,7 +81,7 @@ export async function crawlController(
   });
 
   logger.debug("Crawl " + id + " starting", {
-    request: withWebhookSummaryForLog(req.body),
+    request: withWebhookSummaryForLog(body),
     originalRequest: withWebhookSummaryForLog(preNormalizedBody),
     account: req.account,
   });
@@ -108,7 +112,7 @@ export async function crawlController(
   const remainingCredits = req.account?.remainingCredits ?? Infinity;
 
   const crawlerOptions: FinalCrawlerOptions = {
-    ...req.body,
+    ...body,
     url: undefined,
     scrapeOptions: undefined,
     prompt: undefined,
@@ -287,6 +291,16 @@ export async function crawlController(
   };
 
   const crawler = crawlToCrawler(id, sc, req.acuc?.flags ?? null);
+  if (
+    linkFilter &&
+    linkFilter.threshold > 0 &&
+    !body.zeroDataRetention &&
+    !crawler.zeroDataRetention &&
+    !crawler.lockdown &&
+    !checkVendor(ctx, "nace", { usOnly: crawler.usOnly }).wouldDeny
+  ) {
+    sc.linkFilter = linkFilter;
+  }
 
   const [, effectiveConcurrency, robotsTxt, queueBackend] = await Promise.all([
     service.modules.jobStore

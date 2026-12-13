@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { InternalOptions } from "../scraper/scrapeURL";
 import type { ScrapeOptions, TeamFlags } from "../controllers/v2/types";
+import type { CrawlRequest } from "../service/request";
 import type { DataPolicy, RequestContext } from "../service/request-context";
 import type { WebhookConfig } from "../services/webhook/types";
 import type { JobCrawlerOptions } from "../types";
@@ -44,6 +45,8 @@ export type StoredCrawl = {
    */
   ctx?: RequestContext;
   originUrl?: string;
+  /** Only stored for eligible opted-in crawls. Queue payloads omit the goal. */
+  linkFilter?: CrawlRequest["linkFilter"];
   crawlerOptions: StoredCrawlerOptions | null;
   scrapeOptions: Omit<ScrapeOptions, "timeout">;
   internalOptions: InternalOptions;
@@ -115,8 +118,9 @@ export async function saveCrawl(id: string, crawl: StoredCrawl) {
         operation: "save_crawl",
       });
 
+      const { linkFilter: _linkFilter, ...crawlForLog } = crawl;
       _logger.debug("Saving crawl " + id + " to Redis...", {
-        crawl: withWebhookSummaryForLog(crawl),
+        crawl: withWebhookSummaryForLog(crawlForLog),
         module: "crawl-redis",
         method: "saveCrawl",
         crawlId: id,
