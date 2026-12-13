@@ -107,7 +107,7 @@ export const HOSTS = {
   ],
   "console.nace.ai": [
     "nace",
-    "Drex POST /v1/systemone sends the opted-in crawl goal and full candidate URLs with an operator-supplied bearer key, rejects redirects, and skips under zero retention or when the vendor allowlist or US-only policy denies Nace",
+    "Drex POST /v1/systemone sends the opted-in crawl goal and full candidate URLs with an operator-supplied bearer key and client identification headers. The extension rejects redirects and skips Drex when the hook context indicates zero retention, lockdown, or a vendor or US-only restriction that denies Nace.",
   ],
   "docs.firecrawl.dev": [
     "not a vendor",

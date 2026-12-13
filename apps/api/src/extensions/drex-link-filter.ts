@@ -21,6 +21,7 @@ declare module "../service/request-context" {
 }
 
 const ENDPOINT = "https://console.nace.ai/v1/systemone";
+const DREX_CLIENT = "firecrawl-drex/0.1.0";
 const BATCH_SIZE = 512;
 const PAGE_TIMEOUT_MS = 5000;
 const RETRYABLE = new Set([429, 503, 529]);
@@ -82,6 +83,8 @@ async function scoreBatch(
     headers: {
       authorization: `Bearer ${apiKey}`,
       "content-type": "application/json",
+      "x-nace-client": DREX_CLIENT,
+      "user-agent": DREX_CLIENT,
     },
     body: JSON.stringify({ state: { goal }, questions }),
     redirect: "error",
@@ -171,7 +174,13 @@ export function drexLinkFilter({
     },
     hooks: {
       "request.accepted": ({ kind, body, ctx }) => {
-        if (kind === "crawl" && body.linkFilter && !ctx.zeroDataRetention) {
+        if (
+          kind === "crawl" &&
+          body.linkFilter &&
+          !ctx.zeroDataRetention &&
+          !ctx.lockdown &&
+          !checkVendor(ctx, "nace").wouldDeny
+        ) {
           ctx.linkFilter = { ...body.linkFilter };
         }
       },
@@ -180,6 +189,7 @@ export function drexLinkFilter({
         if (
           !filter ||
           ctx.zeroDataRetention ||
+          ctx.lockdown ||
           links.length === 0 ||
           !apiKey?.trim() ||
           checkVendor(ctx, "nace").wouldDeny

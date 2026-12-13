@@ -6,9 +6,8 @@
  */
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { v7 as uuidv7 } from "uuid";
-import type { Document, RequestWithMaybeACUC } from "../controllers/v2/types";
+import type { Document } from "../controllers/v2/types";
 import { z } from "zod";
-import { resolveCrawlRetention } from "../lib/request-context";
 import { UNSUPPORTED_SITE_MESSAGE } from "../lib/strings";
 import type {
   Refusal,
@@ -248,11 +247,7 @@ export function openRequest<K extends RequestKind>(
 ): RequestHandler {
   const blocklistMode = options?.blocklist ?? defaultBlocklistMode(kind);
 
-  return (
-    req: RequestWithMaybeACUC<Request["params"], unknown, unknown>,
-    res: Response,
-    next: NextFunction,
-  ) => {
+  return (req: Request, res: Response, next: NextFunction) => {
     (async () => {
       if (!req.caller) {
         throw new Error(
@@ -306,19 +301,6 @@ export function openRequest<K extends RequestKind>(
 
       const admittedBody = admission.body;
       req.ctx = admission.ctx;
-      if (kind === "crawl") {
-        const { lockdown, zeroDataRetention } = resolveCrawlRetention(
-          admission.ctx,
-          req.acuc?.flags ?? admission.ctx.flags,
-          "scrapeOptions" in admittedBody
-            ? admittedBody.scrapeOptions
-            : undefined,
-        );
-        req.ctx.zeroDataRetention = zeroDataRetention;
-        if (lockdown) {
-          req.ctx.lockdown = true;
-        }
-      }
       req.body = admittedBody;
       if (admission.blocklistChecked) {
         req.requestBlocklistChecked = true;

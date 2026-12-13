@@ -33,11 +33,7 @@ function serializeLogError(error: Error): SerializedLogError {
   return serialized;
 }
 
-function logReplacer(key: string, value: unknown) {
-  // Crawl request and Redis debug logs include payloads containing this goal.
-  if (key === "linkFilter") {
-    return undefined;
-  }
+function logErrorReplacer(_key: string, value: unknown) {
   if (value instanceof Error) {
     return serializeLogError(value);
   }
@@ -51,7 +47,7 @@ const logFormat = format.printf(info => {
   const methodName = parsedMethod.success ? parsedMethod.data.method : "";
   const details =
     info.level.includes("error") || info.level.includes("warn")
-      ? JSON.stringify(info.metadata, logReplacer)
+      ? JSON.stringify(info.metadata, logErrorReplacer)
       : "";
   return `${info.timestamp} ${info.level} [${moduleName}:${methodName}]: ${info.message} ${details}`;
 });
@@ -73,7 +69,7 @@ const startedAs = processRole() ?? process.argv[1];
 export const logger = createLogger({
   level: config.LOGGING_LEVEL?.toLowerCase() ?? "debug",
   format: format.json({
-    replacer: logReplacer,
+    replacer: logErrorReplacer,
   }),
   transports: [
     ...(config.FIRECRAWL_LOG_TO_FILE
@@ -85,7 +81,7 @@ export const logger = createLogger({
               ".log",
             format: format.combine(
               zeroDataRetentionFilter,
-              format.json({ replacer: logReplacer }),
+              format.json({ replacer: logErrorReplacer }),
             ),
             maxsize: 10 * 1024 * 1024,
             maxFiles: 3,

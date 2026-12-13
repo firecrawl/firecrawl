@@ -114,8 +114,9 @@ describe("Drex request schema", () => {
 
 describe("Drex link hook", () => {
   it("filters below threshold and keeps equal/above scores in order with duplicates", async () => {
-    const { accept, filter, fetcher } = setup();
+    const { accept, ctx, filter, fetcher } = setup();
     await accept({ goal });
+    const queuedContext = structuredClone(ctx);
     fetcher.mockResolvedValueOnce(
       Response.json({
         answers: {
@@ -127,7 +128,10 @@ describe("Drex link hook", () => {
       }),
     );
     expect(
-      await filter([links[0], links[1], root + "/third", links[0]]),
+      await filter(
+        [links[0], links[1], root + "/third", links[0]],
+        queuedContext,
+      ),
     ).toEqual([links[0], root + "/third", links[0]]);
     const [url, request] = fetcher.mock.calls[0];
     expect(url).toBe("https://console.nace.ai/v1/systemone");
@@ -136,6 +140,8 @@ describe("Drex link hook", () => {
       headers: {
         authorization: `Bearer ${key}`,
         "content-type": "application/json",
+        "x-nace-client": "firecrawl-drex/0.1.0",
+        "user-agent": "firecrawl-drex/0.1.0",
       },
       redirect: "error",
     });
@@ -542,14 +548,28 @@ describe("Drex link hook", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("keeps goals out of zero-retention context and honors zero retention at the hook", async () => {
+  it("preserves the vendor denial at acceptance if the hook policy later allows Nace", async () => {
     const { accept, ctx, filter, fetcher } = setup();
-    ctx.zeroDataRetention = true;
+    ctx.dataPolicy = { allowedVendors: ["openai"] };
     await accept({ goal });
     expect(ctx.linkFilter).toBeUndefined();
     expect(
-      await filter(links, { ...ctx, linkFilter: { goal, threshold: 0.1 } }),
+      await filter(links, { ...ctx, dataPolicy: { allowedVendors: ["nace"] } }),
     ).toBe(links);
     expect(fetcher).not.toHaveBeenCalled();
   });
+
+  it.each(["zeroDataRetention", "lockdown"] as const)(
+    "skips Drex when %s is active at acceptance or at the link hook",
+    async restriction => {
+      const { accept, ctx, filter, fetcher } = setup();
+      ctx[restriction] = true;
+      await accept({ goal });
+      expect(ctx.linkFilter).toBeUndefined();
+      expect(
+        await filter(links, { ...ctx, linkFilter: { goal, threshold: 0.1 } }),
+      ).toBe(links);
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
 });
