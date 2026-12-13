@@ -49,6 +49,32 @@ describe("v2 waiters page through results once the job ends", () => {
     ]);
   });
 
+  test("batch: a page that fails leaves next at the unread cursor", async () => {
+    const get = vi.fn(async (url: string) => {
+      if (url.includes("skip=")) throw new Error("socket hang up");
+      return done("batch/scrape");
+    });
+    const job = await waitForBatchCompletion({ get } as any, "job", 0, 30);
+    expect(job.data.map((d) => d.markdown)).toEqual(["a"]);
+    expect(job.next).toBe("https://api/v2/batch/scrape/job?skip=1");
+  });
+
+  test("crawl: aborting during the final pagination rejects and requests no further pages", async () => {
+    const controller = new AbortController();
+    let releasePage!: (v: unknown) => void;
+    const get = vi.fn((url: string) => {
+      if (url.endsWith("skip=1")) {
+        controller.abort();
+        return new Promise((resolve) => { releasePage = resolve; });
+      }
+      return Promise.resolve(done("crawl"));
+    });
+    await expect(waitForCrawlCompletion({ get } as any, "job", 0, 30, controller.signal)).rejects.toThrow("aborted");
+    releasePage({ status: 200, data: { success: true, next: "https://api/v2/crawl/job?skip=2", data: [{ markdown: "b" }] } });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(get.mock.calls.map(([u]) => u)).toEqual(["/v2/crawl/job", "https://api/v2/crawl/job?skip=1"]);
+  });
+
   test("batchScrape and crawl reject a wait limit they do not read before starting a job", async () => {
     const post = vi.fn();
     const http = { post, prepareHeaders: () => ({}) } as any;

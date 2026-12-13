@@ -13,7 +13,7 @@ import {
   ensureNoUnreadWaitLimit,
   ensureValidScrapeOptions,
 } from "../utils/validation";
-import { fetchAllPages } from "../utils/pagination";
+import { fetchAllPages, followPages } from "../utils/pagination";
 import {
   normalizeAxiosError,
   throwForBadResponse,
@@ -186,8 +186,8 @@ export async function waitForBatchCompletion(
 
       if (["completed", "failed", "cancelled"].includes(status.status)) {
         if (!status.next) return status;
-        const data = await fetchAllPages(http, status.next, status.data);
-        return { ...status, next: null, data };
+        const { docs, next } = await followPages(http, status.next, status.data);
+        return { ...status, next, data: docs };
       }
     } catch (err: any) {
       // Don't retry on permanent errors (4xx) - re-throw immediately with jobId context

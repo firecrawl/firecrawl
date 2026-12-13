@@ -13,7 +13,7 @@ import { HttpClient } from "../utils/httpClient";
 import { ensureNoUnreadWaitLimit, ensureNoV1Options, ensureValidScrapeOptions } from "../utils/validation";
 import { normalizeAxiosError, throwForBadResponse, isRetryableError } from "../utils/errorHandler";
 import type { HttpClient as _Http } from "../utils/httpClient";
-import { fetchAllPages } from "../utils/pagination";
+import { fetchAllPages, followPages } from "../utils/pagination";
 
 export type CrawlRequest = CrawlOptions & {
   url: string;
@@ -199,8 +199,8 @@ export async function waitForCrawlCompletion(
       
       if (["completed", "failed", "cancelled"].includes(status.status)) {
         if (!status.next) return status;
-        const data = await raceAbort(fetchAllPages(http, status.next, status.data), signal);
-        return { ...status, next: null, data };
+        const { docs, next } = await raceAbort(followPages(http, status.next, status.data, undefined, signal), signal);
+        return { ...status, next, data: docs };
       }
     } catch (err: any) {
       if (signal?.aborted) throw abortReason(signal);

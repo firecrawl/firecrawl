@@ -10,6 +10,20 @@ export async function fetchAllPages<T = Document>(
   initial: T[],
   pagination?: PaginationConfig
 ): Promise<T[]> {
+  return (await followPages(http, nextUrl, initial, pagination)).docs;
+}
+
+/**
+ * Like fetchAllPages, but also returns the cursor it stopped at (null once the last page
+ * was read), so a caller can tell a complete result from one cut short by a failed page.
+ */
+export async function followPages<T = Document>(
+  http: HttpClient,
+  nextUrl: string,
+  initial: T[],
+  pagination?: PaginationConfig,
+  signal?: AbortSignal
+): Promise<{ docs: T[]; next: string | null }> {
   const docs = initial.slice();
   let current: string | null = nextUrl;
   let pageCount = 0;
@@ -19,6 +33,7 @@ export async function fetchAllPages<T = Document>(
   const started = Date.now();
 
   while (current) {
+    if (signal?.aborted) break;
     if (maxPages != null && pageCount >= maxPages) break;
     if (maxWaitTime != null && (Date.now() - started) / 1000 > maxWaitTime) break;
 
@@ -45,7 +60,7 @@ export async function fetchAllPages<T = Document>(
     current = next;
     pageCount += 1;
   }
-  return docs;
+  return { docs, next: current };
 }
 
 
