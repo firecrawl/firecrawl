@@ -53,8 +53,11 @@ export async function followPages<T = Document>(
       if (maxResults != null && docs.length >= maxResults) break;
       docs.push(d as T);
     }
-    if (maxResults != null && docs.length >= maxResults) break;
     const next = (payload.next ?? (Array.isArray(payload.data) ? null : payload.data?.next) ?? null) as string | null;
+    if (maxResults != null && docs.length >= maxResults) {
+      current = next;
+      break;
+    }
     // A running job's cursor can point back at itself until new documents land; re-requesting it here only spins.
     if (next === current) break;
     current = next;
