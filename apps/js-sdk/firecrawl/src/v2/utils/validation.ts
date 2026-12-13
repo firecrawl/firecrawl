@@ -114,6 +114,16 @@ export function ensureNoV1Options(options: object | undefined, method: "crawl" |
   );
 }
 
+const UNREAD_WAIT_LIMITS = ["pollTimeout", "waitTimeout"];
+
+/** Throws on wait-limit names the waiters do not read, which would otherwise leave the wait unbounded. */
+export function ensureNoUnreadWaitLimit(options: object | undefined, method: "crawl" | "batchScrape"): void {
+  if (!options) return;
+  const found = UNREAD_WAIT_LIMITS.filter((key) => (options as Record<string, unknown>)[key] != null);
+  if (found.length === 0) return;
+  throw new Error(`${method}: ${found.join(", ")} is not an option; set timeout, in seconds, to limit the wait`);
+}
+
 export function ensureValidScrapeOptions(options?: ScrapeOptions): void {
   if (!options) return;
   if (options.timeout != null && options.timeout <= 0) {
