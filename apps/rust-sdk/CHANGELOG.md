@@ -1,5 +1,17 @@
 ## CHANGELOG
 
+## [2.24.0] - 2026-12-13
+
+### Added
+
+- `SearchOptions::enrichment` turns supplemental structured results on or off.
+  `SearchData::additional_results` holds them as `SearchAdditionalResult`
+  records.
+
+### Changed
+
+- Alexandria calls accept up to 20 argument sets per request, up from 10.
+
 ## [2.23.0] - 2026-11-30
 
 ### Added
