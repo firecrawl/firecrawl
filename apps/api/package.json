@@ -113,6 +113,7 @@
     "@types/pg": "^8.23.1",
     "@types/supertest": "^6.0.3",
     "@types/tough-cookie": "^4.0.5",
+    "domhandler": "^5.0.3",
     "husky": "^9.1.7",
     "knip": "^6.40.0",
     "lint-staged": "^16.4.0",

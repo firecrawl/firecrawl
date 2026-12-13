@@ -9,7 +9,7 @@ interface MonitoredQueueClient {
     key: string,
     start: number,
     stop: number,
-    withScores: "WITHSCORES",
+    options: { WITHSCORES: true },
   ): Promise<Array<string>>;
 }
 
@@ -134,7 +134,9 @@ export const bullmqQueueOldestOverdueSeconds = new Gauge({
       queues.map(queue =>
         readOnce(overdueInFlight, `overdue:${queue.name}`, async () => {
           const client = await queue.client;
-          return client.zrange(queue.toKey("delayed"), 0, 0, "WITHSCORES");
+          return client.zrange(queue.toKey("delayed"), 0, 0, {
+            WITHSCORES: true,
+          });
         }),
       ),
     );

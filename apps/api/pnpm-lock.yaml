@@ -272,6 +272,9 @@ importers:
       '@types/tough-cookie':
         specifier: ^4.0.5
         version: 4.0.5
+      domhandler:
+        specifier: ^5.0.3
+        version: 5.0.3
       husky:
         specifier: ^9.1.7
         version: 9.1.7

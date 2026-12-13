@@ -2,7 +2,6 @@ import { config } from "../../config";
 import { load } from "cheerio"; // rustified
 import { URL } from "node:url";
 import { getLinksFromSitemap } from "./sitemap";
-import type { Robot } from "robots-parser";
 import robotsParser from "robots-parser";
 import { getURLDepth } from "./utils/maxDepthUtils";
 import { logger as _logger } from "../../lib/logger";
@@ -31,6 +30,8 @@ import {
   extractLinksFromMarkdown,
   isMarkdownContentType,
 } from "../scrapeURL/lib/extractLinksFromMarkdown";
+
+type Robot = ReturnType<typeof robotsParser>;
 
 export const SITEMAP_LIMIT = 25;
 const SITEMAP_FETCH_CONCURRENCY = 3;

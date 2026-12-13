@@ -1,6 +1,7 @@
 // TODO: refactor
 
-import type { AnyNode, Cheerio } from "cheerio";
+import type { Cheerio } from "cheerio";
+import type { AnyNode } from "domhandler";
 import { load } from "cheerio"; // rustified
 import type { ScrapeOptions } from "../../../controllers/v2/types";
 import type {

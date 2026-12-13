@@ -101,7 +101,7 @@ describe("BullMQ queue metrics", () => {
       "bull:{overdue}:delayed",
       0,
       0,
-      "WITHSCORES",
+      { WITHSCORES: true },
     );
   });
 
