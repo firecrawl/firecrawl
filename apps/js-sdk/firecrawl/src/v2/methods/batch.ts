@@ -15,6 +15,7 @@ import {
   normalizeAxiosError,
   throwForBadResponse,
   isRetryableError,
+  withSdkErrorJobId,
 } from "../utils/errorHandler";
 
 export async function startBatchScrape(
@@ -187,14 +188,7 @@ export async function waitForBatchCompletion(
       if (!isRetryableError(err)) {
         // Create new error with jobId for better debugging (non-retryable errors like 404)
         if (err instanceof SdkError) {
-          const errorWithJobId = new SdkError(
-            err.message,
-            err.status,
-            err.code,
-            err.details,
-            jobId,
-          );
-          throw errorWithJobId;
+          throw withSdkErrorJobId(err, jobId);
         }
         throw err;
       }
