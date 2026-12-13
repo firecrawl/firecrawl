@@ -72,7 +72,8 @@ def _map_metadata_keys(md: Dict[str, Any]) -> Dict[str, Any]:
 def normalize_document_input(doc: Dict[str, Any]) -> Dict[str, Any]:
     """
     Normalize a raw Document dict from the API into the Python SDK's expected shape:
-    - Convert top-level keys rawHtml->raw_html, changeTracking->change_tracking
+    - Convert top-level keys rawHtml->raw_html, rawBase64->raw_base64,
+      rawFile->raw_file, changeTracking->change_tracking
     - Convert metadata keys from camelCase to snake_case
     - Convert branding.colorScheme to branding.color_scheme
     """
@@ -80,6 +81,12 @@ def normalize_document_input(doc: Dict[str, Any]) -> Dict[str, Any]:
 
     if "rawHtml" in normalized and "raw_html" not in normalized:
         normalized["raw_html"] = normalized.pop("rawHtml")
+
+    if "rawBase64" in normalized and "raw_base64" not in normalized:
+        normalized["raw_base64"] = normalized.pop("rawBase64")
+
+    if "rawFile" in normalized and "raw_file" not in normalized:
+        normalized["raw_file"] = normalized.pop("rawFile")
 
     if "changeTracking" in normalized and "change_tracking" not in normalized:
         normalized["change_tracking"] = normalized.pop("changeTracking")

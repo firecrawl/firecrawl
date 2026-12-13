@@ -158,5 +158,12 @@ describe("v2 utils: validation", () => {
     ];
     expect(() => ensureValidFormats(formats)).toThrow(/\.shape property/i);
   });
+
+  test("ensureValidFormats: raw formats must be the only format", () => {
+    expect(() => ensureValidFormats(["rawFile"])).not.toThrow();
+    expect(() => ensureValidFormats([{ type: "rawBase64", overflow: "link" }])).not.toThrow();
+    expect(() => ensureValidFormats(["rawFile", "markdown"])).toThrow(/only format/);
+    expect(() => ensureValidFormats(["markdown", { type: "rawBase64" }])).toThrow(/only format/);
+  });
 });
 

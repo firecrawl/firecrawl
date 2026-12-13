@@ -15,6 +15,11 @@ pub enum Format {
     Html,
     /// Original, untouched HTML.
     RawHtml,
+    /// Original file bytes as base64, returned in `Document::raw_base64`.
+    RawBase64(RawBase64Format),
+    /// Signed download link for the original file bytes, returned in
+    /// `Document::raw_file`. Must be the only format in the request.
+    RawFile,
     /// List of URLs found on the page.
     Links,
     /// List of image URLs found on the page.
@@ -56,6 +61,8 @@ impl Serialize for Format {
             Format::Markdown => serializer.serialize_str("markdown"),
             Format::Html => serializer.serialize_str("html"),
             Format::RawHtml => serializer.serialize_str("rawHtml"),
+            Format::RawBase64(raw_base64) => raw_base64.serialize(serializer),
+            Format::RawFile => serializer.serialize_str("rawFile"),
             Format::Links => serializer.serialize_str("links"),
             Format::Images => serializer.serialize_str("images"),
             Format::Screenshot => serializer.serialize_str("screenshot"),
@@ -86,6 +93,8 @@ impl<'de> Deserialize<'de> for Format {
                 "markdown" => Ok(Format::Markdown),
                 "html" => Ok(Format::Html),
                 "rawHtml" => Ok(Format::RawHtml),
+                "rawBase64" => Ok(Format::RawBase64(RawBase64Format::default())),
+                "rawFile" => Ok(Format::RawFile),
                 "links" => Ok(Format::Links),
                 "images" => Ok(Format::Images),
                 "screenshot" => Ok(Format::Screenshot),
@@ -101,6 +110,10 @@ impl<'de> Deserialize<'de> for Format {
                 _ => Err(de::Error::custom(format!("unknown format: {}", format))),
             },
             Value::Object(_) => match value.get("type").and_then(Value::as_str) {
+                Some("rawBase64") => RawBase64Format::deserialize(value)
+                    .map(Format::RawBase64)
+                    .map_err(de::Error::custom),
+                Some("rawFile") => Ok(Format::RawFile),
                 Some("question") => QuestionFormat::deserialize(value)
                     .map(Format::Question)
                     .map_err(de::Error::custom),
@@ -118,6 +131,65 @@ impl<'de> Deserialize<'de> for Format {
             },
             _ => Err(de::Error::custom("format must be a string or object")),
         }
+    }
+}
+
+/// What to do when a rawBase64 file is larger than the inline limit.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RawBase64Overflow {
+    /// Fail the scrape.
+    Error,
+    /// Return the file as `Document::raw_file` instead.
+    Link,
+}
+
+/// Options for the rawBase64 format. Serializes as the plain `"rawBase64"`
+/// string when no option is set.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RawBase64Format {
+    pub overflow: Option<RawBase64Overflow>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct RawBase64FormatWire {
+    #[serde(rename = "type")]
+    format_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overflow: Option<RawBase64Overflow>,
+}
+
+impl Serialize for RawBase64Format {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        if self.overflow.is_none() {
+            return serializer.serialize_str("rawBase64");
+        }
+        RawBase64FormatWire {
+            format_type: "rawBase64".to_string(),
+            overflow: self.overflow,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for RawBase64Format {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let wire = RawBase64FormatWire::deserialize(deserializer)?;
+        if wire.format_type != "rawBase64" {
+            return Err(de::Error::custom(
+                "rawBase64 format object must have type rawBase64",
+            ));
+        }
+
+        Ok(Self {
+            overflow: wire.overflow,
+        })
     }
 }
 
@@ -796,6 +868,10 @@ pub struct Document {
     pub html: Option<String>,
     /// Raw HTML content.
     pub raw_html: Option<String>,
+    /// Original file bytes as base64.
+    pub raw_base64: Option<String>,
+    /// Signed download link for the original file bytes.
+    pub raw_file: Option<RawFile>,
     /// Structured JSON extraction result.
     pub json: Option<Value>,
     /// AI-generated summary.
@@ -836,6 +912,19 @@ pub struct Document {
     pub blocks: Option<Vec<PdfPageBlocks>>,
     /// Alexandria domain tools discovered and matched for this document.
     pub tools: Option<Vec<DiscoveredTool>>,
+}
+
+/// Signed download link for the original file bytes, valid until `expires_at`.
+#[derive(Deserialize, Serialize, Debug, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RawFile {
+    pub url: String,
+    /// ISO 8601 timestamp.
+    pub expires_at: String,
+    pub size_bytes: u64,
+    pub content_type: String,
+    pub filename: String,
+    pub sha256: String,
 }
 
 /// Physical markdown for a single PDF page.

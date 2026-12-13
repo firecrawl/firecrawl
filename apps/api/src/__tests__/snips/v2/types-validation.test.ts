@@ -100,6 +100,38 @@ describe("V2 Types Validation", () => {
       ).toThrow("The rawBase64 format cannot be combined with other formats");
     });
 
+    it("should accept the rawBase64 overflow option", () => {
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com/file",
+          formats: [{ type: "rawBase64", overflow: "link" }],
+        }).formats,
+      ).toEqual([{ type: "rawBase64", overflow: "link" }]);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com/file",
+          formats: [{ type: "rawBase64", overflow: "inline" }],
+        }),
+      ).toThrow();
+    });
+
+    it("should only allow rawFile as the sole format", () => {
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com/file",
+          formats: ["rawFile"],
+        }).formats,
+      ).toEqual([{ type: "rawFile" }]);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com/file",
+          formats: ["markdown", "rawFile"],
+        }),
+      ).toThrow("The rawFile format cannot be combined with other formats");
+    });
+
     it("should accept valid scrape request with json format options", () => {
       const input: ScrapeRequestInput = {
         url: "https://example.com",
@@ -574,6 +606,20 @@ describe("V2 Types Validation", () => {
           },
         }),
       ).toThrow("The rawBase64 format is not supported for parse uploads");
+    });
+
+    it("should reject rawFile for file uploads", () => {
+      expect(() =>
+        parseRequestSchema.parse({
+          formats: ["rawFile"],
+          file: {
+            buffer: Buffer.from("raw upload"),
+            filename: "upload.html",
+            contentType: "text/html",
+            kind: "html",
+          },
+        }),
+      ).toThrow("The rawFile format is not supported for parse uploads");
     });
   });
 

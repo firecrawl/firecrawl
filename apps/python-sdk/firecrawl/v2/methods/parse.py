@@ -16,7 +16,7 @@ from ..utils.get_version import get_version
 version = get_version()
 
 ParseFileInput = Union[str, bytes, bytearray, Path, BinaryIO]
-UNSUPPORTED_PARSE_FORMATS = {"changeTracking", "screenshot", "branding", "audio", "video"}
+UNSUPPORTED_PARSE_FORMATS = {"changeTracking", "screenshot", "branding", "audio", "video", "rawBase64", "rawFile"}
 
 
 def _extract_format_type(format_item: Any) -> Optional[str]:
