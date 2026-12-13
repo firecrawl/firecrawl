@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   generateText: vi.fn(),
 }));
 
-vi.mock("ai", async importOriginal => {
+vi.mock("ai", async (importOriginal) => {
   const actual = await importOriginal<{
     generateObject: typeof generateObjectFn;
     generateText: typeof generateTextFn;
@@ -46,8 +46,8 @@ function run() {
       },
     },
     markdown: "page",
-    model: new MockLanguageModelV3({ modelId: "gpt-4o-mini" }),
-    retryModel: new MockLanguageModelV3({ modelId: "gpt-4.1-mini" }),
+    model: new MockLanguageModelV3({ modelId: "gpt-6-luna" }),
+    retryModel: new MockLanguageModelV3({ modelId: "gpt-6.1-terra" }),
     costTrackingOptions: { costTracking: new CostTracking(), metadata: {} },
     metadata: { teamId: "test-team" },
   });
@@ -56,7 +56,7 @@ function run() {
 // Mirrors the SDK: the repair hook runs on the unparseable text, and the call
 // fails if it returns null.
 function respondWith(text: string, finishReason: "length" | "stop") {
-  mocks.generateObject.mockImplementationOnce(async args => {
+  mocks.generateObject.mockImplementationOnce(async (args) => {
     const repaired = await args.experimental_repairText?.({
       text,
       error: new JSONParseError({ text, cause: new Error("parse failed") }),
@@ -74,7 +74,7 @@ function respondWith(text: string, finishReason: "length" | "stop") {
       response: {
         id: "test-response",
         timestamp: new Date(0),
-        modelId: "gpt-4o-mini",
+        modelId: "gpt-6-luna",
       },
       usage: {
         inputTokens: 0,
@@ -136,4 +136,29 @@ describe("generateCompletions at the output token limit", () => {
     expect(result.extract).toEqual({ items: ["a"] });
     expect(mocks.generateText).not.toHaveBeenCalled();
   });
+});
+
+it("uses the fallback after a rate-limit error", async () => {
+  mocks.generateObject
+    .mockRejectedValueOnce(new Error("rate limit exceeded"))
+    .mockResolvedValueOnce({
+      object: { items: ["a"] },
+      usage: { inputTokens: 1, outputTokens: 1 },
+    });
+
+  const result = await run();
+
+  expect(result.extract).toEqual({ items: ["a"] });
+  expect(mocks.generateObject).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({
+      model: expect.objectContaining({ modelId: "gpt-6-luna" }),
+    }),
+  );
+  expect(mocks.generateObject).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({
+      model: expect.objectContaining({ modelId: "gpt-6.1-terra" }),
+    }),
+  );
 });

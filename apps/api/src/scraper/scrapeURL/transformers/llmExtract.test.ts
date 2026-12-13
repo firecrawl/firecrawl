@@ -3,7 +3,7 @@ import type { extractData as extractDataFn } from "../lib/jsonExtract";
 import type { encoding_for_model as encodingForModelFn } from "@dqbd/tiktoken";
 import { createLogger } from "winston";
 
-vi.mock("../lib/jsonExtract", async importOriginal => {
+vi.mock("../lib/jsonExtract", async (importOriginal) => {
   const actual = await importOriginal<{
     extractData: typeof extractDataFn;
   }>();
@@ -17,6 +17,7 @@ vi.mock("../lib/jsonExtract", async importOriginal => {
 });
 
 import {
+  calculateCost,
   performCleanContent,
   performLLMExtract,
   performSummary,
@@ -204,7 +205,7 @@ describe("trimToTokenLimit", () => {
     vi.clearAllMocks();
     encodeInputLengths = [];
     freeCalls = 0;
-    vi.mocked(encoding_for_model).mockImplementation(model => {
+    vi.mocked(encoding_for_model).mockImplementation((model) => {
       const encoder = realEncodingForModel(model);
       const realEncode = encoder.encode.bind(encoder);
       const realFree = encoder.free.bind(encoder);
@@ -373,7 +374,7 @@ describe("performCleanContent", () => {
 
   it("should skip cleaning when input tokens exceed model max output tokens", async () => {
     const longMarkdown = "A".repeat(200_000); // simulate a very long document
-    // Simulate 80,000 tokens - well above gpt-4o-mini's 16,384 output limit
+    // Simulate 80,000 tokens - above the 16,384-token cleaning budget
     mockEncode.mockReturnValue(new Uint32Array(80_000));
 
     const document = makeDocument(longMarkdown);
@@ -392,7 +393,7 @@ describe("performCleanContent", () => {
   });
 
   it("should not skip cleaning when input tokens are within model output limit", async () => {
-    // Simulate 5,000 tokens - well within gpt-4o-mini's 16,384 output limit
+    // Simulate 5,000 tokens - within the 16,384-token cleaning budget
     mockEncode.mockReturnValue(new Uint32Array(5000));
 
     const document = makeDocument("Short content for cleaning");
@@ -433,6 +434,47 @@ describe("performCleanContent", () => {
     expect(result.markdown).toBe("Some content");
     expect(result.warning).toBeUndefined();
   });
+});
+
+describe("performLLMExtract model defaults", () => {
+  it.each([
+    { name: "no schema", schema: undefined },
+    { name: "simple schema", schema: { type: "object", properties: {} } },
+    {
+      name: "recursive schema",
+      schema: {
+        type: "object",
+        properties: { child: { $ref: "#" } },
+      },
+    },
+  ])(
+    "uses supported primary and retry models for $name",
+    async ({ schema }) => {
+      vi.mocked(extractData).mockClear();
+      const meta = makeBaseMeta({
+        options: { formats: [{ type: "json", schema }] },
+      });
+
+      await performLLMExtract(meta, makeDocument("# page"));
+
+      const { model, retryModel } = extractDataArgs().extractOptions;
+      expect(model).toMatchObject({ modelId: "gpt-6-luna" });
+      expect(retryModel).toMatchObject({ modelId: "gpt-6.1-terra" });
+    },
+  );
+});
+
+describe("extraction model pricing", () => {
+  it.each([
+    { model: "gpt-6-luna", standard: 0.0277, longContext: 0.0551502 },
+    { model: "openai/gpt-6.1-terra", standard: 0.277, longContext: 0.551502 },
+  ])(
+    "accounts for the long-context tier for $model",
+    ({ model, standard, longContext }) => {
+      expect(calculateCost(model, 272_000, 1000)).toBeCloseTo(standard, 9);
+      expect(calculateCost(model, 272_001, 1000)).toBeCloseTo(longContext, 9);
+    },
+  );
 });
 
 describe("performLLMExtract telemetry attribution", () => {
