@@ -403,7 +403,12 @@ class TestNormalizeSchemaForOpenAI(unittest.TestCase):
         self.assertEqual(result, "string")
 
     def test_normalize_root_with_defs(self):
-        """Test root-level additionalProperties, required, and list values are normalized when $defs is present."""
+        """Test root-level additionalProperties, required, and schema list keywords are normalized when $defs is present."""
+        example_obj = {
+            "type": "object",
+            "properties": {"raw": {"type": "string"}},
+            "additionalProperties": True,
+        }
         schema = {
             "$defs": {
                 "Node": {
@@ -417,10 +422,28 @@ class TestNormalizeSchemaForOpenAI(unittest.TestCase):
             "properties": {"child": {"$ref": "#/$defs/Node"}},
             "required": ["child", "ghost_root_field"],
             "additionalProperties": True,
+            "examples": [example_obj],
             "anyOf": [
                 {
                     "type": "object",
                     "properties": {"label": {"type": "string"}},
+                    "required": ["label", "ghost_anyof"],
+                    "additionalProperties": True,
+                }
+            ],
+            "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {"kind": {"type": "string"}},
+                    "required": ["kind", "ghost_oneof"],
+                    "additionalProperties": True,
+                }
+            ],
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {"tag": {"type": "string"}},
+                    "required": ["tag", "ghost_allof"],
                     "additionalProperties": True,
                 }
             ],
@@ -428,10 +451,31 @@ class TestNormalizeSchemaForOpenAI(unittest.TestCase):
         result = normalize_schema_for_openai(schema)
         self.assertNotIn("additionalProperties", result)
         self.assertEqual(result["required"], ["child"])
-        self.assertNotIn("additionalProperties", result["anyOf"][0])
+        self.assertEqual(result["examples"], [example_obj])
+        for keyword, expected_req in (("anyOf", ["label"]), ("oneOf", ["kind"]), ("allOf", ["tag"])):
+            self.assertNotIn("additionalProperties", result[keyword][0])
+            self.assertEqual(result[keyword][0]["required"], expected_req)
         self.assertNotIn("additionalProperties", result["$defs"]["Node"])
         self.assertEqual(result["$defs"]["Node"]["required"], ["id"])
         self.assertEqual(list(result.keys())[-1], "$defs")
+
+    def test_normalize_root_ref_with_defs(self):
+        """Test $defs is still normalized when root schema has $ref alongside $defs."""
+        schema = {
+            "$defs": {
+                "Node": {
+                    "type": "object",
+                    "properties": {"id": {"type": "string"}},
+                    "required": ["id", "ghost_field"],
+                    "additionalProperties": True,
+                }
+            },
+            "$ref": "#/$defs/Node",
+        }
+        result = normalize_schema_for_openai(schema)
+        self.assertEqual(result["$ref"], "#/$defs/Node")
+        self.assertNotIn("additionalProperties", result["$defs"]["Node"])
+        self.assertEqual(result["$defs"]["Node"]["required"], ["id"])
 
 
 class TestValidateSchemaForOpenAI(unittest.TestCase):
