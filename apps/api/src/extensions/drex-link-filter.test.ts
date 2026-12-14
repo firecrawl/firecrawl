@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   buildV2RequestSchemas,
   crawlRequestSchema,
@@ -69,7 +70,7 @@ it("rejects a link filter when the extension is absent", () => {
   expect(result.error?.message).toContain("linkFilter");
 });
 
-it("accepts the baseline pricing request with the extension", async () => {
+it("accepts the baseline pricing request with the extension", () => {
   const { accept } = setup();
   expect(accept({ goal: "  pricing " })).toEqual({
     goal: "pricing",
@@ -80,7 +81,7 @@ it("accepts the baseline pricing request with the extension", async () => {
 describe("Drex request schema", () => {
   it.each([undefined, 0, 1])(
     "preserves threshold %s on acceptance",
-    async threshold => {
+    threshold => {
       const { accept } = setup();
       expect(accept({ goal, threshold })).toEqual({
         goal,
@@ -119,7 +120,7 @@ describe("Drex request schema", () => {
 describe("Drex link hook", () => {
   it("filters below threshold and keeps equal/above scores in order with duplicates", async () => {
     const { accept, filter, fetcher } = setup();
-    await accept({ goal });
+    accept({ goal });
     fetcher.mockResolvedValueOnce(
       Response.json({
         answers: {
@@ -160,7 +161,7 @@ describe("Drex link hook", () => {
     "handles all scores being zero with threshold %i",
     async threshold => {
       const { accept, filter, fetcher } = setup();
-      await accept({ goal, threshold });
+      accept({ goal, threshold });
       fetcher.mockResolvedValueOnce(scores(0, 0));
       expect(await filter()).toEqual(threshold === 0 ? links : []);
       expect(fetcher).toHaveBeenCalledTimes(threshold === 0 ? 0 : 1);
@@ -177,21 +178,21 @@ describe("Drex link hook", () => {
   ] as const)("batches %i candidates as %j", async (count, sizes) => {
     const { accept, filter, fetcher } = setup();
     const urls = Array.from({ length: count }, (_, i) => `${root}/item-${i}`);
-    await accept({ goal });
+    accept({ goal });
     let offset = 0;
     fetcher.mockImplementation(async (_url, request) => {
-      const questions = Object.values(
-        JSON.parse(String(request?.body)).questions,
-      );
+      const payload = z
+        .object({ questions: z.record(z.string(), z.unknown()) })
+        .parse(JSON.parse(String(request?.body)));
+      const questions = Object.values(payload.questions);
       const batch = urls.slice(offset, offset + questions.length);
-      expect(questions).toEqual(
-        batch.map(url =>
-          expect.objectContaining({
-            type: "noul",
-            instructions: expect.stringContaining(url),
-          }),
-        ),
-      );
+      expect(questions).toHaveLength(batch.length);
+      for (const [index, url] of batch.entries()) {
+        expect(questions[index]).toMatchObject({
+          type: "noul",
+          instructions: expect.stringContaining(url),
+        });
+      }
       const response = scores(...batch.map((_, index) => (offset + index) % 2));
       offset += batch.length;
       return response;
@@ -211,7 +212,7 @@ describe("Drex link hook", () => {
   it("restores the whole 513-link page when its second batch fails", async () => {
     const { accept, filter, fetcher } = setup();
     const urls = Array.from({ length: 513 }, (_, i) => `${root}/item-${i}`);
-    await accept({ goal });
+    accept({ goal });
     fetcher.mockResolvedValueOnce(scores(...Array<number>(512).fill(0)));
     fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
     expect(await filter(urls)).toBe(urls);
@@ -229,7 +230,7 @@ describe("Drex link hook", () => {
     async status => {
       vi.useFakeTimers();
       const { accept, filter, fetcher } = setup();
-      await accept({ goal });
+      accept({ goal });
       fetcher.mockResolvedValueOnce(new Response(null, { status }));
       fetcher.mockResolvedValueOnce(scores(0, 1));
       const pending = filter();
@@ -244,7 +245,7 @@ describe("Drex link hook", () => {
     async status => {
       vi.useFakeTimers();
       const { accept, filter, fetcher } = setup();
-      await accept({ goal });
+      accept({ goal });
       fetcher.mockImplementation(async () => new Response(null, { status }));
       const pending = filter();
       await vi.advanceTimersByTimeAsync(300);
@@ -265,7 +266,7 @@ describe("Drex link hook", () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
       const { accept, filter, fetcher } = setup();
-      await accept({ goal });
+      accept({ goal });
       fetcher
         .mockResolvedValueOnce(
           new Response(null, {
@@ -296,7 +297,7 @@ describe("Drex link hook", () => {
     async retryAfter => {
       vi.useFakeTimers();
       const { accept, filter, fetcher } = setup();
-      await accept({ goal });
+      accept({ goal });
       fetcher
         .mockResolvedValueOnce(
           new Response(null, {
@@ -322,7 +323,7 @@ describe("Drex link hook", () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
       const { accept, filter, fetcher } = setup();
-      await accept({ goal });
+      accept({ goal });
       fetcher
         .mockResolvedValueOnce(
           new Response(null, {
@@ -348,7 +349,7 @@ describe("Drex link hook", () => {
         toFake: ["setTimeout", "clearTimeout", "performance"],
       });
       const { accept, filter, fetcher } = setup();
-      await accept({ goal });
+      accept({ goal });
       fetcher.mockImplementationOnce(
         () =>
           new Promise(resolve => {
@@ -405,7 +406,7 @@ describe("Drex link hook", () => {
     ],
   ] as const)("fails open on %s in one attempt", async (_name, response) => {
     const { accept, filter, fetcher } = setup();
-    await accept({ goal });
+    accept({ goal });
     fetcher.mockResolvedValueOnce(response());
     expect(await filter()).toBe(links);
     expect(fetcher).toHaveBeenCalledTimes(1);
@@ -415,7 +416,7 @@ describe("Drex link hook", () => {
     vi.useFakeTimers();
     const { accept, filter, fetcher } = setup();
     const warn = vi.spyOn(logger, "warn").mockReturnThis();
-    await accept({ goal });
+    accept({ goal });
     fetcher.mockImplementation(async (_url, options) => {
       const body = new ReadableStream({
         start(controller) {
@@ -441,7 +442,7 @@ describe("Drex link hook", () => {
     vi.useFakeTimers();
     const { accept, filter, fetcher } = setup();
     const warn = vi.spyOn(logger, "warn").mockReturnThis();
-    await accept({ goal });
+    accept({ goal });
     fetcher.mockImplementationOnce(
       () =>
         new Promise(resolve => {
@@ -470,7 +471,7 @@ describe("Drex link hook", () => {
   it("fails open on transport errors without logging nested provider data", async () => {
     const warn = vi.spyOn(logger, "warn").mockReturnThis();
     const { accept, filter, fetcher } = setup();
-    await accept({ goal });
+    accept({ goal });
     const rawBody = "distinctive raw body";
     fetcher.mockRejectedValueOnce(
       new Error(links[0], {
@@ -496,7 +497,7 @@ describe("Drex link hook", () => {
 
   it("makes zero calls without opt-in, an API key, or on an old job", async () => {
     const { accept, filter, fetcher } = setup();
-    await accept();
+    accept();
     expect(await filter()).toBe(links);
     const unconfigured = setup(fetcher, "");
     expect(
@@ -522,7 +523,7 @@ describe("Drex link hook", () => {
     "does not score when the worker context has %j",
     async restriction => {
       const { accept, ctx, filter, fetcher } = setup();
-      await accept({ goal });
+      accept({ goal });
       expect(await filter(links, { ...ctx, ...restriction })).toBe(links);
       expect(fetcher).not.toHaveBeenCalled();
     },
@@ -530,7 +531,7 @@ describe("Drex link hook", () => {
 
   it("keeps the entire candidate list when the payload exceeds the provider limit", async () => {
     const { accept, filter, fetcher } = setup();
-    await accept({ goal });
+    accept({ goal });
     const oversized = [root + "/" + "a".repeat(4 * 1024 * 1024)];
     expect(await filter(oversized)).toBe(oversized);
     expect(fetcher).not.toHaveBeenCalled();

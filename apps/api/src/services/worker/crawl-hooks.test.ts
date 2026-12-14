@@ -551,7 +551,9 @@ describe("crawl lifecycle hooks", () => {
         ([job]) => job.crawl_id === pricingId && job.url === candidates[0],
       );
       expect(navigation).toBeDefined();
-      if (!navigation) throw new Error("Expected a navigation job");
+      if (!navigation) {
+        throw new Error("Expected a navigation job");
+      }
       const answer = root + "/relevant/pricing";
       mocks.crawler.extractLinksFromContent.mockResolvedValueOnce([answer]);
       mocks.startWebScraperPipeline.mockResolvedValueOnce({
