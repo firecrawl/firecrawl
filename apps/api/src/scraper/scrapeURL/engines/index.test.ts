@@ -389,6 +389,30 @@ describe("engine registry integration", () => {
     expect(fileOnlyStealth.map(e => e.engine)).toEqual(["browser;basic"]);
   });
 
+  it("keeps the file parser when other flags let a page engine reach the support threshold", async () => {
+    install([
+      makeEngine("browser;fast", {
+        quality: 50,
+        features: { useFastMode: true, skipTlsVerification: true },
+      }),
+      makeEngine("pdf", {
+        quality: -20,
+        fileOnly: true,
+        features: { pdf: true, useFastMode: true, skipTlsVerification: true },
+      }),
+    ]);
+
+    const withFile = await buildFallbackList(
+      makeMeta({ featureFlags: ["pdf", "useFastMode", "skipTlsVerification"] }),
+    );
+    expect(withFile.map(e => e.engine)).toEqual(["pdf"]);
+
+    const withoutFile = await buildFallbackList(
+      makeMeta({ featureFlags: ["useFastMode", "skipTlsVerification"] }),
+    );
+    expect(withoutFile.map(e => e.engine)).toEqual(["browser;fast"]);
+  });
+
   it("allows a follow-up scrape.engines.select hook to enforce a capability gate after suppressUnsupportedWarnings", async () => {
     let seenMeta: Meta | undefined;
     class CustomFormatError extends FormatUnavailableError {

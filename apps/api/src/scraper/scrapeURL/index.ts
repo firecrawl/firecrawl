@@ -99,7 +99,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { requestContext } from "../../lib/request-context";
+import { contextUsOnly, requestContext } from "../../lib/request-context";
 import type { ScrapeState } from "../../service/hooks";
 import type { RequestContext } from "../../service/request-context";
 import { scrapeHooks, toScrapeMeta } from "./hooks";
@@ -1396,14 +1396,22 @@ export async function scrapeURL(
   internalOptions: InternalOptions,
   costTracking: CostTracking,
 ): Promise<ScrapeUrlResponse> {
+  const zeroDataRetention =
+    internalOptions.ctx?.zeroDataRetention === true ||
+    internalOptions.zeroDataRetention === true;
+  if (zeroDataRetention) {
+    // Downstream checks read either flag, so both must agree.
+    internalOptions = { ...internalOptions, zeroDataRetention: true };
+    if (internalOptions.ctx) {
+      internalOptions.ctx = { ...internalOptions.ctx, zeroDataRetention: true };
+    }
+  }
+
   return withSpan(
     "scrape.pipeline",
     async span => {
       // ZDR always verifies TLS, for every engine, even when the request asks
       // to skip verification.
-      const zeroDataRetention =
-        internalOptions.ctx?.zeroDataRetention === true ||
-        internalOptions.zeroDataRetention === true;
       if (zeroDataRetention) {
         options.skipTlsVerification = false;
       }
@@ -1565,9 +1573,8 @@ export async function scrapeURL(
                     {
                       url: urlToCheck,
                       zeroDataRetention: meta.ctx.zeroDataRetention,
-                      usOnly:
-                        meta.ctx.usOnly === true ||
-                        meta.ctx.flags?.usOnly === true,
+                      usOnly: contextUsOnly(meta.ctx),
+                      dataPolicy: meta.ctx.dataPolicy,
                       location: meta.options.location,
                       skipTlsVerification: meta.options.skipTlsVerification,
                     },
@@ -2048,6 +2055,6 @@ export async function scrapeURL(
         return failedResponse;
       }
     },
-    { zeroDataRetention: internalOptions.zeroDataRetention },
+    { zeroDataRetention },
   );
 }

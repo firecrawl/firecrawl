@@ -13,7 +13,7 @@ defmodule Firecrawl.MixProject do
       deps: deps(),
       package: package(),
       name: "Firecrawl",
-      description: "Elixir client for Firecrawl, the context API for AI agents: search, scrape, parse, crawl, map, and interact with the web, and run Agent and Monitor jobs on the v2 API. Auto-generated from the OpenAPI spec.",
+      description: "Elixir SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape and interact with the web, plus Firecrawl Alexandria, our library of everything else.",
       source_url: @source_url,
       docs: [
         main: "Firecrawl",

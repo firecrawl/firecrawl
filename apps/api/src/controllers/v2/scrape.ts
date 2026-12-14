@@ -20,6 +20,7 @@ import {
 } from "../../lib/error";
 import type { NuQJob } from "../../services/worker/nuq";
 import { withSpan, setSpanAttributes, SpanKind } from "../../lib/otel-tracer";
+import { markErrorForMetrics } from "../../lib/http-metrics";
 import { processJobInternal } from "../../services/worker/scrape-worker";
 import type { ScrapeJobData } from "../../types";
 import { teamConcurrencySemaphore } from "../../services/worker/team-semaphore";
@@ -354,6 +355,7 @@ export async function scrapeController(
         );
       } catch (error: unknown) {
         void settleBilling({ ok: false });
+        markErrorForMetrics(res, error);
 
         const timeoutErr =
           isTransportableError(error) &&

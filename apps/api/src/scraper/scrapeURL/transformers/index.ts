@@ -72,17 +72,12 @@ async function deriveHTMLFromRawHTML(
       },
       toScrapeMeta(meta),
     );
-    document.html = await htmlTransform(
-      document.rawHtml,
-      cleaning.url,
-      {
-        ...meta.options,
-        includeTags: cleaning.includeTags,
-        excludeTags: cleaning.excludeTags,
-        onlyMainContent: cleaning.onlyMainContent,
-      },
-      cleaning.dropSignatures,
-    );
+    document.html = await htmlTransform(document.rawHtml, cleaning.url, {
+      ...meta.options,
+      includeTags: cleaning.includeTags,
+      excludeTags: cleaning.excludeTags,
+      onlyMainContent: cleaning.onlyMainContent,
+    });
     return document;
   }
 

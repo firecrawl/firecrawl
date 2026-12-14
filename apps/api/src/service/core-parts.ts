@@ -118,13 +118,42 @@ const role = (modulePath: string): Worker => ({
   run: env => requireRoleModule(modulePath).start(env),
 });
 
+// Connects the cache store at startup, so its fail-fast client is usually
+// ready before the first request instead of failing it.
+function connectCacheStore(): void {
+  const loaded: unknown = require("../services/redis");
+  if (isCacheStoreModule(loaded)) {
+    loaded.connectCacheStore();
+  }
+}
+
+function isCacheStoreModule(
+  value: unknown,
+): value is { connectCacheStore: () => void } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "connectCacheStore" in value &&
+    typeof value.connectCacheStore === "function"
+  );
+}
+
+const serviceRole = (modulePath: string): Worker => ({
+  run: env => {
+    connectCacheStore();
+    return requireRoleModule(modulePath).start(env);
+  },
+});
+
 const workers = {
-  api: role("../index"),
-  "queue-worker": role("../services/queue-worker"),
-  "nuq-worker": role("../services/worker/nuq-worker"),
-  "nuq-fdb-worker": role("../services/worker/nuq-fdb-worker"),
-  "nuq-prefetch-worker": role("../services/worker/nuq-prefetch-worker"),
-  "nuq-reconciler-worker": role("../services/worker/nuq-reconciler-worker"),
+  api: serviceRole("../index"),
+  "queue-worker": serviceRole("../services/queue-worker"),
+  "nuq-worker": serviceRole("../services/worker/nuq-worker"),
+  "nuq-fdb-worker": serviceRole("../services/worker/nuq-fdb-worker"),
+  "nuq-prefetch-worker": serviceRole("../services/worker/nuq-prefetch-worker"),
+  "nuq-reconciler-worker": serviceRole(
+    "../services/worker/nuq-reconciler-worker",
+  ),
   harness: role("../harness"),
 } satisfies Record<string, Worker>;
 

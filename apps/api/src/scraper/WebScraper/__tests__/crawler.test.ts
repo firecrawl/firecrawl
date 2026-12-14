@@ -2,9 +2,21 @@
 import { WebCrawler } from "../crawler";
 import axios from "axios";
 import robotsParser from "robots-parser";
+import { filterLinks, matchPathPatterns } from "@mendable/firecrawl-rs";
 
 vi.mock("axios");
 vi.mock("robots-parser");
+vi.mock("@mendable/firecrawl-rs", async importOriginal => {
+  const actual = await importOriginal<{
+    filterLinks: typeof filterLinks;
+    matchPathPatterns: typeof matchPathPatterns;
+  }>();
+  return {
+    ...actual,
+    filterLinks: vi.fn(actual.filterLinks),
+    matchPathPatterns: vi.fn(actual.matchPathPatterns),
+  };
+});
 
 describe("WebCrawler", () => {
   let crawler: WebCrawler;
@@ -175,5 +187,150 @@ describe("WebCrawler", () => {
       true,
     );
     expect(sourceValidationResult.links).toEqual([initialUrl]);
+  });
+
+  it("reports the matching exclude pattern from native filterLinks without re-running regexes in JS", async () => {
+    const initialUrl = "https://example.com";
+    const nestedQuantifier = "^/(a+)+b$";
+    const matchingExclude = "^/a+!";
+    const longPathUrl = `https://example.com/${"a".repeat(35)}!`;
+
+    crawler = new WebCrawler({
+      jobId: "TEST",
+      initialUrl,
+      includes: [],
+      excludes: [nestedQuantifier, matchingExclude],
+      limit: 10,
+      maxCrawledDepth: 10,
+    });
+
+    const start = performance.now();
+    const result = await crawler.filterLinks(
+      ["https://example.com/ok", longPathUrl],
+      10,
+      10,
+    );
+    const elapsedMs = performance.now() - start;
+
+    expect(result.links).toEqual(["https://example.com/ok"]);
+    expect(result.denialReasons.get(longPathUrl)).toContain(
+      `matches the exclude pattern "${matchingExclude}"`,
+    );
+    expect(elapsedMs).toBeLessThan(1000);
+  });
+
+  it("reports the matching exclude pattern for excluded external links", async () => {
+    const initialUrl = "https://example.com";
+    const externalUrl = "https://blocked.example.org/article";
+
+    crawler = new WebCrawler({
+      jobId: "TEST",
+      initialUrl,
+      includes: [],
+      excludes: [String.raw`blocked\.example\.org`],
+      limit: 10,
+      maxCrawledDepth: 10,
+      allowExternalContentLinks: true,
+    });
+
+    const result = await crawler.filterLinks(
+      ["https://example.com/ok", externalUrl],
+      10,
+      10,
+    );
+
+    expect(result.links).toEqual(["https://example.com/ok"]);
+    expect(result.denialReasons.get(externalUrl)).toContain(
+      String.raw`matches the exclude pattern "blocked\.example\.org"`,
+    );
+  });
+
+  it("uses the native pattern matcher in the JS fallback for excludes and includes", async () => {
+    const initialUrl = "https://example.com";
+    const nestedQuantifier = "^/(a+)+b$";
+    const excludedUrl = `https://example.com/${"a".repeat(35)}!`;
+    const excludedExternalUrl = "https://blocked.example.org/docs/article";
+    const keptUrl = "https://example.com/docs/guide";
+    const notIncludedUrl = "https://example.com/other/page";
+
+    vi.mocked(filterLinks).mockRejectedValueOnce(
+      new Error("native filter failed"),
+    );
+    vi.mocked(matchPathPatterns).mockClear();
+
+    crawler = new WebCrawler({
+      jobId: "TEST",
+      initialUrl,
+      includes: [nestedQuantifier, "^/docs/"],
+      excludes: [nestedQuantifier, "^/a+!", String.raw`blocked\.example\.org`],
+      limit: 10,
+      maxCrawledDepth: 10,
+      allowBackwardCrawling: true,
+      allowExternalContentLinks: true,
+    });
+
+    const start = performance.now();
+    const result = await crawler.filterLinks(
+      [excludedUrl, excludedExternalUrl, keptUrl, notIncludedUrl],
+      10,
+      10,
+    );
+    const elapsedMs = performance.now() - start;
+
+    expect(matchPathPatterns).toHaveBeenCalledTimes(2);
+    expect(result.links).toEqual([keptUrl]);
+    expect(result.denialReasons.get(excludedUrl)).toContain(
+      'matches the exclude pattern "^/a+!"',
+    );
+    expect(result.denialReasons.get(excludedExternalUrl)).toContain(
+      String.raw`matches the exclude pattern "blocked\.example\.org"`,
+    );
+    expect(result.denialReasons.get(notIncludedUrl)).toContain(
+      "does not match any of the regex patterns you provided in the includePaths parameter",
+    );
+    expect(elapsedMs).toBeLessThan(1000);
+  });
+
+  it("allows canonical non-trailing-slash seed path for trailing-slash subpath crawls", async () => {
+    const initialUrl = "https://example.com/docs/";
+    const links = [
+      "https://example.com/docs",
+      "https://example.com/docs/",
+      "https://example.com/docs/guide",
+      "https://example.com/docsearch",
+    ];
+
+    crawler = new WebCrawler({
+      jobId: "TEST",
+      initialUrl,
+      includes: [],
+      excludes: [],
+      limit: 10,
+      maxCrawledDepth: 10,
+      allowBackwardCrawling: false,
+    });
+
+    const nativeResult = await crawler.filterLinks(links, 10, 10);
+    expect(nativeResult.links).toEqual([
+      "https://example.com/docs",
+      "https://example.com/docs/",
+      "https://example.com/docs/guide",
+    ]);
+    expect(
+      nativeResult.denialReasons.get("https://example.com/docsearch"),
+    ).toContain("outside the initial URL's path hierarchy");
+
+    vi.mocked(filterLinks).mockRejectedValueOnce(
+      new Error("native filter failed"),
+    );
+    const fallbackResult = await crawler.filterLinks(links, 10, 10);
+    expect(fallbackResult.links).toEqual([
+      "https://example.com/docs",
+      "https://example.com/docs/",
+      "https://example.com/docs/guide",
+    ]);
+    expect(
+      fallbackResult.denialReasons.get("https://example.com/docsearch"),
+    ).toContain("outside the initial URL's path hierarchy");
   });
 });

@@ -1,5 +1,26 @@
 ## CHANGELOG
 
+## [2.24.0] - 2026-12-13
+
+### Added
+
+- `SearchOptions::enrichment` turns supplemental structured results on or off.
+  `SearchData::additional_results` holds them as `SearchAdditionalResult`
+  records.
+
+### Changed
+
+- Alexandria calls accept up to 20 argument sets per request, up from 10.
+
+## [2.23.0] - 2026-11-30
+
+### Added
+
+- `ScrapeOptions::video_options` takes `VideoOptions` with an optional
+  `max_resolution` (`VideoMaxResolution`, 144p to 2160p) that caps the video
+  rendition height. It is sent as `maxResolution` on the video format object
+  and omitted when unset, which returns best quality.
+
 ## [2.22.0] - 2026-11-17
 
 ### Added

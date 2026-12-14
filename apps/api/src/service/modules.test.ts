@@ -909,6 +909,20 @@ describe("service module slots", () => {
       createService(
         {
           modules: {
+            policy: {
+              ...unrestrictedPolicy(),
+              // @ts-expect-error: verifying runtime rejection of non-function policy.admitScrapeUrl
+              admitScrapeUrl: "not-a-function",
+            },
+          },
+        },
+        parts,
+      ),
+    ).toThrow("Invalid policy module");
+    expect(() =>
+      createService(
+        {
+          modules: {
             jobStore: {
               ...queueJobStore(),
               // @ts-expect-error: verifying runtime rejection of non-function jobStore.readMany

@@ -206,6 +206,7 @@ export async function extractData({
       },
       extractOptions.zeroDataRetention,
       extractOptions.teamFlags,
+      extractOptions.ctx,
     );
     const parsedGeneratedSchema = safeParseLogged(
       jsonOrRecordSchema,

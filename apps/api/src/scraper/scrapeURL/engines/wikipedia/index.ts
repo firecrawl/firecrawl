@@ -1,3 +1,5 @@
+import { trace } from "@opentelemetry/api";
+import type { Attributes } from "@opentelemetry/api";
 import { fetch as undiciFetch } from "undici";
 import { z } from "zod";
 import type { EngineScrapeResult } from "..";
@@ -6,6 +8,8 @@ import { config } from "../../../../config";
 import { EngineError } from "../../error";
 import { getRedisConnection } from "../../../../services/queue-service";
 import { redlock } from "../../../../services/redlock";
+import { checkVendor } from "../../../../lib/vendors";
+import { setSpanAttributes } from "../../../../lib/otel-tracer";
 
 const WIKIMEDIA_AUTH_URL = "https://auth.enterprise.wikimedia.com/v1/login";
 const WIKIMEDIA_API_BASE = "https://api.enterprise.wikimedia.com/v2";
@@ -87,6 +91,51 @@ const WIKI_PROJECTS = {
   "wikivoyage.org": "wikivoyage",
 } satisfies Record<string, string>;
 
+const RATE_LIMIT_HEADER = /^(retry-after|(x-)?ratelimit(-[a-z0-9-]+)?)$/;
+
+/**
+ * Span attributes for one upstream response: its HTTP status plus any
+ * retry-after and rate limit headers, under the given prefix.
+ */
+export function wikimediaResponseAttributes(
+  prefix: string,
+  status: number,
+  headers: Iterable<[string, string]>,
+): Attributes {
+  const attributes: Attributes = {
+    [`${prefix}.http_status`]: status,
+  };
+  for (const [name, value] of headers) {
+    const header = name.toLowerCase();
+    if (RATE_LIMIT_HEADER.test(header)) {
+      attributes[`${prefix}.${header.replaceAll("-", "_")}`] = value;
+    }
+  }
+  return attributes;
+}
+
+function recordUpstreamResponse(
+  logger: Meta["logger"],
+  prefix: string,
+  response: { status: number; headers: Iterable<[string, string]> },
+): void {
+  const attributes = wikimediaResponseAttributes(
+    prefix,
+    response.status,
+    response.headers,
+  );
+  const span = trace.getActiveSpan();
+  if (span) {
+    setSpanAttributes(span, attributes);
+  }
+  if (response.status === 429) {
+    logger.warn(
+      "Wikipedia Enterprise API rate limited the request",
+      attributes,
+    );
+  }
+}
+
 async function getAccessToken(logger: Meta["logger"]): Promise<string> {
   const redis = getRedisConnection();
 
@@ -131,6 +180,8 @@ async function getAccessToken(logger: Meta["logger"]): Promise<string> {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password }),
     });
+
+    recordUpstreamResponse(logger, "wikipedia.auth", response);
 
     if (signal.aborted) {
       throw (
@@ -306,6 +357,7 @@ export async function scrapeURLWithWikipedia(
     projectIdentifier,
   });
 
+  checkVendor(meta.ctx, "wikimedia-enterprise");
   const token = await getAccessToken(meta.logger);
 
   const apiUrl = `${WIKIMEDIA_API_BASE}/articles/${encodeURIComponent(articleName)}`;
@@ -327,6 +379,8 @@ export async function scrapeURLWithWikipedia(
       limit: 1,
     }),
   });
+
+  recordUpstreamResponse(meta.logger, "wikipedia", response);
 
   if (response.status === 404) {
     throw new EngineError(

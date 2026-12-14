@@ -35,6 +35,8 @@ export interface LlmModelOptions {
   ctx?: RequestContext;
   /** Requesting team's flags, for callers not yet passing `ctx`. */
   teamFlags?: TeamFlags | null;
+  /** Requesting team's id, for callers not yet passing `ctx`. */
+  teamId?: string;
   /** Feature name used in errors when a model is unavailable for the caller. */
   feature?: string;
 }

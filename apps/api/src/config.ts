@@ -81,6 +81,16 @@ const configSchema = z.object({
   PARSE_UPLOAD_PUBLIC_BASE_URL: z.string().url().optional(),
 
   // ScrapeURL & Retry Limits
+  ONLY_MAIN_CONTENT_MISFIRE_FALLBACK: z.preprocess(
+    value => {
+      if (typeof value !== "string") {
+        return value;
+      }
+      const normalized = value.trim().toLowerCase();
+      return normalized === "" ? undefined : normalized;
+    },
+    z.enum(["off", "shadow", "enforce"]).default("shadow"),
+  ),
   SCRAPEURL_ENGINE_WATERFALL_DELAY_MS: z.coerce.number().default(0),
   SCRAPE_MAX_ATTEMPTS: z.coerce.number().int().positive().default(6),
   SCRAPE_MAX_FEATURE_TOGGLES: z.coerce.number().int().positive().default(3),
@@ -162,15 +172,15 @@ const configSchema = z.object({
 
   // System & Observability
   USE_GO_MARKDOWN_PARSER: z.stringbool().optional(),
-  SENTRY_ENVIRONMENT: z.string().default("production"),
 
-  // OpenTelemetry. Tracing is off unless an OTLP endpoint is set; spans are then
-  // exported over http/protobuf, sampled per OTEL_TRACES_SAMPLER (default
-  // parentbased_always_on), and the SDK honors the standard
-  // OTEL_EXPORTER_OTLP_* / OTEL_BSP_* / OTEL_RESOURCE_ATTRIBUTES variables.
-  // Zero-data-retention spans are never exported (see otel-tracer).
+  // OpenTelemetry. Tracing and exception log export stay off unless an OTLP
+  // endpoint is set; records are exported over http/protobuf and the SDK honors
+  // the standard OTEL_EXPORTER_OTLP_* / OTEL_BSP_* / OTEL_RESOURCE_ATTRIBUTES
+  // variables. Zero-data-retention spans are never exported (see otel-tracer)
+  // and ZDR exception logs are redacted (see otel-errors).
   OTEL_EXPORTER_OTLP_ENDPOINT: emptyStringAsUndefined(z.string().url()),
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: emptyStringAsUndefined(z.string().url()),
+  OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: emptyStringAsUndefined(z.string().url()),
   OTEL_SERVICE_NAME: emptyStringAsUndefined(z.string()),
   OTEL_TRACES_SAMPLER: emptyStringAsUndefined(z.string()),
   OTEL_TRACES_SAMPLER_ARG: emptyStringAsUndefined(z.string()),

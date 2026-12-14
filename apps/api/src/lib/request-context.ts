@@ -8,7 +8,7 @@
  */
 import { z } from "zod";
 import type { TeamFlags } from "../controllers/v2/types";
-import type { RequestContext } from "../service/request-context";
+import type { DataPolicy, RequestContext } from "../service/request-context";
 import type { BillingMetadata } from "./billing-types";
 import type { ScrapeJobData } from "../types";
 import type { StoredCrawl } from "./crawl-redis";
@@ -47,6 +47,7 @@ export function requestContext(facts: {
   billing?: BillingMetadata;
   concurrencyLimit?: number;
   rateLimitMultiplier?: number;
+  dataPolicy?: DataPolicy;
 }): RequestContext {
   const ctx: RequestContext = {
     teamId: facts.teamId,
@@ -61,6 +62,9 @@ export function requestContext(facts: {
   }
   if (facts.rateLimitMultiplier !== undefined) {
     ctx.rateLimitMultiplier = facts.rateLimitMultiplier;
+  }
+  if (facts.dataPolicy !== undefined) {
+    ctx.dataPolicy = facts.dataPolicy;
   }
   return ctx;
 }
@@ -137,4 +141,34 @@ export function crawlContext(crawl: StoredCrawl): RequestContext {
       orgId: crawl.internalOptions?.orgId,
     })
   );
+}
+
+/** A team as a worker's live lookup returns it, read alongside the context. */
+type LiveTeam = {
+  flags?: TeamFlags | null;
+  dataPolicy?: DataPolicy;
+} | null;
+
+/** Whether the work must stay in US regions, by the context or the live team. */
+export function contextUsOnly(
+  ctx: RequestContext | undefined,
+  team?: LiveTeam,
+): boolean {
+  return (
+    ctx?.dataPolicy?.region === "us" ||
+    ctx?.usOnly === true ||
+    ctx?.flags?.usOnly === true ||
+    team?.dataPolicy?.region === "us" ||
+    team?.flags?.usOnly === true
+  );
+}
+
+/** The vendor ids the work may use, `undefined` when there is no limit. */
+export function contextAllowedVendors(
+  ctx: RequestContext | undefined,
+  team?: LiveTeam,
+): ReadonlyArray<string> | undefined {
+  return team?.dataPolicy !== undefined
+    ? team.dataPolicy.allowedVendors
+    : ctx?.dataPolicy?.allowedVendors;
 }
