@@ -183,7 +183,6 @@ beforeEach(() => {
             llmProviders: [
               stubProvider("vertex", () => vertexEnabled),
               stubProvider("google", () => true),
-              stubProvider("fireworks", () => true),
             ],
           },
         ],
