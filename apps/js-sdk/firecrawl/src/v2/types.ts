@@ -1126,7 +1126,9 @@ export interface CategoryOption {
 
 export interface SearchRequest {
   query: string;
-  /** Enable or disable automatic supplemental structured enrichment (`data.additionalResults`). */
+  /** `instant` (default) is the standard rate; `ultra` also calls paid sources, up to 20 credits a search. */
+  lane?: "instant" | "ultra";
+  /** @deprecated Use `lane`. */
   enrichment?: boolean;
   /** Include domain-matched tools in tools alongside semantic matches. */
   domainTools?: boolean;

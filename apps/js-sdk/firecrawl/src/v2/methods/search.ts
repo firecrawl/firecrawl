@@ -32,6 +32,7 @@ function prepareSearchPayload(req: SearchRequest): Record<string, unknown> {
   if (req.toolDetail != null) payload.toolDetail = req.toolDetail;
   if (req.domainTools != null) payload.domainTools = req.domainTools;
   if (req.sources) payload.sources = req.sources;
+  if (req.lane != null) payload.lane = req.lane;
   if (req.enrichment != null) payload.enrichment = req.enrichment;
   if (req.categories) payload.categories = req.categories;
   if (req.includeDomains) payload.includeDomains = req.includeDomains;
