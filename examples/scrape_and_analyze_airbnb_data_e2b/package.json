@@ -22,5 +22,8 @@
     "firecrawl": "^4.59.0",
     "buffer": "^6.0.3",
     "dotenv": "^16.6.1"
+  },
+  "overrides": {
+    "axios": "1.22.0"
   }
 }
