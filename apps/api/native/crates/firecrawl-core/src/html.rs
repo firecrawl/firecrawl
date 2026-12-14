@@ -452,6 +452,65 @@ static CODE_ANCESTORS: LazyLock<Option<Selectors>> =
 static HEADING_ANCESTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile("h1, h2, h3, h4, h5, h6").ok());
 
+static PROTECTED_CONTENT_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
+  Selectors::compile("main, article, [role=\"main\"], .entry-content, .post-body").ok()
+});
+
+static PROTECTED_PAGE_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
+  Selectors::compile("main, [role=\"main\"], .entry-content, .post-body, h1").ok()
+});
+
+static MATH_OR_CODE_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
+  Selectors::compile(
+    "pre, code, math, .katex, .MathJax, [class*=\"katex\" i], [class*=\"mathjax\" i], [class*=\"mjx\" i]",
+  )
+  .ok()
+});
+
+static BOILERPLATE_SECTION_PROTECTED: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile("h1, article, main, pre, table, [role=\"main\"]").ok());
+
+static EXCLUDE_ALWAYS_CHROME_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
+  Selectors::compile(concat!(
+    "tool-tip, [role=\"alertdialog\"], [role=\"tooltip\"], [role=\"search\"], ",
+    "[role=\"menu\"], [role=\"menubar\"], [role=\"toolbar\"], ",
+    "#onetrust-consent-sdk, #onetrust-banner-sdk, #CybotCookiebotDialog, ",
+    "#truste-consent-track, #consent_blackbar, #osano-cm-window, ",
+    ".cky-consent-container, .cky-modal, .cky-preference-center, ",
+    "[id*=\"cookie-consent\" i], [id*=\"cookie-banner\" i], ",
+    "[id*=\"cookie-notice\" i], [id*=\"cookie-modal\" i], ",
+    "[class*=\"cookie-consent\" i], [class*=\"cookie-banner\" i], ",
+    "[class*=\"cookie-notice\" i], [class*=\"cookie-modal\" i], ",
+    "[class*=\"consent-banner\" i], [class*=\"awsccc-\"]",
+  ))
+  .ok()
+});
+
+static EXTRA_NON_MAIN_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
+  Selectors::compile(concat!(
+    "[id*=\"sidebar\" i], .popover, .s-popover, .tooltip, ",
+    "[class*=\"billboard\" i], .crayons-bb, ",
+    ".social-share, .share-buttons, .article-share, .post-share, ",
+    ".pagination, .pager, .newsletter, .subscribe-box, .signup-prompt, ",
+    "[class*=\"signedOutBanner\" i], [class*=\"copy-feedback\" i], ",
+    ".js-bottom-notice, .js-post-menu, .post-menu, .js-voting-container, ",
+    "[data-testid=\"issue-viewer-metadata-container\"], [data-testid=\"headerSignUpButton\"], ",
+    ".comment-respond, #respond, .toc, #toc, ",
+    "devsite-feedback, devsite-page-rating, .devsite-content-data, ",
+    "awsdocs-page-header-container, awsdocs-thumb-feedback",
+  ))
+  .ok()
+});
+
+static CARD_LIST_CHROME_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
+  Selectors::compile(concat!(
+    ".related-posts, .related-articles, .related-content, ",
+    ".recommended-posts, .popular-posts, #related-posts, .PopularPosts, ",
+    ".comments-area, #substack-comments, #wpdcom, article section#comments",
+  ))
+  .ok()
+});
+
 const PERMALINK_CLASSES: [&str; 9] = [
   "headerlink",
   "header-anchor",
@@ -925,7 +984,10 @@ fn classify_element_skip(
   if !in_main_content_root {
     let is_always_non_main_class = ALWAYS_NON_MAIN_CLASS_SELECTOR_LIST
       .as_ref()
-      .is_some_and(|s| s.matches(el_ref));
+      .is_some_and(|s| s.matches(el_ref))
+      || EXCLUDE_ALWAYS_CHROME_SELECTORS
+        .as_ref()
+        .is_some_and(|s| s.matches(el_ref));
     let is_structural_chrome = matches!(tag, "footer" | "nav" | "aside")
       || (tag == "header" && !(preserve_section_headers && in_content_ancestor))
       || is_chrome_attr
@@ -1214,7 +1276,7 @@ fn strip_line_numbers_class(el: &ElementData) {
   }
 }
 
-fn normalize_code_blocks(document: &NodeRef, url: &Url) {
+fn normalize_code_blocks(document: &NodeRef, url: &Url) -> Vec<NodeRef> {
   const GUTTER_EXACT: &[&str] = &[
     "gutter",
     "linenos",
@@ -1273,15 +1335,18 @@ fn normalize_code_blocks(document: &NodeRef, url: &Url) {
     }
   }
 
+  let mut viewer_pres = Vec::new();
   for ta in select_all(
     document,
     "textarea#read-only-cursor-text-area, textarea[data-testid=\"read-only-cursor-text-area\"]",
   ) {
-    replace_with_pre(
+    if let Some(pre) = replace_with_pre(
       ta.as_node(),
       &ta.as_node().text_contents(),
       &lang_from_url(url),
-    );
+    ) {
+      viewer_pres.push(pre);
+    }
   }
 
   for tbl in select_all(document, "table") {
@@ -1395,6 +1460,436 @@ fn normalize_code_blocks(document: &NodeRef, url: &Url) {
       replace_with_pre(tbl_node, &lines.join("\n"), &lang);
     }
   }
+
+  viewer_pres
+}
+
+fn non_ws_len(node: &NodeRef) -> usize {
+  node
+    .descendants()
+    .text_nodes()
+    .map(|t| t.borrow().chars().filter(|c| !c.is_whitespace()).count())
+    .sum()
+}
+
+fn has_non_ws_text(node: &NodeRef) -> bool {
+  node
+    .descendants()
+    .text_nodes()
+    .any(|t| t.borrow().chars().any(|c| !c.is_whitespace()))
+}
+
+fn body_non_ws_len(document: &NodeRef) -> usize {
+  document
+    .select_first("body")
+    .ok()
+    .map_or(0, |b| non_ws_len(b.as_node()))
+}
+
+fn has_math_or_diagram_ancestor(node: &NodeRef) -> bool {
+  const SUBSTRS: &[&str] = &["katex", "mathjax", "mjx", "mermaid", "diagram", "chart"];
+  node.ancestors().elements().any(|el| {
+    let tag = el.name.local.as_ref();
+    tag.eq_ignore_ascii_case("math")
+      || tag.eq_ignore_ascii_case("mjx-container")
+      || tag.eq_ignore_ascii_case("figure")
+      || has_class_matching(&el, &[], SUBSTRS)
+  })
+}
+
+fn is_collapsible_or_tabpanel(node: &NodeRef) -> bool {
+  node.inclusive_ancestors().elements().any(|el| {
+    let tag = el.name.local.as_ref();
+    tag.eq_ignore_ascii_case("details")
+      || tag.ends_with("-tabs")
+      || tag.contains("expandable")
+      || el.attributes.borrow().get("tab-id").is_some()
+      || el
+        .attributes
+        .borrow()
+        .get("role")
+        .is_some_and(|r| r.eq_ignore_ascii_case("tabpanel"))
+      || has_class_matching(
+        &el,
+        &["tabs"],
+        &["-tabs", "tabs-", "tab-content", "tabpanel", "collapsible"],
+      )
+  })
+}
+
+fn is_sidebar_layout_class(class_str: &str) -> bool {
+  const UTILITY_PREFIXES: &[&str] = &[
+    "bg-", "text-", "border-", "ring-", "fill-", "stroke-", "shadow-", "from-", "to-", "via-",
+    "has-", "with-",
+  ];
+  class_str
+    .split_whitespace()
+    .map(str::to_ascii_lowercase)
+    .any(|lower| {
+      lower.contains("sidebar")
+        && !lower.contains(':')
+        && !UTILITY_PREFIXES.iter().any(|p| lower.starts_with(p))
+        && !lower.contains("-with-sidebar")
+        && !lower.contains("has-sidebar")
+    })
+}
+
+fn is_boilerplate_section_heading(text: &str) -> bool {
+  const HEADINGS: &[&str] = &[
+    "related posts",
+    "related articles",
+    "related guides",
+    "related courses",
+    "related tools",
+    "related questions",
+    "related topics",
+    "related reading",
+    "recommended posts",
+    "recommended articles",
+    "recommended reading",
+    "you might also like",
+    "you may also like",
+    "you might also like this video",
+    "popular posts",
+    "recent posts",
+    "featured tool",
+    "did this page help you",
+    "was this page helpful",
+    "leave a reply",
+    "leave a comment",
+    "top comments (0)",
+    "explore related questions",
+    "subscribe to our newsletter",
+    "sign up for our newsletter",
+    "share this article",
+    "share this post",
+    "recently added to this guide",
+  ];
+  let clean = normalize_whitespace_lower(text);
+  HEADINGS.contains(&clean.trim_end_matches([':', '?', '!']))
+}
+
+fn is_protected_el(el: &NodeDataRef<ElementData>, page_only: bool) -> bool {
+  has_ancestor_matching(el, &MAIN_CONTENT_ROOT_SELECTORS)
+    || matches_self_or_descendant(el, &FORCE_INCLUDE_SELECTORS)
+    || matches_self_or_descendant(
+      el,
+      if page_only {
+        &PROTECTED_PAGE_SELECTORS
+      } else {
+        &PROTECTED_CONTENT_SELECTORS
+      },
+    )
+}
+
+fn detach_where(
+  document: &NodeRef,
+  selector: &str,
+  mut keep: impl FnMut(&NodeDataRef<ElementData>) -> bool,
+) {
+  for el in select_all(document, selector) {
+    if el.as_node().parent().is_some() && !keep(&el) {
+      el.as_node().detach();
+    }
+  }
+}
+
+fn detach_compiled(
+  document: &NodeRef,
+  selectors: &LazyLock<Option<Selectors>>,
+  mut keep: impl FnMut(&NodeDataRef<ElementData>) -> bool,
+) {
+  let Some(sel) = selectors.as_ref() else {
+    return;
+  };
+  let matches: Vec<_> = document
+    .descendants()
+    .elements()
+    .filter(|el| sel.matches(el))
+    .collect();
+  for el in matches {
+    if el.as_node().parent().is_some() && !keep(&el) {
+      el.as_node().detach();
+    }
+  }
+}
+
+fn has_outside_force_include(body: &NodeRef, target: &NodeRef) -> bool {
+  FORCE_INCLUDE_SELECTORS.as_ref().is_some_and(|s| {
+    body
+      .descendants()
+      .elements()
+      .any(|el| s.matches(&el) && !el.as_node().inclusive_ancestors().any(|a| a == *target))
+  })
+}
+
+fn external_h1(body: &NodeRef, target: &NodeRef, min_len: usize) -> (bool, Option<NodeRef>) {
+  let target_has_h1 = target
+    .select("h1")
+    .into_iter()
+    .flatten()
+    .any(|h| non_ws_len(h.as_node()) >= min_len);
+  let outside = body
+    .select("h1")
+    .into_iter()
+    .flatten()
+    .map(|h| h.as_node().clone())
+    .find(|h| {
+      !h.inclusive_ancestors().any(|a| a == *target) && (min_len..=250).contains(&non_ws_len(h))
+    });
+  (target_has_h1, outside)
+}
+
+fn replace_body_contents(body_node: &NodeRef, heading: Option<NodeRef>, content: NodeRef) {
+  if let Some(ref h) = heading {
+    h.detach();
+  }
+  content.detach();
+  while let Some(child) = body_node.first_child() {
+    child.detach();
+  }
+  if let Some(h) = heading {
+    body_node.append(h);
+  }
+  body_node.append(content);
+}
+
+fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
+  let Ok(body) = document.select_first("body") else {
+    return;
+  };
+  let body_node = body.as_node();
+  if MAIN_CONTENT_ROOT_SELECTORS
+    .as_ref()
+    .is_some_and(|s| body_node.descendants().elements().any(|el| s.matches(&el)))
+  {
+    return;
+  }
+
+  let body_len = non_ws_len(body_node);
+  if body_len == 0 {
+    return;
+  }
+
+  let mut scoped_to_main = false;
+  let main_candidate = ["main", "[role=\"main\"]"]
+    .iter()
+    .flat_map(|sel| {
+      document
+        .select(sel)
+        .into_iter()
+        .flatten()
+        .filter(move |m| *sel != "main" || !has_ancestor_tag(m.as_node(), "main"))
+        .map(|m| {
+          let len = non_ws_len(m.as_node());
+          (m.as_node().clone(), len)
+        })
+    })
+    .filter(|(_, len)| *len >= 150 && (*len * 100 >= body_len * 25 || *len >= 1000))
+    .max_by_key(|(_, len)| *len);
+
+  if let Some((main_node, _)) = main_candidate {
+    if main_node != *body_node && !has_outside_force_include(body_node, &main_node) {
+      let (has_h1, outside_h1) = external_h1(body_node, &main_node, 2);
+      replace_body_contents(body_node, if has_h1 { None } else { outside_h1 }, main_node);
+      scoped_to_main = true;
+    }
+  }
+
+  let root_len = non_ws_len(body_node);
+  if root_len == 0 {
+    return;
+  }
+
+  if let Some(pre_node) = viewer_pres
+    .iter()
+    .find(|p| p.inclusive_ancestors().any(|a| a == *body_node))
+  {
+    let pre_len = non_ws_len(pre_node);
+    if pre_len >= 300
+      && pre_len * 100 >= root_len * 30
+      && !has_outside_force_include(body_node, pre_node)
+    {
+      let (_, h1_node) = external_h1(body_node, pre_node, 1);
+      replace_body_contents(body_node, h1_node, pre_node.clone());
+      return;
+    }
+  }
+
+  let top_articles: Vec<_> = body_node
+    .select("article")
+    .into_iter()
+    .flatten()
+    .filter(|a| !has_ancestor_tag(a.as_node(), "article"))
+    .collect();
+  if top_articles.len() == 1 {
+    let art_node = top_articles[0].as_node().clone();
+    let art_len = non_ws_len(&art_node);
+    let min_pct = if scoped_to_main { 25 } else { 35 };
+    let dominant = art_len >= 300
+      && (art_len * 100 >= root_len * min_pct || (scoped_to_main && art_len >= 1000));
+    if dominant && !has_outside_force_include(body_node, &art_node) {
+      let (has_h1, outside_h1) = external_h1(body_node, &art_node, 2);
+      replace_body_contents(body_node, if has_h1 { None } else { outside_h1 }, art_node);
+    }
+  }
+}
+
+fn clean_relative_time_and_boilerplate_sections(document: &NodeRef, prune_sections: bool) {
+  // Serialized Shadow DOM places <span part="root"> beside light-DOM fallback text, doubling dates.
+  for rt in select_all(document, "relative-time") {
+    let node = rt.as_node();
+    let has_direct_text = node
+      .children()
+      .any(|c| c.as_text().is_some_and(|t| !t.borrow().trim().is_empty()));
+    if has_direct_text {
+      for r in select_all(node, "span[part=\"root\"]") {
+        r.as_node().detach();
+      }
+    }
+  }
+
+  if !prune_sections {
+    return;
+  }
+  let root_len = body_non_ws_len(document);
+  if root_len < 150 {
+    return;
+  }
+
+  for el in select_all(document, "section, div") {
+    let node = el.as_node();
+    if node.parent().is_none() {
+      continue;
+    }
+    let lead_text = node
+      .children()
+      .filter_map(|c| c.into_element_ref())
+      .find(|c| has_non_ws_text(c.as_node()))
+      .map(|c| {
+        if matches!(
+          c.name.local.as_ref(),
+          "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "header"
+        ) {
+          c.as_node().text_contents()
+        } else {
+          c.as_node()
+            .select_first("h2, h3, h4, h5, h6")
+            .ok()
+            .map(|h| h.as_node().text_contents())
+            .unwrap_or_default()
+        }
+      })
+      .unwrap_or_default();
+    let trimmed = lead_text.trim();
+    if trimmed.is_empty() || trimmed.len() > 80 || !is_boilerplate_section_heading(trimmed) {
+      continue;
+    }
+    if has_ancestor_matching(&el, &MAIN_CONTENT_ROOT_SELECTORS)
+      || matches_self_or_descendant(&el, &FORCE_INCLUDE_SELECTORS)
+      || matches_self_or_descendant(&el, &BOILERPLATE_SECTION_PROTECTED)
+    {
+      continue;
+    }
+    let el_len = non_ws_len(node);
+    if el_len > 0 && el_len * 100 < root_len * 65 {
+      node.detach();
+    }
+  }
+}
+
+fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
+  detach_compiled(document, &EXCLUDE_ALWAYS_CHROME_SELECTORS, |el| {
+    has_ancestor_tag(el.as_node(), "pre") || is_protected_el(el, false)
+  });
+
+  detach_where(document, "svg", |svg| {
+    let node = svg.as_node();
+    has_ancestor_tag(node, "pre")
+      || has_math_or_diagram_ancestor(node)
+      || is_protected_el(svg, false)
+      || (!has_ancestor_tag(node, "a")
+        && !has_ancestor_tag(node, "button")
+        && svg
+          .attributes
+          .borrow()
+          .get("aria-hidden")
+          .is_none_or(|v| !v.eq_ignore_ascii_case("true"))
+        && node.select("text").is_ok_and(|mut it| it.next().is_some()))
+  });
+
+  detach_where(document, "[hidden], [style]", |el| {
+    let is_hidden = {
+      let attrs = el.attributes.borrow();
+      attrs.get("hidden").is_some() || attrs.get("style").is_some_and(has_hidden_inline_style)
+    };
+    !is_hidden
+      || has_ancestor_matching(el, &CODE_ANCESTORS)
+      || has_ancestor_tag(el.as_node(), "math")
+      || is_collapsible_or_tabpanel(el.as_node())
+      || is_protected_el(el, false)
+      || matches_self_or_descendant(el, &MATH_OR_CODE_SELECTORS)
+  });
+
+  detach_where(document, "[aria-hidden=\"true\" i]", |el| {
+    let node = el.as_node();
+    has_ancestor_matching(el, &CODE_ANCESTORS)
+      || has_ancestor_tag(node, "math")
+      || is_collapsible_or_tabpanel(node)
+      || is_protected_el(el, false)
+      || matches_self_or_descendant(el, &MATH_OR_CODE_SELECTORS)
+  });
+
+  detach_where(document, "select, input, textarea", |el| {
+    has_ancestor_tag(el.as_node(), "pre") || has_ancestor_matching(el, &MAIN_CONTENT_ROOT_SELECTORS)
+  });
+
+  detach_where(document, "button", |btn| {
+    let node = btn.as_node();
+    has_ancestor_tag(node, "pre")
+      || has_ancestor_matching(btn, &MAIN_CONTENT_ROOT_SELECTORS)
+      || matches_self_or_descendant(btn, &FORCE_INCLUDE_SELECTORS)
+      || matches_self_or_descendant(btn, &HEADING_ANCESTORS)
+      || non_ws_len(node) > 150
+  });
+
+  let body_total_len = body_non_ws_len(document);
+  detach_where(document, "form", |form| {
+    let node = form.as_node();
+    is_protected_el(form, false)
+      || node.select("h1").is_ok_and(|mut it| it.next().is_some())
+      || (body_total_len > 0 && non_ws_len(node) * 100 >= body_total_len * 35)
+  });
+
+  if !class_rules {
+    return;
+  }
+
+  let body_len = body_non_ws_len(document);
+  let over_size_guard = |node: &NodeRef| body_len >= 400 && non_ws_len(node) * 100 >= body_len * 40;
+
+  for (selectors, page_only) in [
+    (&EXTRA_NON_MAIN_SELECTORS, false),
+    (&CARD_LIST_CHROME_SELECTORS, true),
+  ] {
+    detach_compiled(document, selectors, |el| {
+      has_ancestor_tag(el.as_node(), "pre")
+        || is_protected_el(el, page_only)
+        || over_size_guard(el.as_node())
+    });
+  }
+
+  detach_where(document, "[class*=\"sidebar\" i]", |el| {
+    let is_sidebar = el
+      .attributes
+      .borrow()
+      .get("class")
+      .is_some_and(is_sidebar_layout_class);
+    !is_sidebar
+      || has_ancestor_matching(el, &CODE_ANCESTORS)
+      || is_protected_el(el, false)
+      || over_size_guard(el.as_node())
+  });
 }
 
 /// Transform and clean HTML content based on provided options.
@@ -1545,9 +2040,11 @@ fn transform_document_with(
     }
   }
 
-  normalize_code_blocks(&document, &url);
+  let viewer_pres = normalize_code_blocks(&document, &url);
 
   if opts.only_main_content {
+    strip_chrome_and_hidden_dom(&document, class_rules);
+
     let extra_excludes: &[&str] = if class_rules {
       &[]
     } else {
@@ -1604,6 +2101,12 @@ fn transform_document_with(
     if opts.strip_permalinks_and_boilerplate {
       strip_heading_permalinks_and_boilerplate(&document)?;
     }
+
+    if class_rules && opts.include_tags.is_empty() {
+      scope_to_main_content(&document, &viewer_pres);
+    }
+
+    clean_relative_time_and_boilerplate_sections(&document, class_rules);
   }
 
   // Resolve images, including lazy-loaded ones. Many sites ship a tiny
@@ -2983,5 +3486,116 @@ mod tests {
     </table></body></html>"#;
     let out_partial = transform(partial, true);
     assert!(out_partial.contains("<table") && out_partial.contains("kept summary row"));
+  }
+
+  #[test]
+  fn strips_chrome_hidden_dom_controls_and_boilerplate_while_keeping_tabs_diagrams_and_math() {
+    let html = r##"<html><body>
+      <div id="onetrust-consent-sdk" role="dialog">Cookie Preferences</div>
+      <div role="search"><input type="text" value="q" /><button>Go</button></div>
+      <div hidden>Hidden banner</div>
+      <div style="display: none">Inline hidden banner</div>
+      <div aria-hidden="true">Aria hidden banner</div>
+      <form><p>Subscribe</p><input type="email" /></form>
+      <div class="newsletter"><p>Weekly digest</p></div>
+      <div class="docs-sidebar"><p>Sidebar links</p></div>
+      <div class="bg-token-sidebar-surface-primary"><p>Tailwind sidebar token kept</p></div>
+      <div class="related-posts"><article><h3>Recommended Card</h3></article></div>
+      <section><h2>Related Posts</h2><a href="/other">Other</a></section>
+      <p>Primary guide text with enough words to exceed the minimum length threshold for boilerplate section pruning cleanly on pages without a main landmark.</p>
+      <details><div style="display: none"><p>Hidden flag details.</p></div></details>
+      <div role="tabpanel" hidden><p>Inactive tab panel.</p></div>
+      <div role="tabpanel" aria-hidden="true"><p>Aria-hidden tab panel.</p></div>
+      <div class="tabs" hidden><p>Class tab container.</p></div>
+      <div style="display: none"><code>hidden_code_snippet()</code></div>
+      <svg><text>Request Flow</text></svg>
+      <mjx-container><svg><path d="M0 0"></path></svg></mjx-container>
+      <a href="#top"><svg><title>icon-noise</title></svg>Top</a>
+      <pre class="EnlighterJSRAW" style="display: none" data-enlighter-language="python">def kept(): pass</pre>
+      <div class="enlighter-default"><span>dup</span></div>
+      <p>Updated <relative-time datetime="2026-01-01"><span part="root">on Jan 1, 2026</span>on Jan 1, 2026</relative-time>.</p>
+    </body></html>"##;
+    let out = transform(html, true);
+    for keep in [
+      "Primary guide text",
+      "Tailwind sidebar token kept",
+      "Hidden flag details.",
+      "Inactive tab panel.",
+      "Aria-hidden tab panel.",
+      "Class tab container.",
+      "hidden_code_snippet()",
+      "Request Flow",
+      "<mjx-container><svg>",
+      "def kept(): pass",
+    ] {
+      assert!(out.contains(keep), "expected {keep:?} in {out:?}");
+    }
+    for drop in [
+      "Cookie Preferences",
+      "Hidden banner",
+      "Inline hidden banner",
+      "Aria hidden banner",
+      "Subscribe",
+      "Weekly digest",
+      "Sidebar links",
+      "Recommended Card",
+      "Related Posts",
+      "icon-noise",
+      "<input",
+      "Go</button>",
+    ] {
+      assert!(!out.contains(drop), "unexpected {drop:?} in {out:?}");
+    }
+    assert_eq!(out.matches("on Jan 1, 2026").count(), 1);
+
+    let form_page = "<html><body><h2>Contact</h2><form><p>Fill out your name, email, and company details to contact support.</p></form></body></html>";
+    assert!(transform(form_page, true).contains("Fill out your name"));
+  }
+
+  #[test]
+  fn scopes_to_main_dominant_article_or_code_viewer_and_respects_guards() {
+    let long_prose = "Detailed technical documentation paragraph covering request handling and structured extraction. ".repeat(5);
+    let article_page = format!(
+      "<html><body><h1></h1><h1>Guide Title</h1><div class=\"promo\">Promo chrome</div><article><p>{long_prose}</p></article></body></html>"
+    );
+    let out_art = transform(&article_page, true);
+    assert!(out_art.contains("<h1>Guide Title</h1>"));
+    assert!(out_art.contains("Detailed technical documentation"));
+    assert!(!out_art.contains("Promo chrome"));
+
+    let code = "fn item() { println!(\"hello\"); }\n".repeat(15);
+    let viewer_page = format!(
+      "<html><body><h1>main.rs</h1><div class=\"repo-chrome\">Blame History</div><textarea id=\"read-only-cursor-text-area\">{code}</textarea></body></html>"
+    );
+    let out_viewer = transform_with_url(
+      &viewer_page,
+      "https://github.com/org/repo/blob/main/src/main.rs",
+      true,
+      false,
+      false,
+    );
+    assert!(out_viewer.contains("<h1>main.rs</h1>"));
+    assert!(out_viewer.contains("language-rust"));
+    assert!(!out_viewer.contains("Blame History"));
+
+    let role_main_wins = format!(
+      "<html><body><div class=\"brand\"><h1>Site</h1></div><main><p>Small shell widget text that still crosses one hundred and fifty non whitespace characters for testing selection against role main containers.</p></main><div role=\"main\"><h1>Main Guide</h1><p>{long_prose}</p></div></body></html>"
+    );
+    let out_role_main = transform(&role_main_wins, true);
+    assert!(out_role_main.contains("<h1>Main Guide</h1>"));
+    assert!(!out_role_main.contains("Site"));
+
+    let forced_outside = format!(
+      "<html><body><main><p>{long_prose}</p></main><div id=\"main\"><p>Force included sibling</p></div></body></html>"
+    );
+    assert!(transform(&forced_outside, true).contains("Force included sibling"));
+
+    let cookie_heavy = format!(
+      "<html><body><div id=\"onetrust-consent-sdk\"><p>{}</p></div><main><p>{long_prose}</p></main></body></html>",
+      "Cookie consent preference details for third party vendors. ".repeat(60),
+    );
+    let res = checked(&cookie_heavy, false);
+    assert!(!res.main_content_misfired);
+    assert!(!res.html.contains("Cookie consent preference"));
   }
 }
