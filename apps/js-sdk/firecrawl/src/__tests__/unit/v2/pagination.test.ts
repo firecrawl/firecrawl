@@ -185,7 +185,7 @@ describe("JS SDK v2 pagination", () => {
       }
       return { status: 200, data: { success: true, next: null, data: [{ markdown: "b" }] } };
     });
-    const res = await waitForCrawlCompletion(http, "jobW", 0);
+    const res = await waitForCrawlCompletion(http, "jobW", 1);
     expect(res.status).toBe("completed");
     expect(res.data.length).toBe(2);
     expect(res.next).toBeNull();
@@ -204,7 +204,7 @@ describe("JS SDK v2 pagination", () => {
       }
       return { status: 200, data: { success: true, next: null, data: [{ markdown: "b" }] } };
     });
-    const res = await waitForBatchCompletion(http, "jobWB", 0);
+    const res = await waitForBatchCompletion(http, "jobWB", 1);
     expect(res.status).toBe("completed");
     expect(res.data.length).toBe(2);
     expect(res.next).toBeNull();
