@@ -10,7 +10,12 @@ import type { Logger } from "winston";
 import type { Meta } from "..";
 import { logger } from "../../../lib/logger";
 import { modelPrices } from "../../../lib/model-prices";
-import type { JSONValue, LanguageModel, RepairTextFunction } from "ai";
+import type {
+  JSONValue,
+  LanguageModel,
+  LanguageModelUsage,
+  RepairTextFunction,
+} from "ai";
 import {
   generateObject,
   generateText,
@@ -43,6 +48,7 @@ export type ModelPriceEntry = {
   max_output_tokens?: number;
   input_cost_per_token?: number;
   output_cost_per_token?: number;
+  cache_read_input_token_cost?: number;
 };
 
 export const modelPriceByName: ReadonlyMap<string, ModelPriceEntry> = new Map(
@@ -489,7 +495,7 @@ const modelCosts: ReadonlyMap<string, ModelCost> = new Map<string, ModelCost>([
 
 const warnedUnpricedModels = new Set<string>();
 
-function lookupModelCost(model: string): ModelCost | undefined {
+function modelPriceCandidates(model: string): Array<string> {
   // Callers pass both bare ids ("gpt-4o") and provider-prefixed ones
   // ("openai/gpt-4o", "google/gemini-2.5-flash-lite").
   const candidates = [model];
@@ -497,7 +503,12 @@ function lookupModelCost(model: string): ModelCost | undefined {
   if (slash !== -1) {
     candidates.push(model.slice(slash + 1));
   }
+  return candidates;
+}
 
+function lookupModelCost(
+  candidates: ReadonlyArray<string>,
+): ModelCost | undefined {
   for (const id of candidates) {
     const cost = modelCosts.get(id);
     if (cost) {
@@ -519,12 +530,26 @@ function lookupModelCost(model: string): ModelCost | undefined {
   return undefined;
 }
 
+function lookupCacheReadPrice(
+  candidates: ReadonlyArray<string>,
+): number | undefined {
+  for (const id of candidates) {
+    const price = modelPriceByName.get(id)?.cache_read_input_token_cost;
+    if (typeof price === "number") {
+      return price * 1_000_000;
+    }
+  }
+  return undefined;
+}
+
 export function calculateCost(
   model: string,
   inputTokens: number,
   outputTokens: number,
+  cacheReadTokens = 0,
 ) {
-  let modelCost = lookupModelCost(model);
+  const candidates = modelPriceCandidates(model);
+  let modelCost = lookupModelCost(candidates);
   //gemini-2.5-pro-exp-03-25 pricing
   if (model.includes("gemini-2.5-pro")) {
     modelCost =
@@ -547,12 +572,20 @@ export function calculateCost(
     return 0;
   }
 
-  const totalCost =
-    (inputTokens * modelCost.input_cost +
-      outputTokens * modelCost.output_cost) /
-    1_000_000;
-
-  return totalCost;
+  // SDK usage includes cache reads in the overall input count. Missing or
+  // inconsistent usage details must not discount otherwise billable input.
+  const cacheReadPrice =
+    Number.isInteger(cacheReadTokens) &&
+    cacheReadTokens > 0 &&
+    cacheReadTokens <= inputTokens
+      ? lookupCacheReadPrice(candidates)
+      : undefined;
+  const inputCost =
+    cacheReadPrice === undefined
+      ? inputTokens * modelCost.input_cost
+      : (inputTokens - cacheReadTokens) * modelCost.input_cost +
+        cacheReadTokens * cacheReadPrice;
+  return (inputCost + outputTokens * modelCost.output_cost) / 1_000_000;
 }
 
 export type GenerateCompletionsOptions = {
@@ -746,6 +779,7 @@ export async function generateCompletions({
             modelId,
             result.usage?.inputTokens ?? 0,
             result.usage?.outputTokens ?? 0,
+            result.usage?.inputTokenDetails?.cacheReadTokens,
           ),
           tokens: {
             input: result.usage?.inputTokens ?? 0,
@@ -828,6 +862,7 @@ export async function generateCompletions({
                 modelId,
                 result.usage?.inputTokens ?? 0,
                 result.usage?.outputTokens ?? 0,
+                result.usage?.inputTokenDetails?.cacheReadTokens,
               ),
               tokens: {
                 input: result.usage?.inputTokens ?? 0,
@@ -978,6 +1013,7 @@ export async function generateCompletions({
             modelId,
             repairUsage?.inputTokens ?? 0,
             repairUsage?.outputTokens ?? 0,
+            repairUsage?.inputTokenDetails?.cacheReadTokens,
           ),
           model: modelId,
           tokens: {
@@ -1051,6 +1087,47 @@ export async function generateCompletions({
       });
     };
 
+    const recordGenerateObjectUsage = (
+      usage: LanguageModelUsage | undefined,
+      gcDetails: string,
+    ) => {
+      const input = usage?.inputTokens ?? 0;
+      const output = usage?.outputTokens ?? 0;
+      costTrackingOptions.costTracking.addCall({
+        type: "other",
+        metadata: {
+          ...costTrackingOptions.metadata,
+          gcDetails,
+          gcModel: modelId,
+        },
+        tokens: { input, output },
+        model: modelId,
+        cost: calculateCost(
+          modelId,
+          input,
+          output,
+          usage?.inputTokenDetails?.cacheReadTokens,
+        ),
+      });
+    };
+
+    const generateObjectWithUsage = async (
+      targetModel: LanguageModel,
+      gcDetails: string,
+    ) => {
+      const response = await callGenerateObject(targetModel).catch(
+        (error: unknown) => {
+          // The provider can report billable usage even when no object was parsed.
+          if (NoObjectGeneratedError.isInstance(error) && error.usage) {
+            recordGenerateObjectUsage(error.usage, gcDetails);
+          }
+          throw error;
+        },
+      );
+      recordGenerateObjectUsage(response.usage, gcDetails);
+      return response;
+    };
+
     logger.debug("Generating object...", {
       generateObjectConfig: {
         ...baseConfig,
@@ -1072,25 +1149,7 @@ export async function generateCompletions({
         }
       | undefined;
     try {
-      result = await callGenerateObject(currentModel);
-      costTrackingOptions.costTracking.addCall({
-        type: "other",
-        metadata: {
-          ...costTrackingOptions.metadata,
-          gcDetails: "generateObject",
-          gcModel: modelId,
-        },
-        tokens: {
-          input: result.usage?.inputTokens ?? 0,
-          output: result.usage?.outputTokens ?? 0,
-        },
-        model: modelId,
-        cost: calculateCost(
-          modelId,
-          result.usage?.inputTokens ?? 0,
-          result.usage?.outputTokens ?? 0,
-        ),
-      });
+      result = await generateObjectWithUsage(currentModel, "generateObject");
     } catch (error: unknown) {
       lastError = toError(error);
       if (
@@ -1107,31 +1166,22 @@ export async function generateCompletions({
             ? currentModel
             : currentModel.modelId;
         try {
-          result = await callGenerateObject(currentModel);
-          costTrackingOptions.costTracking.addCall({
-            type: "other",
-            metadata: {
-              ...costTrackingOptions.metadata,
-              gcDetails: "generateObject fallback",
-              gcModel: modelId,
-            },
-            tokens: {
-              input: result.usage?.inputTokens ?? 0,
-              output: result.usage?.outputTokens ?? 0,
-            },
-            model: modelId,
-            cost: calculateCost(
-              modelId,
-              result.usage?.inputTokens ?? 0,
-              result.usage?.outputTokens ?? 0,
-            ),
-          });
+          result = await generateObjectWithUsage(
+            currentModel,
+            "generateObject fallback",
+          );
         } catch (retryError: unknown) {
           lastError = toError(retryError);
           logger.error("Failed with fallback model", {
             originalError: lastError.message,
             model: modelId,
           });
+          if (
+            NoObjectGeneratedError.isInstance(retryError) &&
+            retryError.finishReason === "length"
+          ) {
+            throw new Error(OUTPUT_LIMIT_MESSAGE, { cause: retryError });
+          }
           throw lastError;
         }
       } else if (NoObjectGeneratedError.isInstance(error)) {

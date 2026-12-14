@@ -249,7 +249,12 @@ ${escapePromptTags(indexedLines)}
       type: "other",
       metadata: { feature: "query", model: modelName },
       model: modelName,
-      cost: calculateCost(directQuoteModel.pricedAs, inputTokens, outputTokens),
+      cost: calculateCost(
+        directQuoteModel.pricedAs,
+        inputTokens,
+        outputTokens,
+        result.usage?.inputTokenDetails?.cacheReadTokens,
+      ),
       tokens: { input: inputTokens, output: outputTokens },
     });
 
@@ -393,7 +398,12 @@ ${escapePromptTags(fitted.text)}
         type: "other",
         metadata: { feature: "query", model: name },
         model: name,
-        cost: calculateCost(name, inputTokens, outputTokens),
+        cost: calculateCost(
+          name,
+          inputTokens,
+          outputTokens,
+          result.usage?.inputTokenDetails?.cacheReadTokens,
+        ),
         tokens: { input: inputTokens, output: outputTokens },
       });
 
