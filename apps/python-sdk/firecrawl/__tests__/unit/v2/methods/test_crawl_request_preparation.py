@@ -209,18 +209,18 @@ class TestCrawlRequestPreparation:
             skip_tls_verification=True,
             remove_base64_images=False
         )
-        
+
         request = CrawlRequest(
             url="https://example.com",
             scrape_options=scrape_opts
         )
-        
+
         data = _prepare_crawl_request(request)
-        
+
         # Check that scrapeOptions is present and converted
         assert "scrapeOptions" in data
         scrape_data = data["scrapeOptions"]
-        
+
         # Check all conversions are working
         assert "includeTags" in scrape_data
         assert "excludeTags" in scrape_data
@@ -228,7 +228,7 @@ class TestCrawlRequestPreparation:
         assert "waitFor" in scrape_data
         assert "skipTlsVerification" in scrape_data
         assert "removeBase64Images" in scrape_data
-        
+
         # Check that snake_case fields are not present
         assert "include_tags" not in scrape_data
         assert "exclude_tags" not in scrape_data
@@ -237,4 +237,86 @@ class TestCrawlRequestPreparation:
         assert "skip_tls_verification" not in scrape_data
         assert "remove_base64_images" not in scrape_data
         assert "raw_html" not in scrape_data
-        assert "screenshot_full_page" not in scrape_data 
+        assert "screenshot_full_page" not in scrape_data
+
+    def test_max_concurrency_none_excluded(self):
+        """Test that max_concurrency=None is not included in the payload."""
+        request = CrawlRequest(
+            url="https://example.com",
+            max_concurrency=None
+        )
+
+        data = _prepare_crawl_request(request)
+
+        # maxConcurrency should not be in the payload when None
+        assert "maxConcurrency" not in data
+        assert "max_concurrency" not in data
+
+    def test_max_concurrency_not_provided_excluded(self):
+        """Test that max_concurrency is excluded when not provided (default None)."""
+        request = CrawlRequest(url="https://example.com")
+
+        data = _prepare_crawl_request(request)
+
+        # maxConcurrency should not be in the payload when not provided
+        assert "maxConcurrency" not in data
+        assert "max_concurrency" not in data
+
+    def test_max_concurrency_value_included(self):
+        """Test that max_concurrency is included as camelCase when provided with a value."""
+        request = CrawlRequest(
+            url="https://example.com",
+            max_concurrency=5
+        )
+
+        data = _prepare_crawl_request(request)
+
+        # maxConcurrency should be in the payload as camelCase
+        assert "maxConcurrency" in data
+        assert "max_concurrency" not in data
+        assert data["maxConcurrency"] == 5
+
+    def test_max_concurrency_zero_value(self):
+        """Test that max_concurrency=0 is included (0 is a valid value, not falsy like None)."""
+        request = CrawlRequest(
+            url="https://example.com",
+            max_concurrency=0
+        )
+
+        data = _prepare_crawl_request(request)
+
+        # maxConcurrency should be in the payload with value 0
+        assert "maxConcurrency" in data
+        assert "max_concurrency" not in data
+        assert data["maxConcurrency"] == 0
+
+    def test_max_concurrency_large_value(self):
+        """Test that large max_concurrency values work correctly."""
+        request = CrawlRequest(
+            url="https://example.com",
+            max_concurrency=100
+        )
+
+        data = _prepare_crawl_request(request)
+
+        assert "maxConcurrency" in data
+        assert data["maxConcurrency"] == 100
+
+    def test_max_concurrency_with_other_options(self):
+        """Test that max_concurrency works alongside other crawl options."""
+        request = CrawlRequest(
+            url="https://example.com",
+            limit=100,
+            max_discovery_depth=5,
+            max_concurrency=10,
+            prompt="Extract all data"
+        )
+
+        data = _prepare_crawl_request(request)
+
+        # All fields should be present
+        assert data["url"] == "https://example.com"
+        assert data["limit"] == 100
+        assert data["maxDiscoveryDepth"] == 5
+        assert data["maxConcurrency"] == 10
+        assert data["prompt"] == "Extract all data" 
