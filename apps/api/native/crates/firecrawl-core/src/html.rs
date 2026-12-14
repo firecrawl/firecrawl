@@ -453,12 +453,11 @@ static HEADING_ANCESTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile("h1, h2, h3, h4, h5, h6").ok());
 
 static PROTECTED_CONTENT_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
-  Selectors::compile("main, article, [role=\"main\"], .entry-content, .post-body").ok()
+  Selectors::compile("main, article, [role=\"main\" i], .entry-content, .post-body").ok()
 });
 
-static PROTECTED_PAGE_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
-  Selectors::compile("main, [role=\"main\"], .entry-content, .post-body, h1").ok()
-});
+static PROTECTED_PAGE_SELECTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile("main, [role=\"main\" i], .entry-content, .post-body").ok());
 
 static MATH_OR_CODE_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
   Selectors::compile(
@@ -468,12 +467,12 @@ static MATH_OR_CODE_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
 });
 
 static BOILERPLATE_SECTION_PROTECTED: LazyLock<Option<Selectors>> =
-  LazyLock::new(|| Selectors::compile("h1, article, main, pre, table, [role=\"main\"]").ok());
+  LazyLock::new(|| Selectors::compile("h1, article, main, pre, table, [role=\"main\" i]").ok());
 
 static EXCLUDE_ALWAYS_CHROME_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
   Selectors::compile(concat!(
-    "tool-tip, [role=\"alertdialog\"], [role=\"tooltip\"], [role=\"search\"], ",
-    "[role=\"menu\"], [role=\"menubar\"], [role=\"toolbar\"], ",
+    "tool-tip, [role=\"alertdialog\" i], [role=\"tooltip\" i], [role=\"search\" i], ",
+    "[role=\"menu\" i], [role=\"menubar\" i], [role=\"toolbar\" i], ",
     "#onetrust-consent-sdk, #onetrust-banner-sdk, #CybotCookiebotDialog, ",
     "#truste-consent-track, #consent_blackbar, #osano-cm-window, ",
     ".cky-consent-container, .cky-modal, .cky-preference-center, ",
@@ -1617,7 +1616,7 @@ fn detach_compiled(
 fn has_outside_force_include(body: &NodeRef, target: &NodeRef) -> bool {
   FORCE_INCLUDE_SELECTORS.as_ref().is_some_and(|s| {
     body
-      .descendants()
+      .inclusive_descendants()
       .elements()
       .any(|el| s.matches(&el) && !el.as_node().inclusive_ancestors().any(|a| a == *target))
   })
@@ -1659,10 +1658,12 @@ fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
     return;
   };
   let body_node = body.as_node();
-  if MAIN_CONTENT_ROOT_SELECTORS
-    .as_ref()
-    .is_some_and(|s| body_node.descendants().elements().any(|el| s.matches(&el)))
-  {
+  if MAIN_CONTENT_ROOT_SELECTORS.as_ref().is_some_and(|s| {
+    body_node
+      .inclusive_descendants()
+      .elements()
+      .any(|el| s.matches(&el))
+  }) {
     return;
   }
 
@@ -1672,7 +1673,7 @@ fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
   }
 
   let mut scoped_to_main = false;
-  let main_candidate = ["main", "[role=\"main\"]"]
+  let main_candidate = ["main", "[role=\"main\" i]"]
     .iter()
     .flat_map(|sel| {
       document
@@ -1846,11 +1847,21 @@ fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
 
   detach_where(document, "button", |btn| {
     let node = btn.as_node();
+    let btn_len = non_ws_len(node);
+    let is_heading_only_button = btn_len > 0
+      && HEADING_ANCESTORS.as_ref().is_some_and(|s| {
+        node
+          .ancestors()
+          .elements()
+          .find(|a| s.matches(a))
+          .is_some_and(|h| non_ws_len(h.as_node()) == btn_len)
+      });
     has_ancestor_tag(node, "pre")
       || has_ancestor_matching(btn, &MAIN_CONTENT_ROOT_SELECTORS)
       || matches_self_or_descendant(btn, &FORCE_INCLUDE_SELECTORS)
       || matches_self_or_descendant(btn, &HEADING_ANCESTORS)
-      || non_ws_len(node) > 150
+      || is_heading_only_button
+      || btn_len > 150
   });
 
   let body_total_len = body_non_ws_len(document);
@@ -3492,7 +3503,9 @@ mod tests {
   fn strips_chrome_hidden_dom_controls_and_boilerplate_while_keeping_tabs_diagrams_and_math() {
     let html = r##"<html><body>
       <div id="onetrust-consent-sdk" role="dialog">Cookie Preferences</div>
-      <div role="search"><input type="text" value="q" /><button>Go</button></div>
+      <div role="SEARCH"><input type="text" value="q" /><button>Go</button></div>
+      <h2><button>FAQ Accordion Heading</button></h2>
+      <h2>Section <button>Copy</button></h2>
       <div hidden>Hidden banner</div>
       <div style="display: none">Inline hidden banner</div>
       <div aria-hidden="true">Aria hidden banner</div>
@@ -3518,6 +3531,7 @@ mod tests {
     let out = transform(html, true);
     for keep in [
       "Primary guide text",
+      "FAQ Accordion Heading",
       "Tailwind sidebar token kept",
       "Hidden flag details.",
       "Inactive tab panel.",
@@ -3543,6 +3557,7 @@ mod tests {
       "icon-noise",
       "<input",
       "Go</button>",
+      "Copy</button>",
     ] {
       assert!(!out.contains(drop), "unexpected {drop:?} in {out:?}");
     }
@@ -3586,7 +3601,7 @@ mod tests {
     assert!(!out_role_main.contains("Site"));
 
     let forced_outside = format!(
-      "<html><body><main><p>{long_prose}</p></main><div id=\"main\"><p>Force included sibling</p></div></body></html>"
+      "<html><body id=\"main\"><main><p>{long_prose}</p></main><div><p>Force included sibling</p></div></body></html>"
     );
     assert!(transform(&forced_outside, true).contains("Force included sibling"));
 
