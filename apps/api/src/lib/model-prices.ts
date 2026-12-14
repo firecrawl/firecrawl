@@ -22427,8 +22427,8 @@ export const modelPrices = {
     supported_output_modalities: ["text", "audio"],
   },
   // Meta Model API pricing: https://dev.meta.ai/docs/pricing-rate-limits
-  // muse-ember-1.0 bills >200K input tokens at 3x ($0.30/1M in, $1.50/1M out);
-  // calculateCost in llmExtract.ts applies that tier.
+  // muse-ember-1.0 bills >200K input tokens at long-context rates ($0.30/1M in,
+  // $1.50/1M out, $0.012/1M cached).
   "muse-ember-1.0": {
     max_tokens: 524_288,
     max_input_tokens: 1_048_576,
@@ -22436,6 +22436,9 @@ export const modelPrices = {
     input_cost_per_token: 1e-7,
     output_cost_per_token: 5e-7,
     cache_read_input_token_cost: 4e-9,
+    input_cost_per_token_above_200k_tokens: 3e-7,
+    output_cost_per_token_above_200k_tokens: 1.5e-6,
+    cache_read_input_token_cost_above_200k_tokens: 1.2e-8,
     litellm_provider: "meta",
     mode: "chat",
     supports_function_calling: true,

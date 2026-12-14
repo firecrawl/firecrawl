@@ -497,33 +497,56 @@ describe("performLLMExtract empty-result handling", () => {
 });
 
 describe("Muse Ember pricing and limits", () => {
-  it("exposes context and output limits for muse-ember-1.0 and muse-ember-1.1", () => {
+  it("exposes context, output limits, and >200K tier fields in modelPrices", () => {
     for (const id of ["muse-ember-1.0", "muse-ember-1.1"]) {
       const entry = modelPriceByName.get(id);
       expect(entry).toBeDefined();
       expect(entry?.max_input_tokens).toBe(1_048_576);
       expect(entry?.max_output_tokens).toBe(524_288);
     }
+    const ember10 = modelPriceByName.get("muse-ember-1.0");
+    expect(ember10?.input_cost_per_token_above_200k_tokens).toBe(3e-7);
+    expect(ember10?.output_cost_per_token_above_200k_tokens).toBe(1.5e-6);
+    expect(ember10?.cache_read_input_token_cost_above_200k_tokens).toBe(1.2e-8);
   });
 
-  it("prices muse-ember-1.0 across standard (<=200K) and long-context (>200K) tiers", () => {
+  it("prices muse-ember-1.0 across standard (<=200K) and long-context (>200K) tiers including cached input", () => {
     expect(calculateCost("muse-ember-1.0", 200_000, 10_000)).toBeCloseTo(
       0.025,
       9,
     );
+    expect(
+      calculateCost("muse-ember-1.0", 200_000, 10_000, 100_000),
+    ).toBeCloseTo(
+      (100_000 * 0.1 + 100_000 * 0.004 + 10_000 * 0.5) / 1_000_000,
+      9,
+    );
     expect(calculateCost("meta/muse-ember-1.0", 200_001, 10_000)).toBeCloseTo(
-      (200_001 / 1_000_000) * 0.3 + (10_000 / 1_000_000) * 1.5,
+      (200_001 * 0.3 + 10_000 * 1.5) / 1_000_000,
+      9,
+    );
+    expect(
+      calculateCost("meta/muse-ember-1.0", 250_000, 10_000, 150_000),
+    ).toBeCloseTo(
+      (100_000 * 0.3 + 150_000 * 0.012 + 10_000 * 1.5) / 1_000_000,
+      9,
+    );
+    // Clamps cached input tokens to [0, inputTokens].
+    expect(calculateCost("muse-ember-1.0", 100_000, 0, 500_000)).toBeCloseTo(
+      (100_000 * 0.004) / 1_000_000,
       9,
     );
   });
 
-  it("prices muse-ember-1.1 at flat rates across context lengths", () => {
+  it("prices muse-ember-1.1 at flat rates across context lengths including cached input", () => {
     expect(calculateCost("muse-ember-1.1", 100_000, 10_000)).toBeCloseTo(
       0.0105,
       9,
     );
-    expect(calculateCost("muse-ember-1.1", 300_000, 10_000)).toBeCloseTo(
-      0.0245,
+    expect(
+      calculateCost("muse-ember-1.1", 300_000, 10_000, 200_000),
+    ).toBeCloseTo(
+      (100_000 * 0.07 + 200_000 * 0.002 + 10_000 * 0.35) / 1_000_000,
       9,
     );
   });
