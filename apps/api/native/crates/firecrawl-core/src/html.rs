@@ -1141,21 +1141,29 @@ fn lang_from_url(url: &Url) -> String {
 }
 
 fn el_lang(el: &ElementData) -> Option<String> {
-  el.attributes
-    .borrow()
-    .get("class")?
-    .split_whitespace()
-    .find_map(|part| {
-      let lower = part.to_ascii_lowercase();
-      ["language-", "lang-", "brush:"].iter().find_map(|prefix| {
-        let lang = lower.strip_prefix(prefix)?.trim_matches(';');
-        (!lang.is_empty()
-          && lang
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-        .then(|| lang.to_string())
-      })
-    })
+  let attrs = el.attributes.borrow();
+  let mut parts = attrs.get("class")?.split_whitespace();
+  while let Some(part) = parts.next() {
+    let lower = part.to_ascii_lowercase();
+    let candidate = if lower == "brush:" {
+      parts.next().map(|next| next.to_ascii_lowercase())
+    } else {
+      ["language-", "lang-", "brush:"]
+        .iter()
+        .find_map(|prefix| lower.strip_prefix(prefix).map(str::to_string))
+    };
+    if let Some(raw) = candidate {
+      let lang = raw.trim_matches(';');
+      if !lang.is_empty()
+        && lang
+          .chars()
+          .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+      {
+        return Some(lang.to_string());
+      }
+    }
+  }
+  None
 }
 
 fn replace_with_pre(target: &NodeRef, code_text: &str, lang: &str) -> Option<NodeRef> {
@@ -1380,7 +1388,7 @@ fn normalize_code_blocks(document: &NodeRef, url: &Url) {
       }
     }
 
-    if matched_rows >= 2 && matched_rows * 10 >= trs.len() * 7 {
+    if matched_rows >= 2 && matched_rows == trs.len() {
       if lang.is_empty() {
         lang = lang_from_url(url);
       }
@@ -2922,12 +2930,12 @@ mod tests {
         "<table",
       ),
       (
-        r#"<html><body><table><tr>
+        r#"<html><body><table class="brush: js; toolbar: false;"><tr>
           <td class="gutter"><div class="line">01</div><div class="line">02</div></td>
           <td class="code"><div class="line">let x = 1;</div><div class="line">&nbsp;&nbsp;return x;</div></td>
         </tr></table></body></html>"#,
         "https://example.com/post",
-        "<pre><code>let x = 1;\n  return x;</code></pre>",
+        "<pre><code class=\"language-js\">let x = 1;\n  return x;</code></pre>",
         "<table",
       ),
       (
@@ -2967,5 +2975,13 @@ mod tests {
 
     let data_table = "<html><body><table><tr><td>Key</td><td>Value</td></tr><tr><td>A</td><td>1</td></tr></table></body></html>";
     assert!(transform(data_table, true).contains("<table"));
+
+    let partial = r#"<html><body><table>
+      <tr><td data-line-number="1"></td><td class="code">a();</td></tr>
+      <tr><td data-line-number="2"></td><td class="code">b();</td></tr>
+      <tr><td colspan="2">kept summary row</td></tr>
+    </table></body></html>"#;
+    let out_partial = transform(partial, true);
+    assert!(out_partial.contains("<table") && out_partial.contains("kept summary row"));
   }
 }
