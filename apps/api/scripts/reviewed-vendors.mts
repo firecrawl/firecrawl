@@ -115,6 +115,10 @@ export const HOSTS = {
   "example.com": ["not a vendor", "placeholder result URL"],
   "firecrawl.dev": ["not a vendor", "Firecrawl link in user-facing messages"],
   "html.duckduckgo.com": ["duckduckgo", "default search provider"],
+  "maas-api.cn-huabei-1.xf-yun.com": [
+    "openai",
+    "selects Chat Completions when OPENAI_BASE_URL points to SparkMaaS",
+  ],
   "parse.firecrawl.dev": [
     "not a vendor",
     "synthetic URL naming an uploaded file, never fetched",
