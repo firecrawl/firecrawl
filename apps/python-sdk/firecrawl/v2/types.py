@@ -2615,6 +2615,7 @@ class SearchRequest(BaseModel):
     domain_tools: Optional[bool] = Field(default=None, alias="domainTools")
     tool_detail: Optional[Literal["compact", "summary", "full"]] = Field(default=None, alias="toolDetail")
     sources: Optional[List[SourceOption]] = None
+    lane: Optional[Literal["instant", "ultra"]] = None
     enrichment: Optional[bool] = None
     categories: Optional[List[CategoryOption]] = None
     include_domains: Optional[List[str]] = None

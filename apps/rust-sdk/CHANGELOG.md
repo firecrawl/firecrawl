@@ -1,5 +1,16 @@
 ## CHANGELOG
 
+## [Unreleased]
+
+### Added
+
+- `SearchOptions::lane` picks the search lane (`SearchLane::Instant` or
+  `SearchLane::Ultra`).
+
+### Deprecated
+
+- `SearchOptions::enrichment`. Use `lane`.
+
 ## [2.24.0] - 2026-12-13
 
 ### Added
