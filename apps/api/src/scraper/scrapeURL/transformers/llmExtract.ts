@@ -497,6 +497,21 @@ const modelCosts: ReadonlyMap<string, ModelCost> = new Map<string, ModelCost>([
 
 const warnedUnpricedModels = new Set<string>();
 
+function buildModelCost(
+  inputCost: number,
+  outputCost: number,
+  cacheReadCost: number | undefined,
+): ModelCost {
+  const cost: ModelCost = {
+    input_cost: inputCost,
+    output_cost: outputCost,
+  };
+  if (cacheReadCost !== undefined) {
+    cost.cache_read_cost = cacheReadCost;
+  }
+  return cost;
+}
+
 function lookupModelCost(
   model: string,
   inputTokens: number,
@@ -517,9 +532,11 @@ function lookupModelCost(
         typeof price?.cache_read_input_token_cost === "number"
           ? price.cache_read_input_token_cost * 1_000_000
           : undefined;
-      return cacheReadCost !== undefined
-        ? { ...cost, cache_read_cost: cacheReadCost }
-        : cost;
+      return buildModelCost(
+        cost.input_cost,
+        cost.output_cost,
+        cacheReadCost ?? cost.cache_read_cost,
+      );
     }
   }
   for (const id of candidates) {
@@ -538,13 +555,11 @@ function lookupModelCost(
           : typeof price.cache_read_input_token_cost === "number"
             ? price.cache_read_input_token_cost * 1_000_000
             : undefined;
-      return {
-        input_cost: price.input_cost_per_token_above_200k_tokens * 1_000_000,
-        output_cost: price.output_cost_per_token_above_200k_tokens * 1_000_000,
-        ...(cacheReadCost !== undefined
-          ? { cache_read_cost: cacheReadCost }
-          : {}),
-      };
+      return buildModelCost(
+        price.input_cost_per_token_above_200k_tokens * 1_000_000,
+        price.output_cost_per_token_above_200k_tokens * 1_000_000,
+        cacheReadCost,
+      );
     }
     if (
       typeof price.input_cost_per_token === "number" &&
@@ -554,13 +569,11 @@ function lookupModelCost(
         typeof price.cache_read_input_token_cost === "number"
           ? price.cache_read_input_token_cost * 1_000_000
           : undefined;
-      return {
-        input_cost: price.input_cost_per_token * 1_000_000,
-        output_cost: price.output_cost_per_token * 1_000_000,
-        ...(cacheReadCost !== undefined
-          ? { cache_read_cost: cacheReadCost }
-          : {}),
-      };
+      return buildModelCost(
+        price.input_cost_per_token * 1_000_000,
+        price.output_cost_per_token * 1_000_000,
+        cacheReadCost,
+      );
     }
   }
   return undefined;
@@ -1125,6 +1138,9 @@ export async function generateCompletions({
             inputTokens?: number;
             outputTokens?: number;
             totalTokens?: number;
+            inputTokenDetails?: {
+              cacheReadTokens?: number;
+            };
           };
         }
       | undefined;
