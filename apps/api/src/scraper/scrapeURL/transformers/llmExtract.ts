@@ -552,9 +552,7 @@ function lookupModelCost(
       const cacheReadCost =
         typeof price.cache_read_input_token_cost_above_200k_tokens === "number"
           ? price.cache_read_input_token_cost_above_200k_tokens * 1_000_000
-          : typeof price.cache_read_input_token_cost === "number"
-            ? price.cache_read_input_token_cost * 1_000_000
-            : undefined;
+          : undefined;
       return buildModelCost(
         price.input_cost_per_token_above_200k_tokens * 1_000_000,
         price.output_cost_per_token_above_200k_tokens * 1_000_000,
@@ -591,7 +589,7 @@ export function calculateCost(
     modelCost = buildModelCost(
       inputTokens <= 200_000 ? 1.25 : 2.5,
       inputTokens <= 200_000 ? 10.0 : 15.0,
-      modelCost?.cache_read_cost,
+      modelCost?.cache_read_cost ?? (inputTokens <= 200_000 ? 0.3125 : 0.625),
     );
   }
 
