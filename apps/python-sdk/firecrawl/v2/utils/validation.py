@@ -57,23 +57,7 @@ def normalize_schema_for_openai(schema: Any) -> Any:
             visited.discard(obj_id)
             return normalized
 
-        if "$defs" in normalized:
-            defs = normalized.pop("$defs")
-            processed_rest = {}
-            
-            for key, value in normalized.items():
-                if isinstance(value, dict) and "$ref" not in value:
-                    processed_rest[key] = normalize_object(value)
-                else:
-                    processed_rest[key] = value
-            
-            normalized_defs = {}
-            for key, value in defs.items():
-                normalized_defs[key] = normalize_object(value)
-            
-            result = {**processed_rest, "$defs": normalized_defs}
-            visited.discard(obj_id)
-            return result
+        defs = normalized.pop("$defs", None)
 
         if (normalized.get("type") == "object" and 
             "properties" in normalized and 
@@ -99,6 +83,9 @@ def normalize_schema_for_openai(schema: Any) -> Any:
                 normalized[key] = normalize_object(value)
             elif isinstance(value, list):
                 normalized[key] = [normalize_object(item) if isinstance(item, dict) else item for item in value]
+
+        if isinstance(defs, dict):
+            normalized["$defs"] = {key: normalize_object(value) for key, value in defs.items()}
 
         visited.discard(obj_id)
         return normalized

@@ -425,6 +425,37 @@ class TestV1NormalizeSchemaForOpenAI(unittest.TestCase):
         result = self.app._normalize_schema_for_openai("string")
         self.assertEqual(result, "string")
 
+    def test_normalize_root_with_defs(self):
+        """Test root-level additionalProperties, required, and list values are normalized when $defs is present."""
+        schema = {
+            "$defs": {
+                "Node": {
+                    "type": "object",
+                    "properties": {"id": {"type": "string"}},
+                    "required": ["id", "ghost_def_field"],
+                    "additionalProperties": True,
+                }
+            },
+            "type": "object",
+            "properties": {"child": {"$ref": "#/$defs/Node"}},
+            "required": ["child", "ghost_root_field"],
+            "additionalProperties": True,
+            "anyOf": [
+                {
+                    "type": "object",
+                    "properties": {"label": {"type": "string"}},
+                    "additionalProperties": True,
+                }
+            ],
+        }
+        result = self.app._normalize_schema_for_openai(schema)
+        self.assertNotIn("additionalProperties", result)
+        self.assertEqual(result["required"], ["child"])
+        self.assertNotIn("additionalProperties", result["anyOf"][0])
+        self.assertNotIn("additionalProperties", result["$defs"]["Node"])
+        self.assertEqual(result["$defs"]["Node"]["required"], ["id"])
+        self.assertEqual(list(result.keys())[-1], "$defs")
+
 
 class TestV1ValidateSchemaForOpenAI(unittest.TestCase):
     """Tests for _validate_schema_for_openai method in V1FirecrawlApp."""
@@ -1136,15 +1167,8 @@ class TestV1RecursionStressTests(unittest.TestCase):
         # additionalProperties: true should be removed
         self.assertNotIn("additionalProperties", node_def)
     
-    def test_required_fields_cleanup_limitation_with_defs(self):
-        """
-        Test documenting current limitation: required field cleanup doesn't happen 
-        at root level when $defs is present due to early return in normalization.
-        
-        This test documents the current behavior - if this is considered a bug,
-        the implementation should be fixed to cleanup required fields at root level
-        even when $defs is present.
-        """
+    def test_required_fields_cleanup_with_defs(self):
+        """Test that required field cleanup happens at root level even when $defs is present."""
         schema = {
             "type": "object",
             "properties": {
@@ -1164,13 +1188,9 @@ class TestV1RecursionStressTests(unittest.TestCase):
         
         result = self.app._normalize_schema_for_openai(schema)
         
-        # Current behavior: required is NOT cleaned at root when $defs present
-        # This is because the code returns early when processing $defs
         self.assertIn("required", result)
-        # Documents current behavior - includes invalid field
-        self.assertIn("nonexistent_field", result["required"])
-        
-        # Note: If this behavior should change, update both the code and this test
+        self.assertEqual(result["required"], ["name", "child"])
+        self.assertNotIn("nonexistent_field", result["required"])
     
     def test_same_object_referenced_multiple_times(self):
         """Test that the same object referenced multiple times is handled correctly."""

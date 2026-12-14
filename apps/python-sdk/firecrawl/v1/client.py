@@ -3089,19 +3089,7 @@ class V1FirecrawlApp:
                 visited.discard(obj_id)
                 return normalized
 
-            if "$defs" in normalized:
-                defs = normalized.pop("$defs")
-                processed_rest = {}
-                
-                for key, value in normalized.items():
-                    if (isinstance(value, dict) and "$ref" not in value):
-                        processed_rest[key] = normalize_object(value)
-                    else:
-                        processed_rest[key] = value
-                
-                result = {**processed_rest, "$defs": {k: normalize_object(v) for k, v in defs.items()}}
-                visited.discard(obj_id)
-                return result
+            defs = normalized.pop("$defs", None)
 
             # Only remove additionalProperties when it's explicitly True
             if (normalized.get("type") == "object" and 
@@ -3130,6 +3118,9 @@ class V1FirecrawlApp:
                 elif isinstance(value, list):
                     # Handle arrays that might contain schema objects
                     normalized[key] = [normalize_object(item) if isinstance(item, dict) else item for item in value]
+
+            if isinstance(defs, dict):
+                normalized["$defs"] = {k: normalize_object(v) for k, v in defs.items()}
 
             visited.discard(obj_id)
             return normalized
