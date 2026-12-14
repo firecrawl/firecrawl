@@ -588,10 +588,11 @@ export function calculateCost(
   let modelCost = lookupModelCost(model, inputTokens);
   //gemini-2.5-pro-exp-03-25 pricing
   if (model.includes("gemini-2.5-pro")) {
-    modelCost =
-      inputTokens <= 200_000
-        ? { input_cost: 1.25, output_cost: 10.0 }
-        : { input_cost: 2.5, output_cost: 15.0 };
+    modelCost = buildModelCost(
+      inputTokens <= 200_000 ? 1.25 : 2.5,
+      inputTokens <= 200_000 ? 10.0 : 15.0,
+      modelCost?.cache_read_cost,
+    );
   }
 
   if (!modelCost) {

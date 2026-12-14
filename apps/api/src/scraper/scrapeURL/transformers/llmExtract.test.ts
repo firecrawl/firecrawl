@@ -550,4 +550,10 @@ describe("Muse Ember pricing and limits", () => {
       9,
     );
   });
+
+  it("preserves cache_read_cost in the gemini-2.5-pro tier override", () => {
+    expect(
+      calculateCost("gemini/gemini-2.5-pro-preview-03-25", 100_000, 0, 50_000),
+    ).toBeCloseTo((50_000 * 1.25 + 50_000 * 0.3125) / 1_000_000, 9);
+  });
 });
