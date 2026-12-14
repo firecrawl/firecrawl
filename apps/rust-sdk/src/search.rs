@@ -34,6 +34,7 @@ pub struct SearchOptions {
     pub lane: Option<SearchLane>,
 
     /// Deprecated: use `lane`.
+    #[deprecated(note = "use `lane`")]
     pub enrichment: Option<bool>,
 
     /// Enable Alexandria domain-tool discovery (send alongside `sources: ["alexandria"]`).
