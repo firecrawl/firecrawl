@@ -1,6 +1,8 @@
 # Firecrawl Local
 
-Firecrawl Local is one binary that scrapes, crawls and maps websites from your own machine. It turns pages into clean markdown, plugs into AI agents as an MCP server, and serves the Firecrawl v2 API on localhost, so code written for Firecrawl runs against it unchanged. There is no database, queue or container to run.
+Firecrawl is the knowledge infrastructure to make your agents smarter. It connects your agents to the web, and to Alexandria, our library of everything else. On the web, your agent can search, read any page and act on it. In Alexandria, it calls data providers for company filings, court records, research papers and more, and gets the answer from the source. It's one account and one key, and it works in the tools you already use.
+
+Firecrawl Local is the part you run yourself. It's one binary that scrapes, crawls and maps websites from your own machine. It turns pages into clean markdown, plugs into AI agents as an MCP server, and serves the Firecrawl v2 API on localhost, so code written for Firecrawl runs against it unchanged. There is no database, queue or container to run.
 
 Pages are fetched and cleaned on your machine with the same cleaning code the Firecrawl API uses. Search, pages that refuse your machine, and Alexandria data providers go to [Firecrawl Cloud](#what-runs-where), which you can turn off.
 
@@ -242,10 +244,10 @@ cd apps/local
 cargo test
 ```
 
-Firecrawl Local compiles the HTML cleaning code in `apps/api/native/src` directly, so a change there changes both the API and Firecrawl Local.
+Firecrawl Local shares the `firecrawl-core` crate with the API and builds it without Node bindings.
 
 ### Releases
 
 `.github/workflows/publish-local.yml` publishes the crate to crates.io when the version in `Cargo.toml` on `main` is newer than the published one, so a release is a version bump. It uses trusted publishing, and the publish step waits for approval in the `release` environment.
 
-A crate on crates.io cannot reach `apps/api/native/src`, so `scripts/vendor-native.sh` copies the shared code into `src/native` before packaging. `build.rs` uses that copy only when the repository's files are missing, so a build inside the repository always uses the shared files.
+A crate on crates.io cannot depend on the unpublished `firecrawl-core` crate, so `scripts/vendor-native.sh` copies the shared modules into `src/native` and replaces the path dependency in place before packaging. Run the script in a disposable checkout to avoid changing normal repository builds.

@@ -32,6 +32,7 @@ function prepareSearchPayload(req: SearchRequest): Record<string, unknown> {
   if (req.toolDetail != null) payload.toolDetail = req.toolDetail;
   if (req.domainTools != null) payload.domainTools = req.domainTools;
   if (req.sources) payload.sources = req.sources;
+  if (req.enrichment != null) payload.enrichment = req.enrichment;
   if (req.categories) payload.categories = req.categories;
   if (req.includeDomains) payload.includeDomains = req.includeDomains;
   if (req.excludeDomains) payload.excludeDomains = req.excludeDomains;
@@ -111,6 +112,7 @@ export async function search(
       out.images = transformArray<SearchResultImages>(data.images);
     if (data.tools) out.tools = data.tools;
     if (data.skills) out.skills = data.skills;
+    if (data.additionalResults) out.additionalResults = data.additionalResults;
     Object.defineProperty(out, "data", {
       get() {
         const parts: string[] = [];
@@ -122,9 +124,11 @@ export async function search(
           parts.push(`.tools (${out.tools.length} results)`);
         if (out.skills?.length)
           parts.push(`.skills (${out.skills.length} results)`);
+        if (out.additionalResults?.length)
+          parts.push(`.additionalResults (${out.additionalResults.length} results)`);
         const available = parts.length
           ? parts.join(", ")
-          : ".web, .news, .images, .tools, or .skills";
+          : ".web, .news, .images, .tools, .skills, or .additionalResults";
         throw new Error(
           `SearchData has no '.data'. Results are grouped by source: ${available}`,
         );
