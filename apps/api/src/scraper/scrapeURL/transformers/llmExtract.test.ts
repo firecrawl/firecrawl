@@ -17,6 +17,8 @@ vi.mock("../lib/jsonExtract", async importOriginal => {
 });
 
 import {
+  calculateCost,
+  modelPriceByName,
   performCleanContent,
   performLLMExtract,
   performSummary,
@@ -490,6 +492,39 @@ describe("performLLMExtract empty-result handling", () => {
     expect(result.json).toBeNull();
     expect(result.warning).toContain(
       "JSON extraction did not produce a result",
+    );
+  });
+});
+
+describe("Muse Ember pricing and limits", () => {
+  it("exposes context and output limits for muse-ember-1.0 and muse-ember-1.1", () => {
+    for (const id of ["muse-ember-1.0", "muse-ember-1.1"]) {
+      const entry = modelPriceByName.get(id);
+      expect(entry).toBeDefined();
+      expect(entry?.max_input_tokens).toBe(1_048_576);
+      expect(entry?.max_output_tokens).toBe(524_288);
+    }
+  });
+
+  it("prices muse-ember-1.0 across standard (<=200K) and long-context (>200K) tiers", () => {
+    expect(calculateCost("muse-ember-1.0", 200_000, 10_000)).toBeCloseTo(
+      0.025,
+      9,
+    );
+    expect(calculateCost("meta/muse-ember-1.0", 200_001, 10_000)).toBeCloseTo(
+      (200_001 / 1_000_000) * 0.3 + (10_000 / 1_000_000) * 1.5,
+      9,
+    );
+  });
+
+  it("prices muse-ember-1.1 at flat rates across context lengths", () => {
+    expect(calculateCost("muse-ember-1.1", 100_000, 10_000)).toBeCloseTo(
+      0.0105,
+      9,
+    );
+    expect(calculateCost("muse-ember-1.1", 300_000, 10_000)).toBeCloseTo(
+      0.0245,
+      9,
     );
   });
 });

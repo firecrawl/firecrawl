@@ -532,6 +532,14 @@ export function calculateCost(
         ? { input_cost: 1.25, output_cost: 10.0 }
         : { input_cost: 2.5, output_cost: 15.0 };
   }
+  // Meta Muse Ember 1.0 bills requests over 200K input tokens at long-context rates
+  // (https://dev.meta.ai/docs/pricing-rate-limits).
+  if (model === "muse-ember-1.0" || model.endsWith("/muse-ember-1.0")) {
+    modelCost =
+      inputTokens <= 200_000
+        ? { input_cost: 0.1, output_cost: 0.5 }
+        : { input_cost: 0.3, output_cost: 1.5 };
+  }
 
   if (!modelCost) {
     // Once per model per process: an unpriced model is a table gap, and every
