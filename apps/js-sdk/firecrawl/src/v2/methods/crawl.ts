@@ -10,10 +10,10 @@ import {
   SdkError,
 } from "../types";
 import { HttpClient } from "../utils/httpClient";
-import { ensureNoV1Options, ensureValidScrapeOptions } from "../utils/validation";
+import { ensureNoUnreadWaitLimit, ensureNoV1Options, ensureValidScrapeOptions } from "../utils/validation";
 import { normalizeAxiosError, throwForBadResponse, isRetryableError } from "../utils/errorHandler";
 import type { HttpClient as _Http } from "../utils/httpClient";
-import { fetchAllPages } from "../utils/pagination";
+import { fetchAllPages, followPages } from "../utils/pagination";
 
 export type CrawlRequest = CrawlOptions & {
   url: string;
@@ -195,10 +195,12 @@ export async function waitForCrawlCompletion(
   while (true) {
     if (signal?.aborted) throw abortReason(signal);
     try {
-      const status = await raceAbort(getCrawlStatus(http, jobId), signal);
+      const status = await raceAbort(getCrawlStatus(http, jobId, { autoPaginate: false }), signal);
       
       if (["completed", "failed", "cancelled"].includes(status.status)) {
-        return status;
+        if (!status.next) return status;
+        const { docs, next } = await raceAbort(followPages(http, status.next, status.data, undefined, signal), signal);
+        return { ...status, next, data: docs };
       }
     } catch (err: any) {
       if (signal?.aborted) throw abortReason(signal);
@@ -241,6 +243,7 @@ export async function crawl(
   timeout?: number,
   signal?: AbortSignal,
 ): Promise<CrawlJob> {
+  ensureNoUnreadWaitLimit(request, "crawl");
   if (signal?.aborted) throw abortReason(signal);
   const started = await startCrawl(http, request);
   try {
