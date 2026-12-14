@@ -244,12 +244,19 @@ ${escapePromptTags(indexedLines)}
     const elapsed = Date.now() - start;
     const inputTokens = result.usage?.inputTokens ?? 0;
     const outputTokens = result.usage?.outputTokens ?? 0;
+    const cachedInputTokens =
+      result.usage?.inputTokenDetails?.cacheReadTokens ?? 0;
 
     meta.costTracking.addCall({
       type: "other",
       metadata: { feature: "query", model: modelName },
       model: modelName,
-      cost: calculateCost(directQuoteModel.pricedAs, inputTokens, outputTokens),
+      cost: calculateCost(
+        directQuoteModel.pricedAs,
+        inputTokens,
+        outputTokens,
+        cachedInputTokens,
+      ),
       tokens: { input: inputTokens, output: outputTokens },
     });
 
@@ -388,12 +395,14 @@ ${escapePromptTags(fitted.text)}
       const elapsed = Date.now() - start;
       const inputTokens = result.usage?.inputTokens ?? 0;
       const outputTokens = result.usage?.outputTokens ?? 0;
+      const cachedInputTokens =
+        result.usage?.inputTokenDetails?.cacheReadTokens ?? 0;
 
       meta.costTracking.addCall({
         type: "other",
         metadata: { feature: "query", model: name },
         model: name,
-        cost: calculateCost(name, inputTokens, outputTokens),
+        cost: calculateCost(name, inputTokens, outputTokens, cachedInputTokens),
         tokens: { input: inputTokens, output: outputTokens },
       });
 
