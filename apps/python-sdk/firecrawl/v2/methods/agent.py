@@ -183,19 +183,19 @@ def wait_agent(
     poll_interval: int = 2,
     timeout: Optional[int] = None,
 ) -> AgentResponse:
-    deadline = time.time() + timeout if timeout is not None else None
+    deadline = time.monotonic() + timeout if timeout is not None else None
     while True:
         status = get_agent_status(client, job_id)
         if status.status in ("completed", "failed", "cancelled"):
             return status
         delay = max(1, poll_interval)
         if deadline is not None:
-            remaining = deadline - time.time()
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return status
             delay = min(delay, remaining)
         time.sleep(delay)
-        if deadline is not None and time.time() >= deadline:
+        if deadline is not None and time.monotonic() >= deadline:
             return status
 
 

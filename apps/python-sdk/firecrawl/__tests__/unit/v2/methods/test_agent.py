@@ -29,7 +29,8 @@ def test_wait_agent_does_not_poll_after_timeout(timeout, expected_sleeps):
         {"id": "job", "status": "completed"},
     ]
     with patch("firecrawl.v2.methods.agent.time") as clock:
-        clock.time.side_effect = [0, 0.5, 2]
+        clock.monotonic.side_effect = [0, 0.5, 2]
+        clock.time.side_effect = [1000, 1000.5, 942]  # Wall clock moves back during sleep
         result = wait_agent(client, "job", poll_interval=10, timeout=timeout)
 
     assert result.status == "processing"
@@ -363,8 +364,8 @@ class TestAgentMethods:
         
         self.mock_client.get.return_value = mock_response
         
-        # Mock time.time to simulate timeout
-        with patch('time.time', side_effect=[0, 0, 5]):  # Start at 0, timeout at 5
+        # Mock elapsed time to simulate timeout
+        with patch('time.monotonic', side_effect=[0, 0, 5]):  # Start at 0, timeout at 5
             result = wait_agent(
                 self.mock_client,
                 self.job_id,
