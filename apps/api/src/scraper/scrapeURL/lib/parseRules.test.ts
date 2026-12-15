@@ -143,6 +143,8 @@ describe("parseRulesSchema", () => {
       { link: "a@" },
       { link: "a@123invalid" },
       { bad: "div[[[" },
+      { bad: "<div>hello</div>" },
+      { bad: { selector: "<span>injected</span>" } },
       { bad: "a".repeat(1001) },
       { bad: { selector: "" } },
       { bad: { selector: "div[[[" } },

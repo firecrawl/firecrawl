@@ -74,6 +74,7 @@ describe("extractLinksWithText", () => {
           <a href="guide">  Getting\n  Started </a>
           <a href="guide">Duplicate Label</a>
           <a href="/pricing">Pricing</a>
+          <a href="https:/repaired.example.org/path">Repaired</a>
           <a href="mailto:hello@example.org">Email Us</a>
         </body>
       </html>
@@ -84,15 +85,21 @@ describe("extractLinksWithText", () => {
     ).toEqual([
       { url: "https://docs.example.org/v2/guide", text: "Getting Started" },
       { url: "https://docs.example.org/pricing", text: "Pricing" },
+      { url: "https://repaired.example.org/path", text: "Repaired" },
       { url: "mailto:hello@example.org", text: "Email Us" },
     ]);
   });
 
-  it("extracts links with anchor text from markdown content types", () => {
-    const md = `
-See [API Docs](/docs/api) and [API Docs](/docs/api) or <https://status.example.org>.
-Bare: https://blog.example.org/post.
-    `;
+  it("extracts links with anchor text from markdown content types in source order", () => {
+    const md = [
+      "Bare first: https://blog.example.org/post.",
+      "Unmatched [bracket on previous line",
+      "See [**API Docs**](/docs/api), [`fetch()`](https://api.example.org/f), and [Ref Guide][guide].",
+      "Ignore `[code-link](https://ignored.example.org)` and `https://ignored2.example.org`.",
+      "Autolink: <https://status.example.org>.",
+      "",
+      "[guide]: /guide",
+    ].join("\n");
 
     expect(
       extractLinksWithText(
@@ -101,9 +108,11 @@ Bare: https://blog.example.org/post.
         "text/markdown; charset=utf-8",
       ),
     ).toEqual([
-      { url: "https://example.org/docs/api", text: "API Docs" },
-      { url: "https://status.example.org/", text: "" },
       { url: "https://blog.example.org/post", text: "" },
+      { url: "https://example.org/docs/api", text: "API Docs" },
+      { url: "https://api.example.org/f", text: "fetch()" },
+      { url: "https://example.org/guide", text: "Ref Guide" },
+      { url: "https://status.example.org/", text: "" },
     ]);
   });
 });

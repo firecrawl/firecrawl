@@ -280,7 +280,7 @@ describe("executeTransformers", () => {
     expect(document.parsed).toBeUndefined();
   });
 
-  it("extracts contacts from markdown content types without dropping autolinks", async () => {
+  it("extracts contacts from raw text/markdown even when markdown format is also requested", async () => {
     const meta: Meta = {
       id: "test-scrape-md-contacts",
       url: "https://acme.com/llms.txt",
@@ -289,7 +289,7 @@ describe("executeTransformers", () => {
       options: {
         ...applyScrapeOptionsDefaults(
           scrapeOptions.parse({
-            formats: ["emails", "phoneNumbers"],
+            formats: ["markdown", "emails", "phoneNumbers"],
             onlyMainContent: false,
           }),
         ),
@@ -310,7 +310,7 @@ describe("executeTransformers", () => {
 
     const document = await executeTransformers(meta, {
       rawHtml:
-        "Reach <sales@acme.com> or [UK](tel:+44%2020%207946%200958) or <tel:+14155550199>.",
+        "Reach <sales@acme.com>, john_doe@acme.com, [UK](tel:+44%2020%207946%200958), or <tel:+14155550199>.",
       metadata: {
         sourceURL: "https://acme.com/llms.txt",
         url: "https://acme.com/llms.txt",
@@ -320,7 +320,52 @@ describe("executeTransformers", () => {
       },
     });
 
-    expect(document.emails).toEqual(["sales@acme.com"]);
+    expect(document.emails).toEqual(["sales@acme.com", "john_doe@acme.com"]);
     expect(document.phoneNumbers).toEqual(["+442079460958", "+14155550199"]);
+  });
+
+  it("extracts contacts from engine-delivered native markdown when rawHtml is a synthetic HTML wrapper", async () => {
+    const meta: Meta = {
+      id: "test-scrape-native-md-contacts",
+      url: "https://acme.com/profile",
+      ctx: { teamId: "test-team", zeroDataRetention: false },
+      state: {},
+      options: {
+        ...applyScrapeOptionsDefaults(
+          scrapeOptions.parse({
+            formats: ["markdown", "emails", "phoneNumbers"],
+            onlyMainContent: false,
+          }),
+        ),
+      },
+      internalOptions: { teamId: "test-team", orgId: null },
+      logger: createLogger({ silent: true }),
+      abort: new AbortManager(),
+      featureFlags: new Set(),
+      mock: null,
+      imageOcrEnabled: async () => false,
+      pdfPrefetch: undefined,
+      documentPrefetch: undefined,
+      imagePrefetch: undefined,
+      fetchPrefetch: undefined,
+      costTracking: new CostTracking(),
+      threatDecisions: [],
+    };
+
+    const document = await executeTransformers(meta, {
+      rawHtml:
+        "<html><head><title>Acme</title></head><body><h1>Acme</h1></body></html>",
+      markdown: String.raw`Contact jane\_smith@acme.com or +1 (415) 555-0199.`,
+      metadata: {
+        sourceURL: "https://acme.com/profile",
+        url: "https://acme.com/profile",
+        statusCode: 200,
+        contentType: "text/markdown; charset=utf-8",
+        proxyUsed: "basic",
+      },
+    });
+
+    expect(document.emails).toEqual(["jane_smith@acme.com"]);
+    expect(document.phoneNumbers).toEqual(["+14155550199"]);
   });
 });

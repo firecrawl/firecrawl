@@ -57,6 +57,11 @@ function isPlainObject(value: unknown): value is object {
 }
 
 function isValidCssSelector(selector: string): boolean {
+  // Cheerio parses strings starting with '<' as HTML fragments and creates
+  // synthetic DOM nodes instead of querying the document.
+  if (selector.startsWith("<")) {
+    return false;
+  }
   try {
     EMPTY_DOC(selector);
     return true;
@@ -470,16 +475,25 @@ function evaluateRule(
     const items: Array<ParsedValue> = [];
     const isAttrOutput = rule.output.kind === "attr";
 
-    matched.each((_, node) => {
+    if (matched.length > budget.remaining) {
+      budget.truncated = true;
+    }
+
+    const limit = Math.min(matched.length, budget.remaining);
+    for (let i = 0; i < limit; i++) {
       if (!consumeBudget(budget)) {
-        return false;
+        break;
+      }
+      const node = matched.get(i);
+      if (!node) {
+        continue;
       }
       const value = extractElementValue($, $(node), rule.output, budget);
       if (isAttrOutput && value === null) {
-        return;
+        continue;
       }
       items.push(value);
-    });
+    }
     return items;
   }
 

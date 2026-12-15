@@ -12,11 +12,23 @@ import {
 } from "./extractLinksFromMarkdown";
 import type { LinkWithText } from "./extractLinksFromMarkdown";
 
+function normalizeMalformedScheme(href: string): string {
+  // Match firecrawl-rs `extract_links_from_document` repair for single-slash schemes.
+  if (href.startsWith("http:/") && !href.startsWith("http://")) {
+    return `http://${href.slice(6)}`;
+  }
+  if (href.startsWith("https:/") && !href.startsWith("https://")) {
+    return `https://${href.slice(7)}`;
+  }
+  return href;
+}
+
 function resolveUrlWithBaseHref(
   href: string,
   baseUrl: string,
   baseHref: string,
 ): string {
+  const normalizedHref = normalizeMalformedScheme(href);
   let resolutionBase = baseUrl;
 
   if (baseHref) {
@@ -33,18 +45,21 @@ function resolveUrlWithBaseHref(
   }
 
   try {
-    if (href.startsWith("http://") || href.startsWith("https://")) {
-      return href;
-    } else if (href.startsWith("mailto:")) {
-      return href;
-    } else if (href.startsWith("#")) {
+    if (
+      normalizedHref.startsWith("http://") ||
+      normalizedHref.startsWith("https://")
+    ) {
+      return normalizedHref;
+    } else if (normalizedHref.startsWith("mailto:")) {
+      return normalizedHref;
+    } else if (normalizedHref.startsWith("#")) {
       return "";
     } else {
-      return new URL(href, resolutionBase).href;
+      return new URL(normalizedHref, resolutionBase).href;
     }
   } catch (error: unknown) {
     logger.error(
-      `Failed to construct URL for href: ${href} with base: ${resolutionBase}`,
+      `Failed to construct URL for href: ${normalizedHref} with base: ${resolutionBase}`,
       { error },
     );
     return "";
@@ -113,6 +128,10 @@ export type { LinkWithText };
  * Extracts deduplicated resolved absolute links paired with their normalized
  * anchor text labels. Preserves first-seen URL order and upgrades empty anchor
  * text if a later anchor for the same URL carries visible text.
+ *
+ * Parses HTML via Cheerio (since the native `extractLinks` binding returns raw
+ * href strings without anchor text) while applying the same single-slash scheme
+ * repair (`http:/` / `https:/`) as `firecrawl-rs`.
  */
 export function extractLinksWithText(
   html: string,

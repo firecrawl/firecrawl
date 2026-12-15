@@ -40,7 +40,7 @@ describe("extractEmails", () => {
           <img src="/img/logo@2x.png" alt="logo@2x.png" />
           <p>
             Assets: foo@2x.png, hero@3x.webp, icon@1.5x.svg, photo@2x.jpg,
-            clip@2x.mov, archive@2x.zip, bundle@1.2.3.js, style@v2.css, font@2.woff2.
+            clip@2x.mov, archive@2x.zip, pkg@v2.zip, bundle@1.2.3.js, style@v2.css, font@2.woff2.
           </p>
           <p>
             Not emails: https://user:pass@example.com/path,
@@ -52,17 +52,23 @@ describe("extractEmails", () => {
           </p>
           <a href="mailto:hello world@example.com">Bad space</a>
           <a href="mailto:bad()chars@example.com">Bad chars</a>
-          <p>Real: real.person@example.com: 9am-5pm</p>
+          <p>Real: real.person@example.com: 9am-5pm, person@example.zip, person@example.mov, team@acme.sh, user@163.com</p>
         </body>
       </html>
     `;
 
-    expect(extractEmails(html)).toEqual(["real.person@example.com"]);
+    expect(extractEmails(html)).toEqual([
+      "real.person@example.com",
+      "person@example.zip",
+      "person@example.mov",
+      "team@acme.sh",
+      "user@163.com",
+    ]);
   });
 
   it("extracts emails from markdown and plaintext content types while stripping code blocks", () => {
     const markdown = [
-      "Email <sales@example.com> or <mailto:info@example.org>.",
+      String.raw`Email <sales@example.com> or <mailto:info@example.org> or john\_doe@example.com.`,
       "Or use [support](mailto:Support%20Team%20%3Csupport@example.io%3E?subject=Help).",
       "Inline code `fake@example.com` should be ignored.",
       "```bash",
@@ -75,6 +81,7 @@ describe("extractEmails", () => {
       "support@example.io",
       "info@example.org",
       "sales@example.com",
+      "john_doe@example.com",
     ]);
   });
 
@@ -89,9 +96,11 @@ describe("extractPhoneNumbers", () => {
       <html>
         <body>
           <a href="tel:+1-415-555-0199">(415) 555-0199</a>
+          <a href="tel:+ 44 20 7946 0958;ext=42">UK Office Spaced</a>
           <a href="tel:+44%2020%207946%200958;ext=42">UK Office</a>
           <a href="tel:02079460959;phone-context=+44">UK Context</a>
           <a href="tel:0033142685300">Paris</a>
+          <a href="tel:020-7946-0999">Unresolved local</a>
           <p>US Toll Free: 1-800-555-0199 or (800) 555-0199</p>
           <p>Direct: 212.555.0144 and (650)555-0188</p>
           <p>London trunk zero: +44 (0) 20 7946 0958</p>

@@ -56,83 +56,17 @@ const BLOCK_TEXT_TAGS = new Set([
 ]);
 
 /**
- * Extensions that look like TLDs (or are real ICANN TLDs such as .zip/.mov)
- * but commonly appear in asset filenames like `logo@2x.png` or `clip@2x.mov`.
+ * Real ICANN TLDs that also appear as file extensions. We only reject them when
+ * the domain itself is asset/version-shaped (e.g. `clip@2x.mov`, `pkg@v2.zip`),
+ * so legitimate addresses like `person@example.zip` or `team@acme.sh` pass.
+ * Non-ICANN extensions (`.png`, `.jpg`, `.webp`, `.svg`, `.js`, `.css`, `.woff2`,
+ * etc.) are already rejected by `tldts`'s `isIcann` check.
  */
-const NON_EMAIL_EXTENSIONS = new Set([
-  "7z",
-  "apk",
-  "asp",
-  "avif",
-  "bak",
-  "bat",
-  "bmp",
-  "c",
-  "cjs",
-  "cpp",
-  "css",
-  "csv",
-  "dmg",
-  "env",
-  "eot",
-  "exe",
-  "gif",
-  "go",
-  "gz",
-  "h",
-  "heic",
-  "htm",
-  "html",
-  "ico",
-  "java",
-  "jpeg",
-  "jpg",
-  "js",
-  "json",
-  "jsp",
-  "jsx",
-  "lock",
-  "log",
-  "map",
-  "md",
-  "mjs",
-  "mov",
-  "mp3",
-  "mp4",
-  "ogg",
-  "otf",
-  "pdf",
-  "php",
-  "png",
-  "ps1",
-  "py",
-  "rar",
-  "rb",
-  "rs",
-  "sh",
-  "sql",
-  "svg",
-  "tar",
-  "tif",
-  "tiff",
-  "tmp",
-  "ts",
-  "tsx",
-  "ttf",
-  "txt",
-  "wasm",
-  "wav",
-  "webm",
-  "webp",
-  "woff",
-  "woff2",
-  "xml",
-  "yaml",
-  "yml",
-  "zip",
-]);
+const ASSET_TLD_COLLISIONS = new Set(["zip", "mov", "sh", "rs", "md", "py"]);
 
 const RETINA_DOMAIN_RE = /^\d+(?:\.\d+)?x\./i;
+const ASSET_VERSION_DOMAIN_RE = /^(?:v\d+(?:\.\d+)*|\d+\.\d+(?:\.\d+)*)\./i;
+const MD_ESCAPED_CONTACT_CHAR_RE = /\\([_.*+-])/g;
 const EMAIL_LOCAL_RE = /^[a-z0-9](?:[a-z0-9._%+-]{0,62}[a-z0-9])?$/;
 const EMAIL_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const ANGLE_BRACKET_RE = /<([^>]+)>/g;
@@ -521,7 +455,7 @@ function isValidEmail(raw: string): boolean {
   }
 
   const tld = labels.at(-1) ?? "";
-  if (NON_EMAIL_EXTENSIONS.has(tld)) {
+  if (ASSET_TLD_COLLISIONS.has(tld) && ASSET_VERSION_DOMAIN_RE.test(domain)) {
     return false;
   }
 
@@ -620,7 +554,8 @@ export function extractEmails(
     const textWithoutMailtoLinks = body
       .replaceAll(MD_MAILTO_LINK_RE, " ")
       .replaceAll(MD_MAILTO_AUTOLINK_RE, " ")
-      .replaceAll(MD_LINK_DEST_RE, "$1");
+      .replaceAll(MD_LINK_DEST_RE, "$1")
+      .replaceAll(MD_ESCAPED_CONTACT_CHAR_RE, "$1");
     scanTextForEmails(textWithoutMailtoLinks, seen, emails);
     return emails;
   }
@@ -685,10 +620,19 @@ function normalizeInternationalPhone(raw: string): string | null {
     return null;
   }
 
-  // Strip optional domestic trunk `(0)` right after the country code,
-  // e.g. `+44 (0) 20 7946 0958` -> `+442079460958`.
+  // Advance past any leading non-digits and consume the country code's exact
+  // digits before checking for an optional domestic trunk `(0)`, e.g.
+  // `+ 44 (0) 20 7946 0958` -> `+442079460958`.
   const afterPlus = trimmed.slice(1);
-  let rest = afterPlus.slice(countryCode.length);
+  let consumedDigits = 0;
+  let splitIndex = 0;
+  while (splitIndex < afterPlus.length && consumedDigits < countryCode.length) {
+    if (/\d/.test(afterPlus[splitIndex])) {
+      consumedDigits++;
+    }
+    splitIndex++;
+  }
+  let rest = afterPlus.slice(splitIndex);
   const trunkZeroMatch = rest.match(/^[ \t.-]*\(0\)/);
   if (trunkZeroMatch) {
     rest = rest.slice(trunkZeroMatch[0].length);
@@ -765,10 +709,6 @@ function normalizeTelHref(href: string): string | null {
   }
   if (NANP_11_RE.test(digits)) {
     return `+${digits}`;
-  }
-
-  if (digits.length >= 7 && digits.length <= 15 && !/^0+$/.test(digits)) {
-    return digits;
   }
 
   return null;
@@ -901,7 +841,8 @@ export function extractPhoneNumbers(
     const textWithoutTelLinks = body
       .replaceAll(MD_TEL_LINK_RE, " ")
       .replaceAll(MD_TEL_AUTOLINK_RE, " ")
-      .replaceAll(MD_LINK_DEST_RE, "$1");
+      .replaceAll(MD_LINK_DEST_RE, "$1")
+      .replaceAll(MD_ESCAPED_CONTACT_CHAR_RE, "$1");
     scanTextForPhones(textWithoutTelLinks, pushPhone);
     return phones;
   }
