@@ -288,23 +288,30 @@ function makeFetchMockMeta(headers: Array<[string, string]>): Meta {
 }
 
 describe("scrapeURLWithFetch ETag extraction", () => {
-  it("extracts trimmed ETag header case-insensitively", async () => {
-    const res = await scrapeURLWithFetch(
-      makeFetchMockMeta([
-        ["Content-Type", "text/html; charset=utf-8"],
-        ["ETag", '  W/"v42"  '],
-      ]),
-    );
-    expect(res.etag).toBe('W/"v42"');
-  });
+  it.each(["ETag", "etag"])(
+    "extracts trimmed ETag header case-insensitively (%s)",
+    async headerName => {
+      const res = await scrapeURLWithFetch(
+        makeFetchMockMeta([
+          ["content-type", "text/html; charset=utf-8"],
+          [headerName, '  W/"v42"  '],
+        ]),
+      );
+      expect(res.etag).toBe('W/"v42"');
+    },
+  );
 
-  it("omits etag when header is absent or blank", async () => {
-    const res = await scrapeURLWithFetch(
-      makeFetchMockMeta([
+  it.each<[string, Array<[string, string]>]>([
+    ["absent", [["content-type", "text/html"]]],
+    [
+      "blank",
+      [
         ["content-type", "text/html"],
         ["etag", "   "],
-      ]),
-    );
+      ],
+    ],
+  ])("omits etag when header is %s", async (_label, headers) => {
+    const res = await scrapeURLWithFetch(makeFetchMockMeta(headers));
     expect(res.etag).toBeUndefined();
   });
 });

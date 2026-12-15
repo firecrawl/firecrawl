@@ -525,6 +525,21 @@ type TransformerStep =
   | { kind: "fn"; name: string; fn: Transformer; secondary?: boolean }
   | { kind: "hook"; hook: DocumentHookName; secondary?: boolean };
 
+function isRecognizedAbortError(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted && error === signal.reason) {
+    return true;
+  }
+  if (error instanceof Error) {
+    if (error.name === "AbortError" || error.name === "TimeoutError") {
+      return true;
+    }
+    if (error.cause !== undefined && error.cause !== error) {
+      return isRecognizedAbortError(error.cause, signal);
+    }
+  }
+  return false;
+}
+
 function isScrapeTimeoutError(error: unknown, abort: AbortManager): boolean {
   if (abort.abortedTier() === "external") {
     return false;
@@ -535,7 +550,10 @@ function isScrapeTimeoutError(error: unknown, abort: AbortManager): boolean {
   if (error instanceof ScrapeJobTimeoutError) {
     return true;
   }
-  return abort.abortedTier() === "scrape";
+  return (
+    abort.abortedTier() === "scrape" &&
+    isRecognizedAbortError(error, abort.asSignal())
+  );
 }
 
 const extensionDocumentFieldsSchema = z.object({

@@ -1489,6 +1489,7 @@ Return the cleaned markdown content preserving the original markdown formatting.
       scrapeId: meta.id,
     },
     zeroDataRetention: meta.internalOptions.zeroDataRetention,
+    abortSignal: meta.abort.asSignal(),
     providerOptions: {
       openai: {
         reasoning: { effort: "minimal" },
@@ -1496,16 +1497,19 @@ Return the cleaned markdown content preserving the original markdown formatting.
     },
   };
 
+  meta.abort.throwIfAborted();
   let completion: Awaited<ReturnType<typeof generateCompletions>>;
   try {
     completion = await generateCompletions(generationOptions);
   } catch (error: unknown) {
     if (
       error instanceof CostLimitExceededError ||
+      error instanceof AbortManagerThrownError ||
       shouldPropagateFromExtraction(error)
     ) {
       throw error;
     }
+    meta.abort.throwIfAborted();
     meta.logger.error("Content cleaning failed", { error });
     const reason = error instanceof Error ? error.message : String(error);
     document.warning =
