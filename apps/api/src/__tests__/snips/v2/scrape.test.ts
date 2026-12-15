@@ -210,8 +210,58 @@ describe("Scrape tests", () => {
 
     expect(response.images).toBeDefined();
     expect(response.images?.length).toBeGreaterThan(0);
+    expect(response.imageDetails).toBeUndefined();
     // Firecrawl website should have at least the logo
     expect(response.images?.some(img => img.includes("firecrawl"))).toBe(true);
+  });
+
+  concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
+    "enriched images format returns imageDetails with dimensions, classification, and visual dedupe",
+    async () => {
+      const response = await scrape(
+        {
+          url: `${base}/blog`,
+          formats: [
+            {
+              type: "images",
+              detailed: true,
+              enrich: ["dimensions", "classification"],
+              dedupe: "visual",
+            },
+          ],
+        },
+        identity,
+      );
+
+      expect(response.images).toBeDefined();
+      expect(response.images?.length).toBeGreaterThan(0);
+      expect(response.imageDetails).toBeDefined();
+      expect(response.imageDetails?.length).toBe(response.images?.length);
+      for (const detail of response.imageDetails ?? []) {
+        expect(typeof detail.url).toBe("string");
+        expect(detail.alt === null || typeof detail.alt === "string").toBe(
+          true,
+        );
+        expect(typeof detail.classification).toBe("string");
+      }
+      expect(
+        response.imageDetails?.some(
+          d => typeof d.width === "number" && typeof d.height === "number",
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.concurrent("images format rejects enrich: ['file'] when zeroDataRetention is true", async () => {
+    const raw = await scrapeRaw(
+      {
+        url: "https://example.com",
+        zeroDataRetention: true,
+        formats: [{ type: "images", enrich: ["file"] }],
+      },
+      identity,
+    );
+    expect(raw.statusCode).toBe(400);
   });
 
   concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
