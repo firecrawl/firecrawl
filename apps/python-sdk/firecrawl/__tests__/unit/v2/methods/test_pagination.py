@@ -2,6 +2,7 @@
 Unit tests for Firecrawl v2 pagination functionality.
 """
 
+from pathlib import Path
 import pytest
 import time
 from unittest.mock import Mock, patch, AsyncMock
@@ -119,7 +120,9 @@ class TestCrawlPagination:
         timeout_seconds = 5.5
         import firecrawl.v2.methods.crawl as crawl_module
 
-        assert crawl_module.__file__.endswith("firecrawl/v2/methods/crawl.py")
+        assert Path(crawl_module.__file__).as_posix().endswith(
+            "firecrawl/v2/methods/crawl.py"
+        )
         assert crawl_module.get_crawl_status.__kwdefaults__ is not None
         assert "request_timeout" in crawl_module.get_crawl_status.__kwdefaults__
         result = get_crawl_status(
@@ -594,7 +597,9 @@ class TestAsyncPagination:
         timeout_seconds = 3.3
         import firecrawl.v2.methods.aio.crawl as crawl_module_async
 
-        assert crawl_module_async.__file__.endswith("firecrawl/v2/methods/aio/crawl.py")
+        assert Path(crawl_module_async.__file__).as_posix().endswith(
+            "firecrawl/v2/methods/aio/crawl.py"
+        )
         assert crawl_module_async.get_crawl_status.__kwdefaults__ is not None
         assert "request_timeout" in crawl_module_async.get_crawl_status.__kwdefaults__
         result = await get_crawl_status_async(
