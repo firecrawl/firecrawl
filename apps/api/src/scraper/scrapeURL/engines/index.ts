@@ -17,7 +17,10 @@ import {
 import { hasFormatOfType } from "../../../lib/format-utils";
 import type { PdfMetadata } from "./pdf/types";
 import { AgentIndexOnlyError, NoCachedDataError } from "../error";
-import { hasCustomRequestContext } from "../lib/request-context";
+import {
+  hasCustomRenderingOptions,
+  hasCustomRequestContext,
+} from "../lib/request-context";
 import { FILE_FEATURE_FLAGS } from "../lib/handoffFeatureFlags";
 import { service } from "../../../service";
 import type {
@@ -175,7 +178,8 @@ function shouldAllowCacheEngines(meta: Meta): boolean {
   return (
     !hasCustomScreenshotSettings &&
     extOptions.maxAge !== 0 &&
-    !hasCustomRequestContext(extOptions)
+    !hasCustomRequestContext(extOptions) &&
+    !hasCustomRenderingOptions(extOptions)
   );
 }
 

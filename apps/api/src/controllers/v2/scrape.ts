@@ -221,8 +221,10 @@ export async function scrapeController(
       const origin = req.body.origin;
       const timeout = req.body.timeout;
 
+      const waitForMs =
+        typeof req.body.waitFor === "number" ? req.body.waitFor : 0;
       const totalWait =
-        (req.body.waitFor ?? 0) +
+        waitForMs +
         (req.body.actions ?? []).reduce(
           (a, x) => (x.type === "wait" ? (x.milliseconds ?? 0) : 0) + a,
           0,

@@ -1380,6 +1380,117 @@ describe("V2 Types Validation", () => {
         "Total wait time (waitFor + wait actions) cannot exceed",
       );
     });
+
+    it("should accept rendering controls (viewport, colorScheme, selector waitFor, dismissCookies, dismissPopups, includeFrames)", () => {
+      const result = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        viewport: { width: 1280, height: 720 },
+        colorScheme: "dark",
+        waitFor: "  #content > .ready  ",
+        dismissCookies: true,
+        dismissPopups: false,
+        includeFrames: "auto",
+      });
+
+      expect(result.viewport).toEqual({ width: 1280, height: 720 });
+      expect(result.colorScheme).toBe("dark");
+      expect(result.waitFor).toBe("#content > .ready");
+      expect(result.dismissCookies).toBe(true);
+      expect(result.dismissPopups).toBe(false);
+      expect(result.includeFrames).toBe("auto");
+    });
+
+    it("should accept boolean includeFrames and light colorScheme", () => {
+      expect(
+        scrapeOptions.parse({ colorScheme: "light", includeFrames: true }),
+      ).toMatchObject({
+        colorScheme: "light",
+        includeFrames: true,
+      });
+      expect(scrapeOptions.parse({ includeFrames: false })).toMatchObject({
+        includeFrames: false,
+      });
+    });
+
+    it("should accept rendering controls in crawl and batchScrape scrapeOptions", () => {
+      const crawl = crawlRequestSchema.parse({
+        url: "https://example.com",
+        scrapeOptions: {
+          viewport: { width: 375, height: 812 },
+          colorScheme: "dark",
+          waitFor: ".article-body",
+          dismissCookies: true,
+          dismissPopups: true,
+          includeFrames: false,
+        },
+      });
+      expect(crawl.scrapeOptions.viewport).toEqual({ width: 375, height: 812 });
+      expect(crawl.scrapeOptions.colorScheme).toBe("dark");
+      expect(crawl.scrapeOptions.waitFor).toBe(".article-body");
+      expect(crawl.scrapeOptions.dismissCookies).toBe(true);
+      expect(crawl.scrapeOptions.dismissPopups).toBe(true);
+      expect(crawl.scrapeOptions.includeFrames).toBe(false);
+
+      const batch = batchScrapeRequestSchema.parse({
+        urls: ["https://example.com"],
+        viewport: { width: 1440, height: 900 },
+        colorScheme: "light",
+        waitFor: "#loaded",
+        includeFrames: "auto",
+      });
+      expect(batch.viewport).toEqual({ width: 1440, height: 900 });
+      expect(batch.waitFor).toBe("#loaded");
+      expect(batch.includeFrames).toBe("auto");
+    });
+
+    it("should reject out-of-bounds or malformed viewport dimensions", () => {
+      expect(() =>
+        scrapeOptions.parse({ viewport: { width: 239, height: 720 } }),
+      ).toThrow();
+      expect(() =>
+        scrapeOptions.parse({ viewport: { width: 7681, height: 720 } }),
+      ).toThrow();
+      expect(() =>
+        scrapeOptions.parse({ viewport: { width: 1280, height: 239 } }),
+      ).toThrow();
+      expect(() =>
+        scrapeOptions.parse({ viewport: { width: 1280, height: 4321 } }),
+      ).toThrow();
+      expect(() =>
+        scrapeOptions.parse({ viewport: { width: 1280.5, height: 720 } }),
+      ).toThrow();
+      expect(() =>
+        scrapeOptions.parse({
+          viewport: { width: 1280, height: 720, scale: 2 },
+        }),
+      ).toThrow();
+    });
+
+    it("should reject invalid colorScheme and includeFrames values", () => {
+      expect(() => scrapeOptions.parse({ colorScheme: "system" })).toThrow();
+      expect(() => scrapeOptions.parse({ includeFrames: "all" })).toThrow();
+    });
+
+    it("should reject empty, whitespace-only, or oversized waitFor selectors", () => {
+      expect(() => scrapeOptions.parse({ waitFor: "" })).toThrow(
+        "waitFor selector must not be empty",
+      );
+      expect(() => scrapeOptions.parse({ waitFor: "   " })).toThrow(
+        "waitFor selector must not be empty",
+      );
+      expect(() => scrapeOptions.parse({ waitFor: "a".repeat(2049) })).toThrow(
+        "waitFor selector must be at most 2048 characters",
+      );
+    });
+
+    it("should allow waitFor selector with small timeout without failing half-timeout numeric check", () => {
+      const result = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        timeout: 1000,
+        waitFor: "#ready",
+      });
+      expect(result.waitFor).toBe("#ready");
+    });
   });
 
   describe("Edge cases", () => {

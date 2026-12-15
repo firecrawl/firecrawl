@@ -2,8 +2,6 @@ import "dotenv/config";
 import { z } from "zod";
 import { emptyStringAsUndefined } from "./config-helpers";
 
-export { emptyStringAsUndefined };
-
 /* Codecs */
 const delimitedList = (separator = ",") => {
   return z.codec(z.string(), z.array(z.string()), {

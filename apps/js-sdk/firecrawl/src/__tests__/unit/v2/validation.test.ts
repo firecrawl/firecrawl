@@ -87,8 +87,24 @@ describe("v2 utils: validation", () => {
   test("ensureValidScrapeOptions: validates timeout and waitFor bounds", () => {
     expect(() => ensureValidScrapeOptions({ timeout: 0 })).toThrow(/timeout must be positive/i);
     expect(() => ensureValidScrapeOptions({ waitFor: -1 })).toThrow(/waitFor must be non-negative/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: "   " })).toThrow(/waitFor selector must not be empty/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: "a".repeat(2049) })).toThrow(/at most 2048/i);
+    expect(() => ensureValidScrapeOptions({ viewport: { width: 239, height: 720 } })).toThrow(/viewport\.width/i);
+    expect(() => ensureValidScrapeOptions({ viewport: { width: 1280, height: 4321 } })).toThrow(/viewport\.height/i);
+    expect(() => ensureValidScrapeOptions({ colorScheme: "sepia" as any })).toThrow(/colorScheme/i);
+    expect(() => ensureValidScrapeOptions({ includeFrames: "all" as any })).toThrow(/includeFrames/i);
     // valid
     expect(() => ensureValidScrapeOptions({ timeout: 1000, waitFor: 0 })).not.toThrow();
+    expect(() =>
+      ensureValidScrapeOptions({
+        viewport: { width: 1280, height: 720 },
+        colorScheme: "dark",
+        waitFor: "#content",
+        dismissCookies: true,
+        dismissPopups: false,
+        includeFrames: "auto",
+      }),
+    ).not.toThrow();
   });
 
   test("ensureValidFormats: accepts screenshot viewport width/height", () => {

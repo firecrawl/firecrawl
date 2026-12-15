@@ -129,8 +129,43 @@ export function ensureValidScrapeOptions(options?: ScrapeOptions): void {
   if (options.timeout != null && options.timeout <= 0) {
     throw new Error("timeout must be positive");
   }
-  if (options.waitFor != null && options.waitFor < 0) {
-    throw new Error("waitFor must be non-negative");
+  if (options.waitFor != null) {
+    if (typeof options.waitFor === "number") {
+      if (options.waitFor < 0) {
+        throw new Error("waitFor must be non-negative");
+      }
+    } else if (typeof options.waitFor === "string") {
+      const trimmed = options.waitFor.trim();
+      if (trimmed.length === 0) {
+        throw new Error("waitFor selector must not be empty");
+      }
+      if (trimmed.length > 2048) {
+        throw new Error("waitFor selector must be at most 2048 characters");
+      }
+    }
+  }
+  if (options.viewport != null) {
+    const { width, height } = options.viewport;
+    if (!Number.isInteger(width) || width < 240 || width > 7680) {
+      throw new Error("viewport.width must be an integer between 240 and 7680");
+    }
+    if (!Number.isInteger(height) || height < 240 || height > 4320) {
+      throw new Error("viewport.height must be an integer between 240 and 4320");
+    }
+  }
+  if (
+    options.colorScheme != null &&
+    options.colorScheme !== "light" &&
+    options.colorScheme !== "dark"
+  ) {
+    throw new Error("colorScheme must be 'light' or 'dark'");
+  }
+  if (
+    options.includeFrames != null &&
+    options.includeFrames !== "auto" &&
+    typeof options.includeFrames !== "boolean"
+  ) {
+    throw new Error("includeFrames must be 'auto' or a boolean");
   }
   ensureValidFormats(options.formats);
 }
@@ -234,6 +269,18 @@ export function ensureValidParseOptions(options?: ParseOptions): void {
   }
   if (raw.mobile !== undefined) {
     throw new Error("parse does not support mobile rendering");
+  }
+  if (raw.viewport !== undefined) {
+    throw new Error("parse does not support viewport overrides");
+  }
+  if (raw.colorScheme !== undefined) {
+    throw new Error("parse does not support colorScheme overrides");
+  }
+  if (raw.dismissCookies !== undefined) {
+    throw new Error("parse does not support dismissCookies");
+  }
+  if (raw.dismissPopups !== undefined) {
+    throw new Error("parse does not support dismissPopups");
   }
   if (
     raw.maxAge !== undefined ||

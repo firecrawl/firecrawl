@@ -61,7 +61,10 @@ const customExtractRule: ScrapeOptionsRule = (options, { kind }) => {
   }
   return {
     set: {
-      waitFor: Math.max(options.waitFor, 4000),
+      waitFor: Math.max(
+        typeof options.waitFor === "number" ? options.waitFor : 0,
+        4000,
+      ),
     },
   };
 };

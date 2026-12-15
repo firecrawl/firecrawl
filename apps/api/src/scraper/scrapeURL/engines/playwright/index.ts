@@ -13,6 +13,9 @@ export async function scrapeURLWithPlaywright(
     throw new Error("PLAYWRIGHT_MICROSERVICE_URL is not configured");
   }
 
+  const waitAfterLoad =
+    typeof meta.options.waitFor === "number" ? meta.options.waitFor : 0;
+
   const response = await robustFetch({
     url: microserviceUrl,
     headers: {
@@ -20,7 +23,7 @@ export async function scrapeURLWithPlaywright(
     },
     body: {
       url: meta.rewrittenUrl ?? meta.url,
-      wait_after_load: meta.options.waitFor,
+      wait_after_load: waitAfterLoad,
       timeout: meta.abort.scrapeTimeout(),
       headers: meta.options.headers,
       skip_tls_verification: meta.options.skipTlsVerification,
@@ -70,5 +73,7 @@ function landedHttpUrl(url: string | undefined): string | undefined {
 }
 
 export function playwrightMaxReasonableTime(meta: Meta): number {
-  return (meta.options.waitFor ?? 0) + 30_000;
+  const waitMs =
+    typeof meta.options.waitFor === "number" ? meta.options.waitFor : 0;
+  return waitMs + 30_000;
 }
