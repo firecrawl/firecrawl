@@ -84,8 +84,6 @@ export class WebCrawler {
   private includes: Array<string>;
   private excludes: Array<string>;
   private maxCrawledDepth: number;
-  private visited: Set<string> = new Set();
-  private crawledUrls: Map<string, string> = new Map();
   private limit: number;
   private robotsTxt: string;
   private robotsTxtUrl: string;
