@@ -2,6 +2,7 @@ from typing import Dict, Any, Union, List, TypeVar, Type
 from ...types import (
     DiscoveredTool,
     SkillCard,
+    SearchAdditionalResult,
     SearchRequest,
     SearchData,
     Document,
@@ -54,6 +55,10 @@ async def search(
             out.tools = [DiscoveredTool(**item) for item in data["tools"]]
         if "skills" in data:
             out.skills = [SkillCard(**item) for item in data["skills"]]
+        if "additionalResults" in data:
+            out.additional_results = [
+                SearchAdditionalResult(**item) for item in data["additionalResults"]
+            ]
         return out
     except Exception as err:
         response = getattr(err, "response", None)

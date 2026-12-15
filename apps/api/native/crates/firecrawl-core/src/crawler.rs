@@ -1,6 +1,12 @@
+// Pre-existing crawler logic exempt from strict workspace clippy denies.
+#![allow(
+  clippy::arithmetic_side_effects,
+  clippy::collapsible_if,
+  clippy::indexing_slicing,
+  clippy::unwrap_used
+)]
+
 use crate::xml::exceeds_element_depth;
-use napi::bindgen_prelude::*;
-use napi_derive::napi;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -8,7 +14,6 @@ use std::{
   sync::LazyLock,
 };
 use texting_robots::Robot;
-use tokio::task;
 use url::Url;
 
 static FILE_EXTENSIONS: &[&str] = &[
@@ -20,8 +25,7 @@ static FILE_EXTENSIONS: &[&str] = &[
 static FILE_EXT_SET: LazyLock<HashSet<&'static str>> =
   LazyLock::new(|| FILE_EXTENSIONS.iter().copied().collect());
 
-#[derive(Deserialize)]
-#[napi(object)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct FilterLinksCall {
   pub links: Vec<String>,
   pub limit: Option<i64>,
@@ -39,22 +43,20 @@ pub struct FilterLinksCall {
   pub allow_subdomains: bool,
 }
 
-#[derive(Serialize)]
-#[napi(object)]
+#[derive(Debug, Clone, Serialize)]
 pub struct FilterLinksResult {
   pub links: Vec<String>,
   pub denial_reasons: HashMap<String, String>,
+  pub matched_exclude_indices: HashMap<String, u32>,
 }
 
-#[derive(Serialize)]
-#[napi(object)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RegexValidationError {
   pub pattern: String,
   pub error: String,
 }
 
-#[derive(Deserialize)]
-#[napi(object)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct FilterUrlCall {
   pub href: String,
   pub url: String,
@@ -67,55 +69,47 @@ pub struct FilterUrlCall {
   pub allow_subdomains: bool,
 }
 
-#[derive(Serialize)]
-#[napi(object)]
+#[derive(Debug, Clone, Serialize)]
 pub struct FilterUrlResult {
   pub allowed: bool,
   pub url: Option<String>,
   pub denial_reason: Option<String>,
 }
 
-#[derive(Serialize, Debug)]
-#[napi(object)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SitemapUrl {
   pub loc: Vec<String>,
 }
 
-#[derive(Serialize, Debug)]
-#[napi(object)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SitemapEntry {
   pub loc: Vec<String>,
 }
 
-#[derive(Serialize, Debug)]
-#[napi(object)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SitemapUrlset {
   pub url: Vec<SitemapUrl>,
 }
 
-#[derive(Serialize, Debug)]
-#[napi(object)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SitemapIndex {
   pub sitemap: Vec<SitemapEntry>,
 }
 
-#[derive(Serialize, Debug)]
-#[napi(object)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ParsedSitemap {
   pub urlset: Option<SitemapUrlset>,
   pub sitemapindex: Option<SitemapIndex>,
 }
 
-#[derive(Serialize, Debug)]
-#[napi(object)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SitemapInstruction {
   pub action: String,
   pub urls: Vec<String>,
   pub count: u32,
 }
 
-#[derive(Serialize, Debug)]
-#[napi(object)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SitemapProcessingResult {
   pub instructions: Vec<SitemapInstruction>,
   pub total_count: u32,
@@ -157,9 +151,16 @@ fn crawl_scope(initial_url: &Url) -> CrawlScope {
   let path = initial_url.path();
 
   if path.ends_with('/') {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+      return CrawlScope {
+        prefix: "/".to_string(),
+        exact: None,
+      };
+    }
     return CrawlScope {
-      prefix: path.to_string(),
-      exact: None,
+      prefix: format!("{trimmed}/"),
+      exact: Some(trimmed.to_string()),
     };
   }
 
@@ -292,12 +293,14 @@ fn build_robot(
     .or_else(|| Robot::new("FirecrawlAgent", robots_txt.as_bytes()).ok())
 }
 
-fn _filter_links(data: FilterLinksCall) -> std::result::Result<FilterLinksResult, String> {
+/// Filter links based on crawling rules and constraints.
+pub fn filter_links(data: FilterLinksCall) -> Result<FilterLinksResult, String> {
   let limit = data.limit.map_or(usize::MAX, |x| x.max(0) as usize);
   if limit == 0 {
     return Ok(FilterLinksResult {
       links: Vec::new(),
       denial_reasons: HashMap::new(),
+      matched_exclude_indices: HashMap::new(),
     });
   }
 
@@ -306,10 +309,14 @@ fn _filter_links(data: FilterLinksCall) -> std::result::Result<FilterLinksResult
     Url::parse(&data.initial_url).map_err(|e| format!("Initial URL parse error: {e}"))?;
   let scope = crawl_scope(&initial_url);
 
-  let excludes_regex: Vec<PathRegex> = data
+  let excludes_regex: Vec<(u32, PathRegex)> = data
     .excludes
     .iter()
-    .filter_map(|e| compile_path_regex(e).ok())
+    .enumerate()
+    .filter_map(|(idx, e)| {
+      let idx = u32::try_from(idx).ok()?;
+      compile_path_regex(e).ok().map(|r| (idx, r))
+    })
     .collect();
   let includes_regex: Vec<PathRegex> = data
     .includes
@@ -325,6 +332,7 @@ fn _filter_links(data: FilterLinksCall) -> std::result::Result<FilterLinksResult
 
   let mut result_links = Vec::new();
   let mut denial_reasons = HashMap::new();
+  let mut matched_exclude_indices = HashMap::new();
 
   for link in data.links {
     if result_links.len() >= limit {
@@ -375,11 +383,11 @@ fn _filter_links(data: FilterLinksCall) -> std::result::Result<FilterLinksResult
         path
       };
 
-      if !excludes_regex.is_empty()
-        && excludes_regex
-          .iter()
-          .any(|r| r.is_match(match_target.as_bytes()))
+      if let Some((idx, _)) = excludes_regex
+        .iter()
+        .find(|(_, r)| r.is_match(match_target.as_bytes()))
       {
+        matched_exclude_indices.insert(link.clone(), *idx);
         denial_reasons.insert(link, EXCLUDE_PATTERN.to_string());
         continue;
       }
@@ -408,11 +416,11 @@ fn _filter_links(data: FilterLinksCall) -> std::result::Result<FilterLinksResult
         continue;
       }
 
-      if !excludes_regex.is_empty()
-        && excludes_regex
-          .iter()
-          .any(|r| r.is_match(url_str.as_bytes()))
+      if let Some((idx, _)) = excludes_regex
+        .iter()
+        .find(|(_, r)| r.is_match(url_str.as_bytes()))
       {
+        matched_exclude_indices.insert(link.clone(), *idx);
         denial_reasons.insert(link, EXCLUDE_PATTERN.to_string());
         continue;
       }
@@ -454,22 +462,8 @@ fn _filter_links(data: FilterLinksCall) -> std::result::Result<FilterLinksResult
   Ok(FilterLinksResult {
     links: result_links,
     denial_reasons,
+    matched_exclude_indices,
   })
-}
-
-/// Filter links based on crawling rules and constraints.
-#[napi]
-pub async fn filter_links(data: FilterLinksCall) -> Result<FilterLinksResult> {
-  let res = task::spawn_blocking(move || _filter_links(data))
-    .await
-    .map_err(|e| {
-      napi::Error::new(
-        napi::Status::GenericFailure,
-        format!("filter_links join error: {e}"),
-      )
-    })?;
-
-  res.map_err(|e| Error::new(Status::GenericFailure, format!("Filter links error: {e}")))
 }
 
 /// Compiled form of a client-supplied includePaths/excludePaths pattern.
@@ -517,7 +511,6 @@ fn compile_path_regex(pattern: &str) -> std::result::Result<PathRegex, regex::Er
 /// crate), which is what link filtering compiles them with. Returns an entry for
 /// each pattern that fails to compile so callers can reject unsupported syntax
 /// (e.g. look-around, backreferences) instead of silently ignoring it.
-#[napi]
 pub fn validate_regexes(patterns: Vec<String>) -> Vec<RegexValidationError> {
   patterns
     .into_iter()
@@ -531,7 +524,40 @@ pub fn validate_regexes(patterns: Vec<String>) -> Vec<RegexValidationError> {
     .collect()
 }
 
-fn _filter_url(data: FilterUrlCall) -> std::result::Result<FilterUrlResult, String> {
+/// Match each target string against path regex patterns compiled with the same
+/// linear-time engine as `filter_links`. Returns the index of the first
+/// matching pattern per target, or `None` when no pattern matches.
+pub fn match_path_patterns(patterns: Vec<String>, targets: Vec<String>) -> Vec<Option<u32>> {
+  if targets.is_empty() {
+    return Vec::new();
+  }
+
+  let compiled: Vec<(u32, PathRegex)> = patterns
+    .iter()
+    .enumerate()
+    .filter_map(|(idx, p)| {
+      let idx = u32::try_from(idx).ok()?;
+      compile_path_regex(p).ok().map(|r| (idx, r))
+    })
+    .collect();
+
+  if compiled.is_empty() {
+    return vec![None; targets.len()];
+  }
+
+  targets
+    .iter()
+    .map(|target| {
+      compiled
+        .iter()
+        .find(|(_, r)| r.is_match(target.as_bytes()))
+        .map(|(idx, _)| *idx)
+    })
+    .collect()
+}
+
+/// Filter a single URL based on crawling rules and constraints.
+pub fn filter_url(data: FilterUrlCall) -> Result<FilterUrlResult, String> {
   let mut full_url = data.href.clone();
 
   // Handle relative URLs
@@ -703,25 +729,11 @@ fn _filter_url(data: FilterUrlCall) -> std::result::Result<FilterUrlResult, Stri
   }
 }
 
-/// Filter a single URL based on crawling rules and constraints.
-#[napi]
-pub async fn filter_url(data: FilterUrlCall) -> Result<FilterUrlResult> {
-  let res = task::spawn_blocking(move || _filter_url(data))
-    .await
-    .map_err(|e| {
-      napi::Error::new(
-        napi::Status::GenericFailure,
-        format!("filter_url join error: {e}"),
-      )
-    })?;
-
-  res.map_err(|e| Error::new(Status::GenericFailure, format!("Filter URL error: {e}")))
-}
-
 /// Sitemaps nest a handful of levels; anything deeper is malformed.
 const MAX_SITEMAP_DEPTH: usize = 32;
 
-fn _parse_sitemap_xml(xml_content: &str) -> std::result::Result<ParsedSitemap, String> {
+/// Parse XML sitemap content into structured data.
+pub fn parse_sitemap_xml(xml_content: &str) -> Result<ParsedSitemap, String> {
   if exceeds_element_depth(xml_content, MAX_SITEMAP_DEPTH) {
     return Err(format!(
       "XML parsing error: elements nested deeper than {MAX_SITEMAP_DEPTH} levels"
@@ -787,28 +799,9 @@ fn _parse_sitemap_xml(xml_content: &str) -> std::result::Result<ParsedSitemap, S
   }
 }
 
-/// Parse XML sitemap content into structured data.
-#[napi]
-pub async fn parse_sitemap_xml(xml_content: String) -> Result<ParsedSitemap> {
-  let res = task::spawn_blocking(move || _parse_sitemap_xml(&xml_content))
-    .await
-    .map_err(|e| {
-      napi::Error::new(
-        napi::Status::GenericFailure,
-        format!("parse_sitemap_xml join error: {e}"),
-      )
-    })?;
-
-  res.map_err(|e| {
-    Error::new(
-      Status::GenericFailure,
-      format!("Parse sitemap XML error: {e}"),
-    )
-  })
-}
-
-fn _process_sitemap(xml_content: &str) -> std::result::Result<SitemapProcessingResult, String> {
-  let parsed = _parse_sitemap_xml(xml_content)?;
+/// Process sitemap XML and extract crawling instructions.
+pub fn process_sitemap(xml_content: &str) -> Result<SitemapProcessingResult, String> {
+  let parsed = parse_sitemap_xml(xml_content)?;
   let mut instructions = Vec::new();
   let mut total_count: u32 = 0;
 
@@ -880,21 +873,6 @@ fn _process_sitemap(xml_content: &str) -> std::result::Result<SitemapProcessingR
   })
 }
 
-/// Process sitemap XML and extract crawling instructions.
-#[napi]
-pub async fn process_sitemap(xml_content: String) -> Result<SitemapProcessingResult> {
-  let res = task::spawn_blocking(move || _process_sitemap(&xml_content))
-    .await
-    .map_err(|e| {
-      napi::Error::new(
-        napi::Status::GenericFailure,
-        format!("process_sitemap join error: {e}"),
-      )
-    })?;
-
-  res.map_err(|e| Error::new(Status::GenericFailure, format!("Parse sitemap error: {e}")))
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -919,11 +897,19 @@ mod tests {
   fn test_crawl_scope_directory_seed() {
     let scope = scope_of("https://example.com/docs/");
     assert_eq!(scope.prefix, "/docs/");
-    assert_eq!(scope.exact, None);
+    assert_eq!(scope.exact.as_deref(), Some("/docs"));
 
+    assert!(is_within_crawl_scope("/docs", &scope));
+    assert!(is_within_crawl_scope("/docs/", &scope));
     assert!(is_within_crawl_scope("/docs/guide.md", &scope));
-    assert!(!is_within_crawl_scope("/docs", &scope));
+    assert!(!is_within_crawl_scope("/docsearch", &scope));
     assert!(!is_within_crawl_scope("/docsearch/x", &scope));
+
+    let multi = scope_of("https://example.com/docs///");
+    assert_eq!(multi.prefix, "/docs/");
+    assert_eq!(multi.exact.as_deref(), Some("/docs"));
+    assert!(is_within_crawl_scope("/docs", &multi));
+    assert!(is_within_crawl_scope("/docs/guide.md", &multi));
   }
 
   #[test]
@@ -959,7 +945,7 @@ mod tests {
   </url>
 </urlset>"#;
 
-    let result = _parse_sitemap_xml(xml_content).unwrap();
+    let result = parse_sitemap_xml(xml_content).unwrap();
     assert!(result.urlset.is_some());
     let urlset = result.urlset.unwrap();
     assert_eq!(urlset.url.len(), 2);
@@ -979,7 +965,7 @@ mod tests {
   </sitemap>
 </sitemapindex>"#;
 
-    let result = _parse_sitemap_xml(xml_content).unwrap();
+    let result = parse_sitemap_xml(xml_content).unwrap();
     assert!(result.sitemapindex.is_some());
     let sitemapindex = result.sitemapindex.unwrap();
     assert_eq!(sitemapindex.sitemap.len(), 2);
@@ -1002,7 +988,7 @@ mod tests {
   </url>
 </invalid>"#;
 
-    let result = _parse_sitemap_xml(xml_content);
+    let result = parse_sitemap_xml(xml_content);
     assert!(result.is_err());
     assert!(result.unwrap_err().contains("Invalid sitemap format"));
   }
@@ -1016,7 +1002,7 @@ mod tests {
   </url>
 </urlset"#; // Missing closing >
 
-    let result = _parse_sitemap_xml(xml_content);
+    let result = parse_sitemap_xml(xml_content);
     assert!(result.is_err());
   }
 
@@ -1027,7 +1013,7 @@ mod tests {
       "<url><loc>https://example.com/page%3C%2Floc%3E".repeat(50_000)
     );
 
-    let result = _parse_sitemap_xml(&xml_content);
+    let result = parse_sitemap_xml(&xml_content);
     assert!(result.unwrap_err().contains("nested deeper than"));
   }
 
@@ -1038,7 +1024,7 @@ mod tests {
       r#"<url data="x/>" other='y>'>"#.repeat(100_000)
     );
 
-    let result = _parse_sitemap_xml(&xml_content);
+    let result = parse_sitemap_xml(&xml_content);
     assert!(result.unwrap_err().contains("nested deeper than"));
   }
 
@@ -1049,7 +1035,7 @@ mod tests {
       "<url>".repeat(100_000)
     );
 
-    let result = _parse_sitemap_xml(&xml_content);
+    let result = parse_sitemap_xml(&xml_content);
     assert!(result.unwrap_err().contains("entity declarations"));
   }
 
@@ -1059,7 +1045,7 @@ mod tests {
 <!DOCTYPE urlset>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/page1</loc></url></urlset>"#;
 
-    let urlset = _parse_sitemap_xml(xml_content).unwrap().urlset.unwrap();
+    let urlset = parse_sitemap_xml(xml_content).unwrap().urlset.unwrap();
     assert_eq!(urlset.url[0].loc[0], "https://example.com/page1");
   }
 
@@ -1076,7 +1062,7 @@ mod tests {
   <url><loc>https://example.com/page2</loc></url>
 </urlset>"#;
 
-    let urlset = _parse_sitemap_xml(xml_content).unwrap().urlset.unwrap();
+    let urlset = parse_sitemap_xml(xml_content).unwrap().urlset.unwrap();
     assert_eq!(urlset.url.len(), 2);
     assert_eq!(urlset.url[0].loc[0], "https://example.com/page1");
     assert_eq!(urlset.url[1].loc[0], "https://example.com/page2");
@@ -1097,7 +1083,7 @@ mod tests {
   </url>
 </urlset>"#;
 
-    let result = _process_sitemap(xml_content).unwrap();
+    let result = process_sitemap(xml_content).unwrap();
     assert_eq!(result.instructions.len(), 2);
 
     let recurse_instruction = result
@@ -1132,7 +1118,7 @@ mod tests {
   </sitemap>
 </sitemapindex>"#;
 
-    let result = _process_sitemap(xml_content).unwrap();
+    let result = process_sitemap(xml_content).unwrap();
     assert_eq!(result.instructions.len(), 1);
     assert_eq!(result.instructions[0].action, "recurse");
     assert_eq!(result.instructions[0].urls.len(), 2);
@@ -1168,12 +1154,14 @@ mod tests {
       robots_user_agent: None,
     };
 
-    let result = _filter_links(data).unwrap();
+    let result = filter_links(data).unwrap();
     assert_eq!(result.links.len(), 1);
     assert_eq!(result.links[0], "https://example.com/allowed");
-    assert!(result
-      .denial_reasons
-      .contains_key("https://example.com/disallowed"));
+    assert!(
+      result
+        .denial_reasons
+        .contains_key("https://example.com/disallowed")
+    );
     assert_eq!(
       result
         .denial_reasons
@@ -1203,7 +1191,7 @@ mod tests {
       robots_user_agent: None,
     };
 
-    let result = _filter_links(data);
+    let result = filter_links(data);
     assert!(result.is_ok());
     let result = result.unwrap();
     assert_eq!(result.links.len(), 1);
@@ -1233,7 +1221,7 @@ mod tests {
       robots_user_agent: None,
     };
 
-    let result = _filter_links(data);
+    let result = filter_links(data);
     assert!(result.is_ok());
     let result = result.unwrap();
     assert_eq!(result.links.len(), 1);
@@ -1261,7 +1249,7 @@ mod tests {
       robots_user_agent: None,
     };
 
-    let result = _filter_links(data);
+    let result = filter_links(data);
     assert!(result.is_ok());
     let result = result.unwrap();
     assert_eq!(result.links.len(), 1);
@@ -1292,22 +1280,30 @@ mod tests {
       robots_user_agent: None,
     };
 
-    let result = _filter_links(data).unwrap();
+    let result = filter_links(data).unwrap();
     // Should include only paths matching include on base or subdomains
     assert_eq!(result.links.len(), 3);
-    assert!(result
-      .links
-      .contains(&"https://example.com/pricing".to_string()));
-    assert!(result
-      .links
-      .contains(&"https://sub.example.com/pricing".to_string()));
-    assert!(result
-      .links
-      .contains(&"https://other.example.com/pricing".to_string()));
+    assert!(
+      result
+        .links
+        .contains(&"https://example.com/pricing".to_string())
+    );
+    assert!(
+      result
+        .links
+        .contains(&"https://sub.example.com/pricing".to_string())
+    );
+    assert!(
+      result
+        .links
+        .contains(&"https://other.example.com/pricing".to_string())
+    );
     // And should exclude blog due to includePaths
-    assert!(result
-      .denial_reasons
-      .contains_key("https://sub.example.com/blog"));
+    assert!(
+      result
+        .denial_reasons
+        .contains_key("https://sub.example.com/blog")
+    );
     assert_eq!(
       result
         .denial_reasons
@@ -1341,10 +1337,10 @@ mod tests {
       robots_user_agent: ua,
     };
 
-    let default_result = _filter_links(base_call(None)).unwrap();
+    let default_result = filter_links(base_call(None)).unwrap();
     assert_eq!(default_result.links, vec!["https://example.com/page"]);
 
-    let custom_result = _filter_links(base_call(Some("CustomBot".to_string()))).unwrap();
+    let custom_result = filter_links(base_call(Some("CustomBot".to_string()))).unwrap();
     assert!(custom_result.links.is_empty());
     assert_eq!(
       custom_result
@@ -1383,7 +1379,7 @@ mod tests {
   // seed) must be allowed under allowExternalLinks. Regression test for #4315.
   #[test]
   fn test_filter_url_allows_external_link_redirect_same_domain() {
-    let result = _filter_url(filter_url_call(
+    let result = filter_url(filter_url_call(
       "http://www.iana.org/help/example-domains",
       "https://iana.org/domains/example",
       "https://example.org",
@@ -1397,7 +1393,7 @@ mod tests {
   // a real subdomain must be allowed (PSL-based, not just stripping "www.").
   #[test]
   fn test_filter_url_allows_external_link_redirect_to_subdomain() {
-    let result = _filter_url(filter_url_call(
+    let result = filter_url(filter_url_call(
       "https://blog.example.com/post",
       "https://example.com/link",
       "https://crawlseed.org",
@@ -1410,7 +1406,7 @@ mod tests {
   // path (the london.gov.uk case from #4315).
   #[test]
   fn test_filter_url_allows_external_link_redirect_same_host_path_change() {
-    let result = _filter_url(filter_url_call(
+    let result = filter_url(filter_url_call(
       "https://www.london.gov.uk/programmes-strategies/planning/london-plan",
       "https://www.london.gov.uk/what-we-do/planning/london-plan",
       "https://example.org",
@@ -1423,7 +1419,7 @@ mod tests {
   // denied — the external-main-page exclusion is intentional (#4316).
   #[test]
   fn test_filter_url_denies_redirect_to_external_homepage() {
-    let result = _filter_url(filter_url_call(
+    let result = filter_url(filter_url_call(
       "https://www.peoplefirstinfo.org.uk/",
       "https://www.westminster.gov.uk/node/21229",
       "https://www.westminster.gov.uk",
@@ -1437,7 +1433,7 @@ mod tests {
   // domain, not in scope) remains denied.
   #[test]
   fn test_filter_url_denies_redirect_to_unrelated_external_domain() {
-    let result = _filter_url(filter_url_call(
+    let result = filter_url(filter_url_call(
       "https://unrelated.com/article",
       "https://iana.org/domains/example",
       "https://example.org",
@@ -1445,5 +1441,126 @@ mod tests {
     .unwrap();
     assert!(!result.allowed);
     assert_eq!(result.denial_reason.unwrap(), "EXTERNAL_LINK");
+  }
+
+  #[test]
+  fn test_filter_links_reports_matched_exclude_indices() {
+    let data = FilterLinksCall {
+      links: vec![
+        "https://example.com/ok".to_string(),
+        "https://example.com/admin/panel".to_string(),
+        "https://other.example.org/blocked".to_string(),
+      ],
+      limit: Some(10),
+      includes: vec![],
+      // Index 0 is invalid and skipped; indices 1 and 2 must keep their original positions.
+      excludes: vec![
+        "[unclosed".to_string(),
+        "^/admin".to_string(),
+        r"other\.example\.org".to_string(),
+      ],
+      ignore_robots_txt: true,
+      robots_txt: "".to_string(),
+      max_depth: 10,
+      base_url: "https://example.com".to_string(),
+      initial_url: "https://example.com".to_string(),
+      regex_on_full_url: false,
+      allow_backward_crawling: true,
+      allow_external_content_links: true,
+      allow_subdomains: false,
+      robots_user_agent: None,
+    };
+
+    let result = filter_links(data).unwrap();
+    assert_eq!(result.links, vec!["https://example.com/ok"]);
+    assert_eq!(
+      result.denial_reasons.get("https://example.com/admin/panel"),
+      Some(&"EXCLUDE_PATTERN".to_string())
+    );
+    assert_eq!(
+      result
+        .matched_exclude_indices
+        .get("https://example.com/admin/panel"),
+      Some(&1)
+    );
+    assert_eq!(
+      result
+        .denial_reasons
+        .get("https://other.example.org/blocked"),
+      Some(&"EXCLUDE_PATTERN".to_string())
+    );
+    assert_eq!(
+      result
+        .matched_exclude_indices
+        .get("https://other.example.org/blocked"),
+      Some(&2)
+    );
+    assert!(
+      !result
+        .matched_exclude_indices
+        .contains_key("https://example.com/ok")
+    );
+  }
+
+  #[test]
+  fn test_match_path_patterns_preserves_indices_and_handles_nested_quantifiers() {
+    let patterns = vec![
+      "[invalid".to_string(),
+      "^/(a+)+b$".to_string(),
+      "^/admin".to_string(),
+    ];
+    let long_non_match = format!("/{}!", "a".repeat(40));
+    let targets = vec![
+      long_non_match,
+      "/admin/users".to_string(),
+      "/aaaab".to_string(),
+    ];
+
+    let matches = match_path_patterns(patterns, targets);
+    assert_eq!(matches, vec![None, Some(2), Some(1)]);
+    assert_eq!(match_path_patterns(vec!["^/a".to_string()], vec![]), vec![]);
+    assert_eq!(
+      match_path_patterns(vec!["[invalid".to_string()], vec!["/a".to_string()]),
+      vec![None]
+    );
+  }
+
+  #[test]
+  fn test_filter_links_trailing_slash_seed_allows_canonical_path() {
+    let data = FilterLinksCall {
+      links: vec![
+        "https://example.com/docs".to_string(),
+        "https://example.com/docs/".to_string(),
+        "https://example.com/docs/guide".to_string(),
+        "https://example.com/docsearch".to_string(),
+      ],
+      limit: Some(10),
+      includes: vec![],
+      excludes: vec![],
+      ignore_robots_txt: true,
+      robots_txt: "".to_string(),
+      max_depth: 10,
+      base_url: "https://example.com".to_string(),
+      initial_url: "https://example.com/docs/".to_string(),
+      regex_on_full_url: false,
+      allow_backward_crawling: false,
+      allow_external_content_links: false,
+      allow_subdomains: false,
+      robots_user_agent: None,
+    };
+
+    let result = filter_links(data).unwrap();
+    assert_eq!(
+      result.links,
+      vec![
+        "https://example.com/docs",
+        "https://example.com/docs/",
+        "https://example.com/docs/guide",
+      ]
+    );
+    assert_eq!(
+      result.denial_reasons.get("https://example.com/docsearch"),
+      Some(&"BACKWARD_CRAWLING".to_string())
+    );
   }
 }

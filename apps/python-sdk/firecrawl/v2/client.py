@@ -525,6 +525,8 @@ class FirecrawlClient:
         query: str,
         *,
         sources: Optional[List[SourceOption]] = None,
+        lane: Optional[Literal["instant", "ultra"]] = None,
+        enrichment: Optional[bool] = None,
         domain_tools: Optional[bool] = None,
         tool_detail: Optional[Literal["compact", "summary", "full"]] = None,
         categories: Optional[List[CategoryOption]] = None,
@@ -547,6 +549,8 @@ class FirecrawlClient:
 
         Args:
             query: Search query string
+            lane: "instant" (default) is the standard rate; "ultra" also calls
+                paid sources, up to 20 credits a search
             tool_detail: "compact" (default) returns provider, capability and description; "summary" adds metadata and a follow-up request; "full" includes contracts.
             limit: Maximum number of results to return (default: 5)
             tbs: Time-based search filter
@@ -568,6 +572,8 @@ class FirecrawlClient:
         request = SearchRequest(
             query=query,
             sources=sources,
+            lane=lane,
+            enrichment=enrichment,
             domain_tools=domain_tools,
             tool_detail=tool_detail,
             categories=categories,

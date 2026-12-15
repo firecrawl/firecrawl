@@ -114,7 +114,12 @@ async def start_crawl(client: AsyncHttpClient, request: CrawlRequest) -> CrawlRe
         handle_response_error(response, "start crawl")
     body = response.json()
     if body.get("success"):
-        return CrawlResponse(id=body.get("id"), url=body.get("url"))
+        return CrawlResponse(
+            id=body.get("id"),
+            url=body.get("url"),
+            prompt_generated_options=body.get("promptGeneratedOptions"),
+            final_crawler_options=body.get("finalCrawlerOptions"),
+        )
     raise FirecrawlError(body.get("error", "Unknown error occurred"))
 
 
@@ -267,9 +272,13 @@ async def _fetch_all_pages_async(
             break
         
         page_data = response.json()
+        # An API-reported page error keeps the partial results, like an HTTP failure; a page that
+        # fails validation raises rather than silently truncating the results.
         try:
             page_payload = _parse_crawl_status_response(page_data)
-        except Exception:
+        except FirecrawlError as error:
+            import logging
+            logging.getLogger("firecrawl").warning("Failed to fetch next page", extra={"error": str(error)})
             break
         
         # Add documents from this page

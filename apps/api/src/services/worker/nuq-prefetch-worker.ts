@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { config } from "../../config";
-import { shutdownTracing } from "../../otel";
+import { shutdownLogs, shutdownTracing } from "../../otel";
+import { recordError } from "../../lib/otel-errors";
 import {
   scrapeQueue,
   nuqGetLocalMetrics,
@@ -49,19 +50,25 @@ export async function start() {
     } finally {
       await runProcessStop("nuq-prefetch-worker");
     }
-    await shutdownTracing();
+    await Promise.all([shutdownTracing(), shutdownLogs()]);
     process.exit(0);
   }
 
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", () => {
+    void shutdown();
+  });
+  process.on("SIGTERM", () => {
+    void shutdown();
+  });
 
   try {
     await Promise.all([
       (async () => {
         while (true) {
           await crawlFinishedQueue.prefetchJobs();
-          await new Promise(resolve => setTimeout(resolve, 250));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, 250);
+          });
         }
       })(),
       (async () => {
@@ -70,12 +77,21 @@ export async function start() {
             fetch(config.NUQ_PREFETCH_WORKER_HEARTBEAT_URL).catch(() => {});
           }
           await scrapeQueue.prefetchJobs();
-          await new Promise(resolve => setTimeout(resolve, 250));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, 250);
+          });
         }
       })(),
     ]);
-  } catch (error) {
+  } catch (error: unknown) {
+    recordError(error, {
+      source: "worker",
+      worker: "nuq-prefetch-worker",
+      zdr: true,
+      severity: "fatal",
+    });
     logger.error("Error in prefetch worker", { error });
+    await Promise.all([shutdownTracing(2000), shutdownLogs(2000)]);
     process.exit(1);
   }
 

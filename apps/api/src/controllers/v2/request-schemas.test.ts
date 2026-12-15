@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { ZodError, z } from "zod";
-import {
-  coreParts,
-  createService,
-  defaultModules,
-  type Extension,
-  type RequestContributions,
-  type ScrapeOptionsRule,
+import { jsonObjectSchema } from "../../lib/json-types";
+import { coreParts, createService, defaultModules } from "../../service";
+import type {
+  Extension,
+  RequestContributions,
+  ScrapeOptionsRule,
 } from "../../service";
 import { withService } from "../../service/testing";
+import type { UploadedParseFile } from "./types";
 import {
   batchScrapeRequestSchema,
   batchScrapeRequestSchemaNoURLValidation,
@@ -22,15 +22,89 @@ import {
   searchRequestSchema,
 } from "./types";
 
-const asRequest = (value: Record<string, unknown>): RequestContributions =>
-  value as unknown as RequestContributions;
+type TestZodMap = Record<string, z.ZodType | undefined>;
 
-function captureZodError(fn: () => unknown): ZodError {
+interface TestRequestContributions {
+  readonly scrapeOptions?: TestZodMap;
+  readonly scrape?: TestZodMap;
+  readonly parse?: TestZodMap;
+  readonly crawl?: TestZodMap;
+  readonly batchScrape?: TestZodMap;
+  readonly map?: TestZodMap;
+  readonly search?: TestZodMap;
+  readonly formats?: TestZodMap;
+  readonly rules?: ReadonlyArray<ScrapeOptionsRule>;
+}
+
+const asRequest = (value: TestRequestContributions): RequestContributions =>
+  value;
+
+const customExtractRule: ScrapeOptionsRule = (options, { kind }) => {
+  const hasCustom = options.formats.some(format => {
+    const formatType: string = format.type;
+    return formatType === "customExtract";
+  });
+  if (!hasCustom) {
+    return;
+  }
+  if (kind === "parse") {
+    return {
+      error: "Parse uploads do not support customExtract.",
+      path: ["formats"],
+    };
+  }
+  if (!options.formats.some(format => format.type === "markdown")) {
+    return {
+      error: "customExtract requires markdown.",
+      path: ["formats"],
+    };
+  }
+  return {
+    set: {
+      waitFor: Math.max(options.waitFor, 4000),
+    },
+  };
+};
+
+const uploadedFileCheckSchema = z.object({
+  buffer: z.custom<Buffer>(value => Buffer.isBuffer(value)),
+  filename: z.string(),
+  kind: z.string().optional(),
+});
+
+const nestedScrapeOptionsSchema = z.object({
+  formats: z.array(jsonObjectSchema).optional(),
+  customLabel: z.string().optional(),
+  waitFor: z.number().optional(),
+});
+
+const parsedExtensionOutputSchema = z.object({
+  formats: z.array(jsonObjectSchema).optional(),
+  customLabel: z.string().optional(),
+  scrapeTag: z.string().optional(),
+  parseTag: z.string().optional(),
+  crawlTag: z.string().optional(),
+  batchTag: z.string().optional(),
+  mapTag: z.string().optional(),
+  searchTag: z.string().optional(),
+  waitFor: z.number().optional(),
+  urls: z.array(z.string()).optional(),
+  file: z
+    .custom<UploadedParseFile>(
+      value => uploadedFileCheckSchema.safeParse(value).success,
+    )
+    .optional(),
+  scrapeOptions: nestedScrapeOptionsSchema.optional(),
+});
+
+function captureZodError(fn: () => void): ZodError {
   try {
     fn();
-  } catch (error) {
+  } catch (error: unknown) {
     expect(error).toBeInstanceOf(ZodError);
-    return error as ZodError;
+    if (error instanceof ZodError) {
+      return error;
+    }
   }
   throw new Error("Expected ZodError to be thrown");
 }
@@ -59,6 +133,17 @@ describe("v2 request schema wiring", () => {
         ignoreInvalidURLs: true,
       }).urls,
     ).toEqual(["https://example.com", "not a url"]);
+    expect(
+      parseBatchScrapeRequest({
+        urls: ["https://example.com", "not a url"],
+      }).urls,
+    ).toEqual(["https://example.com", "not a url"]);
+    expect(
+      parseBatchScrapeRequest({
+        urls: ["https://example.com./a"],
+        ignoreInvalidURLs: false,
+      }).urls,
+    ).toEqual(["https://example.com./a"]);
     expect(() =>
       parseBatchScrapeRequest({
         urls: ["not a url"],
@@ -100,7 +185,20 @@ describe("v2 request schema wiring", () => {
         searchRequestSchema.parse({ query: "firecrawl" }),
       );
       expect(parseBatchScrapeRequest({ urls: ["example.com"] })).toEqual(
-        batchScrapeRequestSchema.parse({ urls: ["example.com"] }),
+        batchScrapeRequestSchemaNoURLValidation.parse({
+          urls: ["example.com"],
+        }),
+      );
+      expect(
+        parseBatchScrapeRequest({
+          urls: ["example.com"],
+          ignoreInvalidURLs: false,
+        }),
+      ).toEqual(
+        batchScrapeRequestSchema.parse({
+          urls: ["example.com"],
+          ignoreInvalidURLs: false,
+        }),
       );
       expect(schemas.scrapeOptions.parse({})).toEqual(scrapeOptions.parse({}));
 
@@ -139,30 +237,6 @@ describe("v2 request schema wiring", () => {
       maxDepth: z.number().int().min(1).max(5).default(2),
     });
 
-    const rule: ScrapeOptionsRule = (options, { kind }) => {
-      const hasCustom = options.formats.some(
-        format => (format as { type: string }).type === "customExtract",
-      );
-      if (!hasCustom) return;
-      if (kind === "parse") {
-        return {
-          error: "Parse uploads do not support customExtract.",
-          path: ["formats"],
-        };
-      }
-      if (!options.formats.some(format => format.type === "markdown")) {
-        return {
-          error: "customExtract requires markdown.",
-          path: ["formats"],
-        };
-      }
-      return {
-        set: {
-          waitFor: Math.max(options.waitFor, 4000),
-        },
-      };
-    };
-
     const extension: Extension = {
       name: "custom-v2-request-extension",
       request: asRequest({
@@ -190,7 +264,7 @@ describe("v2 request schema wiring", () => {
         formats: {
           customExtract: customFormatSchema,
         },
-        rules: [rule],
+        rules: [customExtractRule],
       }),
     };
 
@@ -209,12 +283,14 @@ describe("v2 request schema wiring", () => {
       const schemas = getV2RequestSchemas();
 
       // Scrape: custom format (string shorthand), custom scrapeOptions + scrape fields, rule default
-      const parsedScrape = schemas.scrape.parse({
-        url: "https://example.com",
-        formats: ["markdown", "customExtract"],
-        customLabel: "alpha",
-        scrapeTag: "s-1",
-      }) as unknown as Record<string, unknown>;
+      const parsedScrape = parsedExtensionOutputSchema.parse(
+        schemas.scrape.parse({
+          url: "https://example.com",
+          formats: ["markdown", "customExtract"],
+          customLabel: "alpha",
+          scrapeTag: "s-1",
+        }),
+      );
       expect(parsedScrape.formats).toEqual([
         { type: "markdown" },
         { type: "customExtract", maxDepth: 2 },
@@ -224,11 +300,13 @@ describe("v2 request schema wiring", () => {
       expect(parsedScrape.waitFor).toBe(4000);
 
       // Parse: accepts custom fields, rejects customExtract via rule
-      const parsedUpload = schemas.parse.parse({
-        file: uploadFile,
-        customLabel: "parse-ok",
-        parseTag: "p-1",
-      }) as unknown as Record<string, unknown>;
+      const parsedUpload = parsedExtensionOutputSchema.parse(
+        schemas.parse.parse({
+          file: uploadFile,
+          customLabel: "parse-ok",
+          parseTag: "p-1",
+        }),
+      );
       expect(parsedUpload.customLabel).toBe("parse-ok");
       expect(parsedUpload.parseTag).toBe("p-1");
       expect(parsedUpload.file).toBe(uploadFile);
@@ -246,21 +324,23 @@ describe("v2 request schema wiring", () => {
       });
 
       // Crawl: validates custom crawl field, nested custom scrapeOptions field, format, and rule
-      const parsedCrawl = schemas.crawl.parse({
-        url: "https://example.com",
-        crawlTag: "c-1",
-        scrapeOptions: {
-          formats: ["markdown", { type: "customExtract", maxDepth: 4 }],
-          customLabel: "crawl-ok",
-        },
-      }) as unknown as {
-        crawlTag: string;
-        scrapeOptions: Record<string, unknown>;
-      };
+      const parsedCrawl = parsedExtensionOutputSchema.parse(
+        schemas.crawl.parse({
+          url: "https://example.com",
+          crawlTag: "c-1",
+          scrapeOptions: {
+            formats: ["markdown", { type: "customExtract", maxDepth: 4 }],
+            customLabel: "crawl-ok",
+          },
+        }),
+      );
+      const crawlScrapeOptions = nestedScrapeOptionsSchema.parse(
+        parsedCrawl.scrapeOptions,
+      );
       expect(parsedCrawl.crawlTag).toBe("c-1");
-      expect(parsedCrawl.scrapeOptions.customLabel).toBe("crawl-ok");
-      expect(parsedCrawl.scrapeOptions.waitFor).toBe(4000);
-      expect(parsedCrawl.scrapeOptions.formats).toEqual([
+      expect(crawlScrapeOptions.customLabel).toBe("crawl-ok");
+      expect(crawlScrapeOptions.waitFor).toBe(4000);
+      expect(crawlScrapeOptions.formats).toEqual([
         { type: "markdown" },
         { type: "customExtract", maxDepth: 4 },
       ]);
@@ -279,24 +359,28 @@ describe("v2 request schema wiring", () => {
         path: ["scrapeOptions", "formats"],
       });
 
-      // Batch scrape helper: strict URL mode and ignoreInvalidURLs: true mode
-      const parsedBatch = parseBatchScrapeRequest({
-        urls: ["https://example.com"],
-        formats: ["markdown", "customExtract"],
-        customLabel: "batch-ok",
-        batchTag: "b-1",
-      }) as unknown as Record<string, unknown>;
+      // Batch scrape helper: strict URL mode (ignoreInvalidURLs: false) and lenient mode
+      const parsedBatch = parsedExtensionOutputSchema.parse(
+        parseBatchScrapeRequest({
+          urls: ["https://example.com"],
+          formats: ["markdown", "customExtract"],
+          customLabel: "batch-ok",
+          batchTag: "b-1",
+        }),
+      );
       expect(parsedBatch.customLabel).toBe("batch-ok");
       expect(parsedBatch.batchTag).toBe("b-1");
       expect(parsedBatch.waitFor).toBe(4000);
 
-      const parsedBatchLenient = parseBatchScrapeRequest({
-        urls: ["https://example.com", "not a url"],
-        ignoreInvalidURLs: true,
-        formats: ["markdown", { type: "customExtract", maxDepth: 3 }],
-        customLabel: "lenient",
-        batchTag: "b-2",
-      }) as unknown as Record<string, unknown>;
+      const parsedBatchLenient = parsedExtensionOutputSchema.parse(
+        parseBatchScrapeRequest({
+          urls: ["https://example.com", "not a url"],
+          ignoreInvalidURLs: true,
+          formats: ["markdown", { type: "customExtract", maxDepth: 3 }],
+          customLabel: "lenient",
+          batchTag: "b-2",
+        }),
+      );
       expect(parsedBatchLenient.urls).toEqual([
         "https://example.com",
         "not a url",
@@ -307,38 +391,45 @@ describe("v2 request schema wiring", () => {
       expect(() =>
         parseBatchScrapeRequest({
           urls: ["not a url"],
+          ignoreInvalidURLs: false,
           formats: ["markdown", "customExtract"],
         }),
       ).toThrow(ZodError);
 
       // Map: accepts custom map field and rejects invalid values
-      const parsedMap = schemas.map.parse({
-        url: "https://example.com",
-        mapTag: "m-1",
-      }) as unknown as Record<string, unknown>;
+      const parsedMap = parsedExtensionOutputSchema.parse(
+        schemas.map.parse({
+          url: "https://example.com",
+          mapTag: "m-1",
+        }),
+      );
       expect(parsedMap.mapTag).toBe("m-1");
 
       // Search: accepts custom search field and nested scrapeOptions with custom format + rule
-      const parsedSearch = schemas.search.parse({
-        query: "firecrawl",
-        searchTag: "q-1",
-        scrapeOptions: {
-          formats: ["markdown", "customExtract"],
-          customLabel: "search-ok",
-        },
-      }) as unknown as {
-        searchTag: string;
-        scrapeOptions: Record<string, unknown>;
-      };
+      const parsedSearch = parsedExtensionOutputSchema.parse(
+        schemas.search.parse({
+          query: "firecrawl",
+          searchTag: "q-1",
+          scrapeOptions: {
+            formats: ["markdown", "customExtract"],
+            customLabel: "search-ok",
+          },
+        }),
+      );
+      const searchScrapeOptions = nestedScrapeOptionsSchema.parse(
+        parsedSearch.scrapeOptions,
+      );
       expect(parsedSearch.searchTag).toBe("q-1");
-      expect(parsedSearch.scrapeOptions.customLabel).toBe("search-ok");
-      expect(parsedSearch.scrapeOptions.waitFor).toBe(4000);
+      expect(searchScrapeOptions.customLabel).toBe("search-ok");
+      expect(searchScrapeOptions.waitFor).toBe(4000);
 
       // Standalone scrapeOptions routes through service.schemas.scrapeOptions
-      const parsedOpts = schemas.scrapeOptions.parse({
-        formats: ["markdown", "customExtract"],
-        customLabel: "standalone",
-      }) as unknown as Record<string, unknown>;
+      const parsedOpts = parsedExtensionOutputSchema.parse(
+        schemas.scrapeOptions.parse({
+          formats: ["markdown", "customExtract"],
+          customLabel: "standalone",
+        }),
+      );
       expect(parsedOpts.customLabel).toBe("standalone");
       expect(parsedOpts.waitFor).toBe(4000);
 
@@ -375,5 +466,179 @@ describe("v2 request schema wiring", () => {
         customLabel: "after-cleanup",
       }),
     ).toThrow(ZodError);
+  });
+});
+
+describe("static-IP location proxy default", () => {
+  it("resolves proxy to basic for us-whitelist when proxy is unset or auto", () => {
+    const crawl = crawlRequestSchema.parse({
+      url: "https://example.com",
+      scrapeOptions: { location: { country: "us-whitelist" } },
+    });
+    expect(crawl.scrapeOptions.proxy).toBe("basic");
+
+    const scrape = scrapeRequestSchema.parse({
+      url: "https://example.com",
+      location: { country: "US-WHITELIST" },
+      proxy: "auto",
+    });
+    expect(scrape.proxy).toBe("basic");
+
+    const batch = batchScrapeRequestSchema.parse({
+      urls: ["https://example.com"],
+      location: { country: "us-whitelist" },
+    });
+    expect(batch.proxy).toBe("basic");
+
+    const search = searchRequestSchema.parse({
+      query: "firecrawl",
+      scrapeOptions: {
+        formats: ["markdown"],
+        location: { country: "us-whitelist" },
+      },
+    });
+    expect(search.scrapeOptions?.proxy).toBe("basic");
+  });
+
+  it("does not apply the auto-proxy timeout bump to us-whitelist", () => {
+    const crawl = crawlRequestSchema.parse({
+      url: "https://example.com",
+      scrapeOptions: {
+        location: { country: "us-whitelist" },
+        timeout: 30_000,
+      },
+    });
+    expect(crawl.scrapeOptions.proxy).toBe("basic");
+    expect(crawl.scrapeOptions.timeout).toBe(30_000);
+  });
+
+  it("keeps the auto default for other locations", () => {
+    const scrape = scrapeRequestSchema.parse({
+      url: "https://example.com",
+      location: { country: "us" },
+    });
+    expect(scrape.proxy).toBe("auto");
+  });
+});
+
+describe("deterministic parse, contacts, and links formats", () => {
+  it("accepts parse, emails, phoneNumbers, and links.includeText across v2 schemas", () => {
+    const formats = [
+      {
+        type: "parse",
+        rules: {
+          title: "h1",
+          items: {
+            selector: ".item",
+            type: "list",
+            output: { name: "h2", href: "a@href" },
+          },
+        },
+      },
+      "emails",
+      "phoneNumbers",
+      { type: "links", includeText: true },
+    ];
+
+    const scrape = scrapeRequestSchema.parse({
+      url: "https://example.com",
+      formats,
+    });
+    expect(scrape.formats).toHaveLength(4);
+
+    const batch = batchScrapeRequestSchema.parse({
+      urls: ["https://example.com"],
+      formats,
+    });
+    expect(batch.formats).toHaveLength(4);
+
+    const crawl = crawlRequestSchema.parse({
+      url: "https://example.com",
+      scrapeOptions: { formats },
+    });
+    expect(crawl.scrapeOptions.formats).toHaveLength(4);
+
+    const search = searchRequestSchema.parse({
+      query: "firecrawl",
+      scrapeOptions: { formats },
+    });
+    expect(search.scrapeOptions?.formats).toHaveLength(4);
+
+    const file: UploadedParseFile = {
+      buffer: Buffer.from("<h1>Hi</h1>"),
+      filename: "page.html",
+      contentType: "text/html",
+      kind: "html",
+    };
+    const parseReq = parseRequestSchema.parse({
+      file,
+      formats,
+    });
+    expect(parseReq.formats).toHaveLength(4);
+  });
+
+  it("rejects duplicate parse formats and invalid parse rules in scrape and extension schemas", async () => {
+    expect(() =>
+      scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [
+          { type: "parse", rules: { a: "h1" } },
+          { type: "parse", rules: { b: "h2" } },
+        ],
+      }),
+    ).toThrow("You may only specify one parse format");
+
+    expect(() =>
+      scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [{ type: "parse", rules: {} }],
+      }),
+    ).toThrow(ZodError);
+
+    expect(() =>
+      scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [{ type: "links", includeText: "yes" }],
+      }),
+    ).toThrow(ZodError);
+
+    const ext: Extension = {
+      name: "extra-format",
+      request: asRequest({
+        formats: {
+          customFmt: z.strictObject({ type: z.literal("customFmt") }),
+        },
+      }),
+    };
+    const service = createService(
+      {
+        modules: defaultModules(),
+        extensions: [ext],
+      },
+      coreParts(),
+    );
+    await withService(service, async () => {
+      const schemas = getV2RequestSchemas();
+      expect(
+        schemas.scrape.safeParse({
+          url: "https://example.com",
+          formats: [
+            { type: "parse", rules: { title: "h1" } },
+            "emails",
+            "phoneNumbers",
+            { type: "links", includeText: true },
+          ],
+        }).success,
+      ).toBe(true);
+      expect(
+        schemas.scrape.safeParse({
+          url: "https://example.com",
+          formats: [
+            { type: "parse", rules: { a: "h1" } },
+            { type: "parse", rules: { b: "h2" } },
+          ],
+        }).success,
+      ).toBe(false);
+    });
   });
 });

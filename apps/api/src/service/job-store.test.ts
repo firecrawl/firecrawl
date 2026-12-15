@@ -1,3 +1,5 @@
+import express from "express";
+import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -62,7 +64,8 @@ import { coreErrors } from "../lib/error-serde";
 import { normalizeOwnerId } from "../lib/owner-id";
 import { defaultModules, queueJobStore } from "./defaults";
 import type { JobStoreModule, StoredJob } from "./modules";
-import { replaceService, type CoreParts } from "./service";
+import { replaceService } from "./service";
+import type { CoreParts } from "./service";
 import { testService, withService } from "./testing";
 
 const parts: CoreParts = {
@@ -74,10 +77,15 @@ const TEAM_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_TEAM_ID = "22222222-2222-4222-8222-222222222222";
 const JOB_ID = "019e6f45-7778-727d-adf0-0abe9d5062b6";
 
+interface MockResponse {
+  status: ReturnType<typeof vi.fn<(code: number) => MockResponse>>;
+  json: ReturnType<typeof vi.fn<(payload: unknown) => MockResponse>>;
+}
+
 function makeRes() {
   let statusCode = 200;
-  let body: any;
-  const res: any = {
+  let body: unknown;
+  const res: MockResponse = {
     status: vi.fn((code: number) => {
       statusCode = code;
       return res;
@@ -91,6 +99,32 @@ function makeRes() {
     res,
     result: () => ({ status: statusCode, body }),
   };
+}
+
+async function requestCrawlErrors(path: string, teamId: string) {
+  const app = express();
+  app.get("/crawl/:jobId/errors", async (req, res) => {
+    const authedReq = Object.assign(req, { auth: { team_id: teamId } });
+    await crawlErrorsController(authedReq, res);
+  });
+  app.get("/batch/scrape/:jobId/errors", async (req, res) => {
+    const authedReq = Object.assign(req, { auth: { team_id: teamId } });
+    await crawlErrorsController(authedReq, res);
+  });
+  const response = await request(app).get(path);
+  const body: unknown = response.body;
+  return { status: response.status, body };
+}
+
+async function requestCrawlStatus(jobId: string, teamId: string) {
+  const app = express();
+  app.get("/crawl/:jobId", async (req, res) => {
+    const authedReq = Object.assign(req, { auth: { team_id: teamId } });
+    await crawlStatusController(authedReq, res);
+  });
+  const response = await request(app).get(`/crawl/${jobId}`);
+  const body: unknown = response.body;
+  return { status: response.status, body };
 }
 
 beforeEach(() => {
@@ -368,17 +402,9 @@ describe("crawlErrorsController with jobStore", () => {
           teamId: TEAM_ID,
           expiresAtMs: Date.now() + 60_000,
         });
-        const ok = makeRes();
-        await crawlErrorsController(
-          {
-            path: `/crawl/${JOB_ID}/errors`,
-            params: { jobId: JOB_ID },
-            auth: { team_id: TEAM_ID },
-          } as any,
-          ok.res,
-        );
+        const ok = await requestCrawlErrors(`/crawl/${JOB_ID}/errors`, TEAM_ID);
         expect(owner).toHaveBeenLastCalledWith(JOB_ID, "crawl");
-        expect(ok.result()).toEqual({
+        expect(ok).toEqual({
           status: 200,
           body: { errors: [], robotsBlocked: [] },
         });
@@ -387,17 +413,12 @@ describe("crawlErrorsController with jobStore", () => {
           teamId: TEAM_ID,
           expiresAtMs: Date.now() + 60_000,
         });
-        const batchOk = makeRes();
-        await crawlErrorsController(
-          {
-            path: `/batch/scrape/${JOB_ID}/errors`,
-            params: { jobId: JOB_ID },
-            auth: { team_id: TEAM_ID },
-          } as any,
-          batchOk.res,
+        const batchOk = await requestCrawlErrors(
+          `/batch/scrape/${JOB_ID}/errors`,
+          TEAM_ID,
         );
         expect(owner).toHaveBeenLastCalledWith(JOB_ID, "batchScrape");
-        expect(batchOk.result()).toEqual({
+        expect(batchOk).toEqual({
           status: 200,
           body: { errors: [], robotsBlocked: [] },
         });
@@ -406,12 +427,11 @@ describe("crawlErrorsController with jobStore", () => {
           teamId: OTHER_TEAM_ID,
           expiresAtMs: Date.now() + 60_000,
         });
-        const forbidden = makeRes();
-        await crawlErrorsController(
-          { params: { jobId: JOB_ID }, auth: { team_id: TEAM_ID } } as any,
-          forbidden.res,
+        const forbidden = await requestCrawlErrors(
+          `/crawl/${JOB_ID}/errors`,
+          TEAM_ID,
         );
-        expect(forbidden.result()).toEqual({
+        expect(forbidden).toEqual({
           status: 403,
           body: { success: false, error: "Forbidden" },
         });
@@ -420,23 +440,21 @@ describe("crawlErrorsController with jobStore", () => {
           teamId: TEAM_ID,
           expiresAtMs: Date.now() - 1,
         });
-        const expired = makeRes();
-        await crawlErrorsController(
-          { params: { jobId: JOB_ID }, auth: { team_id: TEAM_ID } } as any,
-          expired.res,
+        const expired = await requestCrawlErrors(
+          `/crawl/${JOB_ID}/errors`,
+          TEAM_ID,
         );
-        expect(expired.result()).toEqual({
+        expect(expired).toEqual({
           status: 404,
           body: { success: false, error: "Job expired" },
         });
 
         owner.mockResolvedValueOnce(null);
-        const missing = makeRes();
-        await crawlErrorsController(
-          { params: { jobId: JOB_ID }, auth: { team_id: TEAM_ID } } as any,
-          missing.res,
+        const missing = await requestCrawlErrors(
+          `/crawl/${JOB_ID}/errors`,
+          TEAM_ID,
         );
-        expect(missing.result()).toEqual({
+        expect(missing).toEqual({
           status: 404,
           body: { success: false, error: "Job not found" },
         });
@@ -481,22 +499,12 @@ describe("crawlStatusController and helpers with jobStore", () => {
     await withService(
       testService(defaultModules(), parts, { jobStore: customStore }),
       async () => {
-        const out = makeRes();
-        await crawlStatusController(
-          {
-            params: { jobId: JOB_ID },
-            query: {},
-            auth: { team_id: TEAM_ID },
-            protocol: "http",
-            host: "localhost",
-          } as any,
-          out.res,
-        );
+        const out = await requestCrawlStatus(JOB_ID, TEAM_ID);
 
         expect(usage).toHaveBeenCalledWith(JOB_ID, { emptyAsZero: true });
         expect(readMany).toHaveBeenCalledWith(["child-1"], "scrape");
-        expect(out.result().status).toBe(200);
-        expect(out.result().body).toMatchObject({
+        expect(out.status).toBe(200);
+        expect(out.body).toMatchObject({
           status: "completed",
           creditsUsed: 12,
           data: [externalDoc],
@@ -510,13 +518,11 @@ describe("crawlStatusController and helpers with jobStore", () => {
       markdown: "from read",
       metadata: { statusCode: 200, proxyUsed: "basic" as const },
     };
-    const read = vi.fn(
-      async (): Promise<StoredJob | null> => ({
-        state: "completed",
-        document: externalDoc,
-        completedAtMs: 1_700_000_005_000,
-      }),
-    );
+    const read = vi.fn(async (): Promise<StoredJob | null> => ({
+      state: "completed",
+      document: externalDoc,
+      completedAtMs: 1_700_000_005_000,
+    }));
     const customStore: JobStoreModule = {
       ...queueJobStore(),
       storesResultsExternally: () => true,
@@ -582,6 +588,237 @@ describe("crawlStatusController and helpers with jobStore", () => {
           returnvalue: null,
         });
         await expect(getJob(JOB_ID)).rejects.toThrow("store unavailable");
+      },
+    );
+  });
+
+  it("stops reading externally stored documents once the response byte budget is exceeded", async () => {
+    const jobIds = Array.from({ length: 25 }, (_, i) => `child-${i}`);
+    const largeMarkdown = "x".repeat(6 * 1024 * 1024);
+
+    mocks.getCrawl.mockResolvedValue({
+      team_id: TEAM_ID,
+      cancelled: false,
+      createdAt: 1_700_000_000_000,
+    });
+    mocks.getGroup.mockResolvedValue({ status: "completed" });
+    mocks.getGroupNumericStats.mockResolvedValue({ completed: 25, active: 0 });
+    mocks.getGroupJobs.mockResolvedValue(
+      jobIds.map(id => ({ id, status: "completed", returnvalue: null })),
+    );
+
+    const readMany = vi.fn(
+      async (ids: ReadonlyArray<string>): Promise<Map<string, StoredJob>> =>
+        new Map(
+          ids.map(id => [
+            id,
+            {
+              state: "completed",
+              document: {
+                markdown: largeMarkdown,
+                metadata: {
+                  sourceURL: `https://example.com/${id}`,
+                  statusCode: 200,
+                  proxyUsed: "basic" as const,
+                },
+              },
+            },
+          ]),
+        ),
+    );
+    const customStore: JobStoreModule = {
+      ...queueJobStore(),
+      storesResultsExternally: () => true,
+      readMany,
+      usage: vi.fn(async () => 25),
+    };
+
+    await withService(
+      testService(defaultModules(), parts, { jobStore: customStore }),
+      async () => {
+        const out = await requestCrawlStatus(JOB_ID, TEAM_ID);
+
+        expect(out.status).toBe(200);
+        expect(readMany).toHaveBeenCalledTimes(1);
+        expect(readMany).toHaveBeenCalledWith(jobIds.slice(0, 10), "scrape");
+        expect(out.body).toMatchObject({
+          status: "completed",
+          next: expect.stringMatching(
+            new RegExp(`/v2/crawl/${JOB_ID}\\?skip=1$`),
+          ),
+          data: [
+            expect.objectContaining({
+              metadata: expect.objectContaining({
+                sourceURL: "https://example.com/child-0",
+              }),
+            }),
+          ],
+        });
+      },
+    );
+  });
+
+  it("skips external jobStore reads when an earlier inline document already hits the byte budget", async () => {
+    mocks.getCrawl.mockResolvedValue({
+      team_id: TEAM_ID,
+      cancelled: false,
+      createdAt: 1_700_000_000_000,
+    });
+    mocks.getGroup.mockResolvedValue({ status: "completed" });
+    mocks.getGroupNumericStats.mockResolvedValue({ completed: 2, active: 0 });
+    mocks.getGroupJobs.mockResolvedValue([
+      {
+        id: "inline-big",
+        status: "completed",
+        returnvalue: {
+          markdown: "x".repeat(11 * 1024 * 1024),
+          metadata: { sourceURL: "https://example.com/big" },
+        },
+      },
+      { id: "external-next", status: "completed", returnvalue: null },
+    ]);
+
+    const readMany = vi.fn(async () => new Map<string, StoredJob>());
+    const customStore: JobStoreModule = {
+      ...queueJobStore(),
+      storesResultsExternally: () => true,
+      readMany,
+      usage: vi.fn(async () => 2),
+    };
+
+    await withService(
+      testService(defaultModules(), parts, { jobStore: customStore }),
+      async () => {
+        const out = await requestCrawlStatus(JOB_ID, TEAM_ID);
+
+        expect(out.status).toBe(200);
+        expect(readMany).not.toHaveBeenCalled();
+        expect(out.body).toMatchObject({
+          status: "completed",
+          next: expect.stringMatching(
+            new RegExp(`/v2/crawl/${JOB_ID}\\?skip=1$`),
+          ),
+          data: [
+            expect.objectContaining({
+              metadata: expect.objectContaining({
+                sourceURL: "https://example.com/big",
+              }),
+            }),
+          ],
+        });
+      },
+    );
+  });
+
+  it("stops reading externally stored documents when accumulated bytes reach the exact 10 MiB boundary", async () => {
+    const templateDoc = {
+      markdown: "",
+      metadata: {
+        sourceURL: "https://example.com/exact",
+        statusCode: 200,
+        proxyUsed: "basic" as const,
+      },
+    };
+    const overhead = JSON.stringify(templateDoc).length;
+    const exactDoc = {
+      ...templateDoc,
+      markdown: "x".repeat(10_485_760 - overhead),
+    };
+    expect(JSON.stringify(exactDoc).length).toBe(10_485_760);
+
+    mocks.getCrawl.mockResolvedValue({
+      team_id: TEAM_ID,
+      cancelled: false,
+      createdAt: 1_700_000_000_000,
+    });
+    mocks.getGroup.mockResolvedValue({ status: "completed" });
+    mocks.getGroupNumericStats.mockResolvedValue({ completed: 2, active: 0 });
+    mocks.getGroupJobs.mockResolvedValue([
+      { id: "inline-exact", status: "completed", returnvalue: exactDoc },
+      { id: "external-next", status: "completed", returnvalue: null },
+    ]);
+
+    const readMany = vi.fn(async () => new Map<string, StoredJob>());
+    const customStore: JobStoreModule = {
+      ...queueJobStore(),
+      storesResultsExternally: () => true,
+      readMany,
+      usage: vi.fn(async () => 2),
+    };
+
+    await withService(
+      testService(defaultModules(), parts, { jobStore: customStore }),
+      async () => {
+        const out = await requestCrawlStatus(JOB_ID, TEAM_ID);
+
+        expect(out.status).toBe(200);
+        expect(readMany).not.toHaveBeenCalled();
+        expect(out.body).toMatchObject({
+          status: "completed",
+          next: expect.stringMatching(
+            new RegExp(`/v2/crawl/${JOB_ID}\\?skip=1$`),
+          ),
+          data: [exactDoc],
+        });
+      },
+    );
+  });
+
+  it("enforces the 10 MiB cap using UTF-8 byte length rather than UTF-16 code units", async () => {
+    // Each CJK character is 1 UTF-16 code unit but 3 UTF-8 bytes:
+    // 2_000_000 chars = 2M code units (< 10 MiB), 6_000_000 UTF-8 bytes (~5.7 MiB).
+    // Two such docs total ~4M code units (< 10 MiB) but ~11.4 MiB in UTF-8.
+    const cjkMarkdown = "中".repeat(2_000_000);
+    const makeDoc = (id: string) => ({
+      markdown: cjkMarkdown,
+      metadata: {
+        sourceURL: `https://example.com/${id}`,
+        statusCode: 200,
+        proxyUsed: "basic" as const,
+      },
+    });
+
+    mocks.getCrawl.mockResolvedValue({
+      team_id: TEAM_ID,
+      cancelled: false,
+      createdAt: 1_700_000_000_000,
+    });
+    mocks.getGroup.mockResolvedValue({ status: "completed" });
+    mocks.getGroupNumericStats.mockResolvedValue({ completed: 3, active: 0 });
+    mocks.getGroupJobs.mockResolvedValue([
+      { id: "cjk-1", status: "completed", returnvalue: makeDoc("cjk-1") },
+      { id: "cjk-2", status: "completed", returnvalue: makeDoc("cjk-2") },
+      { id: "cjk-3", status: "completed", returnvalue: null },
+    ]);
+
+    const readMany = vi.fn(async () => new Map<string, StoredJob>());
+    const customStore: JobStoreModule = {
+      ...queueJobStore(),
+      storesResultsExternally: () => true,
+      readMany,
+      usage: vi.fn(async () => 3),
+    };
+
+    await withService(
+      testService(defaultModules(), parts, { jobStore: customStore }),
+      async () => {
+        const out = await requestCrawlStatus(JOB_ID, TEAM_ID);
+
+        expect(out.status).toBe(200);
+        expect(readMany).not.toHaveBeenCalled();
+        expect(out.body).toMatchObject({
+          status: "completed",
+          next: expect.stringMatching(
+            new RegExp(`/v2/crawl/${JOB_ID}\\?skip=1$`),
+          ),
+          data: [
+            expect.objectContaining({
+              metadata: expect.objectContaining({
+                sourceURL: "https://example.com/cjk-1",
+              }),
+            }),
+          ],
+        });
       },
     );
   });
