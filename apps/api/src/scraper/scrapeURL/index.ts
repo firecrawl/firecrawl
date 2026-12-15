@@ -1328,6 +1328,18 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
       proxyUsed: engineResult.proxyUsed ?? "basic",
       postprocessorsUsed: engineResult.postprocessorsUsed,
     };
+    if (engineResult.etag) {
+      metadata.etag = engineResult.etag;
+    }
+    if (engineResult.partial) {
+      metadata.partial = true;
+    }
+    if (
+      engineResult.timedOutFormats &&
+      engineResult.timedOutFormats.length > 0
+    ) {
+      metadata.timedOutFormats = [...engineResult.timedOutFormats];
+    }
     if (engineResult.pdfMetadata?.totalPages !== undefined) {
       metadata.totalPages = engineResult.pdfMetadata.totalPages;
     }

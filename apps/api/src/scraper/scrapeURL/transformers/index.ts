@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { parseMarkdown } from "../../../lib/html-to-markdown";
 import type { Meta } from "..";
 import type { Document } from "../../../controllers/v2/types";
@@ -18,6 +19,9 @@ import { performContacts } from "./performContacts";
 import { performParse } from "./performParse";
 import { performPromptInjectionGuard } from "./promptInjectionGuard";
 import { hasFormatOfType } from "../../../lib/format-utils";
+import { ScrapeJobTimeoutError } from "../../../lib/error";
+import { AbortManagerThrownError } from "../lib/abortManager";
+import type { AbortManager } from "../lib/abortManager";
 import { scrapeHooks, toScrapeMeta } from "../hooks";
 
 type Transformer = (
@@ -494,8 +498,16 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
       document.actions.javascriptReturns &&
       document.actions.javascriptReturns.length > 0;
     const hasPdfs = document.actions.pdfs && document.actions.pdfs.length > 0;
+    const hasOutcomes =
+      document.actions.outcomes && document.actions.outcomes.length > 0;
 
-    if (!hasScreenshots && !hasScrapes && !hasJsReturns && !hasPdfs) {
+    if (
+      !hasScreenshots &&
+      !hasScrapes &&
+      !hasJsReturns &&
+      !hasPdfs &&
+      !hasOutcomes
+    ) {
       delete document.actions;
     }
   }
@@ -509,30 +521,246 @@ type DocumentHookName =
   | "scrape.document.extracted"
   | "scrape.document.final";
 
-type TransformerStep = Transformer | { hook: DocumentHookName };
+type TransformerStep =
+  | { kind: "fn"; name: string; fn: Transformer; secondary?: boolean }
+  | { kind: "hook"; hook: DocumentHookName; secondary?: boolean };
+
+function isRecognizedAbortError(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted && error === signal.reason) {
+    return true;
+  }
+  if (error instanceof Error) {
+    if (error.name === "AbortError" || error.name === "TimeoutError") {
+      return true;
+    }
+    if (error.cause !== undefined && error.cause !== error) {
+      return isRecognizedAbortError(error.cause, signal);
+    }
+  }
+  return false;
+}
+
+function isScrapeTimeoutError(error: unknown, abort: AbortManager): boolean {
+  if (abort.abortedTier() === "external") {
+    return false;
+  }
+  if (error instanceof AbortManagerThrownError) {
+    return error.tier === "scrape";
+  }
+  if (error instanceof ScrapeJobTimeoutError) {
+    return true;
+  }
+  return (
+    abort.abortedTier() === "scrape" &&
+    isRecognizedAbortError(error, abort.asSignal())
+  );
+}
+
+const extensionDocumentFieldsSchema = z.object({
+  branding: z.unknown().optional(),
+  product: z.unknown().optional(),
+  menu: z.unknown().optional(),
+  highlights: z.unknown().optional(),
+  changeTracking: z.unknown().optional(),
+  audio: z.unknown().optional(),
+  video: z.unknown().optional(),
+  videos: z.unknown().optional(),
+});
+
+type ExtensionDocumentField = keyof z.infer<
+  typeof extensionDocumentFieldsSchema
+>;
+
+function hasExtensionDocumentField(
+  document: Document,
+  field: ExtensionDocumentField,
+): boolean {
+  const parsed = extensionDocumentFieldsSchema.safeParse(document);
+  return parsed.success && parsed.data[field] !== undefined;
+}
+
+function hasSurvivingRequestedContent(meta: Meta, document: Document): boolean {
+  const hasType = (type: string) =>
+    meta.options.formats.some(format => format.type === type);
+
+  return (
+    (hasType("markdown") && document.markdown !== undefined) ||
+    (hasType("html") && document.html !== undefined) ||
+    (hasType("rawHtml") && document.rawHtml !== undefined) ||
+    (hasType("links") && document.links !== undefined) ||
+    (hasType("images") && document.images !== undefined) ||
+    (hasType("screenshot") && document.screenshot !== undefined) ||
+    (hasType("json") &&
+      (document.json !== undefined || document.extract !== undefined)) ||
+    (hasType("summary") && document.summary !== undefined) ||
+    ((hasType("question") || hasType("query")) &&
+      document.answer !== undefined) ||
+    (hasType("attributes") && document.attributes !== undefined) ||
+    (hasType("highlights") &&
+      hasExtensionDocumentField(document, "highlights")) ||
+    (hasType("branding") && hasExtensionDocumentField(document, "branding"))
+  );
+}
+
+function cloneDocumentForRace(document: Document): Document {
+  const metadata: Document["metadata"] = { ...document.metadata };
+  if (document.metadata.timedOutFormats) {
+    metadata.timedOutFormats = [...document.metadata.timedOutFormats];
+  }
+  return {
+    ...document,
+    metadata,
+  };
+}
+
+function requestedFormatsForSecondaryStep(
+  step: TransformerStep,
+  meta: Meta,
+  document: Document,
+): Array<string> {
+  const hasType = (type: string) =>
+    meta.options.formats.some(format => format.type === type);
+
+  if (step.kind === "fn") {
+    if (step.name === "performLLMExtract") {
+      return hasType("json") &&
+        document.json === undefined &&
+        document.extract === undefined
+        ? ["json"]
+        : [];
+    }
+    if (step.name === "performSummary") {
+      return hasType("summary") && document.summary === undefined
+        ? ["summary"]
+        : [];
+    }
+    if (step.name === "performQuery") {
+      const missing: Array<string> = [];
+      if (hasType("question") && document.answer === undefined) {
+        missing.push("question");
+      }
+      if (hasType("query") && document.answer === undefined) {
+        missing.push("query");
+      }
+      return missing;
+    }
+    if (step.name === "performAttributes") {
+      return hasType("attributes") && document.attributes === undefined
+        ? ["attributes"]
+        : [];
+    }
+    return [];
+  }
+
+  if (step.hook === "scrape.document.extracted") {
+    const missing: Array<string> = [];
+    if (
+      hasType("highlights") &&
+      !hasExtensionDocumentField(document, "highlights")
+    ) {
+      missing.push("highlights");
+    }
+    if (hasType("deterministicJson") && document.json === undefined) {
+      missing.push("deterministicJson");
+    }
+    return missing;
+  }
+  return [];
+}
+
+async function runWithAbortRace<T>(
+  fn: () => Promise<T> | T,
+  abort: AbortManager,
+): Promise<T> {
+  abort.throwIfAborted();
+  const signal = abort.asSignal();
+  let onAbort: (() => void) | undefined;
+  const abortPromise = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      reject(
+        signal.reason ??
+          new AbortManagerThrownError(
+            abort.abortedTier() ?? "scrape",
+            new ScrapeJobTimeoutError("Scrape timed out"),
+          ),
+      );
+    };
+    if (signal.aborted) {
+      onAbort();
+    } else {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+
+  let stepPromise: Promise<T>;
+  try {
+    stepPromise = Promise.resolve(fn());
+  } catch (error) {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+    throw error;
+  }
+  // Suppress unhandled rejection if abortPromise wins the race before fn settles.
+  stepPromise.catch(() => {});
+
+  try {
+    return await Promise.race([stepPromise, abortPromise]);
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
+function appendDocumentWarning(document: Document, warning: string): void {
+  document.warning = document.warning
+    ? `${document.warning} ${warning}`
+    : warning;
+}
 
 // TODO: allow some of these to run in parallel
 const transformerStack: Array<TransformerStep> = [
-  deriveHTMLFromRawHTML,
-  deriveMarkdownFromHTML,
-  stripNulCharacters,
-  performCleanContent,
-  { hook: "scrape.document.markdown" },
-  performPromptInjectionGuard,
-  deriveLinksFromHTML,
-  deriveImagesFromHTML,
-  deriveMetadataFromRawHTML,
-  { hook: "scrape.document.derived" },
-  performLLMExtract,
-  performSummary,
-  performQuery,
-  performAttributes,
-  performParse,
-  performContacts,
-  { hook: "scrape.document.extracted" },
-  removeBase64Images,
-  { hook: "scrape.document.final" },
-  coerceFieldsToFormats,
+  { kind: "fn", name: "deriveHTMLFromRawHTML", fn: deriveHTMLFromRawHTML },
+  { kind: "fn", name: "deriveMarkdownFromHTML", fn: deriveMarkdownFromHTML },
+  { kind: "fn", name: "stripNulCharacters", fn: stripNulCharacters },
+  { kind: "fn", name: "performCleanContent", fn: performCleanContent },
+  { kind: "hook", hook: "scrape.document.markdown" },
+  {
+    kind: "fn",
+    name: "performPromptInjectionGuard",
+    fn: performPromptInjectionGuard,
+  },
+  { kind: "fn", name: "deriveLinksFromHTML", fn: deriveLinksFromHTML },
+  { kind: "fn", name: "deriveImagesFromHTML", fn: deriveImagesFromHTML },
+  {
+    kind: "fn",
+    name: "deriveMetadataFromRawHTML",
+    fn: deriveMetadataFromRawHTML,
+  },
+  { kind: "hook", hook: "scrape.document.derived" },
+  {
+    kind: "fn",
+    name: "performLLMExtract",
+    fn: performLLMExtract,
+    secondary: true,
+  },
+  { kind: "fn", name: "performSummary", fn: performSummary, secondary: true },
+  { kind: "fn", name: "performQuery", fn: performQuery, secondary: true },
+  {
+    kind: "fn",
+    name: "performAttributes",
+    fn: performAttributes,
+    secondary: true,
+  },
+  { kind: "fn", name: "performParse", fn: performParse },
+  { kind: "fn", name: "performContacts", fn: performContacts },
+  { kind: "hook", hook: "scrape.document.extracted", secondary: true },
+  { kind: "fn", name: "removeBase64Images", fn: removeBase64Images },
+  // Never mark scrape.document.final as secondary/skippable: privacy and safety
+  // hooks (such as PII redaction and final URL validation) must always run.
+  { kind: "hook", hook: "scrape.document.final" },
+  { kind: "fn", name: "coerceFieldsToFormats", fn: coerceFieldsToFormats },
 ];
 
 export async function executeTransformers(
@@ -560,25 +788,93 @@ export async function executeTransformers(
   }
 
   const executions: Array<[string, number]> = [];
+  const returnPartial = meta.options.timeoutBehavior === "return-partial";
+  const newlyTimedOutFormats = new Set<string>();
 
   for (const step of transformerStack) {
-    if (typeof step !== "function") {
+    const isSecondary = step.secondary === true;
+    const canReturnPartial =
+      returnPartial &&
+      isSecondary &&
+      hasSurvivingRequestedContent(meta, document);
+
+    if (step.kind === "hook") {
       const hooks = scrapeHooks();
       if (!hooks?.has(step.hook)) {
         continue;
+      }
+      if (canReturnPartial && meta.abort.abortedTier() === "scrape") {
+        const missing = requestedFormatsForSecondaryStep(step, meta, document);
+        for (const fmt of missing) {
+          newlyTimedOutFormats.add(fmt);
+        }
+        if (missing.length > 0 || step.hook === "scrape.document.extracted") {
+          meta.logger.warn(
+            "Skipping secondary document hook after scrape timeout (timeoutBehavior=return-partial)",
+            { hook: step.hook, timedOutFormats: missing },
+          );
+          continue;
+        }
       }
       const childLogger = meta.logger.child({
         method: "executeTransformers/" + step.hook,
       });
       const start = Date.now();
-      document = await hooks.transform(
-        step.hook,
-        document,
-        toScrapeMeta(meta, childLogger),
-      );
+      try {
+        if (canReturnPartial) {
+          const racedCopy = cloneDocumentForRace(document);
+          document = await runWithAbortRace(
+            () =>
+              hooks.transform(
+                step.hook,
+                racedCopy,
+                toScrapeMeta(meta, childLogger),
+              ),
+            meta.abort,
+          );
+        } else {
+          document = await hooks.transform(
+            step.hook,
+            document,
+            toScrapeMeta(meta, childLogger),
+          );
+        }
+      } catch (error: unknown) {
+        if (canReturnPartial && isScrapeTimeoutError(error, meta.abort)) {
+          const missing = requestedFormatsForSecondaryStep(
+            step,
+            meta,
+            document,
+          );
+          for (const fmt of missing) {
+            newlyTimedOutFormats.add(fmt);
+          }
+          meta.logger.warn(
+            "Secondary document hook timed out; returning partial result",
+            { hook: step.hook, timedOutFormats: missing },
+          );
+        } else {
+          throw error;
+        }
+      }
       executions.push([step.hook, Date.now() - start]);
       continue;
     }
+
+    if (canReturnPartial && meta.abort.abortedTier() === "scrape") {
+      const missing = requestedFormatsForSecondaryStep(step, meta, document);
+      for (const fmt of missing) {
+        newlyTimedOutFormats.add(fmt);
+      }
+      if (missing.length > 0) {
+        meta.logger.warn(
+          "Skipping secondary transformer after scrape timeout (timeoutBehavior=return-partial)",
+          { transformer: step.name, timedOutFormats: missing },
+        );
+      }
+      continue;
+    }
+
     const _meta = {
       ...meta,
       logger: meta.logger.child({
@@ -586,8 +882,45 @@ export async function executeTransformers(
       }),
     };
     const start = Date.now();
-    document = await step(_meta, document);
+    try {
+      if (canReturnPartial) {
+        const racedCopy = cloneDocumentForRace(document);
+        document = await runWithAbortRace(
+          () => step.fn(_meta, racedCopy),
+          meta.abort,
+        );
+      } else {
+        document = await step.fn(_meta, document);
+      }
+    } catch (error: unknown) {
+      if (canReturnPartial && isScrapeTimeoutError(error, meta.abort)) {
+        const missing = requestedFormatsForSecondaryStep(step, meta, document);
+        for (const fmt of missing) {
+          newlyTimedOutFormats.add(fmt);
+        }
+        meta.logger.warn(
+          "Secondary transformer timed out; returning partial result",
+          { transformer: step.name, timedOutFormats: missing },
+        );
+      } else {
+        throw error;
+      }
+    }
     executions.push([step.name, Date.now() - start]);
+  }
+
+  if (newlyTimedOutFormats.size > 0) {
+    const priorTimedOut = new Set(document.metadata.timedOutFormats ?? []);
+    const allTimedOut = [
+      ...new Set([...priorTimedOut, ...newlyTimedOutFormats]),
+    ];
+    document.metadata.partial = true;
+    document.metadata.timedOutFormats = allTimedOut;
+    const formattedList = [...newlyTimedOutFormats].join(", ");
+    appendDocumentWarning(
+      document,
+      `Partial result returned: timed out while generating ${formattedList}.`,
+    );
   }
 
   meta.logger.debug("Executed transformers.", { executions });

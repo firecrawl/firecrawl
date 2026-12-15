@@ -376,8 +376,12 @@ const actionSchema = z.union([
   }),
   z.object({
     type: z.literal("scroll"),
-    direction: z.enum(["up", "down"]).prefault("down"),
+    direction: z.enum(["up", "down", "left", "right"]).prefault("down"),
     selector: z.string().optional(),
+    amount: z
+      .union([z.int().min(1).max(100_000), z.enum(["viewport", "max"])])
+      .optional(),
+    maxScrolls: z.int().min(1).max(50).optional(),
   }),
   z.object({
     type: z.literal("scrape"),
@@ -680,6 +684,7 @@ const scrapeOptionFields = z.strictObject({
   onlyMainContent: z.boolean().prefault(true),
   onlyCleanContent: z.boolean().prefault(false),
   timeout: z.int().positive().min(1000).optional(),
+  timeoutBehavior: z.enum(["fail", "return-partial"]).optional(),
   waitFor: z.int().nonnegative().max(60_000).prefault(0),
   mobile: z.boolean().prefault(false),
   parsers: parsersSchema.optional(),
@@ -1091,6 +1096,7 @@ export interface DocumentMetadata {
   numPages?: number;
   totalPages?: number;
   contentType?: string;
+  etag?: string;
   timezone?: string;
   proxyUsed: "basic" | "stealth";
   cacheState?: "hit" | "miss";
@@ -1100,6 +1106,16 @@ export interface DocumentMetadata {
   indexId?: string; // ID used to store the document in the index (GCS)
   concurrencyLimited?: boolean;
   concurrencyQueueDurationMs?: number;
+  partial?: boolean;
+  timedOutFormats?: Array<string>;
+}
+
+export interface ActionOutcome {
+  index: number;
+  type: Action["type"] | (string & {});
+  status: "applied" | "failed" | "skipped";
+  durationMs: number;
+  error?: string;
 }
 
 export interface Document {
@@ -1135,6 +1151,7 @@ export interface Document {
       value: unknown;
     }>;
     pdfs?: Array<string>;
+    outcomes?: Array<ActionOutcome>;
   };
   metadata: DocumentMetadata;
   serpResults?: {

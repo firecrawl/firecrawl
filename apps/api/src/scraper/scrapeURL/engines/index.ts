@@ -1,4 +1,5 @@
 import type { ScrapeActionContent } from "../../../lib/entities";
+import type { ActionOutcome } from "../../../controllers/v2/types";
 import { config } from "../../../config";
 import type { JsonObject } from "../../../lib/json-types";
 import type { Meta } from "..";
@@ -53,6 +54,7 @@ export interface EngineScrapeResult {
       value: unknown;
     }>;
     pdfs: Array<string>;
+    outcomes?: Array<ActionOutcome>;
   };
 
   pdfMetadata?: PdfMetadata;
@@ -62,6 +64,9 @@ export interface EngineScrapeResult {
   };
 
   contentType?: string;
+  etag?: string;
+  partial?: boolean;
+  timedOutFormats?: Array<string>;
 
   postprocessorsUsed?: Array<string>;
   warning?: string;
