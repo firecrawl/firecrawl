@@ -297,11 +297,19 @@ const scrapePage = async (
     content = await page.content(),
     landedUrl = page.url();
   let ct: string | undefined = undefined;
+  let etag: string | undefined = undefined;
   if (response) {
     headers = await response.allHeaders();
     ct = Object.entries(headers).find(
       ([key]) => key.toLowerCase() === 'content-type',
     )?.[1];
+    const rawEtag = Object.entries(headers).find(
+      ([key]) => key.toLowerCase() === 'etag',
+    )?.[1];
+    const trimmedEtag = rawEtag?.trim();
+    if (trimmedEtag) {
+      etag = trimmedEtag;
+    }
     if (
       ct &&
       (ct.toLowerCase().includes('application/json') ||
@@ -321,6 +329,7 @@ const scrapePage = async (
     status: response ? response.status() : null,
     headers,
     contentType: ct,
+    etag,
   };
 };
 
@@ -518,6 +527,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
       pageStatusCode: result.status,
       contentType: result.contentType,
       url: result.url,
+      ...(result.etag && { etag: result.etag }),
       ...(pageError && { pageError }),
     });
   } catch (error) {
