@@ -446,11 +446,13 @@ function extractElementValue(
       return element.html() ?? "";
     case "attr": {
       const node = element.get(0);
-      const isSvg =
+      const isForeignNamespace =
         node !== undefined &&
         "namespace" in node &&
-        node.namespace === "http://www.w3.org/2000/svg";
-      const value = isSvg
+        typeof node.namespace === "string" &&
+        node.namespace.length > 0 &&
+        !node.namespace.endsWith("/xhtml");
+      const value = isForeignNamespace
         ? element.attr(output.attr)
         : (element.attr(output.attr) ??
           element.attr(output.attr.toLowerCase()));
