@@ -492,7 +492,7 @@ type QueryFormatWithOptions = z.output<typeof queryFormatWithOptions>;
 
 const NETWORK_URL_PATTERN_MAX_LENGTH = 2048;
 const NETWORK_URLS_MAX_COUNT = 10;
-const NETWORK_URL_GLOB_SCHEME_REGEX = /^(?:https?\*?|\*):\/\/\S+$/;
+const NETWORK_URL_GLOB_SCHEME_REGEX = /^(?:https?|\*):\/\/\S+$/;
 
 function isValidNetworkUrlGlob(val: string): boolean {
   if (!NETWORK_URL_GLOB_SCHEME_REGEX.test(val)) {
@@ -500,7 +500,7 @@ function isValidNetworkUrlGlob(val: string): boolean {
   }
   for (let i = 0; i < val.length; i++) {
     const code = val.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) {
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
       return false;
     }
   }

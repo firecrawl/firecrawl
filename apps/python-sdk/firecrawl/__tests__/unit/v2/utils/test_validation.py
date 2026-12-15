@@ -483,6 +483,36 @@ class TestPrepareScrapeOptions:
                 ScrapeOptions(formats=[{"type": "network", "urls": []}])
             )
 
+        with pytest.raises(ValueError):
+            NetworkFormat(urls=[])
+
+        with pytest.raises(ValueError, match="full URL glob"):
+            NetworkFormat(urls=["https*://api.example.com/*"])
+
+        with pytest.raises(ValueError, match="full URL glob"):
+            prepare_scrape_options(
+                ScrapeOptions(formats=[{"type": "network", "urls": ["/relative/*"]}])
+            )
+
+        with pytest.raises(ValueError, match="full URL glob"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[
+                        {"type": "network", "urls": ["https://example.com/a\u0085b"]}
+                    ]
+                )
+            )
+
+        with pytest.raises(ValueError, match="only specify one network format"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[
+                        NetworkFormat(urls=["https://api.example.com/a*"]),
+                        NetworkFormat(urls=["https://api.example.com/b*"]),
+                    ]
+                )
+            )
+
         doc = Document.model_validate(
             {
                 "markdown": "# Hello",

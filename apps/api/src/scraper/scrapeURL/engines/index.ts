@@ -380,16 +380,13 @@ async function selectFallbackList(
   const candidateEngines =
     meta.featureFlags.has("network") &&
     meta.internalOptions.forceEngine === undefined
-      ? (() => {
-          const networkCapable = allowedEngines.filter(engine => {
-            const registered = service.engines.get(engine);
-            return (
-              registered !== undefined &&
-              hasFeature(registered.features, "network")
-            );
-          });
-          return networkCapable.length > 0 ? networkCapable : allowedEngines;
-        })()
+      ? allowedEngines.filter(engine => {
+          const registered = service.engines.get(engine);
+          return (
+            registered !== undefined &&
+            hasFeature(registered.features, "network")
+          );
+        })
       : allowedEngines;
 
   // Score stealthProxy only when at least one non-cache, non-file candidate

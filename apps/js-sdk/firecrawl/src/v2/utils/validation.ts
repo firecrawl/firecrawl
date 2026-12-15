@@ -13,8 +13,29 @@ import {
 } from "../types";
 import { isZodSchema, zodSchemaToJsonSchema, looksLikeZodShape } from "../../utils/zodSchemaToJson";
 
+const NETWORK_URL_PATTERN_MAX_LENGTH = 2048;
+const NETWORK_URLS_MAX_COUNT = 10;
+const NETWORK_URL_GLOB_SCHEME_REGEX = /^(?:https?|\*):\/\/\S+$/;
+
+function isValidNetworkUrlGlob(val: string): boolean {
+  if (val.length === 0 || val.length > NETWORK_URL_PATTERN_MAX_LENGTH) {
+    return false;
+  }
+  if (!NETWORK_URL_GLOB_SCHEME_REGEX.test(val)) {
+    return false;
+  }
+  for (let i = 0; i < val.length; i++) {
+    const code = val.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function ensureValidFormats(formats?: FormatOption[]): void {
   if (!formats) return;
+  let networkFormatCount = 0;
   for (const fmt of formats) {
     if (typeof fmt === "string") {
       if (fmt === "json") {
@@ -64,14 +85,24 @@ export function ensureValidFormats(formats?: FormatOption[]): void {
       continue;
     }
     if ((fmt as NetworkFormat).type === "network") {
+      networkFormatCount++;
+      if (networkFormatCount > 1) {
+        throw new Error("You may only specify one network format");
+      }
       const n = fmt as NetworkFormat;
       if (
         !Array.isArray(n.urls) ||
         n.urls.length === 0 ||
-        n.urls.length > 10 ||
-        !n.urls.every((u) => typeof u === "string" && u.length > 0)
+        n.urls.length > NETWORK_URLS_MAX_COUNT
       ) {
-        throw new Error("network format requires 1 to 10 non-empty URL patterns in 'urls'");
+        throw new Error("network format requires 1 to 10 URL patterns in 'urls'");
+      }
+      for (const u of n.urls) {
+        if (typeof u !== "string" || !isValidNetworkUrlGlob(u)) {
+          throw new Error(
+            "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// (max 2048 characters, no whitespace or control characters)",
+          );
+        }
       }
       continue;
     }

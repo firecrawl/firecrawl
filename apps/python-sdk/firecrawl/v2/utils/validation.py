@@ -3,7 +3,12 @@ Shared validation functions for Firecrawl v2 API.
 """
 
 from typing import Optional, Dict, Any, List
-from ..types import ScrapeOptions, ScrapeFormats, VideoFormat
+from ..types import (
+    ScrapeOptions,
+    ScrapeFormats,
+    VideoFormat,
+    _validate_network_url_patterns,
+)
 
 
 def _convert_format_string(format_str: str) -> str:
@@ -505,14 +510,7 @@ def _validate_network_format(format_obj: Any) -> Dict[str, Any]:
     if not isinstance(format_obj, dict):
         raise ValueError("network format must be an object with 'type' and 'urls' fields")
 
-    urls = format_obj.get('urls')
-    if (
-        not isinstance(urls, list)
-        or len(urls) == 0
-        or len(urls) > 10
-        or not all(isinstance(u, str) and len(u) > 0 for u in urls)
-    ):
-        raise ValueError("network format requires 1 to 10 non-empty URL patterns in 'urls'")
+    _validate_network_url_patterns(format_obj.get('urls'))
 
     return format_obj
 
@@ -807,6 +805,13 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                         pass
 
                 if converted_formats:
+                    network_count = sum(
+                        1
+                        for item in converted_formats
+                        if isinstance(item, dict) and item.get("type") == "network"
+                    )
+                    if network_count > 1:
+                        raise ValueError("You may only specify one network format")
                     scrape_data["formats"] = converted_formats
             elif key == "actions":
                 # Handle actions conversion

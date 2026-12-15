@@ -4,6 +4,7 @@ Type definitions for Firecrawl v2 API.
 This module contains clean, modern type definitions for the v2 API.
 """
 
+import re
 import warnings
 from datetime import datetime
 from typing import Any, Dict, Generic, List, Literal, Optional, TypeVar, Union
@@ -791,11 +792,38 @@ class VideoFormat(Format):
     max_resolution: Optional[VideoMaxResolution] = None
 
 
+_NETWORK_URL_PATTERN_MAX_LENGTH = 2048
+_NETWORK_URLS_MAX_COUNT = 10
+_NETWORK_URL_GLOB_SCHEME_RE = re.compile(r"^(?:https?|\*)://\S+$")
+
+
+def _validate_network_url_patterns(urls: Any) -> List[str]:
+    if not isinstance(urls, list) or len(urls) == 0 or len(urls) > _NETWORK_URLS_MAX_COUNT:
+        raise ValueError("network format requires 1 to 10 URL patterns in 'urls'")
+    for u in urls:
+        if (
+            not isinstance(u, str)
+            or len(u) == 0
+            or len(u) > _NETWORK_URL_PATTERN_MAX_LENGTH
+            or not _NETWORK_URL_GLOB_SCHEME_RE.match(u)
+            or any(ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F for ch in u)
+        ):
+            raise ValueError(
+                "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// (max 2048 characters, no whitespace or control characters)"
+            )
+    return urls
+
+
 class NetworkFormat(BaseModel):
     """Configuration for capturing matching background network responses."""
 
     type: Literal["network"] = "network"
-    urls: List[str]
+    urls: List[str] = Field(min_length=1, max_length=10)
+
+    @field_validator("urls")
+    @classmethod
+    def validate_urls(cls, v: List[str]) -> List[str]:
+        return _validate_network_url_patterns(v)
 
 
 FormatOption = Union[
@@ -837,6 +865,7 @@ class ScrapeFormats(BaseModel):
             return v
 
         normalized_formats = []
+        network_count = 0
         for format_item in v:
             if isinstance(format_item, str):
                 if format_item == "query":
@@ -854,12 +883,18 @@ class ScrapeFormats(BaseModel):
                 if fmt_type == 'highlights' and (not isinstance(query, str) or not query.strip()):
                     raise ValueError("highlights format requires a non-empty 'query' string")
                 if fmt_type == 'network':
-                    urls = format_item.get('urls')
-                    if not isinstance(urls, list) or len(urls) == 0 or len(urls) > 10 or not all(isinstance(u, str) and len(u) > 0 for u in urls):
-                        raise ValueError("network format requires 1 to 10 non-empty URL patterns in 'urls'")
+                    network_count += 1
+                    if network_count > 1:
+                        raise ValueError("You may only specify one network format")
+                    _validate_network_url_patterns(format_item.get('urls'))
                 # Preserve dicts as-is to avoid dropping custom fields like 'schema'
                 normalized_formats.append(format_item)
-            elif isinstance(format_item, (Format, NetworkFormat)):
+            elif isinstance(format_item, NetworkFormat):
+                network_count += 1
+                if network_count > 1:
+                    raise ValueError("You may only specify one network format")
+                normalized_formats.append(format_item)
+            elif isinstance(format_item, Format):
                 normalized_formats.append(format_item)
             else:
                 raise ValueError(f"Invalid format format: {format_item}")

@@ -186,6 +186,32 @@ describe("v2 utils: validation", () => {
         },
       ]),
     ).toThrow(/1 to 10/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://api.example.com/a*"] },
+        { type: "network", urls: ["https://api.example.com/b*"] },
+      ]),
+    ).toThrow(/only specify one network format/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["/relative/path*"] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https*://example.com/*"] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://example.com/" + "a".repeat(2035)] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://example.com/a\u0085b"] },
+      ]),
+    ).toThrow(/full URL glob/i);
   });
 
   test("ensureValidParseFormats: rejects network format", () => {

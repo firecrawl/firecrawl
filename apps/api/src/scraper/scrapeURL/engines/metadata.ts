@@ -40,7 +40,7 @@ export const coreEngineFeatures = {
   skipTlsVerification: { priority: 10 },
   stealthProxy: { priority: 20 },
   disableAdblock: { priority: 10 },
-  network: { priority: 100 },
+  network: { priority: 25 },
 } as const satisfies Record<EngineFeatureName, EngineFeature>;
 
 // Registration order matches the waterfall tie-break order.

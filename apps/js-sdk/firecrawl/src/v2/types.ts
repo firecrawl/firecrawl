@@ -121,6 +121,8 @@ export type FormatOption =
   | QueryFormat
   | NetworkFormat;
 
+export type SearchFormatOption = Exclude<FormatOption, NetworkFormat>;
+
 export type ParseFormatString = Exclude<
   FormatString,
   "screenshot" | "changeTracking" | "branding" | "audio" | "video"
@@ -1179,7 +1181,9 @@ export interface SearchRequest {
   timeout?: number; // ms
   /** Generate query-relevant highlights for search results. Defaults to true. */
   highlights?: boolean;
-  scrapeOptions?: Omit<ScrapeOptions, "toolDetail">;
+  scrapeOptions?: Omit<ScrapeOptions, "toolDetail" | "formats"> & {
+    formats?: SearchFormatOption[];
+  };
   /**
    * Enterprise search options. Use `["zdr"]` for end-to-end Zero Data
    * Retention or `["anon"]` for anonymized search. Must be enabled for

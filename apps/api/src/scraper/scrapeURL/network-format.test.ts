@@ -6,7 +6,11 @@ import { coreEngineFeatures } from "./engines";
 import type { EngineScrapeResult } from "./engines";
 import { coreLlmProviders } from "../../lib/generic-ai";
 import { CostTracking } from "../../lib/cost-tracking";
-import { AgentIndexOnlyError, NoCachedDataError } from "./error";
+import {
+  AgentIndexOnlyError,
+  NoCachedDataError,
+  NoEnginesLeftError,
+} from "./error";
 import { createService, replaceService } from "../../service/service";
 import type { Engine } from "../../service/engines";
 
@@ -370,5 +374,56 @@ describe("scrapeURL network format pipeline", () => {
     expect(fetchScrape).not.toHaveBeenCalled();
     expect(browserScrape).toHaveBeenCalledTimes(1);
     expect(out.success).toBe(true);
+  });
+
+  it("fails closed with NoEnginesLeftError when no enabled engine supports network capture", async () => {
+    const fetchScrape = vi.fn<Engine["scrape"]>(async meta => ({
+      url: meta.url,
+      html: "<html><body>fetch</body></html>",
+      statusCode: 200,
+      proxyUsed: "basic",
+    }));
+
+    replaceService(
+      createService(
+        { modules: {} },
+        {
+          core: {
+            name: "core",
+            engines: [
+              {
+                name: "fetch",
+                quality: 5,
+                features: { useFastMode: true, skipTlsVerification: true },
+                enabled: () => true,
+                scrape: fetchScrape,
+              },
+            ],
+            engineFeatures: coreEngineFeatures,
+            llmProviders: coreLlmProviders,
+          },
+          logger: { error: vi.fn() },
+        },
+      ),
+    );
+
+    const out = await scrapeURL(
+      "test:network-no-engine",
+      "https://example.com",
+      scrapeOptions.parse({
+        formats: [
+          "markdown",
+          { type: "network", urls: ["https://api.example.com/*"] },
+        ],
+      }),
+      { teamId: "test", orgId: null },
+      new CostTracking(),
+    );
+
+    expect(fetchScrape).not.toHaveBeenCalled();
+    expect(out.success).toBe(false);
+    if (!out.success) {
+      expect(out.error).toBeInstanceOf(NoEnginesLeftError);
+    }
   });
 });

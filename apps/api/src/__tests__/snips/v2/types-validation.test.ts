@@ -611,7 +611,7 @@ describe("V2 Types Validation", () => {
           url: "https://example.com",
           formats: ["network"],
         }),
-      ).toThrow();
+      ).toThrow(/urls/i);
 
       // Empty urls array
       expect(() =>
@@ -619,7 +619,7 @@ describe("V2 Types Validation", () => {
           url: "https://example.com",
           formats: [{ type: "network", urls: [] }],
         }),
-      ).toThrow();
+      ).toThrow("network format requires at least 1 URL pattern");
 
       // More than 10 URL patterns
       expect(() =>
@@ -635,7 +635,7 @@ describe("V2 Types Validation", () => {
             },
           ],
         }),
-      ).toThrow();
+      ).toThrow("network format allows at most 10 URL patterns");
 
       // Pattern exceeding 2,048 chars
       expect(() =>
@@ -648,23 +648,28 @@ describe("V2 Types Validation", () => {
             },
           ],
         }),
-      ).toThrow();
+      ).toThrow("Network URL patterns must be at most 2048 characters");
 
-      // Relative path / non-HTTP(S) schemes / whitespace
+      // Relative path / malformed scheme / non-HTTP(S) schemes / whitespace / C0 & C1 control chars
       for (const badPattern of [
         "/api/v1/*",
         "*",
+        "https*://api.example.com/*",
+        "http*://api.example.com/*",
         "file:///etc/passwd",
         "chrome://settings/*",
         "https://api.example.com/has space",
         "https://api.example.com/bad\nline",
+        "https://api.example.com/c1\u0085char",
       ]) {
         expect(() =>
           scrapeRequestSchema.parse({
             url: "https://example.com",
             formats: [{ type: "network", urls: [badPattern] }],
           }),
-        ).toThrow();
+        ).toThrow(
+          "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// with no whitespace or control characters",
+        );
       }
 
       // Duplicate network format
