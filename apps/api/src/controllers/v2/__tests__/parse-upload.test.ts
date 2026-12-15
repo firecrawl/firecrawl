@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import express from "express";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -387,6 +388,67 @@ describe("parse-upload with custom external driver", () => {
             error: expect.any(Error),
           }),
         );
+      },
+    );
+  });
+
+  it("cleans up the staged upload and quota reservation when the response closes early", async () => {
+    const app = buildApp();
+    const init = await request(app)
+      .post("/v2/parse/upload-url")
+      .send({ filename: "sample.html", contentType: "text/html" });
+    expect(init.status).toBe(200);
+
+    const read = vi.fn(async () => Buffer.from("<h1>ok</h1>"));
+    const del = vi.fn(async () => {});
+    const driver: UploadDriver = {
+      name: "local",
+      prepareUpload: vi.fn(),
+      read,
+      delete: del,
+    };
+
+    await withService(
+      testService(defaultModules(), coreParts(), {
+        uploads: { driver: () => driver },
+      }),
+      async () => {
+        mocks.pipelineExec.mockClear();
+        const req = {
+          body: { uploadRef: init.body.data.uploadRef },
+          auth: { team_id: "team-1" },
+        };
+        const res = Object.assign(new EventEmitter(), {
+          status: vi.fn().mockReturnThis(),
+          json: vi.fn().mockReturnThis(),
+        });
+        const next = vi.fn();
+
+        await parseUploadRefPayloadMiddleware(
+          req as unknown as Parameters<
+            typeof parseUploadRefPayloadMiddleware
+          >[0],
+          res as unknown as Parameters<
+            typeof parseUploadRefPayloadMiddleware
+          >[1],
+          next,
+        );
+
+        expect(next).toHaveBeenCalledTimes(1);
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(del).not.toHaveBeenCalled();
+
+        res.emit("close");
+
+        await vi.waitFor(() => {
+          expect(del).toHaveBeenCalledTimes(1);
+          expect(mocks.pipelineExec).toHaveBeenCalledTimes(1);
+        });
+        expect(res.listenerCount("finish")).toBe(0);
+        expect(res.listenerCount("close")).toBe(0);
+
+        res.emit("finish");
+        expect(del).toHaveBeenCalledTimes(1);
       },
     );
   });
