@@ -282,6 +282,22 @@ export function resolveCandidateEngines(
   return resolved;
 }
 
+const NON_RAW_BASE64_ENGINES = new Set<string>([
+  "playwright",
+  "wikipedia",
+  "exchange",
+  "fire-engine;tlsclient",
+  "fire-engine;tlsclient;stealth",
+]);
+
+function isRawBase64CapableEngine(engine: Engine): boolean {
+  if (NON_RAW_BASE64_ENGINES.has(engine)) {
+    return false;
+  }
+  const registered = service.engines.get(engine);
+  return registered?.cache !== true;
+}
+
 export async function buildFallbackList(
   meta: Meta,
 ): Promise<Array<FallbackEngineEntry>> {
@@ -297,6 +313,10 @@ export async function buildFallbackList(
     selected = resolveCandidateEngines(meta, plan.candidates, byEngine, {
       suppressUnsupportedWarnings: plan.suppressUnsupportedWarnings,
     });
+  }
+
+  if (hasFormatOfType(meta.options.formats, "rawBase64") !== undefined) {
+    selected = selected.filter(entry => isRawBase64CapableEngine(entry.engine));
   }
 
   meta.logger.info("Selected engines", {
@@ -381,12 +401,15 @@ async function selectFallbackList(
     }
   }
 
-  const currentEngines =
+  const rawCurrentEngines =
     meta.internalOptions.forceEngine !== undefined
       ? Array.isArray(meta.internalOptions.forceEngine)
         ? meta.internalOptions.forceEngine
         : [meta.internalOptions.forceEngine]
       : _engines;
+  const currentEngines = hasRawBase64
+    ? rawCurrentEngines.filter(isRawBase64CapableEngine)
+    : rawCurrentEngines;
 
   // Score stealthProxy only when at least one non-cache, non-file candidate
   // engine actually fetches pages through a stealth proxy. Otherwise counting

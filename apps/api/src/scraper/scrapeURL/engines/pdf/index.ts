@@ -231,6 +231,15 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
       throw new PDFPrefetchFailed();
     }
 
+    if (wantsRawBase64) {
+      const fileSize = (await stat(tempFilePath)).size;
+      if (fileSize > PDF_DOWNLOAD_MAX_FILE_SIZE) {
+        throw new UnsupportedFileError(
+          fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
+        );
+      }
+    }
+
     let result: PDFProcessorResult | null = null;
     let effectivePageCount = 0;
     let totalPageCount: number | undefined;

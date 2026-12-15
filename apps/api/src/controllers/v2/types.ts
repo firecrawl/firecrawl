@@ -1662,7 +1662,7 @@ const searchRequestSchemaBase = z.strictObject({
           },
           z
             .union([
-              z.strictObject({ type: z.literal("markdown") }),
+              markdownFormatWithOptions,
               z.strictObject({ type: z.literal("html") }),
               z.strictObject({ type: z.literal("rawHtml") }),
               linksFormatWithOptions,
@@ -1682,6 +1682,9 @@ const searchRequestSchemaBase = z.strictObject({
         .refine(x => {
           return x.filter(f => f.type === "screenshot").length <= 1;
         }, "You may only specify one screenshot format")
+        .refine(x => {
+          return x.filter(f => f.type === "markdown").length <= 1;
+        }, "You may only specify one markdown format")
         .refine(x => {
           return x.filter(f => f.type === "parse").length <= 1;
         }, "You may only specify one parse format"),

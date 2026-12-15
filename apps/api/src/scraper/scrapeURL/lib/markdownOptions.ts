@@ -155,6 +155,7 @@ function isFenceClose(
 
 interface DelimiterIndex {
   codeSpanEnds: Map<number, number>;
+  rawHtmlEnds: Map<number, number>;
   bracketMatches: Map<number, number>;
   /** Prefix count of `"!["` occurrences: `imageMarkerPrefix[end] - imageMarkerPrefix[start] > 0` in O(1). */
   imageMarkerPrefix: Int32Array;
@@ -163,10 +164,151 @@ interface DelimiterIndex {
   unclosedTitleQuoteUntil: Record<string, number>;
 }
 
+const RAW_HTML_BLOCK_TAGS = new Set(["script", "style", "pre"]);
+
+function isAsciiLetter(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isHtmlTagNameChar(code: number): boolean {
+  return (
+    isAsciiLetter(code) ||
+    (code >= 48 && code <= 57) ||
+    code === 45 || // -
+    code === 58 // :
+  );
+}
+
+interface RawHtmlScanState {
+  lower: string;
+  failedCommentUntil: number;
+  failedTagUntil: number;
+  failedRawBlockUntil: Record<string, number>;
+}
+
 /**
- * Precomputes inline code span end offsets and matching `[` -> `]` bracket
- * offsets in linear time so untrusted inputs with unmatched delimiters never
- * trigger quadratic rescanning.
+ * Scans a raw HTML comment, `<script>`/`<style>`/`<pre>` block, or inline HTML
+ * tag starting at `start` (which must be `<`). Uses failure watermarks so
+ * unmatched `<` / `<!--` sequences stay O(N).
+ */
+function scanRawHtml(
+  text: string,
+  start: number,
+  scanState: RawHtmlScanState,
+): number {
+  const len = text.length;
+  if (text[start] !== "<" || start + 1 >= len) {
+    return -1;
+  }
+
+  // Never mistake a Markdown autolink for a raw HTML tag.
+  AUTOLINK_STICKY_RE.lastIndex = start;
+  if (AUTOLINK_STICKY_RE.test(text)) {
+    return -1;
+  }
+
+  // HTML comment: <!-- ... -->
+  if (text.startsWith("<!--", start)) {
+    if (start < scanState.failedCommentUntil) {
+      return -1;
+    }
+    const close = text.indexOf("-->", start + 4);
+    if (close === -1) {
+      scanState.failedCommentUntil = len;
+      return -1;
+    }
+    return close + 3;
+  }
+
+  let i = start + 1;
+  const isClosing = text[i] === "/";
+  if (isClosing) {
+    i++;
+  }
+  if (i >= len || !isAsciiLetter(text.charCodeAt(i))) {
+    return -1;
+  }
+  const nameStart = i;
+  while (i < len && isHtmlTagNameChar(text.charCodeAt(i))) {
+    i++;
+  }
+  const tagName = text.slice(nameStart, i).toLowerCase();
+
+  // After tag name must be whitespace, `/`, or `>`.
+  if (i >= len) {
+    return -1;
+  }
+  const afterName = text[i];
+  if (
+    afterName !== ">" &&
+    afterName !== "/" &&
+    afterName !== " " &&
+    afterName !== "\t" &&
+    afterName !== "\n" &&
+    afterName !== "\r"
+  ) {
+    return -1;
+  }
+
+  if (start < scanState.failedTagUntil) {
+    return -1;
+  }
+
+  // Scan attributes to closing `>`, respecting quoted attribute values.
+  let quote = "";
+  let tagEnd = -1;
+  while (i < len) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) {
+        quote = "";
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "<") {
+      return -1;
+    } else if (ch === ">") {
+      tagEnd = i + 1;
+      break;
+    }
+    i++;
+  }
+  if (tagEnd === -1) {
+    scanState.failedTagUntil = len;
+    return -1;
+  }
+
+  // For opening <script>, <style>, <pre>, consume through the matching closing tag.
+  const isSelfClosing = text[tagEnd - 2] === "/";
+  if (!isClosing && !isSelfClosing && RAW_HTML_BLOCK_TAGS.has(tagName)) {
+    const failedUntil = scanState.failedRawBlockUntil[tagName] ?? -1;
+    if (tagEnd < failedUntil) {
+      return tagEnd;
+    }
+    const closeMarker = `</${tagName}`;
+    let searchPos = tagEnd;
+    while (searchPos < len) {
+      const closeIdx = scanState.lower.indexOf(closeMarker, searchPos);
+      if (closeIdx === -1) {
+        scanState.failedRawBlockUntil[tagName] = len;
+        return tagEnd;
+      }
+      const afterMarker = closeIdx + closeMarker.length;
+      const gtIdx = text.indexOf(">", afterMarker);
+      if (gtIdx !== -1 && text.slice(afterMarker, gtIdx).trim() === "") {
+        return gtIdx + 1;
+      }
+      searchPos = afterMarker;
+    }
+  }
+
+  return tagEnd;
+}
+
+/**
+ * Precomputes inline code span end offsets, raw HTML spans, and matching
+ * `[` -> `]` bracket offsets in linear time so untrusted inputs with
+ * unmatched delimiters never trigger quadratic rescanning.
  */
 function buildDelimiterIndex(text: string): DelimiterIndex {
   const runsByLen = new Map<number, Array<number>>();
@@ -194,11 +336,18 @@ function buildDelimiterIndex(text: string): DelimiterIndex {
     i++;
   }
 
-  // Match code spans left-to-right in O(N) using per-length cursors.
+  // Match code spans, raw HTML spans, and brackets left-to-right in O(N).
   const cursorByLen = new Map<number, number>();
   const codeSpanEnds = new Map<number, number>();
+  const rawHtmlEnds = new Map<number, number>();
   const bracketMatches = new Map<number, number>();
   const bracketStack: Array<number> = [];
+  const rawHtmlScan: RawHtmlScanState = {
+    lower: text.includes("<") ? text.toLowerCase() : "",
+    failedCommentUntil: -1,
+    failedTagUntil: -1,
+    failedRawBlockUntil: {},
+  };
 
   i = 0;
   while (i < text.length) {
@@ -231,6 +380,14 @@ function buildDelimiterIndex(text: string): DelimiterIndex {
       }
       continue;
     }
+    if (ch === "<") {
+      const htmlEnd = scanRawHtml(text, i, rawHtmlScan);
+      if (htmlEnd !== -1) {
+        rawHtmlEnds.set(i, htmlEnd);
+        i = htmlEnd;
+        continue;
+      }
+    }
     if (ch === "[") {
       bracketStack.push(i);
     } else if (ch === "]") {
@@ -251,6 +408,7 @@ function buildDelimiterIndex(text: string): DelimiterIndex {
 
   return {
     codeSpanEnds,
+    rawHtmlEnds,
     bracketMatches,
     imageMarkerPrefix,
     lastCloseParen: text.lastIndexOf(")"),
@@ -486,15 +644,24 @@ function transformInlineIterative(
       }
 
       // Autolink: <https://...> or <mailto:...>
-      if (ch === "<" && state.stripLinks) {
-        AUTOLINK_STICKY_RE.lastIndex = i;
-        const match = AUTOLINK_STICKY_RE.exec(segment);
-        if (match && i + match[0].length <= end) {
-          const inner = match[0].slice(1, -1);
-          out += inner.toLowerCase().startsWith("mailto:")
-            ? inner.slice("mailto:".length)
-            : inner;
-          i += match[0].length;
+      if (ch === "<") {
+        if (state.stripLinks) {
+          AUTOLINK_STICKY_RE.lastIndex = i;
+          const match = AUTOLINK_STICKY_RE.exec(segment);
+          if (match && i + match[0].length <= end) {
+            const inner = match[0].slice(1, -1);
+            out += inner.toLowerCase().startsWith("mailto:")
+              ? inner.slice("mailto:".length)
+              : inner;
+            i += match[0].length;
+            continue;
+          }
+        }
+        // Raw HTML comment, <script>/<style>/<pre> block, or inline HTML tag
+        const htmlEnd = index.rawHtmlEnds.get(i);
+        if (htmlEnd !== undefined && htmlEnd <= end) {
+          out += segment.slice(i, htmlEnd);
+          i = htmlEnd;
           continue;
         }
       }
@@ -733,7 +900,8 @@ export function applyMarkdownFormatOptions(
     }
   };
 
-  for (const line of lines) {
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const line = lines[lineIdx];
     if (fence !== null) {
       const lastChunk = chunks.at(-1);
       if (lastChunk) {
@@ -757,6 +925,31 @@ export function applyMarkdownFormatOptions(
           lastChunk.content += "\n" + line;
         }
         continue;
+      }
+      // CommonMark: blank lines between indented code lines remain part of
+      // the indented code block.
+      if (isBlankLine) {
+        let nextNonBlank = lineIdx + 1;
+        while (
+          nextNonBlank < lines.length &&
+          lines[nextNonBlank].trim() === ""
+        ) {
+          nextNonBlank++;
+        }
+        if (
+          nextNonBlank < lines.length &&
+          (lines[nextNonBlank].startsWith("    ") ||
+            lines[nextNonBlank].startsWith("\t"))
+        ) {
+          const lastChunk = chunks.at(-1);
+          if (lastChunk) {
+            for (let b = lineIdx; b < nextNonBlank; b++) {
+              lastChunk.content += "\n" + lines[b];
+            }
+          }
+          lineIdx = nextNonBlank - 1;
+          continue;
+        }
       }
       inIndentedCode = false;
     } else if (canStartIndentedCode && isIndentedCodeLine) {
@@ -809,8 +1002,12 @@ export function applyMarkdownFormatOptions(
     };
   });
 
-  // Drop reference definitions that are no longer used after stripping.
-  const keptLines: Array<string> = [];
+  // Assemble final lines directly from typed chunks so blank lines inside both
+  // fenced AND indented code chunks are preserved untouched while excess blank
+  // lines in surrounding text are collapsed.
+  const finalLines: Array<{ text: string; isCode: boolean }> = [];
+  let consecutiveBlank = 0;
+
   for (const chunk of transformedChunks) {
     if (chunk.kind === "refdef") {
       const refKey = chunk.refKey ?? "";
@@ -818,64 +1015,45 @@ export function applyMarkdownFormatOptions(
       const shouldDrop =
         !stillUsed && (stripLinks || state.strippedRefs.has(refKey));
       if (!shouldDrop) {
-        keptLines.push(chunk.content);
+        consecutiveBlank = 0;
+        finalLines.push({ text: chunk.content, isCode: false });
       }
       continue;
     }
     if (chunk.kind === "code") {
-      keptLines.push(chunk.content);
-      continue;
-    }
-    // Collapse runs of 3+ consecutive newlines inside transformed non-code text
-    // caused by removing standalone image lines.
-    keptLines.push(chunk.content.replaceAll(/\n{3,}/g, "\n\n"));
-  }
-
-  // Re-join chunks and normalize excessive blank lines outside code blocks
-  const joined = keptLines.join("\n");
-  const finalLines: Array<string> = [];
-  let inFence: { char: "`" | "~"; len: number } | null = null;
-  let consecutiveBlank = 0;
-
-  for (const line of joined.split("\n")) {
-    if (inFence !== null) {
-      finalLines.push(line);
       consecutiveBlank = 0;
-      if (isFenceClose(line, inFence)) {
-        inFence = null;
+      for (const codeLine of chunk.content.split("\n")) {
+        finalLines.push({ text: codeLine, isCode: true });
       }
       continue;
     }
-    const opened = parseFenceOpen(line);
-    if (opened !== null) {
-      inFence = opened;
-      consecutiveBlank = 0;
-      finalLines.push(line);
-      continue;
-    }
-    if (line.trim() === "") {
-      consecutiveBlank++;
-      if (consecutiveBlank <= 1) {
-        finalLines.push("");
+    for (const textLine of chunk.content.split("\n")) {
+      if (textLine.trim() === "") {
+        consecutiveBlank++;
+        if (consecutiveBlank <= 1) {
+          finalLines.push({ text: "", isCode: false });
+        }
+      } else {
+        consecutiveBlank = 0;
+        finalLines.push({ text: textLine, isCode: false });
       }
-    } else {
-      consecutiveBlank = 0;
-      finalLines.push(line);
     }
   }
 
-  // Strip only leading/trailing blank lines so indented code blocks keep their indentation.
+  // Strip only leading/trailing non-code blank lines so indented code blocks keep their indentation.
   let firstNonBlank = 0;
   while (
     firstNonBlank < finalLines.length &&
-    finalLines[firstNonBlank].trim() === ""
+    !finalLines[firstNonBlank].isCode &&
+    finalLines[firstNonBlank].text.trim() === ""
   ) {
     firstNonBlank++;
   }
   let lastNonBlank = finalLines.length - 1;
   while (
     lastNonBlank >= firstNonBlank &&
-    finalLines[lastNonBlank].trim() === ""
+    !finalLines[lastNonBlank].isCode &&
+    finalLines[lastNonBlank].text.trim() === ""
   ) {
     lastNonBlank--;
   }
@@ -883,10 +1061,13 @@ export function applyMarkdownFormatOptions(
   if (firstNonBlank > lastNonBlank) {
     return "";
   }
-  const resultLines = finalLines.slice(firstNonBlank, lastNonBlank + 1);
-  const lastLine = resultLines.at(-1);
-  if (inFence === null && lastLine !== undefined) {
-    resultLines[resultLines.length - 1] = lastLine.trimEnd();
+  const resultSlice = finalLines.slice(firstNonBlank, lastNonBlank + 1);
+  const lastEntry = resultSlice.at(-1);
+  if (lastEntry && !lastEntry.isCode) {
+    resultSlice[resultSlice.length - 1] = {
+      text: lastEntry.text.trimEnd(),
+      isCode: false,
+    };
   }
-  return resultLines.join("\n");
+  return resultSlice.map(entry => entry.text).join("\n");
 }

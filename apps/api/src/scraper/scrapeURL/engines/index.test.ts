@@ -379,6 +379,47 @@ describe("engine registry integration", () => {
     );
     expect(rawBase64OnlyPdf.map(e => e.engine)).toEqual(["fetch"]);
 
+    install([
+      makeEngine("playwright", { quality: 20 }),
+      makeEngine("fetch", { quality: 5 }),
+    ]);
+    const forcedRawBase64 = await buildFallbackList(
+      makeMeta({
+        forceEngine: ["playwright", "fetch"],
+        formats: [{ type: "rawBase64" }, { type: "markdown" }],
+      }),
+    );
+    expect(forcedRawBase64.map(e => e.engine)).toEqual(["fetch"]);
+
+    install(
+      [
+        makeEngine("playwright", { quality: 20 }),
+        makeEngine("fetch", { quality: 5 }),
+      ],
+      undefined,
+      [
+        {
+          name: "force-playwright",
+          hooks: {
+            "scrape.engines.select": () => ({
+              candidates: ["playwright", "fetch"],
+            }),
+          },
+        },
+      ],
+    );
+    const hookedRawBase64 = await buildFallbackList(
+      makeMeta({
+        formats: [{ type: "rawBase64" }, { type: "markdown" }],
+      }),
+    );
+    expect(hookedRawBase64.map(e => e.engine)).toEqual(["fetch"]);
+
+    install([
+      makeEngine("custom;cache", { quality: 1000, cache: true }),
+      makeEngine("fetch", { quality: 5 }),
+    ]);
+
     const rawBase64LockedDown = await buildFallbackList(
       makeMeta({
         maxAge: 60_000,

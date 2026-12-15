@@ -40,15 +40,17 @@ function isExchangeDocument(meta: Meta, document: Document): boolean {
   );
 }
 
-function isNonHtmlMetadataContentType(contentType?: string): boolean {
+const HTML_METADATA_MEDIA_TYPES = new Set([
+  "text/html",
+  "application/xhtml+xml",
+]);
+
+function isHtmlMetadataContentType(contentType?: string): boolean {
   if (!contentType) {
-    return false;
-  }
-  if (isDirectMarkdownContentType(contentType)) {
     return true;
   }
   const mediaType = contentType.split(";")[0]?.trim().toLowerCase();
-  return mediaType === "text/plain" || mediaType === "application/json";
+  return mediaType !== undefined && HTML_METADATA_MEDIA_TYPES.has(mediaType);
 }
 
 async function deriveMetadataFromRawHTML(
@@ -63,7 +65,7 @@ async function deriveMetadataFromRawHTML(
 
   if (
     !isExchangeDocument(meta, document) &&
-    isNonHtmlMetadataContentType(document.metadata.contentType)
+    !isHtmlMetadataContentType(document.metadata.contentType)
   ) {
     document.metadata = {
       scrapeId: meta.id,

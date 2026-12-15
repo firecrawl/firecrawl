@@ -167,6 +167,29 @@ describe("V2 Types Validation", () => {
           formats: ["markdown", { type: "markdown", includeLinks: false }],
         }).success,
       ).toBe(false);
+
+      expect(
+        searchRequestSchema.parse({
+          query: "firecrawl",
+          scrapeOptions: {
+            formats: [
+              {
+                type: "markdown",
+                includeLinks: false,
+                includeImages: false,
+                sourcePreference: ["markdown-direct", "html-conversion"],
+              },
+            ],
+          },
+        }).scrapeOptions?.formats,
+      ).toEqual([
+        {
+          type: "markdown",
+          includeLinks: false,
+          includeImages: false,
+          sourcePreference: ["markdown-direct", "html-conversion"],
+        },
+      ]);
     });
 
     it("should accept valid scrape request with json format options", () => {

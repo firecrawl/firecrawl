@@ -306,18 +306,46 @@ describe("scrapeURLWithFetch markdown-direct and rawBase64", () => {
   beforeEach(() => {
     mockedFetch.mockReset();
   });
-  it("populates markdown natively for text/markdown responses", async () => {
+  it("sends Accept: text/markdown over network and populates markdown natively for text/markdown responses", async () => {
     const md = "# Hello\n\n[Link](https://example.com)";
+    const fakeResponse = new UndiciResponse(md, {
+      status: 200,
+      headers: { "content-type": "text/markdown; charset=utf-8" },
+    });
+    Object.defineProperty(fakeResponse, "url", {
+      value: "https://example.com/doc",
+    });
+    mockedFetch.mockResolvedValueOnce(fakeResponse);
+
     const res = await scrapeURLWithFetch(
-      makeFetchMeta(
-        [{ type: "markdown", sourcePreference: ["markdown-direct"] }],
-        Buffer.from(md, "utf8"),
-        "text/markdown; charset=utf-8",
-      ),
+      makeFetchMeta([
+        { type: "markdown", sourcePreference: ["markdown-direct"] },
+      ]),
+    );
+    expect(mockedFetch).toHaveBeenCalledWith(
+      "https://example.com/doc",
+      expect.objectContaining({
+        headers: { Accept: "text/markdown, text/x-markdown;q=0.9" },
+      }),
     );
     expect(res.markdown).toBe(md);
     expect(res.contentType).toBe("text/markdown; charset=utf-8");
     expect(res.rawBase64).toBeUndefined();
+  });
+
+  it("preserves empty HTTP 204 responses for combined rawBase64 + markdown", async () => {
+    const fakeResponse = new UndiciResponse(null, { status: 204 });
+    Object.defineProperty(fakeResponse, "url", {
+      value: "https://example.com/empty",
+    });
+    mockedFetch.mockResolvedValueOnce(fakeResponse);
+
+    const res = await scrapeURLWithFetch(
+      makeFetchMeta([{ type: "rawBase64" }, { type: "markdown" }]),
+    );
+    expect(res.statusCode).toBe(204);
+    expect(res.rawBase64).toBe("");
+    expect(res.html).toBe("");
   });
 
   it("returns both rawBase64 and decoded html/markdown when rawBase64 is combined with other formats", async () => {

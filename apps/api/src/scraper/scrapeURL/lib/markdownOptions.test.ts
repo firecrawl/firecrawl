@@ -217,16 +217,47 @@ describe("markdownOptions", () => {
       expect(out).toContain("Outside strip and .");
     });
 
-    it("preserves indented code blocks verbatim and avoids double spaces on mid-line linked images", () => {
-      const indented =
-        "    const link = '[literal](https://example.com)';\n    const img = '![pic](https://example.com/a.png)';\n\nSee [docs](https://example.com).";
+    it("preserves indented code blocks (including internal blank lines) and raw HTML untouched", () => {
+      const indented = [
+        "    const link = '[literal](https://example.com)';",
+        "",
+        "",
+        "    const img = '![pic](https://example.com/a.png)';",
+        "",
+        "See [docs](https://example.com).",
+      ].join("\n");
       expect(
         applyMarkdownFormatOptions(indented, {
           includeLinks: false,
           includeImages: false,
         }),
       ).toBe(
-        "    const link = '[literal](https://example.com)';\n    const img = '![pic](https://example.com/a.png)';\n\nSee docs.",
+        [
+          "    const link = '[literal](https://example.com)';",
+          "",
+          "",
+          "    const img = '![pic](https://example.com/a.png)';",
+          "",
+          "See docs.",
+        ].join("\n"),
+      );
+
+      const withHtml = [
+        '<div data-label="[keep](https://example.com)">See [strip](https://example.com)</div>',
+        "<!-- [comment](https://example.com) ![img](https://example.com/a.png) -->",
+        "<script>const s = '[script-link](https://example.com)';</script>",
+      ].join("\n");
+      expect(
+        applyMarkdownFormatOptions(withHtml, {
+          includeLinks: false,
+          includeImages: false,
+        }),
+      ).toBe(
+        [
+          '<div data-label="[keep](https://example.com)">See strip</div>',
+          "<!-- [comment](https://example.com) ![img](https://example.com/a.png) -->",
+          "<script>const s = '[script-link](https://example.com)';</script>",
+        ].join("\n"),
       );
 
       const midLine =

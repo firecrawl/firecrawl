@@ -414,12 +414,10 @@ describeIf(ALLOW_TEST_SUITE_WEBSITE)("Scrape format variations", () => {
         expect(response.markdown).not.toMatch(/\[[^\]]+\]\(https?:\/\/[^)]+\)/);
         expect(response.metadata.markdownSource).toBe("html-conversion");
         expect(Array.isArray(response.links)).toBe(true);
-        if (response.metadata.headings !== undefined) {
-          expect(Array.isArray(response.metadata.headings)).toBe(true);
-          expect(response.metadata.headings.length).toBeGreaterThan(0);
-          expect(response.metadata.headings[0].level).toBeGreaterThanOrEqual(1);
-          expect(response.metadata.headings[0].level).toBeLessThanOrEqual(6);
-        }
+        expect(Array.isArray(response.metadata.headings)).toBe(true);
+        expect(response.metadata.headings!.length).toBeGreaterThan(0);
+        expect(response.metadata.headings![0].level).toBeGreaterThanOrEqual(1);
+        expect(response.metadata.headings![0].level).toBeLessThanOrEqual(6);
       },
       scrapeTimeout,
     );
