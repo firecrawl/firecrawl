@@ -18,7 +18,10 @@ import {
 import { hasFormatOfType } from "../../../lib/format-utils";
 import type { PdfMetadata } from "./pdf/types";
 import { AgentIndexOnlyError, NoCachedDataError } from "../error";
-import { hasCustomRequestContext } from "../lib/request-context";
+import {
+  hasCustomRenderingOptions,
+  hasCustomRequestContext,
+} from "../lib/request-context";
 import { FILE_FEATURE_FLAGS } from "../lib/handoffFeatureFlags";
 import { service } from "../../../service";
 import type {
@@ -180,7 +183,8 @@ function shouldAllowCacheEngines(meta: Meta): boolean {
   return (
     !hasCustomScreenshotSettings &&
     extOptions.maxAge !== 0 &&
-    !hasCustomRequestContext(extOptions)
+    !hasCustomRequestContext(extOptions) &&
+    !hasCustomRenderingOptions(extOptions)
   );
 }
 
@@ -365,20 +369,34 @@ async function selectFallbackList(
         : [meta.internalOptions.forceEngine]
       : _engines;
 
-  // Score stealthProxy only when at least one non-cache, non-file candidate
-  // engine actually fetches pages through a stealth proxy. Otherwise counting
-  // the flag would narrow an HTML scrape down to file parsers.
-  const scoresStealthProxy = currentEngines.some(engine => {
-    const registered = service.engines.get(engine);
-    return (
-      registered !== undefined &&
-      hasFeature(registered.features, "stealthProxy") &&
-      !registered.cache &&
-      !isFileOnlyEngine(registered)
-    );
-  });
+  // Score stealthProxy and rendering-control flags only when at least one
+  // non-cache, non-file candidate engine declares support for them. Otherwise
+  // counting an unsupported flag in self-hosted setups without a full browser
+  // engine would exclude every available engine with NoEnginesLeftError.
+  const hasCapablePageEngine = (flag: FeatureFlag): boolean =>
+    currentEngines.some(engine => {
+      const registered = service.engines.get(engine);
+      return (
+        registered !== undefined &&
+        hasFeature(registered.features, flag) &&
+        !registered.cache &&
+        !isFileOnlyEngine(registered)
+      );
+    });
+  const scoresStealthProxy = hasCapablePageEngine("stealthProxy");
+  const conditionallyScoredFlags = new Set<FeatureFlag>([
+    "stealthProxy",
+    "viewport",
+    "colorScheme",
+    "waitForSelector",
+    "dismissOverlays",
+    "includeFrames",
+  ]);
+  const scoredConditionalFlags = new Set<FeatureFlag>(
+    [...conditionallyScoredFlags].filter(flag => hasCapablePageEngine(flag)),
+  );
   const isScoredFlag = (flag: FeatureFlag) =>
-    scoresStealthProxy || flag !== "stealthProxy";
+    !conditionallyScoredFlags.has(flag) || scoredConditionalFlags.has(flag);
 
   const prioritySum = [...meta.featureFlags]
     .filter(isScoredFlag)

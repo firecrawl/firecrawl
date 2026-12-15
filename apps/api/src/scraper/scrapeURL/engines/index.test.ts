@@ -35,6 +35,7 @@ const makeMeta = (
     maxAge?: number;
     lockdown?: boolean;
     formats?: z.input<typeof scrapeOptions>["formats"];
+    options?: Partial<z.input<typeof scrapeOptions>>;
   } = {},
 ): Meta => {
   const logger = createLogger({ silent: true });
@@ -47,6 +48,7 @@ const makeMeta = (
   const options: Meta["options"] & { maxAge?: number; lockdown?: boolean } = {
     ...scrapeOptions.parse({
       formats: overrides.formats ?? [{ type: "markdown" }],
+      ...overrides.options,
     }),
     skipTlsVerification: false,
     maxAge: overrides.maxAge ?? 0,
@@ -451,5 +453,99 @@ describe("engine registry integration", () => {
       CustomFormatError,
     );
     expect(seenMeta).toBe(meta);
+  });
+
+  test.each([
+    { label: "viewport", options: { viewport: { width: 1024, height: 768 } } },
+    { label: "colorScheme", options: { colorScheme: "dark" as const } },
+    { label: "waitFor selector", options: { waitFor: "#content" } },
+    { label: "dismissCookies", options: { dismissCookies: true } },
+    { label: "dismissPopups", options: { dismissPopups: true } },
+    { label: "includeFrames", options: { includeFrames: "auto" as const } },
+  ])("bypasses cache engines when $label is set", async ({ options }) => {
+    const cacheEngine = makeEngine("cache-engine", {
+      quality: 1000,
+      cache: true,
+      features: { waitFor: true },
+    });
+    const browserEngine = makeEngine("browser-engine", {
+      quality: 50,
+      features: {
+        waitFor: true,
+        waitForSelector: true,
+        viewport: true,
+        colorScheme: true,
+        dismissOverlays: true,
+        includeFrames: true,
+      },
+    });
+    install([cacheEngine, browserEngine]);
+
+    const baselineMeta = makeMeta({
+      featureFlags: [],
+      formats: [{ type: "markdown" }],
+      maxAge: 60_000,
+    });
+    expect((await buildFallbackList(baselineMeta)).map(e => e.engine)).toEqual([
+      "cache-engine",
+      "browser-engine",
+    ]);
+
+    const meta = makeMeta({
+      featureFlags: [],
+      formats: [{ type: "markdown" }],
+      maxAge: 60_000,
+      options,
+    });
+
+    const list = await buildFallbackList(meta);
+    expect(list.map(e => e.engine)).toEqual(["browser-engine"]);
+  });
+
+  test("keeps self-hosted engines eligible when no enabled engine declares a rendering-control flag", async () => {
+    const playwrightEngine = makeEngine("playwright", {
+      quality: 20,
+      features: { waitFor: true, waitForSelector: true },
+    });
+    const fetchEngine = makeEngine("fetch", {
+      quality: 5,
+      features: {},
+    });
+    install([playwrightEngine, fetchEngine]);
+
+    const meta = makeMeta({
+      featureFlags: ["viewport", "colorScheme", "dismissOverlays"],
+      formats: [{ type: "markdown" }],
+      options: {
+        viewport: { width: 1024, height: 768 },
+        colorScheme: "dark",
+        dismissCookies: true,
+      },
+    });
+
+    const list = await buildFallbackList(meta);
+    expect(list.map(e => e.engine)).toEqual(["playwright", "fetch"]);
+    expect(list[0]?.unsupportedFeatures.has("viewport")).toBe(true);
+  });
+
+  test("prefers playwright over fetch for waitForSelector when playwright is enabled", async () => {
+    const playwrightEngine = makeEngine("playwright", {
+      quality: 20,
+      features: { waitFor: true, waitForSelector: true },
+    });
+    const fetchEngine = makeEngine("fetch", {
+      quality: 5,
+      features: {},
+    });
+    install([playwrightEngine, fetchEngine]);
+
+    const meta = makeMeta({
+      featureFlags: ["waitFor", "waitForSelector"],
+      formats: [{ type: "markdown" }],
+      options: { waitFor: "#delayed-ready" },
+    });
+
+    const list = await buildFallbackList(meta);
+    expect(list.map(e => e.engine)).toEqual(["playwright"]);
   });
 });
