@@ -66,9 +66,45 @@ function send(ws: CrawlStatusSocket, msg: Message): Promise<void> | undefined {
   }
 }
 
+const MAX_CLOSE_REASON_BYTES = 123;
+
+function fitCloseReason(msg: Message): string {
+  const serialized = JSON.stringify(msg);
+  if (Buffer.byteLength(serialized, "utf8") <= MAX_CLOSE_REASON_BYTES) {
+    return serialized;
+  }
+
+  if (msg.type !== "error") {
+    return JSON.stringify({ type: "error", error: "Connection closed" });
+  }
+
+  // ws rejects close reasons over 123 UTF-8 bytes. Keep the close frame valid
+  // JSON and trim the error message until it fits.
+  const chars = Array.from(msg.error);
+  const suffix = "...";
+  let low = 0;
+  let high = chars.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const candidate = JSON.stringify({
+      type: "error",
+      error: chars.slice(0, mid).join("") + suffix,
+    });
+    if (Buffer.byteLength(candidate, "utf8") <= MAX_CLOSE_REASON_BYTES) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return JSON.stringify({
+    type: "error",
+    error: chars.slice(0, low).join("") + suffix,
+  });
+}
+
 function close(ws: CrawlStatusSocket, code: number, msg: Message) {
   if (ws.readyState <= 1) {
-    ws.close(code, JSON.stringify(msg));
+    ws.close(code, fitCloseReason(msg));
   }
 }
 
