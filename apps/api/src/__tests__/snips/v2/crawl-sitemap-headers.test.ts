@@ -33,7 +33,7 @@ describeIf(TEST_SELF_HOST && !HAS_PROXY)("Crawl sitemap custom headers", () => {
         // Same server, other hostname: stands in for a third-party sitemap host.
         res.setHeader("Content-Type", "text/plain");
         res.end(
-          `User-agent: *\nAllow: /\nSitemap: ${base.replace("127.0.0.1", "localhost")}/other-host-sitemap.xml\n`,
+          `User-agent: *\nAllow: /\nSitemap: ${base.replace("127.0.0.1", "127.0.0.2")}/other-host-sitemap.xml\n`,
         );
       } else if (path === "/other-host-sitemap.xml") {
         otherHostHeaders.push(headerValue);
@@ -59,7 +59,7 @@ describeIf(TEST_SELF_HOST && !HAS_PROXY)("Crawl sitemap custom headers", () => {
     });
 
     await new Promise<void>(resolve => {
-      server.listen(0, "127.0.0.1", resolve);
+      server.listen(0, "0.0.0.0", resolve);
     });
     const address = server.address();
     if (address === null || typeof address === "string") {
@@ -97,6 +97,7 @@ describeIf(TEST_SELF_HOST && !HAS_PROXY)("Crawl sitemap custom headers", () => {
       expect(crawledPaths(results.data)).toContain(
         "/with-header/from-sitemap/",
       );
+      expect(otherHostHeaders.length).toBeGreaterThan(0);
       expect(otherHostHeaders).not.toContain("with-header");
     },
     5 * scrapeTimeout,
