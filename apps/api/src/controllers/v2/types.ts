@@ -20,6 +20,12 @@ import type { JobCrawlerOptions, RateLimiterMode } from "../../types";
 import type { ErrorCode } from "../../lib/error";
 import { integrationSchema } from "../../utils/integration";
 import { webhookSchema } from "../../services/webhook/schema";
+import { parseFormatWithOptions } from "../../scraper/scrapeURL/lib/parseRules";
+import type {
+  ParseFormatWithOptions,
+  ParsedResult,
+} from "../../scraper/scrapeURL/lib/parseRules";
+import type { LinkWithText } from "../../scraper/scrapeURL/lib/extractLinks";
 import { installedService } from "../../service/service";
 import { registerDefaultRequestSchemaBuilder } from "../../service/request";
 import type {
@@ -371,8 +377,12 @@ const actionSchema = z.union([
   }),
   z.object({
     type: z.literal("scroll"),
-    direction: z.enum(["up", "down"]).prefault("down"),
+    direction: z.enum(["up", "down", "left", "right"]).prefault("down"),
     selector: z.string().optional(),
+    amount: z
+      .union([z.int().min(1).max(100_000), z.enum(["viewport", "max"])])
+      .optional(),
+    maxScrolls: z.int().min(1).max(50).optional(),
   }),
   z.object({
     type: z.literal("scrape"),
@@ -457,6 +467,13 @@ const screenshotFormatWithOptions = z.object({
 
 type ScreenshotFormatWithOptions = z.output<typeof screenshotFormatWithOptions>;
 
+const linksFormatWithOptions = z.strictObject({
+  type: z.literal("links"),
+  includeText: z.boolean().optional(),
+});
+
+type LinksFormatWithOptions = z.output<typeof linksFormatWithOptions>;
+
 const attributesFormatWithOptions = z.strictObject({
   type: z.literal("attributes"),
   selectors: z
@@ -496,12 +513,15 @@ export type FormatObject =
   | { type: "html" }
   | { type: "rawHtml" }
   | { type: "rawBase64" }
-  | { type: "links" }
+  | LinksFormatWithOptions
   | { type: "images" }
+  | { type: "emails" }
+  | { type: "phoneNumbers" }
   | { type: "summary" }
   | JsonFormatWithOptions
   | ScreenshotFormatWithOptions
   | AttributesFormatWithOptions
+  | ParseFormatWithOptions
   | QuestionFormatWithOptions
   | QueryFormatWithOptions;
 
@@ -653,12 +673,15 @@ const scrapeOptionFields = z.strictObject({
           z.strictObject({ type: z.literal("html") }),
           z.strictObject({ type: z.literal("rawHtml") }),
           z.strictObject({ type: z.literal("rawBase64") }),
-          z.strictObject({ type: z.literal("links") }),
+          linksFormatWithOptions,
           z.strictObject({ type: z.literal("images") }),
+          z.strictObject({ type: z.literal("emails") }),
+          z.strictObject({ type: z.literal("phoneNumbers") }),
           z.strictObject({ type: z.literal("summary") }),
           jsonFormatWithOptions,
           screenshotFormatWithOptions,
           attributesFormatWithOptions,
+          parseFormatWithOptions,
           questionFormatWithOptions,
           queryFormatWithOptions,
         ])
@@ -668,6 +691,9 @@ const scrapeOptionFields = z.strictObject({
     .refine(x => {
       return x.filter(f => f.type === "screenshot").length <= 1;
     }, "You may only specify one screenshot format")
+    .refine(x => {
+      return x.filter(f => f.type === "parse").length <= 1;
+    }, "You may only specify one parse format")
     .refine(
       x => !x.some(f => f.type === "rawBase64") || x.length === 1,
       "The rawBase64 format cannot be combined with other formats",
@@ -686,6 +712,7 @@ const scrapeOptionFields = z.strictObject({
   onlyMainContent: z.boolean().prefault(true),
   onlyCleanContent: z.boolean().prefault(false),
   timeout: z.int().positive().min(1000).optional(),
+  timeoutBehavior: z.enum(["fail", "return-partial"]).optional(),
   waitFor: waitForSchema,
   mobile: z.boolean().prefault(false),
   viewport: viewportSchema.optional(),
@@ -1107,6 +1134,7 @@ export interface DocumentMetadata {
   numPages?: number;
   totalPages?: number;
   contentType?: string;
+  etag?: string;
   timezone?: string;
   proxyUsed: "basic" | "stealth";
   cacheState?: "hit" | "miss";
@@ -1116,6 +1144,16 @@ export interface DocumentMetadata {
   indexId?: string; // ID used to store the document in the index (GCS)
   concurrencyLimited?: boolean;
   concurrencyQueueDurationMs?: number;
+  partial?: boolean;
+  timedOutFormats?: Array<string>;
+}
+
+export interface ActionOutcome {
+  index: number;
+  type: Action["type"] | (string & {});
+  status: "applied" | "failed" | "skipped";
+  durationMs: number;
+  error?: string;
 }
 
 export interface Document {
@@ -1127,10 +1165,14 @@ export interface Document {
   rawHtml?: string;
   rawBase64?: string;
   links?: Array<string>;
+  linksWithText?: Array<LinkWithText>;
   images?: Array<string>;
+  emails?: Array<string>;
+  phoneNumbers?: Array<string>;
   screenshot?: string;
   extract?: StrictJsonValue;
   json?: StrictJsonValue;
+  parsed?: ParsedResult;
   summary?: string;
   answer?: string;
   warning?: string;
@@ -1147,6 +1189,7 @@ export interface Document {
       value: unknown;
     }>;
     pdfs?: Array<string>;
+    outcomes?: Array<ActionOutcome>;
   };
   metadata: DocumentMetadata;
   serpResults?: {
@@ -1640,10 +1683,13 @@ const searchRequestSchemaBase = z.strictObject({
               z.strictObject({ type: z.literal("markdown") }),
               z.strictObject({ type: z.literal("html") }),
               z.strictObject({ type: z.literal("rawHtml") }),
-              z.strictObject({ type: z.literal("links") }),
+              linksFormatWithOptions,
               z.strictObject({ type: z.literal("images") }),
+              z.strictObject({ type: z.literal("emails") }),
+              z.strictObject({ type: z.literal("phoneNumbers") }),
               z.strictObject({ type: z.literal("summary") }),
               jsonFormatWithOptions,
+              parseFormatWithOptions,
               questionFormatWithOptions,
               queryFormatWithOptions,
               screenshotFormatWithOptions,
@@ -1653,7 +1699,10 @@ const searchRequestSchemaBase = z.strictObject({
         )
         .refine(x => {
           return x.filter(f => f.type === "screenshot").length <= 1;
-        }, "You may only specify one screenshot format"),
+        }, "You may only specify one screenshot format")
+        .refine(x => {
+          return x.filter(f => f.type === "parse").length <= 1;
+        }, "You may only specify one parse format"),
     })
     .optional(),
 });
@@ -1840,12 +1889,15 @@ const coreScrapeFormatSchemas = {
   html: z.strictObject({ type: z.literal("html") }),
   rawHtml: z.strictObject({ type: z.literal("rawHtml") }),
   rawBase64: z.strictObject({ type: z.literal("rawBase64") }),
-  links: z.strictObject({ type: z.literal("links") }),
+  links: linksFormatWithOptions,
   images: z.strictObject({ type: z.literal("images") }),
+  emails: z.strictObject({ type: z.literal("emails") }),
+  phoneNumbers: z.strictObject({ type: z.literal("phoneNumbers") }),
   summary: z.strictObject({ type: z.literal("summary") }),
   json: jsonFormatWithOptions,
   screenshot: screenshotFormatWithOptions,
   attributes: attributesFormatWithOptions,
+  parse: parseFormatWithOptions,
   question: questionFormatWithOptions,
   query: queryFormatWithOptions,
 } satisfies Record<string, z.ZodType>;
@@ -1856,8 +1908,11 @@ const coreSearchFormatSchemas = {
   rawHtml: coreScrapeFormatSchemas.rawHtml,
   links: coreScrapeFormatSchemas.links,
   images: coreScrapeFormatSchemas.images,
+  emails: coreScrapeFormatSchemas.emails,
+  phoneNumbers: coreScrapeFormatSchemas.phoneNumbers,
   summary: coreScrapeFormatSchemas.summary,
   json: jsonFormatWithOptions,
+  parse: parseFormatWithOptions,
   question: questionFormatWithOptions,
   query: queryFormatWithOptions,
   screenshot: screenshotFormatWithOptions,
@@ -1908,6 +1963,9 @@ function createScrapeFormatsSchema(
     .refine(x => {
       return x.filter(f => hasFormatType(f, "screenshot")).length <= 1;
     }, "You may only specify one screenshot format")
+    .refine(x => {
+      return x.filter(f => hasFormatType(f, "parse")).length <= 1;
+    }, "You may only specify one parse format")
     .refine(
       x => !x.some(f => hasFormatType(f, "rawBase64")) || x.length === 1,
       "The rawBase64 format cannot be combined with other formats",
@@ -1931,7 +1989,10 @@ function createSearchFormatsSchema(
     }, createFormatsUnion(coreSearchFormatSchemas, extraFormats).array().prefault([]))
     .refine(x => {
       return x.filter(f => hasFormatType(f, "screenshot")).length <= 1;
-    }, "You may only specify one screenshot format");
+    }, "You may only specify one screenshot format")
+    .refine(x => {
+      return x.filter(f => hasFormatType(f, "parse")).length <= 1;
+    }, "You may only specify one parse format");
 }
 
 interface CheckPromptInjectionCandidate {
