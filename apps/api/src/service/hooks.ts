@@ -376,6 +376,7 @@ export interface HookPoints {
       state?: SearchState;
       response?: SearchV2Response;
       logger?: Logger;
+      backfill?: boolean;
     }
   >;
   "search.finished": Observe<{

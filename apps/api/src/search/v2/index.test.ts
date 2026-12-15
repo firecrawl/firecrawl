@@ -298,6 +298,41 @@ describe("service.searchProviders dispatch in v2 search", () => {
     );
   });
 
+  it("forwards page to extension search providers when set", async () => {
+    const providerSearch = vi.fn(async () => ({ web: [] }));
+
+    installSearchService([
+      {
+        name: "custom",
+        searchProviders: [
+          {
+            name: "searxng",
+            priority: 100,
+            enabled: () => true,
+            search: providerSearch,
+          },
+        ],
+      },
+    ]);
+
+    await search({ query: "retries", logger, num_results: 10, page: 2 });
+
+    expect(providerSearch).toHaveBeenCalledWith(
+      expect.objectContaining({ query: "retries", numResults: 10, page: 2 }),
+    );
+
+    providerSearch.mockClear();
+    await search({ query: "retries", logger, num_results: 10 });
+
+    expect(providerSearch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: "retries",
+        numResults: 10,
+        page: undefined,
+      }),
+    );
+  });
+
   it("refuses US-only search when no enabled provider supports US-only", async () => {
     config.SEARXNG_ENDPOINT = "http://searxng.test";
 

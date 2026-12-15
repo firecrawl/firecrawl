@@ -26,6 +26,7 @@ export async function search({
   proxy = undefined,
   sleep_interval = 0,
   timeout = 5000,
+  page = undefined,
   type = undefined,
   enterprise = undefined,
   includeDomains = undefined,
@@ -48,6 +49,7 @@ export async function search({
   proxy?: string;
   sleep_interval?: number;
   timeout?: number;
+  page?: number;
   type?: SearchResultType | Array<SearchResultType>;
   enterprise?: Array<"default" | "anon" | "zdr">;
   includeDomains?: Array<string>;
@@ -107,6 +109,7 @@ export async function search({
     proxy,
     sleepInterval: sleep_interval,
     timeout,
+    page,
     type,
     enterprise,
     includeDomains,

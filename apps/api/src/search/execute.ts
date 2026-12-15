@@ -34,7 +34,7 @@ import {
 import type { BillingMetadata } from "../lib/billing-types";
 import type { TeamPlanClass } from "../service/search-providers";
 import { contextUsOnly, requestContext } from "../lib/request-context";
-import type { SearchHit, SearchState } from "../service/hooks";
+import type { InfoOf, SearchHit, SearchState } from "../service/hooks";
 import type { SearchRequest } from "../service/request";
 import type { RequestContext } from "../service/request-context";
 import { installedService } from "../service/service";
@@ -127,6 +127,386 @@ function isCoreSearchSource(type: string): type is SearchResultType {
 
 function nonEmpty(list: Array<string>): Array<string> | undefined {
   return list.length > 0 ? list : undefined;
+}
+
+const SEARCH_PAGE_SIZE = 10;
+const MAX_SEARCH_RESULTS = 100;
+const ENABLED_FLAG_VALUES = new Set(["true", "1", "yes", "on"]);
+
+function isLazyPaginationEnabled(): boolean {
+  const raw = process.env.SEARCH_LAZY_PAGINATION?.trim().toLowerCase();
+  return raw !== undefined && ENABLED_FLAG_VALUES.has(raw);
+}
+
+function normalizeSearchResultUrl(
+  rawUrl: string | undefined,
+): string | undefined {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const hostname = parsed.hostname.toLowerCase().replace(/^www./, "");
+    const port = parsed.port ? `:${parsed.port}` : "";
+    const pathname =
+      parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
+    return `${hostname}${port}${pathname}${parsed.search}`;
+  } catch {
+    const fallback = trimmed
+      .replace(/^https?:\/\//i, "")
+      .replace(/^www\./i, "")
+      .replace(/\/+$/, "");
+    return fallback || undefined;
+  }
+}
+
+function webResultKey(item: { url?: string }): string | undefined {
+  return normalizeSearchResultUrl(item.url);
+}
+
+function imageResultKey(item: {
+  imageUrl?: string;
+  url?: string;
+}): string | undefined {
+  return (
+    normalizeSearchResultUrl(item.imageUrl) ??
+    normalizeSearchResultUrl(item.url)
+  );
+}
+
+function collectResultKeys(
+  target: Record<SearchResultType, Set<string>>,
+  response: SearchV2Response,
+): void {
+  for (const item of response.web ?? []) {
+    const key = webResultKey(item);
+    if (key) {
+      target.web.add(key);
+    }
+  }
+  for (const item of response.news ?? []) {
+    const key = webResultKey(item);
+    if (key) {
+      target.news.add(key);
+    }
+  }
+  for (const item of response.images ?? []) {
+    const key = imageResultKey(item);
+    if (key) {
+      target.images.add(key);
+    }
+  }
+}
+
+function dedupeBackfillBatch<T>(
+  items: Array<T> | undefined,
+  seen: ReadonlySet<string>,
+  getKey: (item: NoInfer<T>) => string | undefined,
+): Array<T> | undefined {
+  if (!items || items.length === 0) {
+    return undefined;
+  }
+  const seenInBatch = new Set<string>();
+  const unique: Array<T> = [];
+  for (const item of items) {
+    const key = getKey(item);
+    if (key) {
+      if (seen.has(key) || seenInBatch.has(key)) {
+        continue;
+      }
+      seenInBatch.add(key);
+    }
+    unique.push(item);
+  }
+  return unique.length > 0 ? unique : undefined;
+}
+
+type SearchHooks = NonNullable<ReturnType<typeof installedService>>["hooks"];
+
+async function applySearchResultsHooks(
+  targetResponse: SearchV2Response,
+  hooks: SearchHooks,
+  hookContext: { ctx: RequestContext; body: SearchRequest },
+  searchState: SearchState,
+  logger: Logger,
+  backfill = false,
+): Promise<void> {
+  type NewsItem = NonNullable<SearchV2Response["news"]>[number];
+  type ImageItem = NonNullable<SearchV2Response["images"]>[number];
+  type ResultEntry =
+    | { group: "web"; item: WebSearchResult }
+    | { group: "news"; item: NewsItem }
+    | { group: "images"; item: ImageItem };
+
+  const hits: Array<SearchHit> = [];
+  const byRef = new Map<SearchHit, ResultEntry>();
+  const byUrl = new Map<string, Array<ResultEntry>>();
+  const newsWithoutUrl: Array<{ index: number; item: NewsItem }> = [];
+  const imagesWithoutUrl: Array<{ index: number; item: ImageItem }> = [];
+
+  const record = (hit: SearchHit, entry: ResultEntry) => {
+    hits.push(hit);
+    byRef.set(hit, entry);
+    const bucket = byUrl.get(hit.url);
+    if (bucket) {
+      bucket.push(entry);
+    } else {
+      byUrl.set(hit.url, [entry]);
+    }
+  };
+
+  const hadWeb = targetResponse.web !== undefined;
+  const hadNews = targetResponse.news !== undefined;
+  const hadImages = targetResponse.images !== undefined;
+
+  if (targetResponse.web) {
+    for (const item of targetResponse.web) {
+      const hit: SearchHit = {
+        url: item.url,
+        title: item.title,
+        description: item.description,
+        group: "web",
+      };
+      if (item.category !== undefined) {
+        hit.category = item.category;
+      }
+      record(hit, { group: "web", item });
+    }
+  }
+
+  if (targetResponse.news) {
+    for (let i = 0; i < targetResponse.news.length; i++) {
+      const item = targetResponse.news[i];
+      if (!item.url) {
+        newsWithoutUrl.push({ index: i, item });
+        continue;
+      }
+      const hit: SearchHit = {
+        url: item.url,
+        title: item.title,
+        description: item.snippet,
+        group: "news",
+      };
+      if (item.category !== undefined) {
+        hit.category = item.category;
+      }
+      if (item.imageUrl !== undefined) {
+        hit.imageUrl = item.imageUrl;
+      }
+      record(hit, { group: "news", item });
+    }
+  }
+
+  if (targetResponse.images) {
+    for (let i = 0; i < targetResponse.images.length; i++) {
+      const item = targetResponse.images[i];
+      if (!item.url) {
+        imagesWithoutUrl.push({ index: i, item });
+        continue;
+      }
+      const hit: SearchHit = {
+        url: item.url,
+        title: item.title,
+        group: "images",
+      };
+      if (item.imageUrl !== undefined) {
+        hit.imageUrl = item.imageUrl;
+      }
+      if (item.imageWidth !== undefined) {
+        hit.imageWidth = item.imageWidth;
+      }
+      if (item.imageHeight !== undefined) {
+        hit.imageHeight = item.imageHeight;
+      }
+      record(hit, { group: "images", item });
+    }
+  }
+
+  const transformInfo: InfoOf<"search.results"> = {
+    ctx: hookContext.ctx,
+    body: hookContext.body,
+    state: searchState,
+    response: targetResponse,
+    logger,
+  };
+  if (backfill) {
+    transformInfo.backfill = true;
+  }
+  const transformed = await hooks.transform(
+    "search.results",
+    hits,
+    transformInfo,
+  );
+
+  const nextWeb: Array<WebSearchResult> = [];
+  const nextNews: Array<NewsItem> = [];
+  const nextImages: Array<ImageItem> = [];
+  const consumed = new Set<ResultEntry>();
+
+  for (const hit of transformed) {
+    let entry = byRef.get(hit);
+    if (entry && consumed.has(entry)) {
+      entry = undefined;
+    }
+    if (!entry) {
+      const candidates = byUrl.get(hit.url);
+      if (candidates) {
+        entry = hit.group
+          ? candidates.find(
+              candidate =>
+                !consumed.has(candidate) && candidate.group === hit.group,
+            )
+          : candidates.find(candidate => !consumed.has(candidate));
+      }
+    }
+    if (entry) {
+      consumed.add(entry);
+      if (entry.group === "web") {
+        const merged: WebSearchResult = {
+          ...entry.item,
+          url: hit.url,
+          title: hit.title ?? entry.item.title,
+          description: hit.description ?? entry.item.description,
+        };
+        if (hit.category !== undefined) {
+          merged.category = hit.category;
+        }
+        nextWeb.push(merged);
+      } else if (entry.group === "news") {
+        const merged: NewsItem = {
+          ...entry.item,
+          url: hit.url,
+          title: hit.title ?? entry.item.title,
+          snippet: hit.description ?? entry.item.snippet,
+        };
+        if (hit.category !== undefined) {
+          merged.category = hit.category;
+        }
+        if (hit.imageUrl !== undefined) {
+          merged.imageUrl = hit.imageUrl;
+        }
+        nextNews.push(merged);
+      } else {
+        const merged: ImageItem = {
+          ...entry.item,
+          url: hit.url,
+          title: hit.title ?? entry.item.title,
+        };
+        if (hit.imageUrl !== undefined) {
+          merged.imageUrl = hit.imageUrl;
+        }
+        if (hit.imageWidth !== undefined) {
+          merged.imageWidth = hit.imageWidth;
+        }
+        if (hit.imageHeight !== undefined) {
+          merged.imageHeight = hit.imageHeight;
+        }
+        nextImages.push(merged);
+      }
+    } else if (hit.group === "news") {
+      const added: NewsItem = {
+        url: hit.url,
+        title: hit.title ?? "",
+        snippet: hit.description ?? "",
+      };
+      if (hit.category !== undefined) {
+        added.category = hit.category;
+      }
+      if (hit.imageUrl !== undefined) {
+        added.imageUrl = hit.imageUrl;
+      }
+      nextNews.push(added);
+    } else if (hit.group === "images") {
+      const added: ImageItem = {
+        url: hit.url,
+        title: hit.title ?? "",
+      };
+      if (hit.imageUrl !== undefined) {
+        added.imageUrl = hit.imageUrl;
+      }
+      if (hit.imageWidth !== undefined) {
+        added.imageWidth = hit.imageWidth;
+      }
+      if (hit.imageHeight !== undefined) {
+        added.imageHeight = hit.imageHeight;
+      }
+      nextImages.push(added);
+    } else {
+      const added: WebSearchResult = {
+        url: hit.url,
+        title: hit.title ?? "",
+        description: hit.description ?? "",
+      };
+      if (hit.category !== undefined) {
+        added.category = hit.category;
+      }
+      nextWeb.push(added);
+    }
+  }
+
+  for (const { index, item } of newsWithoutUrl) {
+    nextNews.splice(Math.min(index, nextNews.length), 0, item);
+  }
+  for (const { index, item } of imagesWithoutUrl) {
+    nextImages.splice(Math.min(index, nextImages.length), 0, item);
+  }
+
+  if (hadWeb || nextWeb.length > 0) {
+    targetResponse.web = nextWeb.map((item, index) => ({
+      ...item,
+      position: index + 1,
+    }));
+  }
+  if (hadNews || nextNews.length > 0) {
+    targetResponse.news = nextNews.map((item, index) => ({
+      ...item,
+      position: index + 1,
+    }));
+  }
+  if (hadImages || nextImages.length > 0) {
+    targetResponse.images = nextImages.map((item, index) => ({
+      ...item,
+      position: index + 1,
+    }));
+  }
+}
+
+function mergeBackfillResults<T extends { position?: number }>(
+  existing: Array<T> | undefined,
+  backfill: Array<T> | undefined,
+  limit: number,
+  getKey: (item: NoInfer<T>) => string | undefined,
+): Array<T> | undefined {
+  if (!backfill || backfill.length === 0) {
+    return existing;
+  }
+  const base = existing ?? [];
+  const seen = new Set<string>();
+  for (const item of base) {
+    const key = getKey(item);
+    if (key) {
+      seen.add(key);
+    }
+  }
+  const merged = [...base];
+  for (const item of backfill) {
+    if (merged.length >= limit) {
+      break;
+    }
+    const key = getKey(item);
+    if (key) {
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+    }
+    merged.push(item);
+  }
+  if (merged.length === base.length) {
+    return existing;
+  }
+  return merged.map((item, index) => ({ ...item, position: index + 1 }));
 }
 
 function buildSearchRequestFallback(
@@ -222,7 +602,13 @@ export async function executeSearch(
     sources = planned.sources;
   }
 
-  const num_results_buffer = Math.floor(limit * 2);
+  const lazyPagination = isLazyPaginationEnabled();
+  const initialNumResults = lazyPagination
+    ? Math.min(
+        Math.ceil(limit / SEARCH_PAGE_SIZE) * SEARCH_PAGE_SIZE,
+        MAX_SEARCH_RESULTS,
+      )
+    : Math.floor(limit * 2);
   const usOnly = contextUsOnly(context.ctx, { flags });
 
   logger.info("Searching for results");
@@ -261,39 +647,49 @@ export async function executeSearch(
     },
   );
 
+  const baseSearchParams = {
+    query: searchQuery,
+    logger,
+    requestId: context.requestId,
+    advanced: false,
+    tbs: options.tbs,
+    filter: options.filter,
+    lang: options.lang,
+    country: options.country,
+    location: options.location,
+    safe: options.safe,
+    enterprise: options.enterprise,
+    includeDomains: options.includeDomains?.length
+      ? options.includeDomains
+      : nonEmpty(siteHostnames(operators.sites)),
+    excludeDomains: nonEmpty([
+      ...(options.excludeDomains ?? []),
+      ...operators.excludedSites.filter(site => !site.includes("/")),
+    ]),
+    usOnly,
+    teamPlanClass: context.teamPlanClass,
+    ctx: context.ctx,
+  };
+
   const webSearchPromise =
     searchTypes.length === 0
       ? null
       : search({
-          query: searchQuery,
-          logger,
-          requestId: context.requestId,
-          advanced: false,
+          ...baseSearchParams,
           num_results: operatorPlan.relaxed
-            ? Math.max(num_results_buffer, Math.min(limit * 5, 100))
-            : num_results_buffer,
-          tbs: options.tbs,
-          filter: options.filter,
-          lang: options.lang,
-          country: options.country,
-          location: options.location,
-          safe: options.safe,
+            ? Math.max(initialNumResults, Math.min(limit * 5, 100))
+            : initialNumResults,
           type: searchTypes,
-          enterprise: options.enterprise,
-          includeDomains: options.includeDomains?.length
-            ? options.includeDomains
-            : nonEmpty(siteHostnames(operators.sites)),
-          excludeDomains: nonEmpty([
-            ...(options.excludeDomains ?? []),
-            ...operators.excludedSites.filter(site => !site.includes("/")),
-          ]),
-          usOnly,
-          teamPlanClass: context.teamPlanClass,
-          ctx: context.ctx,
         });
 
   const searchResponse: SearchV2Response =
     webSearchPromise === null ? {} : await webSearchPromise;
+
+  const rawCounts: Record<SearchResultType, number> = {
+    web: searchResponse.web?.length ?? 0,
+    news: searchResponse.news?.length ?? 0,
+    images: searchResponse.images?.length ?? 0,
+  };
 
   if (Array.isArray(searchState.routedResults)) {
     const routedWeb = searchState.routedResults;
@@ -302,6 +698,18 @@ export async function executeSearch(
         ? [...routedWeb, ...searchResponse.web]
         : [...routedWeb]
     ).map((result, index) => ({ ...result, position: index + 1 }));
+  }
+
+  const seenRawKeys: Record<SearchResultType, Set<string>> | undefined =
+    lazyPagination
+      ? {
+          web: new Set<string>(),
+          news: new Set<string>(),
+          images: new Set<string>(),
+        }
+      : undefined;
+  if (seenRawKeys) {
+    collectResultKeys(seenRawKeys, searchResponse);
   }
 
   const keepOperatorMatches = <
@@ -321,235 +729,141 @@ export async function executeSearch(
   searchResponse.images = keepOperatorMatches(searchResponse.images);
 
   if (hooks?.has("search.results") && hookContext) {
-    type NewsItem = NonNullable<SearchV2Response["news"]>[number];
-    type ImageItem = NonNullable<SearchV2Response["images"]>[number];
-    type ResultEntry =
-      | { group: "web"; item: WebSearchResult }
-      | { group: "news"; item: NewsItem }
-      | { group: "images"; item: ImageItem };
-
-    const hits: Array<SearchHit> = [];
-    const byRef = new Map<SearchHit, ResultEntry>();
-    const byUrl = new Map<string, Array<ResultEntry>>();
-    const newsWithoutUrl: Array<{ index: number; item: NewsItem }> = [];
-    const imagesWithoutUrl: Array<{ index: number; item: ImageItem }> = [];
-
-    const record = (hit: SearchHit, entry: ResultEntry) => {
-      hits.push(hit);
-      byRef.set(hit, entry);
-      const bucket = byUrl.get(hit.url);
-      if (bucket) {
-        bucket.push(entry);
-      } else {
-        byUrl.set(hit.url, [entry]);
-      }
-    };
-
-    const hadWeb = searchResponse.web !== undefined;
-    const hadNews = searchResponse.news !== undefined;
-    const hadImages = searchResponse.images !== undefined;
-
-    if (searchResponse.web) {
-      for (const item of searchResponse.web) {
-        const hit: SearchHit = {
-          url: item.url,
-          title: item.title,
-          description: item.description,
-          group: "web",
-        };
-        if (item.category !== undefined) {
-          hit.category = item.category;
-        }
-        record(hit, { group: "web", item });
-      }
-    }
-
-    if (searchResponse.news) {
-      for (let i = 0; i < searchResponse.news.length; i++) {
-        const item = searchResponse.news[i];
-        if (!item.url) {
-          newsWithoutUrl.push({ index: i, item });
-          continue;
-        }
-        const hit: SearchHit = {
-          url: item.url,
-          title: item.title,
-          description: item.snippet,
-          group: "news",
-        };
-        if (item.category !== undefined) {
-          hit.category = item.category;
-        }
-        if (item.imageUrl !== undefined) {
-          hit.imageUrl = item.imageUrl;
-        }
-        record(hit, { group: "news", item });
-      }
-    }
-
-    if (searchResponse.images) {
-      for (let i = 0; i < searchResponse.images.length; i++) {
-        const item = searchResponse.images[i];
-        if (!item.url) {
-          imagesWithoutUrl.push({ index: i, item });
-          continue;
-        }
-        const hit: SearchHit = {
-          url: item.url,
-          title: item.title,
-          group: "images",
-        };
-        if (item.imageUrl !== undefined) {
-          hit.imageUrl = item.imageUrl;
-        }
-        if (item.imageWidth !== undefined) {
-          hit.imageWidth = item.imageWidth;
-        }
-        if (item.imageHeight !== undefined) {
-          hit.imageHeight = item.imageHeight;
-        }
-        record(hit, { group: "images", item });
-      }
-    }
-
-    const transformed = await hooks.transform("search.results", hits, {
-      ctx: hookContext.ctx,
-      body: hookContext.body,
-      state: searchState,
-      response: searchResponse,
+    await applySearchResultsHooks(
+      searchResponse,
+      hooks,
+      hookContext,
+      searchState,
       logger,
-    });
+    );
+  }
 
-    const nextWeb: Array<WebSearchResult> = [];
-    const nextNews: Array<NewsItem> = [];
-    const nextImages: Array<ImageItem> = [];
-    const consumed = new Set<ResultEntry>();
+  const isZdr = options.enterprise?.includes("zdr") === true;
+  if (
+    seenRawKeys &&
+    !operatorPlan.relaxed &&
+    !usOnly &&
+    !isZdr &&
+    searchTypes.length > 0 &&
+    limit > 0 &&
+    initialNumResults < MAX_SEARCH_RESULTS
+  ) {
+    const minRawForBackfill = Math.ceil(initialNumResults / 2);
+    const shortfallTypes = searchTypes.filter(
+      type =>
+        rawCounts[type] >= minRawForBackfill &&
+        (searchResponse[type]?.length ?? 0) < limit,
+    );
 
-    for (const hit of transformed) {
-      let entry = byRef.get(hit);
-      if (entry && consumed.has(entry)) {
-        entry = undefined;
+    if (shortfallTypes.length > 0) {
+      collectResultKeys(seenRawKeys, searchResponse);
+
+      const backfillResponse = await search({
+        ...baseSearchParams,
+        num_results: SEARCH_PAGE_SIZE,
+        page: initialNumResults / SEARCH_PAGE_SIZE + 1,
+        type: shortfallTypes,
+      });
+
+      const backfillDelta: SearchV2Response = {};
+      for (const type of shortfallTypes) {
+        switch (type) {
+          case "web":
+            backfillDelta.web = dedupeBackfillBatch(
+              keepOperatorMatches(backfillResponse.web),
+              seenRawKeys.web,
+              webResultKey,
+            );
+            break;
+          case "news":
+            backfillDelta.news = dedupeBackfillBatch(
+              keepOperatorMatches(backfillResponse.news),
+              seenRawKeys.news,
+              webResultKey,
+            );
+            break;
+          case "images":
+            backfillDelta.images = dedupeBackfillBatch(
+              keepOperatorMatches(backfillResponse.images),
+              seenRawKeys.images,
+              imageResultKey,
+            );
+            break;
+          default: {
+            const _exhaustive: never = type;
+            void _exhaustive;
+          }
+        }
       }
-      if (!entry) {
-        const candidates = byUrl.get(hit.url);
-        if (candidates) {
-          entry = hit.group
-            ? candidates.find(
-                candidate =>
-                  !consumed.has(candidate) && candidate.group === hit.group,
-              )
-            : candidates.find(candidate => !consumed.has(candidate));
+
+      const hasBackfillResults = shortfallTypes.some(
+        type => (backfillDelta[type]?.length ?? 0) > 0,
+      );
+
+      if (hasBackfillResults && hooks?.has("search.results") && hookContext) {
+        const priorThreatDecisions = Array.isArray(searchState.threatDecisions)
+          ? [...searchState.threatDecisions]
+          : undefined;
+        if (priorThreatDecisions) {
+          searchState.threatDecisions = undefined;
+        }
+        let hookSucceeded = false;
+        try {
+          await applySearchResultsHooks(
+            backfillDelta,
+            hooks,
+            hookContext,
+            searchState,
+            logger,
+            true,
+          );
+          hookSucceeded = true;
+        } finally {
+          if (priorThreatDecisions) {
+            const backfillThreatDecisions =
+              hookSucceeded && Array.isArray(searchState.threatDecisions)
+                ? searchState.threatDecisions
+                : [];
+            searchState.threatDecisions = [
+              ...priorThreatDecisions,
+              ...backfillThreatDecisions,
+            ];
+          }
         }
       }
-      if (entry) {
-        consumed.add(entry);
-        if (entry.group === "web") {
-          const merged: WebSearchResult = {
-            ...entry.item,
-            url: hit.url,
-            title: hit.title ?? entry.item.title,
-            description: hit.description ?? entry.item.description,
-          };
-          if (hit.category !== undefined) {
-            merged.category = hit.category;
+
+      for (const type of shortfallTypes) {
+        switch (type) {
+          case "web":
+            searchResponse.web = mergeBackfillResults(
+              searchResponse.web,
+              backfillDelta.web,
+              limit,
+              webResultKey,
+            );
+            break;
+          case "news":
+            searchResponse.news = mergeBackfillResults(
+              searchResponse.news,
+              backfillDelta.news,
+              limit,
+              webResultKey,
+            );
+            break;
+          case "images":
+            searchResponse.images = mergeBackfillResults(
+              searchResponse.images,
+              backfillDelta.images,
+              limit,
+              imageResultKey,
+            );
+            break;
+          default: {
+            const _exhaustive: never = type;
+            void _exhaustive;
           }
-          nextWeb.push(merged);
-        } else if (entry.group === "news") {
-          const merged: NewsItem = {
-            ...entry.item,
-            url: hit.url,
-            title: hit.title ?? entry.item.title,
-            snippet: hit.description ?? entry.item.snippet,
-          };
-          if (hit.category !== undefined) {
-            merged.category = hit.category;
-          }
-          if (hit.imageUrl !== undefined) {
-            merged.imageUrl = hit.imageUrl;
-          }
-          nextNews.push(merged);
-        } else {
-          const merged: ImageItem = {
-            ...entry.item,
-            url: hit.url,
-            title: hit.title ?? entry.item.title,
-          };
-          if (hit.imageUrl !== undefined) {
-            merged.imageUrl = hit.imageUrl;
-          }
-          if (hit.imageWidth !== undefined) {
-            merged.imageWidth = hit.imageWidth;
-          }
-          if (hit.imageHeight !== undefined) {
-            merged.imageHeight = hit.imageHeight;
-          }
-          nextImages.push(merged);
         }
-      } else if (hit.group === "news") {
-        const added: NewsItem = {
-          url: hit.url,
-          title: hit.title ?? "",
-          snippet: hit.description ?? "",
-        };
-        if (hit.category !== undefined) {
-          added.category = hit.category;
-        }
-        if (hit.imageUrl !== undefined) {
-          added.imageUrl = hit.imageUrl;
-        }
-        nextNews.push(added);
-      } else if (hit.group === "images") {
-        const added: ImageItem = {
-          url: hit.url,
-          title: hit.title ?? "",
-        };
-        if (hit.imageUrl !== undefined) {
-          added.imageUrl = hit.imageUrl;
-        }
-        if (hit.imageWidth !== undefined) {
-          added.imageWidth = hit.imageWidth;
-        }
-        if (hit.imageHeight !== undefined) {
-          added.imageHeight = hit.imageHeight;
-        }
-        nextImages.push(added);
-      } else {
-        const added: WebSearchResult = {
-          url: hit.url,
-          title: hit.title ?? "",
-          description: hit.description ?? "",
-        };
-        if (hit.category !== undefined) {
-          added.category = hit.category;
-        }
-        nextWeb.push(added);
       }
-    }
-
-    for (const { index, item } of newsWithoutUrl) {
-      nextNews.splice(Math.min(index, nextNews.length), 0, item);
-    }
-    for (const { index, item } of imagesWithoutUrl) {
-      nextImages.splice(Math.min(index, nextImages.length), 0, item);
-    }
-
-    if (hadWeb || nextWeb.length > 0) {
-      searchResponse.web = nextWeb.map((item, index) => ({
-        ...item,
-        position: index + 1,
-      }));
-    }
-    if (hadNews || nextNews.length > 0) {
-      searchResponse.news = nextNews.map((item, index) => ({
-        ...item,
-        position: index + 1,
-      }));
-    }
-    if (hadImages || nextImages.length > 0) {
-      searchResponse.images = nextImages.map((item, index) => ({
-        ...item,
-        position: index + 1,
-      }));
     }
   }
 
