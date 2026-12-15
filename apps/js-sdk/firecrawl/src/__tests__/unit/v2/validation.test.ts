@@ -3,6 +3,7 @@ import {
   ensureNoV1Options,
   ensureValidFormats,
   ensureValidParseFormats,
+  ensureValidParseOptions,
   ensureValidScrapeOptions,
 } from "../../../v2/utils/validation";
 import type { FormatOption } from "../../../v2/types";
@@ -92,8 +93,51 @@ describe("v2 utils: validation", () => {
   test("ensureValidScrapeOptions: validates timeout and waitFor bounds", () => {
     expect(() => ensureValidScrapeOptions({ timeout: 0 })).toThrow(/timeout must be positive/i);
     expect(() => ensureValidScrapeOptions({ waitFor: -1 })).toThrow(/waitFor must be non-negative/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: 60_001 })).toThrow(/at most 60000/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: 1.5 })).toThrow(/integer/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: "   " })).toThrow(/waitFor selector must not be empty/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: "2000" })).toThrow(/not a numeric string/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: "a".repeat(2049) })).toThrow(/at most 2048/i);
+    expect(() => ensureValidScrapeOptions({ viewport: { width: 239, height: 720 } })).toThrow(/viewport\.width/i);
+    expect(() => ensureValidScrapeOptions({ viewport: { width: 1280, height: 4321 } })).toThrow(/viewport\.height/i);
+    expect(() => ensureValidScrapeOptions({ colorScheme: "sepia" as any })).toThrow(/colorScheme/i);
+    expect(() => ensureValidScrapeOptions({ includeFrames: "all" as any })).toThrow(/includeFrames/i);
     // valid
     expect(() => ensureValidScrapeOptions({ timeout: 1000, waitFor: 0 })).not.toThrow();
+    expect(() =>
+      ensureValidScrapeOptions({
+        viewport: { width: 1280, height: 720 },
+        colorScheme: "dark",
+        waitFor: "#content",
+        dismissCookies: true,
+        dismissPopups: false,
+        includeFrames: "auto",
+      }),
+    ).not.toThrow();
+  });
+
+  test("ensureValidParseOptions: rejects browser-only rendering controls and allows false dismiss flags", () => {
+    expect(() =>
+      ensureValidParseOptions({ viewport: { width: 1280, height: 720 } } as any),
+    ).toThrow(/viewport/i);
+    expect(() =>
+      ensureValidParseOptions({ colorScheme: "dark" } as any),
+    ).toThrow(/colorScheme/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissCookies: true } as any),
+    ).toThrow(/dismissCookies/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissPopups: true } as any),
+    ).toThrow(/dismissPopups/i);
+    expect(() =>
+      ensureValidParseOptions({ includeFrames: "auto" } as any),
+    ).toThrow(/includeFrames/i);
+    expect(() =>
+      ensureValidParseOptions({ includeFrames: false } as any),
+    ).toThrow(/includeFrames/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissCookies: false, dismissPopups: false } as any),
+    ).not.toThrow();
   });
 
   test("ensureValidFormats: accepts screenshot viewport width/height", () => {

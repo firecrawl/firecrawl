@@ -367,9 +367,12 @@ describe("coreParts", () => {
       engineFeatures: {
         actions: { owner: "core", priority: 20 },
         atsv: { owner: "core", priority: 90 },
+        colorScheme: { owner: "core", priority: 10 },
         disableAdblock: { owner: "core", priority: 10 },
+        dismissOverlays: { owner: "core", priority: 10 },
         document: { owner: "core", priority: 100 },
         image: { owner: "core", priority: 100 },
+        includeFrames: { owner: "core", priority: 10 },
         location: { owner: "core", priority: 10 },
         mobile: { owner: "core", priority: 10 },
         network: { owner: "core", priority: 25 },
@@ -379,7 +382,9 @@ describe("coreParts", () => {
         skipTlsVerification: { owner: "core", priority: 10 },
         stealthProxy: { owner: "core", priority: 20 },
         useFastMode: { owner: "core", priority: 90 },
+        viewport: { owner: "core", priority: 10 },
         waitFor: { owner: "core", priority: 1 },
+        waitForSelector: { owner: "core", priority: 10 },
       },
       searchProviders: {
         duckduckgo: { owner: "core", priority: 0 },

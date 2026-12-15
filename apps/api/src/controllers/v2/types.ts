@@ -316,7 +316,7 @@ interface WaitActionLike {
 
 function calculateTotalWaitTime(
   actions: ReadonlyArray<WaitActionLike> = [],
-  waitFor: number = 0,
+  waitFor: number | string = 0,
 ): number {
   const actionWaitTime = actions.reduce((acc, action) => {
     if (action.type === "wait") {
@@ -331,7 +331,8 @@ function calculateTotalWaitTime(
     return acc;
   }, 0);
 
-  return waitFor + actionWaitTime;
+  const waitForMs = typeof waitFor === "string" ? 10_000 : waitFor;
+  return waitForMs + actionWaitTime;
 }
 
 const actionSchema = z.union([
@@ -678,6 +679,33 @@ export const countryLocationSchema = z.strictObject({
     .transform(value => value.toLowerCase()),
 });
 
+const viewportSchema = z.strictObject({
+  width: z.int().min(240).max(7680),
+  height: z.int().min(240).max(4320),
+});
+
+const colorSchemeSchema = z.enum(["light", "dark"]);
+
+const waitForSelectorSchema = z
+  .string()
+  .transform(val => val.trim())
+  .refine(val => val.length >= 1, {
+    message: "waitFor selector must not be empty",
+  })
+  .refine(val => val.length <= 2048, {
+    message: "waitFor selector must be at most 2048 characters",
+  })
+  .refine(val => !/^\d/.test(val), {
+    message:
+      "waitFor selector must be a valid CSS selector, not a numeric string",
+  });
+
+const waitForSchema = z
+  .union([z.int().nonnegative().max(60_000), waitForSelectorSchema])
+  .prefault(0);
+
+const includeFramesSchema = z.union([z.literal("auto"), z.boolean()]);
+
 const scrapeOptionFields = z.strictObject({
   formats: z
     .preprocess(
@@ -743,8 +771,13 @@ const scrapeOptionFields = z.strictObject({
   onlyCleanContent: z.boolean().prefault(false),
   timeout: z.int().positive().min(1000).optional(),
   timeoutBehavior: z.enum(["fail", "return-partial"]).optional(),
-  waitFor: z.int().nonnegative().max(60_000).prefault(0),
+  waitFor: waitForSchema,
   mobile: z.boolean().prefault(false),
+  viewport: viewportSchema.optional(),
+  colorScheme: colorSchemeSchema.optional(),
+  dismissCookies: z.boolean().optional(),
+  dismissPopups: z.boolean().optional(),
+  includeFrames: includeFramesSchema.optional(),
   parsers: parsersSchema.optional(),
   actions: actionsSchema.optional(),
 
@@ -775,7 +808,12 @@ export const baseScrapeOptions = scrapeOptionFields.refine(
 type ScrapeOptionsBase = z.infer<typeof baseScrapeOptions>;
 
 export const waitForRefine = (obj?: ScrapeOptionsBase): boolean => {
-  if (obj && obj.waitFor && obj.timeout) {
+  if (
+    obj &&
+    typeof obj.waitFor === "number" &&
+    obj.waitFor > 0 &&
+    obj.timeout
+  ) {
     if (typeof obj.timeout !== "number" || obj.timeout <= 0) {
       return false;
     }

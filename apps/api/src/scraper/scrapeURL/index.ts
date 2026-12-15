@@ -307,7 +307,10 @@ function buildFeatureFlags(
     }
   }
 
-  if (options.waitFor !== 0) {
+  if (typeof options.waitFor === "string") {
+    flags.add("waitFor");
+    flags.add("waitForSelector");
+  } else if (options.waitFor !== 0) {
     flags.add("waitFor");
   }
 
@@ -321,6 +324,22 @@ function buildFeatureFlags(
 
   if (options.mobile) {
     flags.add("mobile");
+  }
+
+  if (options.viewport !== undefined) {
+    flags.add("viewport");
+  }
+
+  if (options.colorScheme !== undefined) {
+    flags.add("colorScheme");
+  }
+
+  if (options.dismissCookies === true || options.dismissPopups === true) {
+    flags.add("dismissOverlays");
+  }
+
+  if (options.includeFrames !== undefined) {
+    flags.add("includeFrames");
   }
 
   if (options.skipTlsVerification) {

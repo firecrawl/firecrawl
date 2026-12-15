@@ -536,9 +536,33 @@ def validate_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Scrape
         raise ValueError("Timeout must be positive")
     
     # Validate wait_for
-    if options.wait_for is not None and options.wait_for < 0:
-        raise ValueError("wait_for must be non-negative")
-    
+    if options.wait_for is not None:
+        if isinstance(options.wait_for, bool):
+            raise ValueError("wait_for must be an integer or CSS selector string")
+        if isinstance(options.wait_for, int):
+            if options.wait_for < 0:
+                raise ValueError("wait_for must be non-negative")
+            if options.wait_for > 60000:
+                raise ValueError("wait_for must be at most 60000 milliseconds")
+        elif isinstance(options.wait_for, str):
+            trimmed = options.wait_for.strip()
+            if len(trimmed) == 0:
+                raise ValueError("wait_for selector must not be empty")
+            if len(trimmed) > 2048:
+                raise ValueError("wait_for selector must be at most 2048 characters")
+            if trimmed[0].isdigit():
+                raise ValueError("wait_for selector must be a valid CSS selector, not a numeric string")
+
+    # Validate viewport
+    if options.viewport is not None:
+        vp = options.viewport.model_dump() if hasattr(options.viewport, "model_dump") else options.viewport
+        width = vp.get("width") if isinstance(vp, dict) else None
+        height = vp.get("height") if isinstance(vp, dict) else None
+        if not isinstance(width, int) or isinstance(width, bool) or width < 240 or width > 7680:
+            raise ValueError("viewport.width must be an integer between 240 and 7680")
+        if not isinstance(height, int) or isinstance(height, bool) or height < 240 or height > 4320:
+            raise ValueError("viewport.height must be an integer between 240 and 4320")
+
     return options
 
 
@@ -587,6 +611,10 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
         "exclude_tags": "excludeTags",
         "only_main_content": "onlyMainContent",
         "wait_for": "waitFor",
+        "color_scheme": "colorScheme",
+        "dismiss_cookies": "dismissCookies",
+        "dismiss_popups": "dismissPopups",
+        "include_frames": "includeFrames",
         "skip_tls_verification": "skipTlsVerification",
         "remove_base64_images": "removeBase64Images",
         "fast_mode": "fastMode",

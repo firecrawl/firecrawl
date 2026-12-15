@@ -85,10 +85,14 @@ class TestValidateScrapeOptions:
         result = validate_scrape_options(options)
         assert result == options
 
-        # Test with very large wait_for
-        options = ScrapeOptions(wait_for=999999)
+        # Test with maximum valid wait_for (60000 ms)
+        options = ScrapeOptions(wait_for=60000)
         result = validate_scrape_options(options)
         assert result == options
+
+        # Test with wait_for above API maximum
+        with pytest.raises(ValueError, match="at most 60000"):
+            validate_scrape_options(ScrapeOptions(wait_for=999999))
 
 
 class TestPrepareScrapeOptions:
