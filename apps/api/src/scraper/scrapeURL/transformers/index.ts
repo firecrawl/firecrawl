@@ -6,6 +6,12 @@ import { htmlTransform } from "../lib/removeUnwantedElements";
 import { extractLinks, extractLinksWithText } from "../lib/extractLinks";
 import { isMarkdownContentType } from "../lib/extractLinksFromMarkdown";
 import { extractImages } from "../lib/extractImages";
+import {
+  enrichImages,
+  IMAGE_FILE_UNCONFIGURED_WARNING,
+  IMAGE_FILE_ZDR_WARNING,
+  isPlainImagesFormat,
+} from "../lib/enrichImages";
 import { extractMetadata } from "../lib/extractMetadata";
 import {
   performLLMExtract,
@@ -328,25 +334,84 @@ async function deriveLinksFromHTML(
   return document;
 }
 
+const optionLockdownSchema = z.object({ lockdown: z.literal(true) });
+
+function isLockdownOrIndexOnly(meta: Meta): boolean {
+  return (
+    meta.ctx?.lockdown === true ||
+    meta.internalOptions.agentIndexOnly === true ||
+    optionLockdownSchema.safeParse(meta.options).success
+  );
+}
+
+function appendDocumentWarning(document: Document, message: string): void {
+  if (!document.warning) {
+    document.warning = message;
+  } else if (!document.warning.includes(message)) {
+    document.warning = `${document.warning} ${message}`;
+  }
+}
+
 async function deriveImagesFromHTML(
   meta: Meta,
   document: Document,
 ): Promise<Document> {
-  // Only derive if the formats has images
-  if (hasFormatOfType(meta.options.formats, "images")) {
-    if (document.html === undefined) {
-      throw new Error(
-        "html is undefined -- this transformer is being called out of order",
-      );
-    }
+  const imagesFormat = hasFormatOfType(meta.options.formats, "images");
+  if (!imagesFormat) {
+    return document;
+  }
 
-    document.images = await extractImages(
-      document.html,
-      document.metadata.url ??
-        document.metadata.sourceURL ??
-        meta.rewrittenUrl ??
-        meta.url,
+  if (document.html === undefined) {
+    throw new Error(
+      "html is undefined -- this transformer is being called out of order",
     );
+  }
+
+  const targetUrl =
+    document.metadata.url ??
+    document.metadata.sourceURL ??
+    meta.rewrittenUrl ??
+    meta.url;
+
+  if (isPlainImagesFormat(imagesFormat)) {
+    document.images = await extractImages(document.html, targetUrl);
+    return document;
+  }
+
+  const lockdown = isLockdownOrIndexOnly(meta);
+  const zeroDataRetention =
+    lockdown ||
+    meta.internalOptions.zeroDataRetention === true ||
+    meta.ctx?.zeroDataRetention === true;
+
+  const hasFileHostHook = scrapeHooks()?.has("scrape.document.final") === true;
+
+  const enriched = await enrichImages({
+    html: document.html,
+    baseUrl: targetUrl,
+    format: imagesFormat,
+    zeroDataRetention,
+    allowNetworkFetch: !lockdown,
+    enableFileBuffering: hasFileHostHook,
+    skipTlsVerification: meta.options.skipTlsVerification,
+    signal: meta.abort.asSignal(),
+    logger: meta.logger,
+  });
+
+  document.images = enriched.images;
+  if (enriched.imageDetails !== undefined) {
+    document.imageDetails = enriched.imageDetails;
+  }
+  if (!lockdown) {
+    if (enriched.fetchedFiles) {
+      meta.state.enrichedImageFiles = enriched.fetchedFiles;
+    }
+    if (enriched.attemptedUrls) {
+      meta.state.enrichedImageAttemptedUrls = enriched.attemptedUrls;
+    }
+  }
+  for (const warning of enriched.warnings) {
+    appendDocumentWarning(document, warning);
   }
 
   return document;
@@ -451,6 +516,48 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
       "Request had format: images, but there was no images field in the result.",
       { hasImages, hasImagesField: document.images !== undefined },
     );
+  }
+
+  const wantsImageDetails =
+    hasImages !== undefined &&
+    !isPlainImagesFormat(hasImages) &&
+    !(
+      hasImages.detailed === false &&
+      (!hasImages.enrich || hasImages.enrich.length === 0)
+    );
+
+  if (!wantsImageDetails && document.imageDetails !== undefined) {
+    delete document.imageDetails;
+  } else if (hasImages && document.imageDetails !== undefined) {
+    const zeroDataRetention =
+      isLockdownOrIndexOnly(meta) ||
+      meta.internalOptions.zeroDataRetention === true ||
+      meta.ctx?.zeroDataRetention === true;
+    const wantsFile = hasImages.enrich?.includes("file") === true;
+    if (zeroDataRetention) {
+      for (const detail of document.imageDetails) {
+        if (detail.fileUrl !== undefined) {
+          delete detail.fileUrl;
+        }
+      }
+      if (wantsFile) {
+        appendDocumentWarning(document, IMAGE_FILE_ZDR_WARNING);
+      }
+    } else if (
+      wantsFile &&
+      document.imageDetails.length > 0 &&
+      !meta.state.imageFileHostHandled &&
+      !document.imageDetails.some(detail => detail.fileUrl !== undefined)
+    ) {
+      appendDocumentWarning(document, IMAGE_FILE_UNCONFIGURED_WARNING);
+    }
+  }
+
+  if (meta.state.enrichedImageFiles !== undefined) {
+    delete meta.state.enrichedImageFiles;
+  }
+  if (meta.state.enrichedImageAttemptedUrls !== undefined) {
+    delete meta.state.enrichedImageAttemptedUrls;
   }
 
   if (!hasEmails && document.emails !== undefined) {
@@ -799,12 +906,6 @@ async function runWithAbortRace<T>(
   }
 }
 
-function appendDocumentWarning(document: Document, warning: string): void {
-  document.warning = document.warning
-    ? `${document.warning} ${warning}`
-    : warning;
-}
-
 // TODO: allow some of these to run in parallel
 const transformerStack: Array<TransformerStep> = [
   { kind: "fn", name: "deriveHTMLFromRawHTML", fn: deriveHTMLFromRawHTML },
@@ -889,53 +990,111 @@ export async function executeTransformers(
   const returnPartial = meta.options.timeoutBehavior === "return-partial";
   const newlyTimedOutFormats = new Set<string>();
 
-  for (const step of transformerStack) {
-    const isSecondary = step.secondary === true;
-    const canReturnPartial =
-      returnPartial &&
-      isSecondary &&
-      hasSurvivingRequestedContent(meta, document);
+  try {
+    for (const step of transformerStack) {
+      const isSecondary = step.secondary === true;
+      const canReturnPartial =
+        returnPartial &&
+        isSecondary &&
+        hasSurvivingRequestedContent(meta, document);
 
-    if (step.kind === "hook") {
-      const hooks = scrapeHooks();
-      if (!hooks?.has(step.hook)) {
+      if (step.kind === "hook") {
+        const hooks = scrapeHooks();
+        if (!hooks?.has(step.hook)) {
+          continue;
+        }
+        if (canReturnPartial && meta.abort.abortedTier() === "scrape") {
+          const missing = requestedFormatsForSecondaryStep(
+            step,
+            meta,
+            document,
+          );
+          for (const fmt of missing) {
+            newlyTimedOutFormats.add(fmt);
+          }
+          if (missing.length > 0 || step.hook === "scrape.document.extracted") {
+            meta.logger.warn(
+              "Skipping secondary document hook after scrape timeout (timeoutBehavior=return-partial)",
+              { hook: step.hook, timedOutFormats: missing },
+            );
+            continue;
+          }
+        }
+        const childLogger = meta.logger.child({
+          method: "executeTransformers/" + step.hook,
+        });
+        const start = Date.now();
+        try {
+          if (canReturnPartial) {
+            const racedCopy = cloneDocumentForRace(document);
+            document = await runWithAbortRace(
+              () =>
+                hooks.transform(
+                  step.hook,
+                  racedCopy,
+                  toScrapeMeta(meta, childLogger),
+                ),
+              meta.abort,
+            );
+          } else {
+            document = await hooks.transform(
+              step.hook,
+              document,
+              toScrapeMeta(meta, childLogger),
+            );
+          }
+        } catch (error: unknown) {
+          if (canReturnPartial && isScrapeTimeoutError(error, meta.abort)) {
+            const missing = requestedFormatsForSecondaryStep(
+              step,
+              meta,
+              document,
+            );
+            for (const fmt of missing) {
+              newlyTimedOutFormats.add(fmt);
+            }
+            meta.logger.warn(
+              "Secondary document hook timed out; returning partial result",
+              { hook: step.hook, timedOutFormats: missing },
+            );
+          } else {
+            throw error;
+          }
+        }
+        executions.push([step.hook, Date.now() - start]);
         continue;
       }
+
       if (canReturnPartial && meta.abort.abortedTier() === "scrape") {
         const missing = requestedFormatsForSecondaryStep(step, meta, document);
         for (const fmt of missing) {
           newlyTimedOutFormats.add(fmt);
         }
-        if (missing.length > 0 || step.hook === "scrape.document.extracted") {
+        if (missing.length > 0) {
           meta.logger.warn(
-            "Skipping secondary document hook after scrape timeout (timeoutBehavior=return-partial)",
-            { hook: step.hook, timedOutFormats: missing },
+            "Skipping secondary transformer after scrape timeout (timeoutBehavior=return-partial)",
+            { transformer: step.name, timedOutFormats: missing },
           );
-          continue;
         }
+        continue;
       }
-      const childLogger = meta.logger.child({
-        method: "executeTransformers/" + step.hook,
-      });
+
+      const _meta = {
+        ...meta,
+        logger: meta.logger.child({
+          method: "executeTransformers/" + step.name,
+        }),
+      };
       const start = Date.now();
       try {
         if (canReturnPartial) {
           const racedCopy = cloneDocumentForRace(document);
           document = await runWithAbortRace(
-            () =>
-              hooks.transform(
-                step.hook,
-                racedCopy,
-                toScrapeMeta(meta, childLogger),
-              ),
+            () => step.fn(_meta, racedCopy),
             meta.abort,
           );
         } else {
-          document = await hooks.transform(
-            step.hook,
-            document,
-            toScrapeMeta(meta, childLogger),
-          );
+          document = await step.fn(_meta, document);
         }
       } catch (error: unknown) {
         if (canReturnPartial && isScrapeTimeoutError(error, meta.abort)) {
@@ -948,63 +1107,22 @@ export async function executeTransformers(
             newlyTimedOutFormats.add(fmt);
           }
           meta.logger.warn(
-            "Secondary document hook timed out; returning partial result",
-            { hook: step.hook, timedOutFormats: missing },
+            "Secondary transformer timed out; returning partial result",
+            { transformer: step.name, timedOutFormats: missing },
           );
         } else {
           throw error;
         }
       }
-      executions.push([step.hook, Date.now() - start]);
-      continue;
+      executions.push([step.name, Date.now() - start]);
     }
-
-    if (canReturnPartial && meta.abort.abortedTier() === "scrape") {
-      const missing = requestedFormatsForSecondaryStep(step, meta, document);
-      for (const fmt of missing) {
-        newlyTimedOutFormats.add(fmt);
-      }
-      if (missing.length > 0) {
-        meta.logger.warn(
-          "Skipping secondary transformer after scrape timeout (timeoutBehavior=return-partial)",
-          { transformer: step.name, timedOutFormats: missing },
-        );
-      }
-      continue;
+  } finally {
+    if (meta.state.enrichedImageFiles !== undefined) {
+      delete meta.state.enrichedImageFiles;
     }
-
-    const _meta = {
-      ...meta,
-      logger: meta.logger.child({
-        method: "executeTransformers/" + step.name,
-      }),
-    };
-    const start = Date.now();
-    try {
-      if (canReturnPartial) {
-        const racedCopy = cloneDocumentForRace(document);
-        document = await runWithAbortRace(
-          () => step.fn(_meta, racedCopy),
-          meta.abort,
-        );
-      } else {
-        document = await step.fn(_meta, document);
-      }
-    } catch (error: unknown) {
-      if (canReturnPartial && isScrapeTimeoutError(error, meta.abort)) {
-        const missing = requestedFormatsForSecondaryStep(step, meta, document);
-        for (const fmt of missing) {
-          newlyTimedOutFormats.add(fmt);
-        }
-        meta.logger.warn(
-          "Secondary transformer timed out; returning partial result",
-          { transformer: step.name, timedOutFormats: missing },
-        );
-      } else {
-        throw error;
-      }
+    if (meta.state.enrichedImageAttemptedUrls !== undefined) {
+      delete meta.state.enrichedImageAttemptedUrls;
     }
-    executions.push([step.name, Date.now() - start]);
   }
 
   if (newlyTimedOutFormats.size > 0) {
