@@ -27,6 +27,7 @@ PDF_ATTRS = {
     "a": ("href",),
     "source": ("src",),
 }
+PDF_MIME = "application/pdf"
 
 
 class _PdfLinkExtractor(HTMLParser):
@@ -36,12 +37,21 @@ class _PdfLinkExtractor(HTMLParser):
         self.links: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        for name, value in attrs:
-            if tag in PDF_ATTRS and name in PDF_ATTRS[tag] and value:
-                absolute = urljoin(self.base_url, value)
-                path = urlparse(absolute).path.lower()
-                if path.endswith(".pdf") or "application/pdf" in name:
-                    self.links.append(absolute)
+        attributes = {name: (value or "") for name, value in attrs}
+        # `<object type="application/pdf" data="...">` has no .pdf extension,
+        # so the MIME value (not the attribute name) has to be inspected.
+        declared_mime = attributes.get("type", "").lower().split(";")[0].strip()
+        has_pdf_mime = declared_mime == PDF_MIME
+        if tag not in PDF_ATTRS:
+            return
+        for name in PDF_ATTRS[tag]:
+            value = attributes.get(name)
+            if not value:
+                continue
+            absolute = urljoin(self.base_url, value)
+            path = urlparse(absolute).path.lower()
+            if path.endswith(".pdf") or (has_pdf_mime and name != "href"):
+                self.links.append(absolute)
 
 
 def extract_pdf_links(html: str, base_url: str) -> list[str]:
@@ -60,7 +70,9 @@ class PdfResult:
 
     @property
     def ok(self) -> bool:
-        return self.error is None
+        # An empty markdown string is a valid result for an image-only PDF,
+        # but a None content means the scrape never produced a document.
+        return self.error is None and self.content is not None
 
 
 @dataclass
@@ -81,9 +93,19 @@ class ScrapeReport:
 
 def scrape_embedded_pdfs(client, page_url: str, *, retries: int = 2) -> ScrapeReport:
     """Scrape a page, then every embedded PDF found in its raw HTML."""
-    page = client.scrape(page_url, formats=["markdown", "html", "links"])
-    html = getattr(page, "html", None) or (page.get("html", "") if isinstance(page, dict) else "")
-    links = extract_pdf_links(html, page_url)
+    if retries < 0:
+        raise ValueError("retries must be >= 0 (0 means one attempt, no retry)")
+    # raw_html keeps sidebars/headers that the processed `html` format strips;
+    # embedded PDF links frequently live there.
+    page = client.scrape(page_url, formats=["markdown", "raw_html", "links"])
+    raw_html = getattr(page, "raw_html", None)
+    if raw_html is None and isinstance(page, dict):
+        raw_html = page.get("raw_html")
+    if raw_html is None:
+        raw_html = getattr(page, "html", None)
+        if raw_html is None and isinstance(page, dict):
+            raw_html = page.get("html", "")
+    links = extract_pdf_links(raw_html or "", page_url)
 
     report = ScrapeReport()
     for link in links:
@@ -92,7 +114,13 @@ def scrape_embedded_pdfs(client, page_url: str, *, retries: int = 2) -> ScrapeRe
             result.attempts = attempt
             try:
                 doc = client.scrape(link, formats=["markdown"])
-                result.content = getattr(doc, "markdown", None) or ""
+                markdown = getattr(doc, "markdown", None)
+                if markdown is None and isinstance(doc, dict):
+                    markdown = doc.get("markdown")
+                if markdown is None:
+                    raise RuntimeError("scrape returned no markdown content")
+                result.content = markdown
+                result.error = None  # a later successful retry clears prior failures
                 break
             except Exception as exc:  # network / parser / rate limit
                 result.error = f"{type(exc).__name__}: {exc}"
