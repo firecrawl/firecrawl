@@ -502,6 +502,18 @@ class PdfPage(BaseModel):
     markdown: str
 
 
+class NetworkResponse(BaseModel):
+    """A captured background network response from a scrape."""
+
+    url: str
+    status: int
+    content_type: Optional[str] = Field(default=None, alias="contentType")
+    body: str
+    encoding: Literal["utf8", "base64"]
+
+    model_config = {"populate_by_name": True}
+
+
 class Document(BaseModel):
     """A scraped document."""
 
@@ -518,6 +530,7 @@ class Document(BaseModel):
     audio: Optional[str] = None
     video: Optional[str] = None
     actions: Optional[Dict[str, Any]] = None
+    network: Optional[List[NetworkResponse]] = None
     answer: Optional[str] = None
     highlights: Optional[str] = None
     warning: Optional[str] = None
@@ -778,6 +791,13 @@ class VideoFormat(Format):
     max_resolution: Optional[VideoMaxResolution] = None
 
 
+class NetworkFormat(BaseModel):
+    """Configuration for capturing matching background network responses."""
+
+    type: Literal["network"] = "network"
+    urls: List[str]
+
+
 FormatOption = Union[
     Dict[str, Any],
     FormatString,
@@ -789,6 +809,7 @@ FormatOption = Union[
     HighlightsFormat,
     QueryFormat,
     VideoFormat,
+    NetworkFormat,
     Format,
 ]
 
@@ -832,9 +853,13 @@ class ScrapeFormats(BaseModel):
                     raise ValueError("question format requires a non-empty 'question' string")
                 if fmt_type == 'highlights' and (not isinstance(query, str) or not query.strip()):
                     raise ValueError("highlights format requires a non-empty 'query' string")
+                if fmt_type == 'network':
+                    urls = format_item.get('urls')
+                    if not isinstance(urls, list) or len(urls) == 0 or len(urls) > 10 or not all(isinstance(u, str) and len(u) > 0 for u in urls):
+                        raise ValueError("network format requires 1 to 10 non-empty URL patterns in 'urls'")
                 # Preserve dicts as-is to avoid dropping custom fields like 'schema'
                 normalized_formats.append(format_item)
-            elif isinstance(format_item, Format):
+            elif isinstance(format_item, (Format, NetworkFormat)):
                 normalized_formats.append(format_item)
             else:
                 raise ValueError(f"Invalid format format: {format_item}")

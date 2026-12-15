@@ -83,6 +83,19 @@ export interface QuestionFormat {
   question: string;
 }
 
+export interface NetworkFormat {
+  type: "network";
+  urls: string[];
+}
+
+export interface NetworkResponse {
+  url: string;
+  status: number;
+  contentType?: string;
+  body: string;
+  encoding: "utf8" | "base64";
+}
+
 export interface HighlightsFormat {
   type: "highlights";
   query: string;
@@ -105,7 +118,8 @@ export type FormatOption =
   | VideoFormat
   | QuestionFormat
   | HighlightsFormat
-  | QueryFormat;
+  | QueryFormat
+  | NetworkFormat;
 
 export type ParseFormatString = Exclude<
   FormatString,
@@ -755,6 +769,7 @@ export interface Document {
     values: string[];
   }>;
   actions?: Record<string, unknown>;
+  network?: NetworkResponse[];
   answer?: string;
   highlights?: string;
   warning?: string;

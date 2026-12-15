@@ -43,6 +43,7 @@ export interface EngineFeatures {
   useFastMode: true;
   stealthProxy: true;
   disableAdblock: true;
+  network: true;
 }
 
 export type EngineFeatureName = keyof EngineFeatures;

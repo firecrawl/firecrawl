@@ -2,6 +2,7 @@ import {
   type ChangeTrackingFormat,
   type FormatOption,
   type JsonFormat,
+  type NetworkFormat,
   type ParseFormatOption,
   type ParseOptions,
   type QuestionFormat,
@@ -18,6 +19,9 @@ export function ensureValidFormats(formats?: FormatOption[]): void {
     if (typeof fmt === "string") {
       if (fmt === "json") {
         throw new Error("json format must be an object with { type: 'json', prompt, schema }");
+      }
+      if ((fmt as string) === "network") {
+        throw new Error("network format must be an object with { type: 'network', urls }");
       }
       continue;
     }
@@ -56,6 +60,18 @@ export function ensureValidFormats(formats?: FormatOption[]): void {
       const q = fmt as QuestionFormat;
       if (typeof q.question !== "string" || q.question.trim().length === 0) {
         throw new Error("question format requires a non-empty 'question' string");
+      }
+      continue;
+    }
+    if ((fmt as NetworkFormat).type === "network") {
+      const n = fmt as NetworkFormat;
+      if (
+        !Array.isArray(n.urls) ||
+        n.urls.length === 0 ||
+        n.urls.length > 10 ||
+        !n.urls.every((u) => typeof u === "string" && u.length > 0)
+      ) {
+        throw new Error("network format requires 1 to 10 non-empty URL patterns in 'urls'");
       }
       continue;
     }
@@ -155,6 +171,9 @@ export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {
       if (fmt === "audio" || fmt === "video") {
         throw new Error(`parse does not support ${fmt} format`);
       }
+      if ((fmt as string) === "network") {
+        throw new Error("parse does not support network format");
+      }
       continue;
     }
 
@@ -170,6 +189,9 @@ export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {
     }
     if (type === "audio" || type === "video") {
       throw new Error(`parse does not support ${type} format`);
+    }
+    if (type === "network") {
+      throw new Error("parse does not support network format");
     }
 
     if ((fmt as JsonFormat).type === "json") {

@@ -372,6 +372,7 @@ describe("coreParts", () => {
         image: { owner: "core", priority: 100 },
         location: { owner: "core", priority: 10 },
         mobile: { owner: "core", priority: 10 },
+        network: { owner: "core", priority: 100 },
         pdf: { owner: "core", priority: 100 },
         screenshot: { owner: "core", priority: 10 },
         "screenshot@fullScreen": { owner: "core", priority: 10 },

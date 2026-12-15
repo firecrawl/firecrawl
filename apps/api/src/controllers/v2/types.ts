@@ -490,6 +490,58 @@ const queryFormatWithOptions = z.strictObject({
 
 type QueryFormatWithOptions = z.output<typeof queryFormatWithOptions>;
 
+const NETWORK_URL_PATTERN_MAX_LENGTH = 2048;
+const NETWORK_URLS_MAX_COUNT = 10;
+const NETWORK_URL_GLOB_SCHEME_REGEX = /^(?:https?\*?|\*):\/\/\S+$/;
+
+function isValidNetworkUrlGlob(val: string): boolean {
+  if (!NETWORK_URL_GLOB_SCHEME_REGEX.test(val)) {
+    return false;
+  }
+  for (let i = 0; i < val.length; i++) {
+    const code = val.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const networkUrlPatternSchema = z
+  .string()
+  .min(1, "Network URL patterns must not be empty")
+  .max(
+    NETWORK_URL_PATTERN_MAX_LENGTH,
+    `Network URL patterns must be at most ${NETWORK_URL_PATTERN_MAX_LENGTH} characters`,
+  )
+  .refine(
+    isValidNetworkUrlGlob,
+    "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// with no whitespace or control characters",
+  );
+
+const networkFormatWithOptions = z.strictObject({
+  type: z.literal("network"),
+  urls: z
+    .array(networkUrlPatternSchema)
+    .min(1, "network format requires at least 1 URL pattern")
+    .max(
+      NETWORK_URLS_MAX_COUNT,
+      `network format allows at most ${NETWORK_URLS_MAX_COUNT} URL patterns`,
+    ),
+});
+
+export type NetworkFormatWithOptions = z.output<
+  typeof networkFormatWithOptions
+>;
+
+export interface NetworkResponse {
+  url: string;
+  status: number;
+  contentType?: string;
+  body: string;
+  encoding: "utf8" | "base64";
+}
+
 export type FormatObject =
   | { type: "markdown" }
   | { type: "html" }
@@ -502,7 +554,8 @@ export type FormatObject =
   | ScreenshotFormatWithOptions
   | AttributesFormatWithOptions
   | QuestionFormatWithOptions
-  | QueryFormatWithOptions;
+  | QueryFormatWithOptions
+  | NetworkFormatWithOptions;
 
 const pdfModeSchema = z.enum(["fast", "auto"]);
 
@@ -633,6 +686,7 @@ const scrapeOptionFields = z.strictObject({
           attributesFormatWithOptions,
           questionFormatWithOptions,
           queryFormatWithOptions,
+          networkFormatWithOptions,
         ])
         .array()
         .prefault([{ type: "markdown" }]),
@@ -640,6 +694,10 @@ const scrapeOptionFields = z.strictObject({
     .refine(x => {
       return x.filter(f => f.type === "screenshot").length <= 1;
     }, "You may only specify one screenshot format")
+    .refine(
+      x => x.filter(f => f.type === "network").length <= 1,
+      "You may only specify one network format",
+    )
     .refine(
       x => !x.some(f => f.type === "rawBase64") || x.length === 1,
       "The rawBase64 format cannot be combined with other formats",
@@ -852,6 +910,10 @@ export const parseRequestSchema = strictWithMessage(parseRequestSchemaBase)
   .refine(
     x => !x.formats.some(format => format.type === "rawBase64"),
     "The rawBase64 format is not supported for parse uploads",
+  )
+  .refine(
+    x => !x.formats.some(format => format.type === "network"),
+    "The network format is not supported for parse uploads",
   )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(x => {
@@ -1110,6 +1172,7 @@ export interface Document {
     }>;
     pdfs?: Array<string>;
   };
+  network?: Array<NetworkResponse>;
   metadata: DocumentMetadata;
   serpResults?: {
     title: string;
@@ -1810,6 +1873,7 @@ const coreScrapeFormatSchemas = {
   attributes: attributesFormatWithOptions,
   question: questionFormatWithOptions,
   query: queryFormatWithOptions,
+  network: networkFormatWithOptions,
 } satisfies Record<string, z.ZodType>;
 
 const coreSearchFormatSchemas = {
@@ -1870,6 +1934,10 @@ function createScrapeFormatsSchema(
     .refine(x => {
       return x.filter(f => hasFormatType(f, "screenshot")).length <= 1;
     }, "You may only specify one screenshot format")
+    .refine(
+      x => x.filter(f => hasFormatType(f, "network")).length <= 1,
+      "You may only specify one network format",
+    )
     .refine(
       x => !x.some(f => hasFormatType(f, "rawBase64")) || x.length === 1,
       "The rawBase64 format cannot be combined with other formats",
@@ -2170,6 +2238,10 @@ export function buildV2RequestSchemas(
           .refine(
             x => !x.formats.some(format => hasFormatType(format, "rawBase64")),
             "The rawBase64 format is not supported for parse uploads",
+          )
+          .refine(
+            x => !x.formats.some(format => hasFormatType(format, "network")),
+            "The network format is not supported for parse uploads",
           )
           .refine(x => waitForRefine(x), waitForRefineOpts)
           .transform((x, ctx) => {

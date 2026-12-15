@@ -1,4 +1,5 @@
 import type { ScrapeActionContent } from "../../../lib/entities";
+import type { NetworkResponse } from "../../../controllers/v2/types";
 import { config } from "../../../config";
 import type { JsonObject } from "../../../lib/json-types";
 import type { Meta } from "..";
@@ -54,6 +55,8 @@ export interface EngineScrapeResult {
     }>;
     pdfs: Array<string>;
   };
+
+  network?: Array<NetworkResponse>;
 
   pdfMetadata?: PdfMetadata;
 
@@ -174,6 +177,7 @@ function shouldAllowCacheEngines(meta: Meta): boolean {
   };
   return (
     !hasCustomScreenshotSettings &&
+    !hasFormatOfType(meta.options.formats, "network") &&
     extOptions.maxAge !== 0 &&
     !hasCustomRequestContext(extOptions)
   );
@@ -322,6 +326,16 @@ async function selectFallbackList(
     return [];
   }
 
+  if (hasFormatOfType(meta.options.formats, "network")) {
+    if (meta.internalOptions.agentIndexOnly) {
+      throw new AgentIndexOnlyError();
+    }
+
+    if (extOptions.minAge !== undefined) {
+      throw new NoCachedDataError();
+    }
+  }
+
   const enabled = service.engines.enabled();
   const _engines: Array<Engine> = enabled
     .filter(engine => !engine.explicitOnly)
@@ -360,10 +374,28 @@ async function selectFallbackList(
         : [meta.internalOptions.forceEngine]
       : _engines;
 
+  const allowedEngines = currentEngines.filter(engine =>
+    isEngineAllowedByPolicy(meta, engine),
+  );
+  const candidateEngines =
+    meta.featureFlags.has("network") &&
+    meta.internalOptions.forceEngine === undefined
+      ? (() => {
+          const networkCapable = allowedEngines.filter(engine => {
+            const registered = service.engines.get(engine);
+            return (
+              registered !== undefined &&
+              hasFeature(registered.features, "network")
+            );
+          });
+          return networkCapable.length > 0 ? networkCapable : allowedEngines;
+        })()
+      : allowedEngines;
+
   // Score stealthProxy only when at least one non-cache, non-file candidate
   // engine actually fetches pages through a stealth proxy. Otherwise counting
   // the flag would narrow an HTML scrape down to file parsers.
-  const scoresStealthProxy = currentEngines.some(engine => {
+  const scoresStealthProxy = candidateEngines.some(engine => {
     const registered = service.engines.get(engine);
     return (
       registered !== undefined &&
@@ -385,11 +417,7 @@ async function selectFallbackList(
     unsupportedFeatures: Set<FeatureFlag>;
   }> = [];
 
-  for (const engine of currentEngines) {
-    if (!isEngineAllowedByPolicy(meta, engine)) {
-      continue;
-    }
-
+  for (const engine of candidateEngines) {
     const registered = service.engines.get(engine);
     if (!registered) {
       meta.logger.warn("Skipping unregistered engine", { engine });
@@ -410,7 +438,11 @@ async function selectFallbackList(
       .filter(isScoredFlag)
       .reduce((a, x) => a + getFeaturePriority(x), 0);
 
-    if (supportScore >= priorityThreshold) {
+    if (
+      supportScore >= priorityThreshold ||
+      (meta.featureFlags.has("network") &&
+        hasFeature(registered.features, "network"))
+    ) {
       selectedEngines.push({ engine, supportScore, unsupportedFeatures });
     }
   }

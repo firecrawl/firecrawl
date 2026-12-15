@@ -455,3 +455,56 @@ class TestPrepareScrapeOptions:
         assert result["minAge"] == 1000
         assert "min_age" not in result
         assert result["maxAge"] == 5000
+
+    def test_prepare_network_format_and_document_parsing(self):
+        """network format validates urls and Document parses network responses."""
+        from firecrawl.v2.types import Document, NetworkFormat
+
+        options = ScrapeOptions(
+            formats=[
+                "markdown",
+                NetworkFormat(urls=["https://api.example.com/v1/*"]),
+            ]
+        )
+        result = prepare_scrape_options(options)
+        assert result["formats"] == [
+            "markdown",
+            {"type": "network", "urls": ["https://api.example.com/v1/*"]},
+        ]
+
+        with pytest.raises(ValueError):
+            ScrapeOptions(formats=["network"])
+
+        with pytest.raises(ValueError, match="network format must be an object"):
+            prepare_scrape_options(ScrapeOptions.model_construct(formats=["network"]))
+
+        with pytest.raises(ValueError, match="1 to 10"):
+            prepare_scrape_options(
+                ScrapeOptions(formats=[{"type": "network", "urls": []}])
+            )
+
+        doc = Document.model_validate(
+            {
+                "markdown": "# Hello",
+                "network": [
+                    {
+                        "url": "https://api.example.com/v1/items?page=1",
+                        "status": 200,
+                        "contentType": "application/json",
+                        "body": '{"ok":true}',
+                        "encoding": "utf8",
+                    }
+                ],
+            }
+        )
+        assert doc.network is not None
+        assert len(doc.network) == 1
+        assert doc.network[0].content_type == "application/json"
+        assert doc.network[0].encoding == "utf8"
+
+        from firecrawl.v2.methods.parse import _validate_parse_options_payload
+
+        with pytest.raises(ValueError, match="Parse uploads do not support network output"):
+            _validate_parse_options_payload(
+                {"formats": [{"type": "network", "urls": ["https://api.example.com/*"]}]}
+            )

@@ -500,6 +500,23 @@ def _validate_highlights_format(format_obj: Any) -> Dict[str, Any]:
     return format_obj
 
 
+def _validate_network_format(format_obj: Any) -> Dict[str, Any]:
+    """Validate and prepare network format object."""
+    if not isinstance(format_obj, dict):
+        raise ValueError("network format must be an object with 'type' and 'urls' fields")
+
+    urls = format_obj.get('urls')
+    if (
+        not isinstance(urls, list)
+        or len(urls) == 0
+        or len(urls) > 10
+        or not all(isinstance(u, str) and len(u) > 0 for u in urls)
+    ):
+        raise ValueError("network format requires 1 to 10 non-empty URL patterns in 'urls'")
+
+    return format_obj
+
+
 def validate_scrape_options(options: Optional[ScrapeOptions]) -> Optional[ScrapeOptions]:
     """
     Validate and normalize scrape options.
@@ -637,6 +654,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     raise ValueError("question format must be an object with 'type' and 'question' fields")
                                 if fmt == "highlights":
                                     raise ValueError("highlights format must be an object with 'type' and 'query' fields")
+                                if fmt == "network":
+                                    raise ValueError("network format must be an object with 'type' and 'urls' fields")
                                 converted_formats.append(_convert_format_string(fmt))
                             elif isinstance(fmt, dict):
                                 fmt_type = _convert_format_string(fmt.get('type')) if fmt.get('type') else None
@@ -647,6 +666,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_question_format(fmt))
                                 elif fmt_type == 'highlights':
                                     converted_formats.append(_validate_highlights_format(fmt))
+                                elif fmt_type == 'network':
+                                    converted_formats.append(_validate_network_format(fmt))
                                 elif fmt_type == 'query':
                                     converted_formats.append(_validate_query_format(fmt))
                                 elif fmt_type == 'video':
@@ -672,6 +693,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_question_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'highlights':
                                     converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
+                                elif fmt.type == 'network':
+                                    converted_formats.append(_validate_network_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'query':
                                     converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'video':
@@ -714,6 +737,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 raise ValueError("question format must be an object with 'type' and 'question' fields")
                             if fmt == "highlights":
                                 raise ValueError("highlights format must be an object with 'type' and 'query' fields")
+                            if fmt == "network":
+                                raise ValueError("network format must be an object with 'type' and 'urls' fields")
                             converted_formats.append(_convert_format_string(fmt))
                         elif isinstance(fmt, dict):
                             fmt_type = _convert_format_string(fmt.get('type')) if fmt.get('type') else None
@@ -724,6 +749,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(_validate_question_format(fmt))
                             elif fmt_type == 'highlights':
                                 converted_formats.append(_validate_highlights_format(fmt))
+                            elif fmt_type == 'network':
+                                converted_formats.append(_validate_network_format(fmt))
                             elif fmt_type == 'query':
                                 converted_formats.append(_validate_query_format(fmt))
                             elif fmt_type == 'video':
@@ -747,6 +774,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(_validate_question_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type == 'highlights':
                                 converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
+                            elif fmt.type == 'network':
+                                converted_formats.append(_validate_network_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type == 'screenshot':
                                 normalized = {'type': 'screenshot'}
                                 if getattr(fmt, 'full_page', None) is not None:
