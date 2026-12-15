@@ -360,7 +360,7 @@ describe("parseHtmlWithRules", () => {
     const html = `
       <div class="foo@bar" data-sku="SKU-9">Escaped Class</div>
       <a HREF="https://example.com/go" data-SKU="UPPER">Go</a>
-      <svg viewBox="0 0 24 24"></svg>
+      <svg viewBox="0 0 24 24" class="icon"><path d="M0 0" class="stroke"/></svg>
     `;
 
     const rules: ParseRules = {
@@ -369,6 +369,8 @@ describe("parseHtmlWithRules", () => {
       upperHref: "a@HREF",
       mixedAttr: "a@data-SKU",
       svgViewBox: "svg@viewBox",
+      svgWrongCaseClass: "svg@CLASS",
+      pathWrongCaseClass: "path@CLASS",
     };
 
     expect(parseRulesSchema.safeParse(rules).success).toBe(true);
@@ -378,6 +380,8 @@ describe("parseHtmlWithRules", () => {
       upperHref: "https://example.com/go",
       mixedAttr: "UPPER",
       svgViewBox: "0 0 24 24",
+      svgWrongCaseClass: null,
+      pathWrongCaseClass: null,
     });
   });
 

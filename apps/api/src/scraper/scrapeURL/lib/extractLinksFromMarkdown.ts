@@ -14,7 +14,7 @@ export function isMarkdownContentType(contentType?: string): boolean {
   return MARKDOWN_CONTENT_TYPES.has(mediaType);
 }
 
-const IMAGE = /!\[([^\]\n]*)\]\([^)\n]*\)/g;
+const IMAGE = /!\[([^\]]*)\]\([^)]*\)/g;
 const INLINE_CODE = /(`+)(?:(?!\1)[^\n])*\1/g;
 const INLINE_LINK =
   /\[([^\]\n]*)\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+["'][^"'\n]*["'])?\s*\)/g;
@@ -76,16 +76,30 @@ export function stripMarkdownCode(text: string): string {
     .join("\n");
 }
 
-function isInsideAnyRange(
+function isInsideSortedRanges(
   offset: number,
   ranges: ReadonlyArray<TextRange>,
 ): boolean {
-  for (const range of ranges) {
-    if (offset >= range.start && offset < range.end) {
+  let lo = 0;
+  let hi = ranges.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const range = ranges[mid];
+    if (offset < range.start) {
+      hi = mid - 1;
+    } else if (offset >= range.end) {
+      lo = mid + 1;
+    } else {
       return true;
     }
   }
   return false;
+}
+
+function markRange(mask: Uint8Array, start: number, end: number): void {
+  const clampedStart = Math.max(0, start);
+  const clampedEnd = Math.min(mask.length, end);
+  mask.fill(1, clampedStart, clampedEnd);
 }
 
 function normalizeRefKey(label: string): string {
@@ -172,26 +186,28 @@ export function extractLinksWithTextFromMarkdown(
   const body = withoutFences.replaceAll(
     IMAGE,
     (full: string, alt: string, offset: number) => {
-      if (isInsideAnyRange(offset, codeRanges)) {
+      if (isInsideSortedRanges(offset, codeRanges)) {
         return full;
       }
       return alt + " ".repeat(full.length - alt.length);
     },
   );
 
-  const consumedRanges: Array<TextRange> = [];
+  // O(1) offset mask tracking spans already consumed by higher-precedence
+  // Markdown constructs so large documents stay strictly O(N).
+  const consumedMask = new Uint8Array(body.length);
   const positioned: Array<PositionedLink> = [];
 
   for (const match of body.matchAll(INLINE_LINK)) {
     const start = match.index ?? 0;
-    if (isInsideAnyRange(start, codeRanges)) {
+    if (isInsideSortedRanges(start, codeRanges)) {
       continue;
     }
     const resolved = resolve(match[2], baseUrl, false);
     if (!resolved) {
       continue;
     }
-    consumedRanges.push({ start, end: start + match[0].length });
+    markRange(consumedMask, start, start + match[0].length);
     positioned.push({
       index: start,
       url: resolved,
@@ -202,14 +218,14 @@ export function extractLinksWithTextFromMarkdown(
   const refDefs = new Map<string, { url: string; index: number }>();
   for (const match of body.matchAll(REFERENCE_DEFINITION)) {
     const start = match.index ?? 0;
-    if (isInsideAnyRange(start, codeRanges)) {
+    if (isInsideSortedRanges(start, codeRanges)) {
       continue;
     }
     const resolved = resolve(match[2], baseUrl, false);
     if (!resolved) {
       continue;
     }
-    consumedRanges.push({ start, end: start + match[0].length });
+    markRange(consumedMask, start, start + match[0].length);
     const key = normalizeRefKey(match[1]);
     if (!refDefs.has(key)) {
       refDefs.set(key, { url: resolved, index: start });
@@ -219,10 +235,7 @@ export function extractLinksWithTextFromMarkdown(
   const referencedKeys = new Set<string>();
   for (const match of body.matchAll(REFERENCE_LINK)) {
     const start = match.index ?? 0;
-    if (
-      isInsideAnyRange(start, codeRanges) ||
-      isInsideAnyRange(start, consumedRanges)
-    ) {
+    if (isInsideSortedRanges(start, codeRanges) || consumedMask[start] === 1) {
       continue;
     }
     if (start > 0 && body[start - 1] === "!") {
@@ -236,7 +249,7 @@ export function extractLinksWithTextFromMarkdown(
       continue;
     }
     referencedKeys.add(key);
-    consumedRanges.push({ start, end: start + match[0].length });
+    markRange(consumedMask, start, start + match[0].length);
     positioned.push({
       index: start,
       url: def.url,
@@ -254,17 +267,14 @@ export function extractLinksWithTextFromMarkdown(
 
   for (const match of body.matchAll(AUTOLINK)) {
     const start = match.index ?? 0;
-    if (
-      isInsideAnyRange(start, codeRanges) ||
-      isInsideAnyRange(start, consumedRanges)
-    ) {
+    if (isInsideSortedRanges(start, codeRanges) || consumedMask[start] === 1) {
       continue;
     }
     const resolved = resolve(match[1], baseUrl, false);
     if (!resolved) {
       continue;
     }
-    consumedRanges.push({ start, end: start + match[0].length });
+    markRange(consumedMask, start, start + match[0].length);
     positioned.push({ index: start, url: resolved, text: "" });
   }
 
@@ -272,8 +282,8 @@ export function extractLinksWithTextFromMarkdown(
     const fullStart = match.index ?? 0;
     const urlOffset = fullStart + (match[0].length - match[1].length);
     if (
-      isInsideAnyRange(urlOffset, codeRanges) ||
-      isInsideAnyRange(urlOffset, consumedRanges)
+      isInsideSortedRanges(urlOffset, codeRanges) ||
+      consumedMask[urlOffset] === 1
     ) {
       continue;
     }

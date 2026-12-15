@@ -445,8 +445,15 @@ function extractElementValue(
     case "html":
       return element.html() ?? "";
     case "attr": {
-      const value =
-        element.attr(output.attr) ?? element.attr(output.attr.toLowerCase());
+      const node = element.get(0);
+      const isSvg =
+        node !== undefined &&
+        "namespace" in node &&
+        node.namespace === "http://www.w3.org/2000/svg";
+      const value = isSvg
+        ? element.attr(output.attr)
+        : (element.attr(output.attr) ??
+          element.attr(output.attr.toLowerCase()));
       return value === undefined ? null : value;
     }
     case "nested":

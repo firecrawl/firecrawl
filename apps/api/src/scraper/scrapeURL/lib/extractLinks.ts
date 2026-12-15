@@ -1,5 +1,6 @@
 // TODO: refactor
 import { load } from "cheerio"; // rustified
+import type { AnyNode } from "domhandler";
 import { logger } from "../../../lib/logger";
 import {
   extractLinks as _extractLinks,
@@ -58,10 +59,11 @@ function resolveUrlWithBaseHref(
       return new URL(normalizedHref, resolutionBase).href;
     }
   } catch (error: unknown) {
-    logger.error(
-      `Failed to construct URL for href: ${normalizedHref} with base: ${resolutionBase}`,
-      { error },
-    );
+    logger.error("Failed to construct URL for href", {
+      href: normalizedHref,
+      base: resolutionBase,
+      error,
+    });
     return "";
   }
 }
@@ -109,9 +111,8 @@ export async function extractLinks(
   const links: Array<string> = [];
 
   $("a").each((_, element) => {
-    let href = $(element).attr("href");
+    const href = $(element).attr("href")?.trim();
     if (href) {
-      href = href.trim();
       const resolvedUrl = resolveUrlWithBaseHref(href, baseUrl, baseHref);
       if (resolvedUrl) {
         links.push(resolvedUrl);
@@ -123,6 +124,82 @@ export async function extractLinks(
 }
 
 export type { LinkWithText };
+
+const ANCHOR_BLOCK_TAGS = new Set([
+  "address",
+  "article",
+  "aside",
+  "blockquote",
+  "br",
+  "dd",
+  "div",
+  "dl",
+  "dt",
+  "figcaption",
+  "figure",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hr",
+  "li",
+  "main",
+  "nav",
+  "ol",
+  "p",
+  "pre",
+  "section",
+  "table",
+  "td",
+  "th",
+  "tr",
+  "ul",
+]);
+
+function extractAnchorText(root: AnyNode): string {
+  const parts: Array<string> = [];
+
+  const walk = (node: AnyNode): void => {
+    if (node.type === "script" || node.type === "style") {
+      return;
+    }
+    if (node.type === "text") {
+      if (node.data.length > 0) {
+        parts.push(node.data);
+      }
+      return;
+    }
+    if (node.type === "tag") {
+      const tagName = node.name.toLowerCase();
+      if (tagName === "noscript" || tagName === "template") {
+        return;
+      }
+      const isBlock = ANCHOR_BLOCK_TAGS.has(tagName);
+      if (isBlock) {
+        parts.push(" ");
+      }
+      for (const child of node.children) {
+        walk(child);
+      }
+      if (isBlock) {
+        parts.push(" ");
+      }
+      return;
+    }
+    if ("children" in node && Array.isArray(node.children)) {
+      for (const child of node.children) {
+        walk(child);
+      }
+    }
+  };
+
+  walk(root);
+  return parts.join("").replaceAll(/\s+/g, " ").trim();
+}
 
 /**
  * Extracts deduplicated resolved absolute links paired with their normalized
@@ -147,16 +224,15 @@ export function extractLinksWithText(
   const linksByUrl = new Map<string, string>();
 
   $("a").each((_, element) => {
-    let href = $(element).attr("href");
+    const href = $(element).attr("href")?.trim();
     if (!href) {
       return;
     }
-    href = href.trim();
     const resolvedUrl = resolveUrlWithBaseHref(href, baseUrl, baseHref);
     if (!resolvedUrl) {
       return;
     }
-    const text = $(element).text().replaceAll(/\s+/g, " ").trim();
+    const text = extractAnchorText(element);
     const existing = linksByUrl.get(resolvedUrl);
     if (existing === undefined) {
       linksByUrl.set(resolvedUrl, text);
