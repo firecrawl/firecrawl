@@ -415,25 +415,22 @@ export async function fetchImageBytes(
         return null;
       }
 
-      const useProxy =
-        !options.fetchImpl &&
-        Boolean(config.PROXY_SERVER) &&
-        !options.lookupImpl;
+      // Always validate hop DNS resolves strictly to public IPs before any direct or proxied request.
+      const records = await resolveVerifiedRecords(
+        parsed.hostname,
+        allowLocal,
+        options.lookupImpl,
+      );
+      if (!records) {
+        return null;
+      }
 
       let agentToClose: Agent | undefined;
       let dispatcher: Dispatcher | undefined;
-      if (useProxy) {
-        dispatcher = getProxyAgent(skipTlsVerification);
-      } else {
-        const records = await resolveVerifiedRecords(
-          parsed.hostname,
-          allowLocal,
-          options.lookupImpl,
-        );
-        if (!records) {
-          return null;
-        }
-        if (!options.fetchImpl) {
+      if (!options.fetchImpl) {
+        if (config.PROXY_SERVER) {
+          dispatcher = getProxyAgent(skipTlsVerification);
+        } else {
           const agent = new Agent({
             connect: {
               rejectUnauthorized: !skipTlsVerification,
@@ -2236,8 +2233,9 @@ export function dedupeVisualImages<T extends VisualDedupeItem>(
     const item = items[index];
     let matchedCluster: { members: Array<{ item: T; index: number }> } | null =
       null;
+    // Complete-linkage clustering prevents transitive chaining of near-threshold images.
     for (const cluster of clusters) {
-      if (cluster.members.some(m => areVisuallyDuplicate(m.item, item))) {
+      if (cluster.members.every(m => areVisuallyDuplicate(m.item, item))) {
         matchedCluster = cluster;
         break;
       }
