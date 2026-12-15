@@ -12,6 +12,38 @@ import {
 } from "../types";
 import { isZodSchema, zodSchemaToJsonSchema, looksLikeZodShape } from "../../utils/zodSchemaToJson";
 
+function validateScreenshotOptions(s: {
+  fullPage?: boolean;
+  quality?: number;
+  selector?: string;
+  clip?: { x: number; y: number; width: number; height: number };
+  format?: string;
+}): void {
+  if (s.quality != null && (typeof s.quality !== "number" || s.quality < 0)) {
+    throw new Error("screenshot.quality must be a non-negative number");
+  }
+  if (s.selector != null && (typeof s.selector !== "string" || s.selector.trim().length === 0)) {
+    throw new Error("screenshot.selector must be a non-empty string");
+  }
+  if (s.selector != null && s.fullPage === true) {
+    throw new Error("screenshot.selector cannot be combined with fullPage: true");
+  }
+  if (s.clip != null && s.fullPage === true) {
+    throw new Error("screenshot.clip cannot be combined with fullPage: true");
+  }
+  if (s.selector != null && s.clip != null) {
+    throw new Error("screenshot.selector cannot be combined with clip");
+  }
+  if (
+    s.format != null &&
+    s.format !== "png" &&
+    s.format !== "jpeg" &&
+    s.format !== "webp"
+  ) {
+    throw new Error("screenshot.format must be 'png', 'jpeg', or 'webp'");
+  }
+}
+
 export function ensureValidFormats(formats?: FormatOption[]): void {
   if (!formats) return;
   for (const fmt of formats) {
@@ -77,11 +109,8 @@ export function ensureValidFormats(formats?: FormatOption[]): void {
       continue;
     }
     if ((fmt as ScreenshotFormat).type === "screenshot") {
-      // no-op; already camelCase; validate numeric fields if present
-      const s = fmt as ScreenshotFormat;
-      if (s.quality != null && (typeof s.quality !== "number" || s.quality < 0)) {
-        throw new Error("screenshot.quality must be a non-negative number");
-      }
+      // no-op; already camelCase; validate fields if present
+      validateScreenshotOptions(fmt as ScreenshotFormat);
     }
   }
 }
@@ -133,6 +162,13 @@ export function ensureValidScrapeOptions(options?: ScrapeOptions): void {
     throw new Error("waitFor must be non-negative");
   }
   ensureValidFormats(options.formats);
+  if (Array.isArray(options.actions)) {
+    for (const action of options.actions) {
+      if (action && typeof action === "object" && action.type === "screenshot") {
+        validateScreenshotOptions(action);
+      }
+    }
+  }
 }
 
 export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {

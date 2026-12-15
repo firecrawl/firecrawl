@@ -387,6 +387,88 @@ class TestPrepareScrapeOptions:
         assert "store_in_cache" not in result
         assert "max_age" not in result 
 
+    def test_prepare_screenshot_extended_options(self):
+        """Test screenshot selector, clip, format, and settle_animations normalization."""
+        from firecrawl.v2.types import ScreenshotAction, ScreenshotClip, ScreenshotFormat
+
+        options = ScrapeOptions(
+            formats=[
+                ScreenshotFormat(
+                    selector="#hero",
+                    format="webp",
+                    quality=80,
+                    settle_animations=False,
+                ),
+            ],
+            actions=[
+                ScreenshotAction(
+                    clip=ScreenshotClip(x=10, y=20, width=640, height=480),
+                    format="jpeg",
+                    quality=85,
+                    settle_animations=True,
+                ),
+            ],
+        )
+
+        result = prepare_scrape_options(options)
+        assert result["formats"] == [
+            {
+                "type": "screenshot",
+                "selector": "#hero",
+                "format": "webp",
+                "quality": 80,
+                "settleAnimations": False,
+            }
+        ]
+        assert result["actions"] == [
+            {
+                "type": "screenshot",
+                "clip": {"x": 10, "y": 20, "width": 640, "height": 480},
+                "format": "jpeg",
+                "quality": 85,
+                "settleAnimations": True,
+            }
+        ]
+
+    def test_prepare_screenshot_raw_dicts_omit_none(self):
+        """Test raw dict screenshot format/action normalization and None omission."""
+        options = ScrapeOptions(
+            formats=[
+                {
+                    "type": "screenshot",
+                    "full_page": None,
+                    "selector": ".card",
+                    "format": "webp",
+                    "settle_animations": False,
+                },
+            ],
+            actions=[
+                {
+                    "type": "screenshot",
+                    "clip": {"x": 0, "y": 50, "width": 300, "height": 200},
+                    "settle_animations": None,
+                    "format": "png",
+                },
+            ],
+        )
+
+        result = prepare_scrape_options(options)
+        assert result["formats"] == [
+            {
+                "type": "screenshot",
+                "selector": ".card",
+                "format": "webp",
+                "settleAnimations": False,
+            }
+        ]
+        assert result["actions"] == [
+            {
+                "type": "screenshot",
+                "clip": {"x": 0, "y": 50, "width": 300, "height": 200},
+                "format": "png",
+            }
+        ]
+
     def test_prepare_parsers_max_pages_dict(self):
         """Ensure parser dicts convert max_pages to maxPages."""
         options = ScrapeOptions(

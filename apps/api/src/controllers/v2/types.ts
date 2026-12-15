@@ -328,6 +328,81 @@ function calculateTotalWaitTime(
   return waitFor + actionWaitTime;
 }
 
+const MAX_SCREENSHOT_CLIP_DIMENSION_PX = 65_000;
+const MAX_SCREENSHOT_WEBP_DIMENSION_PX = 16_383;
+const MAX_SCREENSHOT_CLIP_PIXELS = 40_000_000;
+const MAX_SCREENSHOT_SELECTOR_LENGTH = 2048;
+
+const screenshotClipSchema = z
+  .strictObject({
+    x: z.number().finite().min(0).max(MAX_SCREENSHOT_CLIP_DIMENSION_PX),
+    y: z.number().finite().min(0).max(MAX_SCREENSHOT_CLIP_DIMENSION_PX),
+    width: z.number().finite().min(1).max(MAX_SCREENSHOT_CLIP_DIMENSION_PX),
+    height: z.number().finite().min(1).max(MAX_SCREENSHOT_CLIP_DIMENSION_PX),
+  })
+  .refine(clip => clip.width * clip.height <= MAX_SCREENSHOT_CLIP_PIXELS, {
+    message: `Screenshot clip area cannot exceed ${MAX_SCREENSHOT_CLIP_PIXELS} pixels (40 megapixels)`,
+  });
+
+const screenshotFormatWithOptions = z
+  .object({
+    type: z.literal("screenshot"),
+    fullPage: z.boolean().prefault(false),
+    quality: z.number().min(1).max(100).optional(),
+    viewport: z
+      .object({
+        width: z.int().positive().finite().max(7680), // 8K resolution width
+        height: z.int().positive().finite().max(4320), // 8K resolution height
+      })
+      .optional(),
+    selector: z
+      .string()
+      .trim()
+      .min(1, "Screenshot selector must be a non-empty string")
+      .max(MAX_SCREENSHOT_SELECTOR_LENGTH)
+      .optional(),
+    clip: screenshotClipSchema.optional(),
+    format: z.enum(["png", "jpeg", "webp"]).optional(),
+    settleAnimations: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.selector !== undefined && data.fullPage === true) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["selector"],
+        message: "Cannot combine 'selector' with 'fullPage: true'",
+      });
+    }
+    if (data.clip !== undefined && data.fullPage === true) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["clip"],
+        message: "Cannot combine 'clip' with 'fullPage: true'",
+      });
+    }
+    if (data.selector !== undefined && data.clip !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["clip"],
+        message: "Cannot combine 'selector' with 'clip'",
+      });
+    }
+    if (
+      data.format === "webp" &&
+      data.clip !== undefined &&
+      (data.clip.width > MAX_SCREENSHOT_WEBP_DIMENSION_PX ||
+        data.clip.height > MAX_SCREENSHOT_WEBP_DIMENSION_PX)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["clip"],
+        message: `WebP screenshots support a maximum clip width and height of ${MAX_SCREENSHOT_WEBP_DIMENSION_PX} pixels`,
+      });
+    }
+  });
+
+type ScreenshotFormatWithOptions = z.output<typeof screenshotFormatWithOptions>;
+
 const actionSchema = z.union([
   z
     .object({
@@ -349,17 +424,7 @@ const actionSchema = z.union([
     selector: z.string(),
     all: z.boolean().prefault(false),
   }),
-  z.object({
-    type: z.literal("screenshot"),
-    fullPage: z.boolean().prefault(false),
-    quality: z.number().min(1).max(100).optional(),
-    viewport: z
-      .object({
-        width: z.int().positive().finite().max(7680), // 8K resolution width
-        height: z.int().positive().finite().max(4320), // 8K resolution height
-      })
-      .optional(),
-  }),
+  screenshotFormatWithOptions,
   z.object({
     type: z.literal("write"),
     text: z.string(),
@@ -441,20 +506,6 @@ export type JsonFormatWithOptions = Omit<
   z.output<typeof jsonFormatWithOptions>,
   "checkPromptInjection"
 >;
-
-const screenshotFormatWithOptions = z.object({
-  type: z.literal("screenshot"),
-  fullPage: z.boolean().prefault(false),
-  quality: z.number().min(1).max(100).optional(),
-  viewport: z
-    .object({
-      width: z.int().positive().finite().max(7680), // 8K resolution width
-      height: z.int().positive().finite().max(4320), // 8K resolution height
-    })
-    .optional(),
-});
-
-type ScreenshotFormatWithOptions = z.output<typeof screenshotFormatWithOptions>;
 
 const attributesFormatWithOptions = z.strictObject({
   type: z.literal("attributes"),

@@ -478,6 +478,23 @@ def _normalize_video_format(format_obj: Dict[str, Any]) -> Dict[str, Any]:
     return normalized
 
 
+def _normalize_screenshot_options(obj: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize screenshot format/action options from snake_case to camelCase."""
+    normalized = {k: v for k, v in obj.items() if v is not None}
+    normalized["type"] = "screenshot"
+    if "full_page" in normalized:
+        normalized["fullPage"] = normalized.pop("full_page")
+    if "settle_animations" in normalized:
+        normalized["settleAnimations"] = normalized.pop("settle_animations")
+    vp = normalized.get("viewport")
+    if hasattr(vp, "model_dump"):
+        normalized["viewport"] = vp.model_dump(exclude_none=True)
+    clip = normalized.get("clip")
+    if hasattr(clip, "model_dump"):
+        normalized["clip"] = clip.model_dump(exclude_none=True)
+    return normalized
+
+
 def _validate_question_format(format_obj: Any) -> Dict[str, Any]:
     """Validate and prepare question format object."""
     if not isinstance(format_obj, dict):
@@ -652,15 +669,7 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 elif fmt_type == 'video':
                                     converted_formats.append(_normalize_video_format(fmt))
                                 elif fmt_type == 'screenshot':
-                                    # Normalize screenshot options
-                                    normalized = {**fmt, 'type': 'screenshot'}
-                                    if 'full_page' in normalized:
-                                        normalized['fullPage'] = normalized.pop('full_page')
-                                    # Normalize viewport if it's a model instance
-                                    vp = normalized.get('viewport')
-                                    if hasattr(vp, 'model_dump'):
-                                        normalized['viewport'] = vp.model_dump(exclude_none=True)
-                                    converted_formats.append(normalized)
+                                    converted_formats.append(_normalize_screenshot_options(fmt))
                                 else:
                                     if 'type' in fmt:
                                         fmt['type'] = fmt_type or fmt['type']
@@ -672,6 +681,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_question_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'highlights':
                                     converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
+                                elif fmt.type == 'screenshot':
+                                    converted_formats.append(_normalize_screenshot_options(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'query':
                                     converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'video':
@@ -729,13 +740,7 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                             elif fmt_type == 'video':
                                 converted_formats.append(_normalize_video_format(fmt))
                             elif fmt_type == 'screenshot':
-                                normalized = {**fmt, 'type': 'screenshot'}
-                                if 'full_page' in normalized:
-                                    normalized['fullPage'] = normalized.pop('full_page')
-                                vp = normalized.get('viewport')
-                                if hasattr(vp, 'model_dump'):
-                                    normalized['viewport'] = vp.model_dump(exclude_none=True)
-                                converted_formats.append(normalized)
+                                converted_formats.append(_normalize_screenshot_options(fmt))
                             else:
                                 if 'type' in fmt:
                                     fmt['type'] = fmt_type or fmt['type']
@@ -748,15 +753,7 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                             elif fmt.type == 'highlights':
                                 converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type == 'screenshot':
-                                normalized = {'type': 'screenshot'}
-                                if getattr(fmt, 'full_page', None) is not None:
-                                    normalized['fullPage'] = fmt.full_page
-                                if getattr(fmt, 'quality', None) is not None:
-                                    normalized['quality'] = fmt.quality
-                                vp = getattr(fmt, 'viewport', None)
-                                if vp is not None:
-                                    normalized['viewport'] = vp.model_dump(exclude_none=True) if hasattr(vp, 'model_dump') else vp
-                                converted_formats.append(normalized)
+                                converted_formats.append(_normalize_screenshot_options(fmt.model_dump(exclude_none=True)))
                             elif fmt.type == 'query':
                                 converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type == 'video':
@@ -784,21 +781,31 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                 converted_actions = []
                 for action in value:
                     if isinstance(action, dict):
+                        if action.get("type") == "screenshot":
+                            converted_actions.append(_normalize_screenshot_options(action))
+                            continue
                         # Convert action dict
                         converted_action = {}
                         for action_key, action_value in action.items():
                             if action_key == "full_page":
                                 converted_action["fullPage"] = action_value
+                            elif action_key == "settle_animations":
+                                converted_action["settleAnimations"] = action_value
                             else:
                                 converted_action[action_key] = action_value
                         converted_actions.append(converted_action)
                     else:
                         # Handle action objects
                         action_data = action.model_dump(exclude_none=True)
+                        if action_data.get("type") == "screenshot":
+                            converted_actions.append(_normalize_screenshot_options(action_data))
+                            continue
                         converted_action = {}
                         for action_key, action_value in action_data.items():
                             if action_key == "full_page":
                                 converted_action["fullPage"] = action_value
+                            elif action_key == "settle_animations":
+                                converted_action["settleAnimations"] = action_value
                             else:
                                 converted_action[action_key] = action_value
                         converted_actions.append(converted_action)

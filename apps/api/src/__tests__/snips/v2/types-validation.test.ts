@@ -262,6 +262,152 @@ describe("V2 Types Validation", () => {
       }
     });
 
+    it("should accept screenshot selector, clip, format, and settleAnimations", () => {
+      const selectorRes = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [
+          {
+            type: "screenshot",
+            selector: "  #hero-card  ",
+            format: "webp",
+            quality: 80,
+            settleAnimations: false,
+            viewport: { width: 1280, height: 720 },
+          },
+        ],
+      });
+      expect(selectorRes.formats[0]).toEqual({
+        type: "screenshot",
+        fullPage: false,
+        selector: "#hero-card",
+        format: "webp",
+        quality: 80,
+        settleAnimations: false,
+        viewport: { width: 1280, height: 720 },
+      });
+
+      const clipRes = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [
+          {
+            type: "screenshot",
+            clip: { x: 10, y: 20, width: 640, height: 480 },
+            format: "jpeg",
+            quality: 85,
+            settleAnimations: true,
+          },
+        ],
+      });
+      expect(clipRes.formats[0]).toEqual({
+        type: "screenshot",
+        fullPage: false,
+        clip: { x: 10, y: 20, width: 640, height: 480 },
+        format: "jpeg",
+        quality: 85,
+        settleAnimations: true,
+      });
+
+      const actionRes = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        actions: [
+          {
+            type: "screenshot",
+            selector: ".chart",
+            format: "png",
+            settleAnimations: false,
+          },
+          {
+            type: "screenshot",
+            clip: { x: 0, y: 0, width: 800, height: 600 },
+            format: "webp",
+            quality: 75,
+          },
+        ],
+      });
+      expect(actionRes.actions).toHaveLength(2);
+    });
+
+    it("should reject mutually exclusive or out-of-bounds screenshot options", () => {
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [{ type: "screenshot", fullPage: true, selector: "#hero" }],
+        }),
+      ).toThrow(/Cannot combine 'selector' with 'fullPage: true'/);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "screenshot",
+              fullPage: true,
+              clip: { x: 0, y: 0, width: 100, height: 100 },
+            },
+          ],
+        }),
+      ).toThrow(/Cannot combine 'clip' with 'fullPage: true'/);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "screenshot",
+              selector: "#hero",
+              clip: { x: 0, y: 0, width: 100, height: 100 },
+            },
+          ],
+        }),
+      ).toThrow(/Cannot combine 'selector' with 'clip'/);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [{ type: "screenshot", selector: "   " }],
+        }),
+      ).toThrow();
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "screenshot",
+              clip: { x: 0, y: 0, width: 10_000, height: 4001 },
+            },
+          ],
+        }),
+      ).toThrow(/40 megapixels/);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "screenshot",
+              format: "webp",
+              clip: { x: 0, y: 0, width: 16_384, height: 100 },
+            },
+          ],
+        }),
+      ).toThrow(/16383/);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [{ type: "screenshot", format: "gif" }],
+        }),
+      ).toThrow();
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          actions: [{ type: "screenshot", fullPage: true, selector: "#hero" }],
+        }),
+      ).toThrow(/Cannot combine 'selector' with 'fullPage: true'/);
+    });
+
     it("should accept attributes format with selectors", () => {
       const input: ScrapeRequestInput = {
         url: "https://example.com",
