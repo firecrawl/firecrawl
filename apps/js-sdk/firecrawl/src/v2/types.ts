@@ -268,6 +268,15 @@ export interface PdfPageBlocks {
   items: PdfBlockItem[];
 }
 
+export interface Viewport {
+  width: number;
+  height: number;
+}
+
+export type ColorScheme = "light" | "dark";
+
+export type IncludeFrames = "auto" | boolean;
+
 export interface ScrapeOptions {
   formats?: FormatOption[];
   headers?: Record<string, string>;
@@ -275,8 +284,13 @@ export interface ScrapeOptions {
   excludeTags?: string[];
   onlyMainContent?: boolean;
   timeout?: number;
-  waitFor?: number;
+  waitFor?: number | string;
   mobile?: boolean;
+  viewport?: Viewport;
+  colorScheme?: ColorScheme;
+  dismissCookies?: boolean;
+  dismissPopups?: boolean;
+  includeFrames?: IncludeFrames;
   parsers?: Array<string | PDFParser | ImageParser>;
   actions?: ActionOption[];
   location?: LocationConfig;
@@ -387,6 +401,11 @@ export type ParseOptions = Omit<
   | "formats"
   | "waitFor"
   | "mobile"
+  | "viewport"
+  | "colorScheme"
+  | "dismissCookies"
+  | "dismissPopups"
+  | "includeFrames"
   | "actions"
   | "location"
   | "maxAge"

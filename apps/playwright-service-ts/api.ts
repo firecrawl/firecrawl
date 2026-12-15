@@ -303,6 +303,7 @@ const scrapePage = async (
     ct = Object.entries(headers).find(
       ([key]) => key.toLowerCase() === 'content-type',
     )?.[1];
+    const mediaType = ct?.split(';')[0]?.trim().toLowerCase();
     const rawEtag = Object.entries(headers).find(
       ([key]) => key.toLowerCase() === 'etag',
     )?.[1];
@@ -311,9 +312,10 @@ const scrapePage = async (
       etag = trimmedEtag;
     }
     if (
-      ct &&
-      (ct.toLowerCase().includes('application/json') ||
-        ct.toLowerCase().includes('text/plain'))
+      mediaType === 'application/json' ||
+      mediaType === 'text/plain' ||
+      mediaType === 'text/markdown' ||
+      mediaType === 'text/x-markdown'
     ) {
       content = (await response.body()).toString('utf8'); // TODO: determine real encoding
       landedUrl = response.url();

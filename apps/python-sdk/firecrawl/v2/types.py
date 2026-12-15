@@ -911,8 +911,17 @@ class ScrapeOptions(BaseModel):
     exclude_tags: Optional[List[str]] = None
     only_main_content: Optional[bool] = None
     timeout: Optional[int] = None
-    wait_for: Optional[int] = None
+    wait_for: Optional[Union[int, str]] = None
     mobile: Optional[bool] = None
+    viewport: Optional[Viewport] = None
+    color_scheme: Optional[Literal["light", "dark"]] = Field(
+        default=None, alias="colorScheme"
+    )
+    dismiss_cookies: Optional[bool] = Field(default=None, alias="dismissCookies")
+    dismiss_popups: Optional[bool] = Field(default=None, alias="dismissPopups")
+    include_frames: Optional[Union[Literal["auto"], bool]] = Field(
+        default=None, alias="includeFrames"
+    )
     parsers: Optional[Union[List[str], List[Union[str, "PDFParser", "ImageParser"]]]] = None
     actions: Optional[
         List[

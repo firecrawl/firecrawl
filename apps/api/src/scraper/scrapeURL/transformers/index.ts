@@ -29,11 +29,39 @@ import { ScrapeJobTimeoutError } from "../../../lib/error";
 import { AbortManagerThrownError } from "../lib/abortManager";
 import type { AbortManager } from "../lib/abortManager";
 import { scrapeHooks, toScrapeMeta } from "../hooks";
+import {
+  applyMarkdownFormatOptions,
+  isDirectMarkdownContentType,
+  isRawBase64Only,
+  requiresMarkdownDirectOnly,
+} from "../lib/markdownOptions";
+import { MarkdownNotAvailableError } from "../error";
 
 type Transformer = (
   meta: Meta,
   document: Document,
 ) => Document | Promise<Document>;
+
+function isExchangeDocument(meta: Meta, document: Document): boolean {
+  return (
+    String(meta.winnerEngine) === "exchange" ||
+    ("provider" in document.metadata &&
+      document.metadata.provider !== undefined)
+  );
+}
+
+const HTML_METADATA_MEDIA_TYPES = new Set([
+  "text/html",
+  "application/xhtml+xml",
+]);
+
+function isHtmlMetadataContentType(contentType?: string): boolean {
+  if (!contentType) {
+    return true;
+  }
+  const mediaType = contentType.split(";")[0]?.trim().toLowerCase();
+  return mediaType !== undefined && HTML_METADATA_MEDIA_TYPES.has(mediaType);
+}
 
 async function deriveMetadataFromRawHTML(
   meta: Meta,
@@ -45,8 +73,25 @@ async function deriveMetadataFromRawHTML(
     );
   }
 
+  if (
+    !isExchangeDocument(meta, document) &&
+    !isHtmlMetadataContentType(document.metadata.contentType)
+  ) {
+    document.metadata = {
+      scrapeId: meta.id,
+      ...document.metadata,
+    };
+    return document;
+  }
+
+  const baseUrl =
+    document.metadata.url ??
+    document.metadata.sourceURL ??
+    meta.rewrittenUrl ??
+    meta.url;
+
   document.metadata = {
-    ...(await extractMetadata(meta, document.rawHtml)),
+    ...(await extractMetadata(meta, document.rawHtml, baseUrl)),
     ...document.metadata,
   };
   return document;
@@ -138,8 +183,22 @@ async function deriveMarkdownFromHTML(
     return document;
   }
 
+  // Media types are case-insensitive per RFC, so normalize before matching.
+  const contentType = document.metadata.contentType?.toLowerCase();
+  const isFromExchange = isExchangeDocument(meta, document);
+  const isDirectMarkdown =
+    !isFromExchange &&
+    isDirectMarkdownContentType(document.metadata.contentType);
+
+  if (requiresMarkdownDirectOnly(meta.options.formats) && !isDirectMarkdown) {
+    throw new MarkdownNotAvailableError(document.metadata.contentType);
+  }
+
   // Skip markdown derivation if the engine or a postprocessor already set it.
   if (document.markdown !== undefined) {
+    if (isDirectMarkdown) {
+      document.metadata.markdownSource = "markdown-direct";
+    }
     meta.logger.debug(
       "Skipping markdown derivation - document already has markdown",
       { postprocessorsUsed: document.metadata.postprocessorsUsed },
@@ -147,8 +206,11 @@ async function deriveMarkdownFromHTML(
     return document;
   }
 
-  // Media types are case-insensitive per RFC, so normalize before matching.
-  const contentType = document.metadata.contentType?.toLowerCase();
+  if (isDirectMarkdown) {
+    document.markdown = requireRawHtml(document);
+    document.metadata.markdownSource = "markdown-direct";
+    return document;
+  }
 
   if (contentType?.includes("application/json")) {
     document.markdown = "```json\n" + requireRawHtml(document) + "\n```";
@@ -200,6 +262,7 @@ async function deriveMarkdownFromHTML(
     });
   }
 
+  document.metadata.markdownSource = "html-conversion";
   return document;
 }
 
@@ -376,6 +439,9 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
 
   if (!hasMarkdown && document.markdown !== undefined) {
     delete document.markdown;
+    delete document.metadata.markdownSource;
+  } else if (!hasMarkdown && document.metadata.markdownSource !== undefined) {
+    delete document.metadata.markdownSource;
   } else if (hasMarkdown && document.markdown === undefined) {
     meta.logger.warn(
       "Request had format: markdown, but there was no markdown field in the result.",
@@ -622,6 +688,26 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
   return document;
 }
 
+function applyMarkdownOptions(meta: Meta, document: Document): Document {
+  if (document.markdown === undefined) {
+    return document;
+  }
+  const markdownFormat = hasFormatOfType(meta.options.formats, "markdown");
+  if (
+    !markdownFormat ||
+    (markdownFormat.includeLinks !== false &&
+      markdownFormat.includeImages !== false)
+  ) {
+    return document;
+  }
+
+  document.markdown = applyMarkdownFormatOptions(document.markdown, {
+    includeLinks: markdownFormat.includeLinks,
+    includeImages: markdownFormat.includeImages,
+  });
+  return document;
+}
+
 type DocumentHookName =
   | "scrape.document.markdown"
   | "scrape.document.derived"
@@ -857,6 +943,7 @@ const transformerStack: Array<TransformerStep> = [
   { kind: "fn", name: "performParse", fn: performParse },
   { kind: "fn", name: "performContacts", fn: performContacts },
   { kind: "hook", hook: "scrape.document.extracted", secondary: true },
+  { kind: "fn", name: "applyMarkdownOptions", fn: applyMarkdownOptions },
   { kind: "fn", name: "removeBase64Images", fn: removeBase64Images },
   // Never mark scrape.document.final as secondary/skippable: privacy and safety
   // hooks (such as PII redaction and final URL validation) must always run.
@@ -884,7 +971,18 @@ export async function executeTransformers(
     return coerceFieldsToFormats(meta, document);
   }
 
-  if (hasFormatOfType(meta.options.formats, "rawBase64")) {
+  if (isRawBase64Only(meta.options.formats)) {
+    const hooks = scrapeHooks();
+    if (hooks?.has("scrape.document.final")) {
+      const childLogger = meta.logger.child({
+        method: "executeTransformers/scrape.document.final",
+      });
+      document = await hooks.transform(
+        "scrape.document.final",
+        document,
+        toScrapeMeta(meta, childLogger),
+      );
+    }
     return coerceFieldsToFormats(meta, document);
   }
 
