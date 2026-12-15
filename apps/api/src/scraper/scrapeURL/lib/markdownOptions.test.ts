@@ -260,6 +260,22 @@ describe("markdownOptions", () => {
         ].join("\n"),
       );
 
+      // Blockquote-nested fenced code blocks and non-refdef lines with trailing text stay intact
+      const quotedFenceAndInvalidRef = [
+        "> ```md",
+        "> [quoted-code](https://example.com)",
+        "> ![quoted-img](https://example.com/a.png)",
+        "> ```",
+        "",
+        "[not-a-ref]: https://example.com trailing literal text",
+      ].join("\n");
+      expect(
+        applyMarkdownFormatOptions(quotedFenceAndInvalidRef, {
+          includeLinks: false,
+          includeImages: false,
+        }),
+      ).toBe(quotedFenceAndInvalidRef);
+
       const midLine =
         "Before [![Logo](https://example.com/logo.png) Home](https://example.com) after";
       expect(
@@ -284,6 +300,7 @@ describe("markdownOptions", () => {
         '[a](x "'.repeat(5000),
         "[a](x (".repeat(10_000) + ")",
         "[".repeat(10_000) + "a" + "](u)".repeat(10_000),
+        "<script></script bad>".repeat(5000),
       ];
 
       for (const hostile of cases) {

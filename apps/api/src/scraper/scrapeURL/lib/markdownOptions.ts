@@ -105,7 +105,6 @@ export function withMarkdownNegotiationHeaders(
 
 // --- Markdown link & image filtering (strictly O(N)) ---
 
-const REF_DEF_LINE_RE = /^[ ]{0,3}\[([^\]]+)\]:[ \t]*(?:<[^>\n]+>|\S+)/;
 const AUTOLINK_STICKY_RE =
   /<(?:(?:https?:\/\/|mailto:)[^\s<>]+|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>/iy;
 
@@ -113,45 +112,244 @@ function normalizeRefLabel(label: string): string {
   return label.trim().replaceAll(/\s+/g, " ").toLowerCase();
 }
 
-function parseFenceOpen(line: string): { char: "`" | "~"; len: number } | null {
+/**
+ * Parses a single-line CommonMark link reference definition:
+ * `[label]: destination ("optional title")?` with no trailing junk.
+ * Returns the normalized reference label or null if invalid.
+ */
+function parseRefDefLine(line: string): string | null {
+  const len = line.length;
   let i = 0;
-  while (i < line.length && i < 3 && line[i] === " ") {
+  while (i < len && i < 3 && line[i] === " ") {
     i++;
   }
-  const ch = line[i];
+  if (i >= len || line[i] !== "[") {
+    return null;
+  }
+  i++;
+  const labelStart = i;
+  while (i < len && line[i] !== "]") {
+    if (line[i] === "\\" && i + 1 < len) {
+      i += 2;
+      continue;
+    }
+    if (line[i] === "[") {
+      return null;
+    }
+    i++;
+  }
+  if (i >= len || line[i] !== "]" || line[i + 1] !== ":") {
+    return null;
+  }
+  const rawLabel = line.slice(labelStart, i);
+  const label = normalizeRefLabel(rawLabel);
+  if (!label) {
+    return null;
+  }
+  i += 2;
+
+  while (i < len && (line[i] === " " || line[i] === "\t")) {
+    i++;
+  }
+  if (i >= len) {
+    return null;
+  }
+
+  // Destination: either <...> or non-whitespace without unescaped control chars
+  if (line[i] === "<") {
+    i++;
+    let closed = false;
+    while (i < len) {
+      if (line[i] === "\\" && i + 1 < len) {
+        i += 2;
+        continue;
+      }
+      if (line[i] === "<") {
+        return null;
+      }
+      if (line[i] === ">") {
+        i++;
+        closed = true;
+        break;
+      }
+      i++;
+    }
+    if (!closed) {
+      return null;
+    }
+  } else {
+    const destStart = i;
+    while (i < len && line[i] !== " " && line[i] !== "\t") {
+      i++;
+    }
+    if (i === destStart) {
+      return null;
+    }
+  }
+
+  const wsStart = i;
+  while (i < len && (line[i] === " " || line[i] === "\t")) {
+    i++;
+  }
+  if (i === len) {
+    return label;
+  }
+  // Optional title requires separating whitespace after destination.
+  if (i === wsStart) {
+    return null;
+  }
+  const quote = line[i];
+  if (quote !== '"' && quote !== "'" && quote !== "(") {
+    return null;
+  }
+  const closeQuote = quote === "(" ? ")" : quote;
+  i++;
+  let closedTitle = false;
+  while (i < len) {
+    if (line[i] === "\\" && i + 1 < len) {
+      i += 2;
+      continue;
+    }
+    if (quote === "(" && line[i] === "(") {
+      return null;
+    }
+    if (line[i] === closeQuote) {
+      i++;
+      closedTitle = true;
+      break;
+    }
+    i++;
+  }
+  if (!closedTitle) {
+    return null;
+  }
+  while (i < len && (line[i] === " " || line[i] === "\t")) {
+    i++;
+  }
+  return i === len ? label : null;
+}
+
+interface FenceState {
+  char: "`" | "~";
+  len: number;
+  bqDepth: number;
+}
+
+function stripContainerPrefix(line: string) {
+  let i = 0;
+  let bqDepth = 0;
+
+  // Strip repeated blockquote `>` markers and optional list item bullets/markers.
+  for (;;) {
+    let spaces = 0;
+    while (i + spaces < line.length && spaces < 3 && line[i + spaces] === " ") {
+      spaces++;
+    }
+    const pos = i + spaces;
+    if (pos < line.length && line[pos] === ">") {
+      bqDepth++;
+      i = pos + 1;
+      if (i < line.length && line[i] === " ") {
+        i++;
+      }
+      continue;
+    }
+    // Unordered list item marker: `- `, `* `, `+ `
+    if (
+      pos + 1 < line.length &&
+      (line[pos] === "-" || line[pos] === "*" || line[pos] === "+") &&
+      (line[pos + 1] === " " || line[pos + 1] === "\t")
+    ) {
+      i = pos + 2;
+      continue;
+    }
+    // Ordered list item marker: `1. ` or `1) `
+    let digits = 0;
+    while (
+      pos + digits < line.length &&
+      digits < 9 &&
+      line.charCodeAt(pos + digits) >= 48 &&
+      line.charCodeAt(pos + digits) <= 57
+    ) {
+      digits++;
+    }
+    if (
+      digits > 0 &&
+      pos + digits + 1 < line.length &&
+      (line[pos + digits] === "." || line[pos + digits] === ")") &&
+      (line[pos + digits + 1] === " " || line[pos + digits + 1] === "\t")
+    ) {
+      i = pos + digits + 2;
+      continue;
+    }
+    break;
+  }
+
+  return { rest: line.slice(i), bqDepth };
+}
+
+function stripBlockquotes(line: string, maxDepth: number) {
+  let i = 0;
+  let stripped = 0;
+  while (stripped < maxDepth) {
+    let spaces = 0;
+    while (i + spaces < line.length && spaces < 3 && line[i + spaces] === " ") {
+      spaces++;
+    }
+    const pos = i + spaces;
+    if (pos < line.length && line[pos] === ">") {
+      stripped++;
+      i = pos + 1;
+      if (i < line.length && line[i] === " ") {
+        i++;
+      }
+      continue;
+    }
+    break;
+  }
+  return { rest: line.slice(i), stripped };
+}
+
+function parseFenceOpen(line: string): FenceState | null {
+  const { rest, bqDepth } = stripContainerPrefix(line);
+  let i = 0;
+  while (i < rest.length && i < 3 && rest[i] === " ") {
+    i++;
+  }
+  const ch = rest[i];
   if (ch !== "`" && ch !== "~") {
     return null;
   }
   let len = 0;
-  while (i + len < line.length && line[i + len] === ch) {
+  while (i + len < rest.length && rest[i + len] === ch) {
     len++;
   }
   if (len < 3) {
     return null;
   }
   // CommonMark: backtick fence info strings cannot contain backticks
-  if (ch === "`" && line.slice(i + len).includes("`")) {
+  if (ch === "`" && rest.slice(i + len).includes("`")) {
     return null;
   }
-  return { char: ch, len };
+  return { char: ch, len, bqDepth };
 }
 
-function isFenceClose(
-  line: string,
-  fence: { char: "`" | "~"; len: number },
-): boolean {
+function isFenceClose(line: string, fence: FenceState): boolean {
+  const { rest } =
+    fence.bqDepth > 0 ? stripBlockquotes(line, fence.bqDepth) : { rest: line };
+  // Allow optional list-continuation indentation before closing fence
   let i = 0;
-  while (i < line.length && i < 3 && line[i] === " ") {
+  while (i < rest.length && rest[i] === " ") {
     i++;
   }
   let len = 0;
-  while (i + len < line.length && line[i + len] === fence.char) {
+  while (i + len < rest.length && rest[i + len] === fence.char) {
     len++;
   }
   if (len < fence.len) {
     return false;
   }
-  return line.slice(i + len).trim() === "";
+  return rest.slice(i + len).trim() === "";
 }
 
 interface DelimiterIndex {
@@ -301,6 +499,7 @@ function scanRawHtml(
       }
       searchPos = afterMarker;
     }
+    scanState.failedRawBlockUntil[tagName] = len;
   }
 
   return tagEnd;
@@ -889,7 +1088,7 @@ export function applyMarkdownFormatOptions(
   const chunks: Array<MarkdownChunk> = [];
   const definedRefs = new Set<string>();
 
-  let fence: { char: "`" | "~"; len: number } | null = null;
+  let fence: FenceState | null = null;
   let canStartIndentedCode = true;
   let inIndentedCode = false;
   let textBuffer: Array<string> = [];
@@ -904,15 +1103,25 @@ export function applyMarkdownFormatOptions(
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
     if (fence !== null) {
-      const lastChunk = chunks.at(-1);
-      if (lastChunk) {
-        lastChunk.content += "\n" + line;
-      }
-      if (isFenceClose(line, fence)) {
+      // If a blockquoted fenced code block exits its blockquote (fewer `>` markers),
+      // close the fence before processing this line normally.
+      if (
+        fence.bqDepth > 0 &&
+        stripBlockquotes(line, fence.bqDepth).stripped < fence.bqDepth
+      ) {
         fence = null;
         canStartIndentedCode = true;
+      } else {
+        const lastChunk = chunks.at(-1);
+        if (lastChunk) {
+          lastChunk.content += "\n" + line;
+        }
+        if (isFenceClose(line, fence)) {
+          fence = null;
+          canStartIndentedCode = true;
+        }
+        continue;
       }
-      continue;
     }
 
     const isBlankLine = line.trim() === "";
@@ -969,10 +1178,9 @@ export function applyMarkdownFormatOptions(
       continue;
     }
 
-    const refMatch = REF_DEF_LINE_RE.exec(line);
-    if (refMatch) {
+    const refKey = parseRefDefLine(line);
+    if (refKey !== null) {
       flushText();
-      const refKey = normalizeRefLabel(refMatch[1]);
       definedRefs.add(refKey);
       canStartIndentedCode = false;
       chunks.push({ kind: "refdef", content: line, refKey });
