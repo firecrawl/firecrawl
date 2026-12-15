@@ -95,6 +95,8 @@ describe("extractLinksWithText", () => {
     const md = [
       "Bare first: https://blog.example.org/post.",
       "![Multiline\nalt text](https://cdn.example.org/banner.png)",
+      "![https://alt-only.example.org](https://cdn.example.org/other.png)",
+      "[![Brand Logo](https://cdn.example.org/logo.png)](https://example.org/brand)",
       "Unmatched [bracket on previous line",
       "See [**API Docs**](/docs/api), [`fetch()`](https://api.example.org/f), and [Ref Guide][guide].",
       "Ignore `[code-link](https://ignored.example.org)` and `https://ignored2.example.org`.",
@@ -111,6 +113,7 @@ describe("extractLinksWithText", () => {
       ),
     ).toEqual([
       { url: "https://blog.example.org/post", text: "" },
+      { url: "https://example.org/brand", text: "Brand Logo" },
       { url: "https://example.org/docs/api", text: "API Docs" },
       { url: "https://api.example.org/f", text: "fetch()" },
       { url: "https://example.org/guide", text: "Ref Guide" },

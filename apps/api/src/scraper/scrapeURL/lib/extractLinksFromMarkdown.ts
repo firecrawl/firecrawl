@@ -181,26 +181,31 @@ export function extractLinksWithTextFromMarkdown(
     codeRanges.push({ start, end: start + match[0].length });
   }
 
+  // O(1) offset mask tracking spans already consumed by images and
+  // higher-precedence Markdown constructs so large documents stay strictly O(N)
+  // and URLs inside image alt text are never extracted as standalone links.
+  const consumedMask = new Uint8Array(withoutFences.length);
+
   // Blank image URLs outside code spans while preserving character offsets and
-  // alt text so `[![Logo](img.png)](https://example.com)` keeps `"Logo"`.
+  // alt text so `[![Logo](img.png)](https://example.com)` keeps `"Logo"`, while
+  // marking the image range in `consumedMask` so `![https://a.com](img.png)`
+  // never emits `https://a.com` as a link.
   const body = withoutFences.replaceAll(
     IMAGE,
     (full: string, alt: string, offset: number) => {
       if (isInsideSortedRanges(offset, codeRanges)) {
         return full;
       }
+      markRange(consumedMask, offset, offset + full.length);
       return alt + " ".repeat(full.length - alt.length);
     },
   );
 
-  // O(1) offset mask tracking spans already consumed by higher-precedence
-  // Markdown constructs so large documents stay strictly O(N).
-  const consumedMask = new Uint8Array(body.length);
   const positioned: Array<PositionedLink> = [];
 
   for (const match of body.matchAll(INLINE_LINK)) {
     const start = match.index ?? 0;
-    if (isInsideSortedRanges(start, codeRanges)) {
+    if (isInsideSortedRanges(start, codeRanges) || consumedMask[start] === 1) {
       continue;
     }
     const resolved = resolve(match[2], baseUrl, false);
@@ -218,7 +223,7 @@ export function extractLinksWithTextFromMarkdown(
   const refDefs = new Map<string, { url: string; index: number }>();
   for (const match of body.matchAll(REFERENCE_DEFINITION)) {
     const start = match.index ?? 0;
-    if (isInsideSortedRanges(start, codeRanges)) {
+    if (isInsideSortedRanges(start, codeRanges) || consumedMask[start] === 1) {
       continue;
     }
     const resolved = resolve(match[2], baseUrl, false);
