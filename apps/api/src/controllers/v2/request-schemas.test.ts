@@ -468,3 +468,28 @@ describe("v2 request schema wiring", () => {
     ).toThrow(ZodError);
   });
 });
+
+describe("static-IP location proxy default", () => {
+  it("resolves proxy to basic for us-whitelist when proxy is unset or auto", () => {
+    const crawl = crawlRequestSchema.parse({
+      url: "https://example.com",
+      scrapeOptions: { location: { country: "us-whitelist" } },
+    });
+    expect(crawl.scrapeOptions.proxy).toBe("basic");
+
+    const scrape = scrapeRequestSchema.parse({
+      url: "https://example.com",
+      location: { country: "US-WHITELIST" },
+      proxy: "auto",
+    });
+    expect(scrape.proxy).toBe("basic");
+  });
+
+  it("keeps the auto default for other locations", () => {
+    const scrape = scrapeRequestSchema.parse({
+      url: "https://example.com",
+      location: { country: "us" },
+    });
+    expect(scrape.proxy).toBe("auto");
+  });
+});
