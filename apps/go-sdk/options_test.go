@@ -64,6 +64,28 @@ func TestScrapeOptionsPreservesStringFormats(t *testing.T) {
 	}
 }
 
+func TestScrapeOptionsSerializesVideoFormatMaxResolution(t *testing.T) {
+	payload, err := json.Marshal(ScrapeOptions{
+		FormatOptions: []interface{}{
+			VideoFormat{MaxResolution: VideoMaxResolution480p},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Marshal ScrapeOptions: %v", err)
+	}
+	if !strings.Contains(string(payload), `"formats":[{"type":"video","maxResolution":"480p"}]`) {
+		t.Fatalf("serialized video format = %s", payload)
+	}
+
+	payload, err = json.Marshal(ScrapeOptions{FormatOptions: []interface{}{VideoFormat{}}})
+	if err != nil {
+		t.Fatalf("Marshal ScrapeOptions: %v", err)
+	}
+	if !strings.Contains(string(payload), `"formats":[{"type":"video"}]`) {
+		t.Fatalf("serialized video format without cap = %s", payload)
+	}
+}
+
 func TestScrapeOptionsSerializesPDFParserPagesAndBlocks(t *testing.T) {
 	pages := true
 	blocks := true

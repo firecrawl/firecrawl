@@ -114,13 +114,67 @@ export function ensureNoV1Options(options: object | undefined, method: "crawl" |
   );
 }
 
+const UNREAD_WAIT_LIMITS = ["pollTimeout", "waitTimeout"];
+
+/** Throws on wait-limit names the waiters do not read, which would otherwise leave the wait unbounded. */
+export function ensureNoUnreadWaitLimit(options: object | undefined, method: "crawl" | "batchScrape"): void {
+  if (!options) return;
+  const found = UNREAD_WAIT_LIMITS.filter((key) => (options as Record<string, unknown>)[key] != null);
+  if (found.length === 0) return;
+  throw new Error(`${method}: ${found.join(", ")} is not an option; set timeout, in seconds, to limit the wait`);
+}
+
 export function ensureValidScrapeOptions(options?: ScrapeOptions): void {
   if (!options) return;
   if (options.timeout != null && options.timeout <= 0) {
     throw new Error("timeout must be positive");
   }
-  if (options.waitFor != null && options.waitFor < 0) {
-    throw new Error("waitFor must be non-negative");
+  if (options.waitFor != null) {
+    if (typeof options.waitFor === "number") {
+      if (!Number.isFinite(options.waitFor) || !Number.isInteger(options.waitFor)) {
+        throw new Error("waitFor must be an integer");
+      }
+      if (options.waitFor < 0) {
+        throw new Error("waitFor must be non-negative");
+      }
+      if (options.waitFor > 60_000) {
+        throw new Error("waitFor must be at most 60000 milliseconds");
+      }
+    } else if (typeof options.waitFor === "string") {
+      const trimmed = options.waitFor.trim();
+      if (trimmed.length === 0) {
+        throw new Error("waitFor selector must not be empty");
+      }
+      if (trimmed.length > 2048) {
+        throw new Error("waitFor selector must be at most 2048 characters");
+      }
+      if (/^\d/.test(trimmed)) {
+        throw new Error("waitFor selector must be a valid CSS selector, not a numeric string");
+      }
+    }
+  }
+  if (options.viewport != null) {
+    const { width, height } = options.viewport;
+    if (!Number.isInteger(width) || width < 240 || width > 7680) {
+      throw new Error("viewport.width must be an integer between 240 and 7680");
+    }
+    if (!Number.isInteger(height) || height < 240 || height > 4320) {
+      throw new Error("viewport.height must be an integer between 240 and 4320");
+    }
+  }
+  if (
+    options.colorScheme != null &&
+    options.colorScheme !== "light" &&
+    options.colorScheme !== "dark"
+  ) {
+    throw new Error("colorScheme must be 'light' or 'dark'");
+  }
+  if (
+    options.includeFrames != null &&
+    options.includeFrames !== "auto" &&
+    typeof options.includeFrames !== "boolean"
+  ) {
+    throw new Error("includeFrames must be 'auto' or a boolean");
   }
   ensureValidFormats(options.formats);
 }
@@ -224,6 +278,21 @@ export function ensureValidParseOptions(options?: ParseOptions): void {
   }
   if (raw.mobile !== undefined) {
     throw new Error("parse does not support mobile rendering");
+  }
+  if (raw.viewport !== undefined) {
+    throw new Error("parse does not support viewport overrides");
+  }
+  if (raw.colorScheme !== undefined) {
+    throw new Error("parse does not support colorScheme overrides");
+  }
+  if (raw.dismissCookies) {
+    throw new Error("parse does not support dismissCookies");
+  }
+  if (raw.dismissPopups) {
+    throw new Error("parse does not support dismissPopups");
+  }
+  if (raw.includeFrames !== undefined) {
+    throw new Error("parse does not support includeFrames");
   }
   if (
     raw.maxAge !== undefined ||

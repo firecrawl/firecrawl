@@ -1,4 +1,4 @@
-import type { ZodTypeAny } from "zod";
+import type { AnyZodSchema } from "../utils/zodSchemaToJson";
 // Public types for Firecrawl JS/TS SDK v2 (camelCase only)
 
 export type FormatString =
@@ -30,7 +30,7 @@ export interface Format {
 export interface JsonFormat extends Format {
   type: "json";
   prompt?: string;
-  schema?: Record<string, unknown> | ZodTypeAny;
+  schema?: Record<string, unknown> | AnyZodSchema;
   /** @deprecated Use the top-level `checkPromptInjection` scrape option. */
   checkPromptInjection?: boolean;
 }
@@ -50,7 +50,7 @@ export interface ChangeTrackingFormat extends Format {
    * auto-converted to JSON Schema by the SDK before being sent — see
    * `utils/validation.ts`.
    */
-  schema?: Record<string, unknown> | ZodTypeAny;
+  schema?: Record<string, unknown> | AnyZodSchema;
   prompt?: string;
   tag?: string;
 }
@@ -60,6 +60,22 @@ export interface AttributesFormat extends Format {
     selector: string;
     attribute: string;
   }>;
+}
+
+export type VideoMaxResolution =
+  | "144p"
+  | "240p"
+  | "360p"
+  | "480p"
+  | "720p"
+  | "1080p"
+  | "1440p"
+  | "2160p";
+
+export interface VideoFormat {
+  type: "video";
+  /** Caps the rendition height; omit it for best quality. */
+  maxResolution?: VideoMaxResolution;
 }
 
 export interface QuestionFormat {
@@ -86,6 +102,7 @@ export type FormatOption =
   | ChangeTrackingFormat
   | ScreenshotFormat
   | AttributesFormat
+  | VideoFormat
   | QuestionFormat
   | HighlightsFormat
   | QueryFormat;
@@ -251,6 +268,15 @@ export interface PdfPageBlocks {
   items: PdfBlockItem[];
 }
 
+export interface Viewport {
+  width: number;
+  height: number;
+}
+
+export type ColorScheme = "light" | "dark";
+
+export type IncludeFrames = "auto" | boolean;
+
 export interface ScrapeOptions {
   formats?: FormatOption[];
   headers?: Record<string, string>;
@@ -258,8 +284,13 @@ export interface ScrapeOptions {
   excludeTags?: string[];
   onlyMainContent?: boolean;
   timeout?: number;
-  waitFor?: number;
+  waitFor?: number | string;
   mobile?: boolean;
+  viewport?: Viewport;
+  colorScheme?: ColorScheme;
+  dismissCookies?: boolean;
+  dismissPopups?: boolean;
+  includeFrames?: IncludeFrames;
   parsers?: Array<string | PDFParser | ImageParser>;
   actions?: ActionOption[];
   location?: LocationConfig;
@@ -370,6 +401,11 @@ export type ParseOptions = Omit<
   | "formats"
   | "waitFor"
   | "mobile"
+  | "viewport"
+  | "colorScheme"
+  | "dismissCookies"
+  | "dismissPopups"
+  | "includeFrames"
   | "actions"
   | "location"
   | "maxAge"
@@ -561,7 +597,8 @@ export interface ProductPrice {
 }
 
 export interface ProductAvailability {
-  inStock: boolean;
+  /** null when the page doesn't state stock. */
+  inStock: boolean | null;
   text?: string;
 }
 
@@ -924,6 +961,24 @@ export interface SkillCard {
   similarity?: number;
 }
 
+export type SearchAdditionalResultType =
+  | "person"
+  | "company"
+  | "stock"
+  | "jobs"
+  | "paper"
+  | "vertical";
+
+export interface SearchAdditionalResult {
+  type: SearchAdditionalResultType;
+  url?: string;
+  title?: string;
+  summary?: string;
+  attribution?: string | null;
+  asOf?: string | null;
+  data: Record<string, unknown>;
+}
+
 export interface SearchData {
   agent_hints?: string[];
   warning?: string;
@@ -932,6 +987,7 @@ export interface SearchData {
   images?: Array<SearchResultImages | Document>;
   tools?: DiscoveredTool[];
   skills?: SkillCard[];
+  additionalResults?: SearchAdditionalResult[];
 }
 
 /** A complete tool contract returned by semantic or contextual discovery. */
@@ -1089,6 +1145,10 @@ export interface CategoryOption {
 
 export interface SearchRequest {
   query: string;
+  /** `instant` (default) is the standard rate; `ultra` also calls paid sources, up to 20 credits a search. */
+  lane?: "instant" | "ultra";
+  /** @deprecated Use `lane`. */
+  enrichment?: boolean;
   /** Include domain-matched tools in tools alongside semantic matches. */
   domainTools?: boolean;
   /** Compact by default; summary adds metadata, full includes contracts. */
@@ -1162,6 +1222,10 @@ export interface CrawlOptions {
 export interface CrawlResponse {
   id: string;
   url: string;
+  /** Options generated from `prompt`, returned only when the crawl was started with one. */
+  promptGeneratedOptions?: Record<string, unknown>;
+  /** Options the crawl runs with after the generated ones are applied, returned only with `prompt`. */
+  finalCrawlerOptions?: Record<string, unknown>;
 }
 
 export interface CrawlJob {
@@ -2103,7 +2167,7 @@ export interface AgentOptions {
 
 export interface ConcurrencyCheck {
   concurrency: number;
-  maxConcurrency: number;
+  maxConcurrency: number | null;
 }
 
 export interface CreditUsage {
@@ -2253,7 +2317,7 @@ export interface QueueStatusResponse {
   jobsInQueue: number;
   activeJobsInQueue: number;
   waitingJobsInQueue: number;
-  maxConcurrency: number;
+  maxConcurrency: number | null;
   mostRecentSuccess: string | null;
 }
 

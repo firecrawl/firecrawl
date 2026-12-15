@@ -20,6 +20,7 @@ use Firecrawl\Models\QueryFormat;
 use Firecrawl\Models\QuestionFormat;
 use Firecrawl\Models\ScrapeOptions;
 use Firecrawl\Models\SearchOptions;
+use Firecrawl\Models\VideoFormat;
 use Firecrawl\Models\Monitor;
 use Firecrawl\Models\MonitorCheck;
 
@@ -207,9 +208,48 @@ it('hydrates product into Product model in Document', function (): void {
     // Availability is always present, even when omitted from the payload.
     $v2 = $product->getVariants()[1];
     expect($v2['values'])->toBe(['color' => 'blue', 'size' => '42', 'limited' => true]);
-    expect($v2['availability'])->toBe(['inStock' => false]);
+    expect($v2['availability'])->toBe(['inStock' => null]);
     expect(array_key_exists('sale', $v2))->toBeFalse();
     expect(array_key_exists('price', $v2))->toBeFalse();
+});
+
+it('keeps unknown product inStock as null', function (array $availability, ?bool $expected): void {
+    $doc = Document::fromArray([
+        'product' => [
+            'title' => 'Widget',
+            'url' => 'https://example.com/widget',
+            'variants' => [['title' => 'Default', 'availability' => $availability]],
+        ],
+    ]);
+
+    expect($doc->getProduct()->getVariants()[0]['availability']['inStock'])->toBe($expected);
+})->with([
+    'true' => [['inStock' => true, 'text' => 'In stock'], true],
+    'false' => [['inStock' => false, 'text' => 'Sold out'], false],
+    'null' => [['inStock' => null], null],
+    'missing' => [['text' => 'Call for availability'], null],
+]);
+
+it('round-trips product variant identifiers and unknown stock', function (): void {
+    $fixture = [
+        'sku' => 'SKU-1',
+        'gtin' => '00012345678905',
+        'mpn' => 'MPN-1',
+        'condition' => 'refurbished',
+        'availability' => ['inStock' => null],
+    ];
+    $product = Product::fromArray([
+        'title' => 'Widget',
+        'url' => 'https://example.com/widget',
+        'variants' => [$fixture, ['condition' => 'open-box'], []],
+    ]);
+
+    [$variant, $unknown, $bare] = $product->getVariants();
+    expect($variant)->toBe($fixture);
+    expect($unknown['condition'])->toBe('open-box');
+    foreach (['gtin', 'mpn', 'condition'] as $key) {
+        expect(array_key_exists($key, $bare))->toBeFalse();
+    }
 });
 
 it('returns null product when absent in Document', function (): void {
@@ -472,6 +512,21 @@ it('serializes question and highlights formats in ScrapeOptions', function (): v
         ],
     ]);
 });
+
+it('serializes video format maxResolution in ScrapeOptions', function (): void {
+    $options = ScrapeOptions::with(
+        formats: [VideoFormat::with(VideoFormat::RESOLUTION_480P), VideoFormat::with()],
+    );
+
+    expect($options->toArray()['formats'])->toBe([
+        ['type' => 'video', 'maxResolution' => '480p'],
+        ['type' => 'video'],
+    ]);
+});
+
+it('rejects invalid video maxResolution', function (): void {
+    VideoFormat::with('500p');
+})->throws(InvalidArgumentException::class);
 
 it('rejects invalid query format mode', function (): void {
     QueryFormat::with('What is Firecrawl?', 'quoted');

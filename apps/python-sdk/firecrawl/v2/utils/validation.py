@@ -3,7 +3,7 @@ Shared validation functions for Firecrawl v2 API.
 """
 
 from typing import Optional, Dict, Any, List
-from ..types import ScrapeOptions, ScrapeFormats
+from ..types import ScrapeOptions, ScrapeFormats, VideoFormat
 
 
 def _convert_format_string(format_str: str) -> str:
@@ -466,6 +466,18 @@ def _validate_query_format(format_obj: Any) -> Dict[str, Any]:
     return format_obj
 
 
+def _normalize_video_format(format_obj: Dict[str, Any]) -> Dict[str, Any]:
+    """Prepare a video format object, sending a validated max_resolution as maxResolution."""
+    max_resolution = format_obj.get("max_resolution", format_obj.get("maxResolution"))
+    normalized = {
+        k: v for k, v in format_obj.items() if k not in ("max_resolution", "maxResolution")
+    }
+    normalized["type"] = "video"
+    if max_resolution is not None:
+        normalized["maxResolution"] = VideoFormat(max_resolution=max_resolution).max_resolution
+    return normalized
+
+
 def _validate_question_format(format_obj: Any) -> Dict[str, Any]:
     """Validate and prepare question format object."""
     if not isinstance(format_obj, dict):
@@ -509,9 +521,33 @@ def validate_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Scrape
         raise ValueError("Timeout must be positive")
     
     # Validate wait_for
-    if options.wait_for is not None and options.wait_for < 0:
-        raise ValueError("wait_for must be non-negative")
-    
+    if options.wait_for is not None:
+        if isinstance(options.wait_for, bool):
+            raise ValueError("wait_for must be an integer or CSS selector string")
+        if isinstance(options.wait_for, int):
+            if options.wait_for < 0:
+                raise ValueError("wait_for must be non-negative")
+            if options.wait_for > 60000:
+                raise ValueError("wait_for must be at most 60000 milliseconds")
+        elif isinstance(options.wait_for, str):
+            trimmed = options.wait_for.strip()
+            if len(trimmed) == 0:
+                raise ValueError("wait_for selector must not be empty")
+            if len(trimmed) > 2048:
+                raise ValueError("wait_for selector must be at most 2048 characters")
+            if trimmed[0].isdigit():
+                raise ValueError("wait_for selector must be a valid CSS selector, not a numeric string")
+
+    # Validate viewport
+    if options.viewport is not None:
+        vp = options.viewport.model_dump() if hasattr(options.viewport, "model_dump") else options.viewport
+        width = vp.get("width") if isinstance(vp, dict) else None
+        height = vp.get("height") if isinstance(vp, dict) else None
+        if not isinstance(width, int) or isinstance(width, bool) or width < 240 or width > 7680:
+            raise ValueError("viewport.width must be an integer between 240 and 7680")
+        if not isinstance(height, int) or isinstance(height, bool) or height < 240 or height > 4320:
+            raise ValueError("viewport.height must be an integer between 240 and 4320")
+
     return options
 
 
@@ -560,6 +596,10 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
         "exclude_tags": "excludeTags",
         "only_main_content": "onlyMainContent",
         "wait_for": "waitFor",
+        "color_scheme": "colorScheme",
+        "dismiss_cookies": "dismissCookies",
+        "dismiss_popups": "dismissPopups",
+        "include_frames": "includeFrames",
         "skip_tls_verification": "skipTlsVerification",
         "remove_base64_images": "removeBase64Images",
         "fast_mode": "fastMode",
@@ -637,6 +677,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_highlights_format(fmt))
                                 elif fmt_type == 'query':
                                     converted_formats.append(_validate_query_format(fmt))
+                                elif fmt_type == 'video':
+                                    converted_formats.append(_normalize_video_format(fmt))
                                 elif fmt_type == 'screenshot':
                                     # Normalize screenshot options
                                     normalized = {**fmt, 'type': 'screenshot'}
@@ -660,6 +702,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'query':
                                     converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
+                                elif fmt.type == 'video':
+                                    converted_formats.append(_normalize_video_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type in ('changeTracking', 'change_tracking'):
                                     data = fmt.model_dump(exclude_none=True)
                                     data['type'] = _convert_format_string(data.get('type', fmt.type))
@@ -710,6 +754,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(_validate_highlights_format(fmt))
                             elif fmt_type == 'query':
                                 converted_formats.append(_validate_query_format(fmt))
+                            elif fmt_type == 'video':
+                                converted_formats.append(_normalize_video_format(fmt))
                             elif fmt_type == 'screenshot':
                                 normalized = {**fmt, 'type': 'screenshot'}
                                 if 'full_page' in normalized:
@@ -741,6 +787,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(normalized)
                             elif fmt.type == 'query':
                                 converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
+                            elif fmt.type == 'video':
+                                converted_formats.append(_normalize_video_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type in ('changeTracking', 'change_tracking'):
                                 data = fmt.model_dump(exclude_none=True)
                                 data['type'] = _convert_format_string(data.get('type', fmt.type))
