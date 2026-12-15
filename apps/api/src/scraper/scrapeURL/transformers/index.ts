@@ -2,7 +2,7 @@ import { parseMarkdown } from "../../../lib/html-to-markdown";
 import type { Meta } from "..";
 import type { Document } from "../../../controllers/v2/types";
 import { htmlTransform } from "../lib/removeUnwantedElements";
-import { extractLinks } from "../lib/extractLinks";
+import { extractLinks, extractLinksWithText } from "../lib/extractLinks";
 import { isMarkdownContentType } from "../lib/extractLinksFromMarkdown";
 import { extractImages } from "../lib/extractImages";
 import { extractMetadata } from "../lib/extractMetadata";
@@ -14,6 +14,8 @@ import {
 import { performQuery } from "./query";
 import { removeBase64Images } from "./removeBase64Images";
 import { performAttributes } from "./performAttributes";
+import { performContacts } from "./performContacts";
+import { performParse } from "./performParse";
 import { performPromptInjectionGuard } from "./promptInjectionGuard";
 import { hasFormatOfType } from "../../../lib/format-utils";
 import { scrapeHooks, toScrapeMeta } from "../hooks";
@@ -289,14 +291,31 @@ async function deriveLinksFromHTML(
     return document;
   }
 
+  const includeLinkText = meta.options.formats.some(
+    format => format.type === "links" && format.includeText === true,
+  );
+  const baseUrl =
+    document.metadata.url ??
+    document.metadata.sourceURL ??
+    meta.rewrittenUrl ??
+    meta.url;
+
+  if (includeLinkText) {
+    const linksWithText = extractLinksWithText(
+      source,
+      baseUrl,
+      document.metadata.contentType,
+    );
+    document.links = linksWithText.map(link => link.url);
+    document.linksWithText = linksWithText;
+    return document;
+  }
+
   // Engines that carry markdown natively (exchange) put synthetic metadata in
   // rawHtml, so the markdown field is the only place their links live.
   document.links = await extractLinks(
     source,
-    document.metadata.url ??
-      document.metadata.sourceURL ??
-      meta.rewrittenUrl ??
-      meta.url,
+    baseUrl,
     document.metadata.contentType,
   );
 
@@ -333,7 +352,13 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
   const hasRawBase64 = hasFormatOfType(meta.options.formats, "rawBase64");
   const hasHtml = hasFormatOfType(meta.options.formats, "html");
   const hasLinks = hasFormatOfType(meta.options.formats, "links");
+  const hasLinksWithText = meta.options.formats.some(
+    format => format.type === "links" && format.includeText === true,
+  );
   const hasImages = hasFormatOfType(meta.options.formats, "images");
+  const hasEmails = hasFormatOfType(meta.options.formats, "emails");
+  const hasPhoneNumbers = hasFormatOfType(meta.options.formats, "phoneNumbers");
+  const hasParse = hasFormatOfType(meta.options.formats, "parse");
   const hasJson = hasFormatOfType(meta.options.formats, "json");
   const hasScreenshot = hasFormatOfType(meta.options.formats, "screenshot");
   const hasSummary = hasFormatOfType(meta.options.formats, "summary");
@@ -398,6 +423,17 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
     );
   }
 
+  if (!hasLinksWithText && document.linksWithText !== undefined) {
+    meta.logger.warn(
+      "Removed linksWithText from Document because links.includeText wasn't requested -- this is wasteful and indicates a bug.",
+    );
+    delete document.linksWithText;
+  } else if (hasLinksWithText && document.linksWithText === undefined) {
+    meta.logger.warn(
+      "Request had format: links with includeText, but there was no linksWithText field in the result.",
+    );
+  }
+
   if (!hasImages && document.images !== undefined) {
     meta.logger.warn(
       "Removed images from Document because it wasn't in formats -- this is wasteful and indicates a bug.",
@@ -408,6 +444,39 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
     meta.logger.warn(
       "Request had format: images, but there was no images field in the result.",
       { hasImages, hasImagesField: document.images !== undefined },
+    );
+  }
+
+  if (!hasEmails && document.emails !== undefined) {
+    meta.logger.warn(
+      "Removed emails from Document because it wasn't in formats -- this is wasteful and indicates a bug.",
+    );
+    delete document.emails;
+  } else if (hasEmails && document.emails === undefined) {
+    meta.logger.warn(
+      "Request had format: emails, but there was no emails field in the result.",
+    );
+  }
+
+  if (!hasPhoneNumbers && document.phoneNumbers !== undefined) {
+    meta.logger.warn(
+      "Removed phoneNumbers from Document because it wasn't in formats -- this is wasteful and indicates a bug.",
+    );
+    delete document.phoneNumbers;
+  } else if (hasPhoneNumbers && document.phoneNumbers === undefined) {
+    meta.logger.warn(
+      "Request had format: phoneNumbers, but there was no phoneNumbers field in the result.",
+    );
+  }
+
+  if (!hasParse && document.parsed !== undefined) {
+    meta.logger.warn(
+      "Removed parsed from Document because it wasn't in formats -- this is wasteful and indicates a bug.",
+    );
+    delete document.parsed;
+  } else if (hasParse && document.parsed === undefined) {
+    meta.logger.warn(
+      "Request had format: parse, but there was no parsed field in the result.",
     );
   }
 
@@ -542,6 +611,8 @@ const transformerStack: Array<TransformerStep> = [
   performSummary,
   performQuery,
   performAttributes,
+  performParse,
+  performContacts,
   { hook: "scrape.document.extracted" },
   applyMarkdownOptions,
   removeBase64Images,

@@ -355,6 +355,36 @@ describe("V2 Types Validation", () => {
       }
     });
 
+    it("should accept parse, emails, phoneNumbers, and links with includeText", () => {
+      const input: ScrapeRequestInput = {
+        url: "https://example.com",
+        formats: [
+          {
+            type: "parse",
+            rules: {
+              title: "h1",
+              heroHref: "a.hero@href",
+              items: {
+                selector: ".card",
+                type: "list",
+                output: { name: "h2", url: "a@href" },
+              },
+            },
+          },
+          "emails",
+          "phoneNumbers",
+          { type: "links", includeText: true },
+        ],
+      };
+
+      const result = scrapeRequestSchema.parse(input);
+      expect(result.formats).toHaveLength(4);
+      expect(result.formats[0].type).toBe("parse");
+      expect(result.formats[1].type).toBe("emails");
+      expect(result.formats[2].type).toBe("phoneNumbers");
+      expect(result.formats[3]).toEqual({ type: "links", includeText: true });
+    });
+
     it("should reject invalid URL", () => {
       const input = {
         url: "not-a-url",

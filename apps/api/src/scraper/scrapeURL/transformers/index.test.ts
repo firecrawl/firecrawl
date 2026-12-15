@@ -126,6 +126,250 @@ describe("executeTransformers", () => {
     expect(document.rawHtml).toBe("<p>field: Sch</p>");
   });
 
+  it("runs deterministic CSS parse rules, contacts, and links with includeText", async () => {
+    const html = `
+      <html>
+        <body>
+          <nav><a href="/nav">Navigation</a></nav>
+          <main>
+            <h1>Acme Corp</h1>
+            <a class="cta" href="/contact">Contact Us</a>
+            <a href="mailto:hello@acme.com">hello@acme.com</a>
+            <a href="tel:+1-415-555-0199">(415) 555-0199</a>
+            <p>Also reach +44 (0) 20 7946 0958 or logo@2x.png.</p>
+            <div class="product" data-sku="A1">
+              <span class="name">Hammer</span>
+              <span class="price">$12</span>
+            </div>
+            <div class="product" data-sku="B2">
+              <span class="name">Wrench</span>
+            </div>
+          </main>
+        </body>
+      </html>
+    `;
+
+    const meta: Meta = {
+      id: "test-scrape-parse",
+      url: "https://acme.com/store",
+      ctx: { teamId: "test-team", zeroDataRetention: false },
+      state: {},
+      options: {
+        ...applyScrapeOptionsDefaults(
+          scrapeOptions.parse({
+            formats: [
+              {
+                type: "parse",
+                rules: {
+                  heading: "h1",
+                  ctaHref: "a.cta@href",
+                  missing: ".not-here",
+                  products: {
+                    selector: ".product",
+                    type: "list",
+                    output: {
+                      sku: ":scope@data-sku",
+                      name: ".name",
+                      price: ".price",
+                    },
+                  },
+                },
+              },
+              "emails",
+              "phoneNumbers",
+              { type: "links", includeText: true },
+            ],
+            onlyMainContent: true,
+          }),
+        ),
+      },
+      internalOptions: { teamId: "test-team", orgId: null },
+      logger: createLogger({ silent: true }),
+      abort: new AbortManager(),
+      featureFlags: new Set(),
+      mock: null,
+      imageOcrEnabled: async () => false,
+      pdfPrefetch: undefined,
+      documentPrefetch: undefined,
+      imagePrefetch: undefined,
+      fetchPrefetch: undefined,
+      costTracking: new CostTracking(),
+      threatDecisions: [],
+    };
+
+    const document = await executeTransformers(meta, {
+      rawHtml: html,
+      metadata: {
+        sourceURL: "https://acme.com/store",
+        url: "https://acme.com/store",
+        statusCode: 200,
+        contentType: "text/html; charset=utf-8",
+        proxyUsed: "basic",
+      },
+    });
+
+    expect(document.parsed).toEqual({
+      heading: "Acme Corp",
+      ctaHref: "https://acme.com/contact",
+      missing: null,
+      products: [
+        { sku: "A1", name: "Hammer", price: "$12" },
+        { sku: "B2", name: "Wrench", price: null },
+      ],
+    });
+    expect(document.emails).toEqual(["hello@acme.com"]);
+    expect(document.phoneNumbers).toEqual(["+14155550199", "+442079460958"]);
+    expect(document.links).toEqual([
+      "https://acme.com/contact",
+      "mailto:hello@acme.com",
+      "tel:+1-415-555-0199",
+    ]);
+    expect(document.linksWithText).toEqual([
+      { url: "https://acme.com/contact", text: "Contact Us" },
+      { url: "mailto:hello@acme.com", text: "hello@acme.com" },
+      { url: "tel:+1-415-555-0199", text: "(415) 555-0199" },
+    ]);
+    expect(document.html).toBeUndefined();
+    expect(document.markdown).toBeUndefined();
+    expect(meta.costTracking.toJSON().calls).toEqual([]);
+    expect(meta.costTracking.toJSON().totalCost).toBe(0);
+  });
+
+  it("keeps plain links format backwards-compatible without linksWithText", async () => {
+    const meta: Meta = {
+      id: "test-scrape-links-plain",
+      url: "https://acme.com/",
+      ctx: { teamId: "test-team", zeroDataRetention: false },
+      state: {},
+      options: {
+        ...applyScrapeOptionsDefaults(
+          scrapeOptions.parse({
+            formats: ["links"],
+            onlyMainContent: false,
+          }),
+        ),
+      },
+      internalOptions: { teamId: "test-team", orgId: null },
+      logger: createLogger({ silent: true }),
+      abort: new AbortManager(),
+      featureFlags: new Set(),
+      mock: null,
+      imageOcrEnabled: async () => false,
+      pdfPrefetch: undefined,
+      documentPrefetch: undefined,
+      imagePrefetch: undefined,
+      fetchPrefetch: undefined,
+      costTracking: new CostTracking(),
+      threatDecisions: [],
+    };
+
+    const document = await executeTransformers(meta, {
+      rawHtml: '<html><body><a href="/docs">Docs</a></body></html>',
+      metadata: {
+        sourceURL: "https://acme.com/",
+        url: "https://acme.com/",
+        statusCode: 200,
+        contentType: "text/html; charset=utf-8",
+        proxyUsed: "basic",
+      },
+    });
+
+    expect(document.links).toEqual(["https://acme.com/docs"]);
+    expect(document.linksWithText).toBeUndefined();
+    expect(document.emails).toBeUndefined();
+    expect(document.phoneNumbers).toBeUndefined();
+    expect(document.parsed).toBeUndefined();
+  });
+
+  it("extracts contacts from raw text/markdown even when markdown format is also requested", async () => {
+    const meta: Meta = {
+      id: "test-scrape-md-contacts",
+      url: "https://acme.com/llms.txt",
+      ctx: { teamId: "test-team", zeroDataRetention: false },
+      state: {},
+      options: {
+        ...applyScrapeOptionsDefaults(
+          scrapeOptions.parse({
+            formats: ["markdown", "emails", "phoneNumbers"],
+            onlyMainContent: false,
+          }),
+        ),
+      },
+      internalOptions: { teamId: "test-team", orgId: null },
+      logger: createLogger({ silent: true }),
+      abort: new AbortManager(),
+      featureFlags: new Set(),
+      mock: null,
+      imageOcrEnabled: async () => false,
+      pdfPrefetch: undefined,
+      documentPrefetch: undefined,
+      imagePrefetch: undefined,
+      fetchPrefetch: undefined,
+      costTracking: new CostTracking(),
+      threatDecisions: [],
+    };
+
+    const document = await executeTransformers(meta, {
+      rawHtml:
+        "Reach <sales@acme.com>, john_doe@acme.com, [UK](tel:+44%2020%207946%200958), or <tel:+14155550199>.",
+      metadata: {
+        sourceURL: "https://acme.com/llms.txt",
+        url: "https://acme.com/llms.txt",
+        statusCode: 200,
+        contentType: "text/markdown; charset=utf-8",
+        proxyUsed: "basic",
+      },
+    });
+
+    expect(document.emails).toEqual(["sales@acme.com", "john_doe@acme.com"]);
+    expect(document.phoneNumbers).toEqual(["+442079460958", "+14155550199"]);
+  });
+
+  it("extracts contacts from engine-delivered native markdown when rawHtml is a synthetic HTML wrapper", async () => {
+    const meta: Meta = {
+      id: "test-scrape-native-md-contacts",
+      url: "https://acme.com/profile",
+      ctx: { teamId: "test-team", zeroDataRetention: false },
+      state: {},
+      options: {
+        ...applyScrapeOptionsDefaults(
+          scrapeOptions.parse({
+            formats: ["markdown", "emails", "phoneNumbers"],
+            onlyMainContent: false,
+          }),
+        ),
+      },
+      internalOptions: { teamId: "test-team", orgId: null },
+      logger: createLogger({ silent: true }),
+      abort: new AbortManager(),
+      featureFlags: new Set(),
+      mock: null,
+      imageOcrEnabled: async () => false,
+      pdfPrefetch: undefined,
+      documentPrefetch: undefined,
+      imagePrefetch: undefined,
+      fetchPrefetch: undefined,
+      costTracking: new CostTracking(),
+      threatDecisions: [],
+    };
+
+    const document = await executeTransformers(meta, {
+      rawHtml:
+        "<html><head><title>Acme</title></head><body><h1>Acme</h1></body></html>",
+      markdown: String.raw`Contact jane\_smith@acme.com or +1 (415) 555-0199.`,
+      metadata: {
+        sourceURL: "https://acme.com/profile",
+        url: "https://acme.com/profile",
+        statusCode: 200,
+        contentType: "text/markdown; charset=utf-8",
+        proxyUsed: "basic",
+      },
+    });
+
+    expect(document.emails).toEqual(["jane_smith@acme.com"]);
+    expect(document.phoneNumbers).toEqual(["+14155550199"]);
+  });
+
   it("sets markdownSource=html-conversion and enriches metadata from full rawHtml before main-content filtering", async () => {
     const meta: Meta = {
       id: "test-scrape-html-meta",
