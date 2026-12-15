@@ -16,14 +16,14 @@ export function isMarkdownContentType(contentType?: string): boolean {
 
 const IMAGE = /!\[[^\]]*\]\([^)]*\)/g;
 const INLINE_LINK =
-  /\[[^\]]*\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+["'][^"']*["'])?\s*\)/g;
+  /\[([^\]]*)\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+["'][^"']*["'])?\s*\)/g;
 const REFERENCE_DEFINITION = /^[ \t]{0,3}\[[^\]]+\]:[ \t]*(<[^>]+>|\S+)/gm;
 const AUTOLINK = /<((?:https?:\/\/|mailto:)[^>\s]+)>/g;
 const BARE_URL = /(?:^|[\s(<])(https?:\/\/[^\s<>"'`)\]]+)/g;
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 
 /** Blanks out fenced blocks and inline code spans. */
-function stripCode(text: string): string {
+export function stripMarkdownCode(text: string): string {
   const out: Array<string> = [];
   let fence: string | null = null;
 
@@ -86,33 +86,53 @@ function resolve(
   }
 }
 
+export type LinkWithText = {
+  url: string;
+  text: string;
+};
+
+/** Extracts links with anchor text from a markdown or plaintext body, excluding images. */
+export function extractLinksWithTextFromMarkdown(
+  text: string,
+  baseUrl: string,
+): Array<LinkWithText> {
+  const body = stripMarkdownCode(text).replaceAll(IMAGE, " ");
+  const linksByUrl = new Map<string, string>();
+
+  const record = (href: string, label: string, trimPunctuation = false) => {
+    const resolved = resolve(href, baseUrl, trimPunctuation);
+    if (!resolved) {
+      return;
+    }
+    const normalizedLabel = label.replaceAll(/\s+/g, " ").trim();
+    const existing = linksByUrl.get(resolved);
+    if (existing === undefined) {
+      linksByUrl.set(resolved, normalizedLabel);
+    } else if (existing === "" && normalizedLabel !== "") {
+      linksByUrl.set(resolved, normalizedLabel);
+    }
+  };
+
+  for (const match of body.matchAll(INLINE_LINK)) {
+    record(match[2], match[1]);
+  }
+  for (const match of body.matchAll(REFERENCE_DEFINITION)) {
+    record(match[1], "");
+  }
+  for (const match of body.matchAll(AUTOLINK)) {
+    record(match[1], "");
+  }
+  for (const match of body.matchAll(BARE_URL)) {
+    record(match[1], "", true);
+  }
+
+  return Array.from(linksByUrl, ([url, linkText]) => ({ url, text: linkText }));
+}
+
 /** Extracts links from a markdown or plaintext body, excluding images. */
 export function extractLinksFromMarkdown(
   text: string,
   baseUrl: string,
 ): Array<string> {
-  const body = stripCode(text).replaceAll(IMAGE, " ");
-  const links: Array<string> = [];
-
-  const push = (href: string, trimPunctuation = false) => {
-    const resolved = resolve(href, baseUrl, trimPunctuation);
-    if (resolved) {
-      links.push(resolved);
-    }
-  };
-
-  for (const match of body.matchAll(INLINE_LINK)) {
-    push(match[1]);
-  }
-  for (const match of body.matchAll(REFERENCE_DEFINITION)) {
-    push(match[1]);
-  }
-  for (const match of body.matchAll(AUTOLINK)) {
-    push(match[1]);
-  }
-  for (const match of body.matchAll(BARE_URL)) {
-    push(match[1], true);
-  }
-
-  return [...new Set(links)];
+  return extractLinksWithTextFromMarkdown(text, baseUrl).map(link => link.url);
 }

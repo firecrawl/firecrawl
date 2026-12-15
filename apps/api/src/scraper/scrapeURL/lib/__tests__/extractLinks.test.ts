@@ -1,4 +1,4 @@
-import { extractLinks } from "../extractLinks";
+import { extractLinks, extractLinksWithText } from "../extractLinks";
 
 describe("extractLinks integration", () => {
   it("should resolve relative links with base href correctly", async () => {
@@ -60,5 +60,50 @@ describe("extractLinks integration", () => {
     `;
     const links = await extractLinks(html, "https://example.org/foo/bar");
     expect(links).toContain("https://example.org/foo/page.php");
+  });
+});
+
+describe("extractLinksWithText", () => {
+  it("resolves URLs, normalizes anchor text, and upgrades empty duplicates", () => {
+    const html = `
+      <html>
+        <head><base href="https://docs.example.org/v2/" /></head>
+        <body>
+          <a href="#top">Jump to top</a>
+          <a href="guide"></a>
+          <a href="guide">  Getting\n  Started </a>
+          <a href="guide">Duplicate Label</a>
+          <a href="/pricing">Pricing</a>
+          <a href="mailto:hello@example.org">Email Us</a>
+        </body>
+      </html>
+    `;
+
+    expect(
+      extractLinksWithText(html, "https://example.org/ignored/page"),
+    ).toEqual([
+      { url: "https://docs.example.org/v2/guide", text: "Getting Started" },
+      { url: "https://docs.example.org/pricing", text: "Pricing" },
+      { url: "mailto:hello@example.org", text: "Email Us" },
+    ]);
+  });
+
+  it("extracts links with anchor text from markdown content types", () => {
+    const md = `
+See [API Docs](/docs/api) and [API Docs](/docs/api) or <https://status.example.org>.
+Bare: https://blog.example.org/post.
+    `;
+
+    expect(
+      extractLinksWithText(
+        md,
+        "https://example.org/home",
+        "text/markdown; charset=utf-8",
+      ),
+    ).toEqual([
+      { url: "https://example.org/docs/api", text: "API Docs" },
+      { url: "https://status.example.org/", text: "" },
+      { url: "https://blog.example.org/post", text: "" },
+    ]);
   });
 });

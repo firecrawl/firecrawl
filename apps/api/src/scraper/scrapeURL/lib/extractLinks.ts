@@ -7,8 +7,10 @@ import {
 } from "@mendable/firecrawl-rs";
 import {
   extractLinksFromMarkdown,
+  extractLinksWithTextFromMarkdown,
   isMarkdownContentType,
 } from "./extractLinksFromMarkdown";
+import type { LinkWithText } from "./extractLinksFromMarkdown";
 
 function resolveUrlWithBaseHref(
   href: string,
@@ -103,4 +105,46 @@ export async function extractLinks(
   });
 
   return [...new Set(links)];
+}
+
+export type { LinkWithText };
+
+/**
+ * Extracts deduplicated resolved absolute links paired with their normalized
+ * anchor text labels. Preserves first-seen URL order and upgrades empty anchor
+ * text if a later anchor for the same URL carries visible text.
+ */
+export function extractLinksWithText(
+  html: string,
+  baseUrl: string,
+  contentType?: string,
+): Array<LinkWithText> {
+  if (isMarkdownContentType(contentType)) {
+    return extractLinksWithTextFromMarkdown(html, baseUrl);
+  }
+
+  const $ = load(html);
+  const baseHref = $("base[href]").first().attr("href") || "";
+  const linksByUrl = new Map<string, string>();
+
+  $("a").each((_, element) => {
+    let href = $(element).attr("href");
+    if (!href) {
+      return;
+    }
+    href = href.trim();
+    const resolvedUrl = resolveUrlWithBaseHref(href, baseUrl, baseHref);
+    if (!resolvedUrl) {
+      return;
+    }
+    const text = $(element).text().replaceAll(/\s+/g, " ").trim();
+    const existing = linksByUrl.get(resolvedUrl);
+    if (existing === undefined) {
+      linksByUrl.set(resolvedUrl, text);
+    } else if (existing === "" && text !== "") {
+      linksByUrl.set(resolvedUrl, text);
+    }
+  });
+
+  return Array.from(linksByUrl, ([url, text]) => ({ url, text }));
 }
