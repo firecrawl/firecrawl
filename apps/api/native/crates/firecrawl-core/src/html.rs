@@ -452,6 +452,19 @@ static CODE_ANCESTORS: LazyLock<Option<Selectors>> =
 static HEADING_ANCESTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile("h1, h2, h3, h4, h5, h6").ok());
 
+// Image galleries and lightboxes wrap content images in buttons; an alt text marks a content image.
+fn wraps_described_image(btn: &NodeRef) -> bool {
+  btn.select("img[alt]").is_ok_and(|mut imgs| {
+    imgs.any(|img| {
+      img
+        .attributes
+        .borrow()
+        .get("alt")
+        .is_some_and(|alt| !alt.trim().is_empty())
+    })
+  })
+}
+
 static PROTECTED_CONTENT_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
   Selectors::compile("main, article, [role=\"main\" i], .entry-content, .post-body").ok()
 });
@@ -1862,6 +1875,7 @@ fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
       || matches_self_or_descendant(btn, &HEADING_ANCESTORS)
       || is_heading_only_button
       || btn_len > 150
+      || wraps_described_image(node)
   });
 
   let body_total_len = body_non_ws_len(document);
@@ -3562,6 +3576,17 @@ mod tests {
       assert!(!out.contains(drop), "unexpected {drop:?} in {out:?}");
     }
     assert_eq!(out.matches("on Jan 1, 2026").count(), 1);
+
+    let gallery = r#"<html><body><main><div><button><img alt="Front photo" src="https://cdn.example.com/front.jpg"></button><button><img alt="" src="https://cdn.example.com/icon.svg">Close</button></div><p>Item details for this product.</p></main></body></html>"#;
+    let gallery_out = transform(gallery, true);
+    assert!(
+      gallery_out.contains("front.jpg"),
+      "expected gallery image in {gallery_out:?}"
+    );
+    assert!(
+      !gallery_out.contains("icon.svg"),
+      "unexpected icon button in {gallery_out:?}"
+    );
 
     let form_page = "<html><body><h2>Contact</h2><form><p>Fill out your name, email, and company details to contact support.</p></form></body></html>";
     assert!(transform(form_page, true).contains("Fill out your name"));
