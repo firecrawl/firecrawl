@@ -703,10 +703,16 @@ export const waitForRefineOpts = {
   path: ["waitFor"],
 };
 
+// Static-IP egress exists only on the basic tier; "auto" would retry blocked
+// pages through stealth exits outside the range the customer allowlisted.
 export const applyScrapeOptionsDefaults = <T extends ScrapeOptionsBase>(
   obj: T,
 ): T & { skipTlsVerification: boolean } => ({
   ...obj,
+  proxy:
+    obj.location?.country === "us-whitelist" && obj.proxy === "auto"
+      ? "basic"
+      : obj.proxy,
   skipTlsVerification: obj.skipTlsVerification ?? false,
 });
 
@@ -747,7 +753,7 @@ const extractTransformRequired = <T extends ScrapeOptionsBase>(obj: T): T => {
     result = { ...result, timeout: 60_000 };
   }
 
-  if (obj.proxy === "auto" && obj.timeout === 30_000) {
+  if (result.proxy === "auto" && obj.timeout === 30_000) {
     result = { ...result, timeout: 120_000 };
   }
 

@@ -468,3 +468,55 @@ describe("v2 request schema wiring", () => {
     ).toThrow(ZodError);
   });
 });
+
+describe("static-IP location proxy default", () => {
+  it("resolves proxy to basic for us-whitelist when proxy is unset or auto", () => {
+    const crawl = crawlRequestSchema.parse({
+      url: "https://example.com",
+      scrapeOptions: { location: { country: "us-whitelist" } },
+    });
+    expect(crawl.scrapeOptions.proxy).toBe("basic");
+
+    const scrape = scrapeRequestSchema.parse({
+      url: "https://example.com",
+      location: { country: "US-WHITELIST" },
+      proxy: "auto",
+    });
+    expect(scrape.proxy).toBe("basic");
+
+    const batch = batchScrapeRequestSchema.parse({
+      urls: ["https://example.com"],
+      location: { country: "us-whitelist" },
+    });
+    expect(batch.proxy).toBe("basic");
+
+    const search = searchRequestSchema.parse({
+      query: "firecrawl",
+      scrapeOptions: {
+        formats: ["markdown"],
+        location: { country: "us-whitelist" },
+      },
+    });
+    expect(search.scrapeOptions?.proxy).toBe("basic");
+  });
+
+  it("does not apply the auto-proxy timeout bump to us-whitelist", () => {
+    const crawl = crawlRequestSchema.parse({
+      url: "https://example.com",
+      scrapeOptions: {
+        location: { country: "us-whitelist" },
+        timeout: 30_000,
+      },
+    });
+    expect(crawl.scrapeOptions.proxy).toBe("basic");
+    expect(crawl.scrapeOptions.timeout).toBe(30_000);
+  });
+
+  it("keeps the auto default for other locations", () => {
+    const scrape = scrapeRequestSchema.parse({
+      url: "https://example.com",
+      location: { country: "us" },
+    });
+    expect(scrape.proxy).toBe("auto");
+  });
+});
