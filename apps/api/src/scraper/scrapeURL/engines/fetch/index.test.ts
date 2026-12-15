@@ -1,4 +1,16 @@
-import { decodeHtmlBuffer, META_CHARSET_PRESCAN_BYTES } from "./index";
+import { createLogger } from "winston";
+import {
+  decodeHtmlBuffer,
+  META_CHARSET_PRESCAN_BYTES,
+  scrapeURLWithFetch,
+} from "./index";
+import {
+  applyScrapeOptionsDefaults,
+  scrapeOptions,
+} from "../../../../controllers/v2/types";
+import { CostTracking } from "../../../../lib/cost-tracking";
+import { AbortManager } from "../../lib/abortManager";
+import type { Meta } from "../..";
 
 describe("decodeHtmlBuffer", () => {
   it("prefers the Content-Type header charset over a conflicting meta tag", () => {
@@ -230,5 +242,69 @@ describe("decodeHtmlBuffer", () => {
     expect(result.charset).toBeUndefined();
     expect(result.text.length).toBe(buf.length);
     expect(elapsedMs).toBeLessThan(500);
+  });
+});
+
+function makeFetchMockMeta(headers: Array<[string, string]>): Meta {
+  return {
+    id: "fetch-etag-test",
+    url: "https://example.com/page",
+    ctx: { teamId: "test-team", zeroDataRetention: false },
+    state: {},
+    options: applyScrapeOptionsDefaults(scrapeOptions.parse({})),
+    internalOptions: { teamId: "test-team", orgId: null },
+    logger: createLogger({ silent: true }),
+    abort: new AbortManager(),
+    featureFlags: new Set(),
+    mock: {
+      requests: [
+        {
+          time: 1,
+          options: {
+            url: "https://example.com/page",
+            method: "GET",
+            ignoreResponse: false,
+            ignoreFailure: false,
+            tryCount: 1,
+          },
+          result: {
+            url: "https://example.com/page",
+            body: "<html><body>Hello</body></html>",
+            status: 200,
+            headers,
+          },
+        },
+      ],
+      tracker: {},
+    },
+    imageOcrEnabled: async () => false,
+    pdfPrefetch: undefined,
+    documentPrefetch: undefined,
+    imagePrefetch: undefined,
+    fetchPrefetch: undefined,
+    costTracking: new CostTracking(),
+    threatDecisions: [],
+  };
+}
+
+describe("scrapeURLWithFetch ETag extraction", () => {
+  it("extracts trimmed ETag header case-insensitively", async () => {
+    const res = await scrapeURLWithFetch(
+      makeFetchMockMeta([
+        ["Content-Type", "text/html; charset=utf-8"],
+        ["ETag", '  W/"v42"  '],
+      ]),
+    );
+    expect(res.etag).toBe('W/"v42"');
+  });
+
+  it("omits etag when header is absent or blank", async () => {
+    const res = await scrapeURLWithFetch(
+      makeFetchMockMeta([
+        ["content-type", "text/html"],
+        ["etag", "   "],
+      ]),
+    );
+    expect(res.etag).toBeUndefined();
   });
 });
