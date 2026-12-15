@@ -48,6 +48,17 @@ export interface FetchedImageFileBuffer {
   contentType: string;
 }
 
+declare module "../../../service/hooks" {
+  interface ScrapeState {
+    /** Per-scrape in-memory image buffers handed off from deriveImagesFromHTML to a downstream file-hosting hook and cleared in executeTransformers' finally block. */
+    enrichedImageFiles?: Map<string, FetchedImageFileBuffer>;
+    /** Image URLs already attempted during enrichImages so a downstream file-hosting hook does not re-fetch failed URLs. */
+    enrichedImageAttemptedUrls?: Set<string>;
+    /** Set to true by a downstream scrape.document.final file-hosting hook when it handled enrich: ["file"] (including ZDR/lockdown suppression), suppressing IMAGE_FILE_UNCONFIGURED_WARNING. */
+    imageFileHostHandled?: boolean;
+  }
+}
+
 export type ImageFileUploader = (input: {
   url: string;
   bytes: Buffer;

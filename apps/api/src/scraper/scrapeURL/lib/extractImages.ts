@@ -521,7 +521,7 @@ export function extractImageCandidates(
     const htmlWidth = parsePositiveInt($el.attr("width")) ?? styleDims.width;
     const htmlHeight = parsePositiveInt($el.attr("height")) ?? styleDims.height;
 
-    const addImgUrl = (raw: string | undefined) => {
+    const addImgUrl = (raw: string | undefined, includeHtmlDims: boolean) => {
       const trimmed = raw?.trim();
       if (!trimmed) {
         return;
@@ -530,29 +530,37 @@ export function extractImageCandidates(
       if (!resolvedUrl) {
         return;
       }
-      upsert({
+      const candidate: ExtractedImageCandidate = {
         url: resolvedUrl,
         alt,
-        htmlWidth,
-        htmlHeight,
         source: "img",
         contextHints: buildContextHints($, element, resolvedUrl, baseUrl),
-      });
+      };
+      if (includeHtmlDims) {
+        if (htmlWidth !== undefined) {
+          candidate.htmlWidth = htmlWidth;
+        }
+        if (htmlHeight !== undefined) {
+          candidate.htmlHeight = htmlHeight;
+        }
+      }
+      upsert(candidate);
     };
 
-    addImgUrl($el.attr("src"));
-    addImgUrl($el.attr("data-src"));
-    addImgUrl($el.attr("data-lazy-src"));
+    addImgUrl($el.attr("src"), true);
+    addImgUrl($el.attr("data-src"), true);
+    addImgUrl($el.attr("data-lazy-src"), true);
 
+    // Do not copy <img> display width/height onto responsive srcset variants, whose natural sizes differ.
     const srcset = $el.attr("srcset");
     if (srcset) {
       for (const rawUrl of parseSrcsetUrls(srcset)) {
-        addImgUrl(rawUrl);
+        addImgUrl(rawUrl, false);
       }
     }
   });
 
-  // Extract from <picture> elements (inheriting alt/dimensions from sibling <img>)
+  // Extract from <picture> elements (inheriting alt/context from sibling <img>, not display dimensions)
   $("picture source").each((_, element) => {
     const $source = $(element);
     const srcset = $source.attr("srcset");
@@ -561,14 +569,6 @@ export function extractImageCandidates(
     }
     const $img = $source.parent("picture").find("img").first();
     const alt = $img.length > 0 ? normalizeAlt($img.attr("alt")) : null;
-    const styleDims =
-      $img.length > 0 ? parseStyleDimensions($img.attr("style")) : {};
-    const htmlWidth =
-      ($img.length > 0 ? parsePositiveInt($img.attr("width")) : undefined) ??
-      styleDims.width;
-    const htmlHeight =
-      ($img.length > 0 ? parsePositiveInt($img.attr("height")) : undefined) ??
-      styleDims.height;
     const contextElement = $img.length > 0 ? $img[0] : element;
 
     for (const rawUrl of parseSrcsetUrls(srcset)) {
@@ -583,8 +583,6 @@ export function extractImageCandidates(
       upsert({
         url: resolvedUrl,
         alt,
-        htmlWidth,
-        htmlHeight,
         source: "picture",
         contextHints: buildContextHints(
           $,

@@ -47,11 +47,7 @@ export interface Transform<Value, Info> {
  * Per-scrape scratch space created empty by the pipeline and passed to hooks.
  * Extensions may add optional fields through declaration merging.
  */
-export interface ScrapeState {
-  enrichedImageFiles?: Map<string, { bytes: Buffer; contentType: string }>;
-  enrichedImageAttemptedUrls?: Set<string>;
-  imageFileHostHandled?: boolean;
-}
+export interface ScrapeState {}
 
 /**
  * Per-map scratch space shared across map hooks for one map execution.

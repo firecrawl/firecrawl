@@ -2255,22 +2255,91 @@ export function dedupeVisualImages<T extends VisualDedupeItem>(
   }
 
   const clusters: Array<{ members: Array<{ item: T; index: number }> }> = [];
+  type Cluster = (typeof clusters)[number];
+  const byUrl = new Map<string, Cluster>();
+  const byContentHash = new Map<string, Cluster>();
+  const byCanonicalUrl = new Map<string, Array<Cluster>>();
+  const dHashClusters: Array<Cluster> = [];
 
   for (let index = 0; index < items.length; index++) {
     const item = items[index];
-    let matchedCluster: { members: Array<{ item: T; index: number }> } | null =
-      null;
+    const candidates = new Set<Cluster>();
+
+    const exactUrlCluster = byUrl.get(item.url);
+    if (exactUrlCluster) {
+      candidates.add(exactUrlCluster);
+    }
+    const contentHash = item.fingerprint?.contentHash;
+    if (contentHash) {
+      const hashCluster = byContentHash.get(contentHash);
+      if (hashCluster) {
+        candidates.add(hashCluster);
+      }
+    }
+    const canonical = canonicalizeResizeUrl(item.url);
+    if (canonical) {
+      const canonicalMatches = byCanonicalUrl.get(canonical);
+      if (canonicalMatches) {
+        for (const c of canonicalMatches) {
+          candidates.add(c);
+        }
+      }
+    }
+    if (item.fingerprint?.dHash !== undefined) {
+      for (const c of dHashClusters) {
+        candidates.add(c);
+      }
+    }
+
     // Complete-linkage clustering prevents transitive chaining of near-threshold images.
-    for (const cluster of clusters) {
+    let matchedCluster: Cluster | null = null;
+    for (const cluster of candidates) {
       if (cluster.members.every(m => areVisuallyDuplicate(m.item, item))) {
         matchedCluster = cluster;
         break;
       }
     }
+
     if (matchedCluster) {
       matchedCluster.members.push({ item, index });
+      byUrl.set(item.url, matchedCluster);
+      if (contentHash) {
+        byContentHash.set(contentHash, matchedCluster);
+      }
+      if (canonical) {
+        const list = byCanonicalUrl.get(canonical);
+        if (list) {
+          if (!list.includes(matchedCluster)) {
+            list.push(matchedCluster);
+          }
+        } else {
+          byCanonicalUrl.set(canonical, [matchedCluster]);
+        }
+      }
+      if (
+        item.fingerprint?.dHash !== undefined &&
+        !dHashClusters.includes(matchedCluster)
+      ) {
+        dHashClusters.push(matchedCluster);
+      }
     } else {
-      clusters.push({ members: [{ item, index }] });
+      const nextCluster: Cluster = { members: [{ item, index }] };
+      clusters.push(nextCluster);
+      byUrl.set(item.url, nextCluster);
+      if (contentHash) {
+        byContentHash.set(contentHash, nextCluster);
+      }
+      if (canonical) {
+        const list = byCanonicalUrl.get(canonical);
+        if (list) {
+          list.push(nextCluster);
+        } else {
+          byCanonicalUrl.set(canonical, [nextCluster]);
+        }
+      }
+      if (item.fingerprint?.dHash !== undefined) {
+        dHashClusters.push(nextCluster);
+      }
     }
   }
 
