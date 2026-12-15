@@ -551,6 +551,11 @@ def _validate_screenshot_options(normalized: Dict[str, Any]) -> None:
             )
 
     full_page = normalized.get("fullPage")
+    if full_page is not None and not isinstance(full_page, bool):
+        raise ValueError("screenshot fullPage must be a boolean")
+    settle_animations = normalized.get("settleAnimations")
+    if settle_animations is not None and not isinstance(settle_animations, bool):
+        raise ValueError("screenshot settleAnimations must be a boolean")
     if selector is not None and full_page is True:
         raise ValueError("Cannot combine 'selector' with 'fullPage: true'")
     if clip is not None and full_page is True:

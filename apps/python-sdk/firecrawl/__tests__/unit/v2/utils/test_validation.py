@@ -530,6 +530,18 @@ class TestPrepareScrapeOptions:
                     ]
                 )
             )
+        with pytest.raises(ValueError, match="settleAnimations"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[{"type": "screenshot", "settle_animations": "false"}]
+                )
+            )
+        with pytest.raises(ValueError, match="fullPage"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[{"type": "screenshot", "full_page": "true"}]
+                )
+            )
 
     def test_prepare_parsers_max_pages_dict(self):
         """Ensure parser dicts convert max_pages to maxPages."""
