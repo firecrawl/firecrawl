@@ -605,7 +605,6 @@ type GenerateObjectBaseConfig = {
   system: string | undefined;
   experimental_repairText: RepairTextFunction;
   telemetry: ReturnType<typeof aiTelemetry>;
-  temperature?: number;
 };
 
 // Span metadata that ties each call to the job that made it.
@@ -1026,10 +1025,6 @@ export async function generateCompletions({
         metadata: telemetryMetadata(metadata),
       }),
     };
-    if (modelId.startsWith("gpt-5")) {
-      baseConfig.temperature = 1;
-    }
-
     const resolvedSchema = zodSchema
       ? zodSchema
       : normalizedJsonSchema
@@ -1037,16 +1032,23 @@ export async function generateCompletions({
         : undefined;
 
     const callGenerateObject = (targetModel: LanguageModel) => {
+      const targetModelId =
+        typeof targetModel === "string" ? targetModel : targetModel.modelId;
+      // Gateway model IDs can include multiple provider prefixes. Only normalize
+      // for the temperature check; the SDK still receives the original model.
+      const modelName = targetModelId.slice(targetModelId.lastIndexOf("/") + 1);
+      const temperature = modelName.startsWith("gpt-5")
+        ? 1
+        : options.temperature;
+      const config = { ...baseConfig, model: targetModel, temperature };
       if (resolvedSchema) {
         return generateObject({
-          ...baseConfig,
-          model: targetModel,
+          ...config,
           schema: resolvedSchema,
         });
       }
       return generateObject({
-        ...baseConfig,
-        model: targetModel,
+        ...config,
         output: "no-schema",
       });
     };
@@ -1782,7 +1784,7 @@ DO NOT USE FORMATS.
 Keep it simple. Don't create too many properties, just the ones that are needed. Don't invent properties.
 Return a valid JSON schema object with properties that would capture the information requested in the prompt.`,
           prompt: `Generate a JSON schema for extracting the following information: ${prompt}`,
-          // temperature: temp,
+          temperature: temp,
         },
         costTrackingOptions: {
           costTracking,
@@ -1806,13 +1808,13 @@ Return a valid JSON schema object with properties that would capture the informa
       }
       logger.warn("Generated schema is not supported by structured outputs", {
         violation,
-        temperature: temp,
+        requestedTemperature: temp,
       });
       lastUnsupportedSchema = extract;
     } catch (error: unknown) {
       lastError = toError(error);
       logger.warn("Schema generation attempt failed", {
-        temperature: temp,
+        requestedTemperature: temp,
         error: lastError.message,
       });
       continue;
@@ -1877,6 +1879,7 @@ Available crawler options:
 
 Return a JSON object with only the relevant options for the user's request. Don't include options that aren't relevant to the instruction. Focus on the most important options that directly address the user's intent.`,
           prompt: `Generate crawler options for: ${prompt}`,
+          temperature: temp,
         },
         costTrackingOptions: {
           costTracking,
@@ -1896,7 +1899,7 @@ Return a JSON object with only the relevant options for the user's request. Don'
     } catch (error: unknown) {
       lastError = toError(error);
       logger.warn("Crawler options generation attempt failed", {
-        temperature: temp,
+        requestedTemperature: temp,
         error: lastError.message,
       });
       continue;
