@@ -351,6 +351,86 @@ describe("engine registry integration", () => {
     );
     expect(customScreenshot.map(e => e.engine)).toEqual(["fetch"]);
 
+    const markdownDirectPreferred = await buildFallbackList(
+      makeMeta({
+        maxAge: 60_000,
+        formats: [
+          {
+            type: "markdown",
+            sourcePreference: ["markdown-direct", "html-conversion"],
+          },
+        ],
+      }),
+    );
+    expect(markdownDirectPreferred.map(e => e.engine)).toEqual(["fetch"]);
+
+    const rawBase64Combined = await buildFallbackList(
+      makeMeta({
+        maxAge: 60_000,
+        formats: [{ type: "rawBase64" }, { type: "markdown" }],
+      }),
+    );
+    expect(rawBase64Combined.map(e => e.engine)).toEqual(["fetch"]);
+
+    const rawBase64OnlyPdf = await buildFallbackList(
+      makeMeta({
+        maxAge: 60_000,
+        featureFlags: ["pdf"],
+        formats: [{ type: "rawBase64" }],
+      }),
+    );
+    expect(rawBase64OnlyPdf.map(e => e.engine)).toEqual(["fetch"]);
+
+    install([
+      makeEngine("playwright", { quality: 20 }),
+      makeEngine("fetch", { quality: 5 }),
+    ]);
+    const forcedRawBase64 = await buildFallbackList(
+      makeMeta({
+        forceEngine: ["playwright", "fetch"],
+        formats: [{ type: "rawBase64" }, { type: "markdown" }],
+      }),
+    );
+    expect(forcedRawBase64.map(e => e.engine)).toEqual(["fetch"]);
+
+    install(
+      [
+        makeEngine("playwright", { quality: 20 }),
+        makeEngine("fetch", { quality: 5 }),
+      ],
+      undefined,
+      [
+        {
+          name: "force-playwright",
+          hooks: {
+            "scrape.engines.select": () => ({
+              candidates: ["playwright", "fetch"],
+            }),
+          },
+        },
+      ],
+    );
+    const hookedRawBase64 = await buildFallbackList(
+      makeMeta({
+        formats: [{ type: "rawBase64" }, { type: "markdown" }],
+      }),
+    );
+    expect(hookedRawBase64.map(e => e.engine)).toEqual(["fetch"]);
+
+    install([
+      makeEngine("custom;cache", { quality: 1000, cache: true }),
+      makeEngine("fetch", { quality: 5 }),
+    ]);
+
+    const rawBase64LockedDown = await buildFallbackList(
+      makeMeta({
+        maxAge: 60_000,
+        lockdown: true,
+        formats: [{ type: "rawBase64" }, { type: "markdown" }],
+      }),
+    );
+    expect(rawBase64LockedDown.map(e => e.engine)).toEqual([]);
+
     const lockedDown = await buildFallbackList(
       makeMeta({ maxAge: 0, lockdown: true }),
     );

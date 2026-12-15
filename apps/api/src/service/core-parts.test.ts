@@ -330,6 +330,7 @@ describe("coreParts", () => {
         SCRAPE_JOB_CANCELLED: "core",
         SCRAPE_JSON_CONTENT_TOO_LARGE: "core",
         SCRAPE_LOCKDOWN_CACHE_MISS: "core",
+        SCRAPE_MARKDOWN_NOT_AVAILABLE: "core",
         SCRAPE_NO_CACHED_DATA: "core",
         SCRAPE_PAYWALLED_CONTENT: "core",
         SCRAPE_PDF_ANTIBOT_ERROR: "core",
