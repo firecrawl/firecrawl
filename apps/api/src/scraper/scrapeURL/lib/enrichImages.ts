@@ -25,6 +25,12 @@ import type {
 
 const IMAGE_ENRICH_CONCURRENCY = 6;
 const MAX_ENRICHED_FETCH_IMAGES = 50;
+const MAX_CLASSIFIER_BUFFER_BYTES = 4 * 1024 * 1024;
+
+function isVisualClassifierFormat(contentType: string): boolean {
+  const mime = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  return mime === "image/png" || mime === "image/jpeg" || mime === "image/jpg";
+}
 
 export const IMAGE_FILE_ZDR_WARNING =
   "Image file hosting (enrich: 'file') is disabled under zero data retention or restricted scrape modes.";
@@ -181,9 +187,18 @@ export async function enrichImages(
     wantsFile &&
     !zeroDataRetention &&
     (Boolean(uploadFile) || enableFileBuffering);
+  // Hand off strictly in-memory buffers to downstream scrape.document.final hooks
+  // (cleared in executeTransformers' finally block): all formats when file hosting
+  // is active (non-ZDR), or PNG/JPEG <= 4 MB for ZDR-safe downstream visual
+  // classification hooks when classification is requested.
+  const bufferForFileHost = canHostFiles && !uploadFile;
+  const bufferForVisualClassifier =
+    !bufferForFileHost &&
+    wantsClassification &&
+    enableFileBuffering &&
+    allowNetworkFetch;
   const shouldBufferForDownstream =
-    (canHostFiles && !uploadFile) ||
-    (wantsClassification && enableFileBuffering && allowNetworkFetch);
+    bufferForFileHost || bufferForVisualClassifier;
   const needsFullBytes =
     wantsVisualDedupe || canHostFiles || wantsClassification;
   const needsAnyFetch = needsFullBytes || wantsDimensions;
@@ -248,7 +263,11 @@ export async function enrichImages(
           item.fingerprint = fingerprint;
         }
 
-        if ((canHostFiles || shouldBufferForDownstream) && !fetched.isPartial) {
+        const retainBufferForClassifier =
+          bufferForVisualClassifier &&
+          isVisualClassifierFormat(fetched.contentType) &&
+          fetched.bytes.length <= MAX_CLASSIFIER_BUFFER_BYTES;
+        if ((canHostFiles || retainBufferForClassifier) && !fetched.isPartial) {
           item.fetchedBuffer = {
             bytes: fetched.bytes,
             contentType: fetched.contentType,
