@@ -2019,6 +2019,108 @@ describe("Attribute formats", () => {
     scrapeTimeout,
   );
 
+  concurrentIf(TEST_PRODUCTION || HAS_PROXY)(
+    "should extract structured data with declarative parse rules",
+    async () => {
+      const response = await scrape(
+        {
+          url: "https://news.ycombinator.com",
+          formats: [
+            {
+              type: "parse",
+              rules: {
+                stories: {
+                  selector: ".athing",
+                  type: "list",
+                  output: {
+                    id: ":scope@id",
+                    title: ".titleline > a",
+                    url: ".titleline > a@href",
+                    missingField: ".does-not-exist",
+                  },
+                },
+                unmatchedList: {
+                  selector: ".nonexistent-list-item",
+                  type: "list",
+                },
+                unmatchedItem: ".nonexistent-heading",
+              },
+            },
+          ],
+        },
+        identity,
+      );
+
+      expect(response.parsed).toBeDefined();
+      expect(response.parsed!.unmatchedList).toEqual([]);
+      expect(response.parsed!.unmatchedItem).toBeNull();
+      const stories = response.parsed!.stories;
+      expect(Array.isArray(stories)).toBe(true);
+      if (Array.isArray(stories)) {
+        expect(stories.length).toBeGreaterThan(0);
+        expect(stories[0]).toEqual({
+          id: expect.any(String),
+          title: expect.any(String),
+          url: expect.any(String),
+          missingField: null,
+        });
+      }
+    },
+    scrapeTimeout,
+  );
+
+  concurrentIf(TEST_PRODUCTION || HAS_PROXY)(
+    "should extract emails, phoneNumbers, and links with includeText",
+    async () => {
+      const response = await scrape(
+        {
+          url: "https://news.ycombinator.com",
+          formats: [
+            "emails",
+            "phoneNumbers",
+            { type: "links", includeText: true },
+          ],
+        },
+        identity,
+      );
+
+      expect(Array.isArray(response.emails)).toBe(true);
+      expect(Array.isArray(response.phoneNumbers)).toBe(true);
+      expect(Array.isArray(response.links)).toBe(true);
+      expect(response.links!.length).toBeGreaterThan(0);
+      expect(Array.isArray(response.linksWithText)).toBe(true);
+      expect(response.linksWithText!.length).toBe(response.links!.length);
+      expect(response.linksWithText![0]).toEqual({
+        url: response.links![0],
+        text: expect.any(String),
+      });
+    },
+    scrapeTimeout,
+  );
+
+  concurrentIf(TEST_PRODUCTION || ALLOW_TEST_SUITE_WEBSITE)(
+    "should reject invalid parse rules with 400",
+    async () => {
+      const response = await scrapeRaw(
+        {
+          url: "https://httpbin.org/html",
+          formats: [
+            {
+              type: "parse",
+              rules: {
+                bad: "div[[[",
+              },
+            },
+          ],
+        },
+        identity,
+      );
+
+      expect(response.statusCode).toBe(400);
+    },
+    scrapeTimeout,
+  );
+
   describe("Schema validation for additionalProperties", () => {
     itIf(TEST_PRODUCTION || (HAS_AI && ALLOW_TEST_SUITE_WEBSITE))(
       "should normalize scrape request with additionalProperties in json format schema",
