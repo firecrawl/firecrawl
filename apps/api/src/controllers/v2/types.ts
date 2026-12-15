@@ -753,7 +753,7 @@ const extractTransformRequired = <T extends ScrapeOptionsBase>(obj: T): T => {
     result = { ...result, timeout: 60_000 };
   }
 
-  if (obj.proxy === "auto" && obj.timeout === 30_000) {
+  if (result.proxy === "auto" && obj.timeout === 30_000) {
     result = { ...result, timeout: 120_000 };
   }
 
