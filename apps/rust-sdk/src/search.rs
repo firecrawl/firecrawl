@@ -10,6 +10,14 @@ use crate::types::{
 };
 use crate::FirecrawlError;
 
+/// Search lane for `/v2/search`.
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchLane {
+    Instant,
+    Ultra,
+}
+
 /// Options for search requests.
 #[serde_with::skip_serializing_none]
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
@@ -21,7 +29,12 @@ pub struct SearchOptions {
     /// Search sources to query (web, news, images, alexandria, skills).
     pub sources: Option<Vec<SearchSource>>,
 
-    /// Enable or disable automatic supplemental structured enrichment (`data.additionalResults`).
+    /// Search lane: `Instant` (default) is the standard rate; `Ultra` also calls paid
+    /// sources, up to 20 credits a search.
+    pub lane: Option<SearchLane>,
+
+    /// Deprecated: use `lane`.
+    #[deprecated(note = "use `lane`")]
     pub enrichment: Option<bool>,
 
     /// Enable Alexandria domain-tool discovery (send alongside `sources: ["alexandria"]`).

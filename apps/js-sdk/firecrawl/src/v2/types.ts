@@ -1126,7 +1126,9 @@ export interface CategoryOption {
 
 export interface SearchRequest {
   query: string;
-  /** Enable or disable automatic supplemental structured enrichment (`data.additionalResults`). */
+  /** `instant` (default) is the standard rate; `ultra` also calls paid sources, up to 20 credits a search. */
+  lane?: "instant" | "ultra";
+  /** @deprecated Use `lane`. */
   enrichment?: boolean;
   /** Include domain-matched tools in tools alongside semantic matches. */
   domainTools?: boolean;
@@ -1201,6 +1203,10 @@ export interface CrawlOptions {
 export interface CrawlResponse {
   id: string;
   url: string;
+  /** Options generated from `prompt`, returned only when the crawl was started with one. */
+  promptGeneratedOptions?: Record<string, unknown>;
+  /** Options the crawl runs with after the generated ones are applied, returned only with `prompt`. */
+  finalCrawlerOptions?: Record<string, unknown>;
 }
 
 export interface CrawlJob {
@@ -1276,22 +1282,11 @@ export interface FeedbackMissingContent {
   description?: string;
 }
 
-export interface FeedbackAdditionalResultItem {
-  /** 0-based index (0-7) of the entry in `data.additionalResults`. */
-  index: number;
-  helpful: boolean;
-  reason?: string;
-}
-
 export interface SearchFeedbackRequest {
   rating: FeedbackRating;
   valuableSources?: FeedbackValuableSource[];
   missingContent?: FeedbackMissingContent[];
   querySuggestions?: string;
-  /** Whether supplemental structured records in `data.additionalResults` were helpful. */
-  enrichmentHelpful?: boolean;
-  /** Optional per-item feedback on up to 8 entries in `data.additionalResults` (unique 0-based index 0-7). */
-  additionalResultsFeedback?: FeedbackAdditionalResultItem[];
   integration?: string | null;
   origin?: string;
 }

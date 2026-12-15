@@ -53,8 +53,9 @@ const documentSchema = z.custom<Document>(
       .success,
 );
 
+// Stored crawls keep crawlEntireDomain as allowBackwardCrawling.
 const crawlEntireDomainSchema = z.object({
-  crawlEntireDomain: z.literal(true),
+  allowBackwardCrawling: z.literal(true),
 });
 
 function extractDocument(

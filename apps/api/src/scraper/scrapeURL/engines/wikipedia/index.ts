@@ -8,6 +8,7 @@ import { config } from "../../../../config";
 import { EngineError } from "../../error";
 import { getRedisConnection } from "../../../../services/queue-service";
 import { redlock } from "../../../../services/redlock";
+import { checkVendor } from "../../../../lib/vendors";
 import { setSpanAttributes } from "../../../../lib/otel-tracer";
 
 const WIKIMEDIA_AUTH_URL = "https://auth.enterprise.wikimedia.com/v1/login";
@@ -356,6 +357,7 @@ export async function scrapeURLWithWikipedia(
     projectIdentifier,
   });
 
+  checkVendor(meta.ctx, "wikimedia-enterprise");
   const token = await getAccessToken(meta.logger);
 
   const apiUrl = `${WIKIMEDIA_API_BASE}/articles/${encodeURIComponent(articleName)}`;

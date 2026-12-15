@@ -1,9 +1,9 @@
 import "dotenv/config";
 import { config } from "./config";
 import { shutdownLogs, shutdownTracing } from "./otel";
-import { recordError } from "./lib/otel-errors";
+import { recordError, redactedErrorLogMeta } from "./lib/otel-errors";
 import { isZeroDataRetentionActive } from "./lib/otel-tracer";
-import { getRoutePattern } from "./lib/http-metrics";
+import { getMatchedRoutePattern, getRoutePattern } from "./lib/http-metrics";
 import type {
   Express,
   NextFunction,
@@ -428,28 +428,41 @@ app.use(
       (req.body as { zeroDataRetention?: unknown }).zeroDataRetention === true;
     const isZdr =
       isZeroDataRetentionActive() ||
-      req.ctx?.zeroDataRetention === true ||
+      req.ctx?.zeroDataRetention !== false ||
       req.acuc?.flags?.forceZDR === true ||
       bodyZdr;
+    const teamId = req.ctx?.teamId ?? req.caller?.teamId ?? req.acuc?.team_id;
     recordError(err, {
       source: "http",
       zdr: isZdr,
-      route: getRoutePattern(req) ?? path,
+      route: isZdr ? getMatchedRoutePattern(req) : getRoutePattern(req),
       errorId: id,
-      teamId: req.ctx?.teamId ?? req.caller?.teamId ?? req.acuc?.team_id,
+      teamId,
       statusCode: 500,
     });
 
-    logger.error(
-      "Error occurred in request! (" + path + ") -- ID " + id + " -- ",
-      {
-        error: err,
+    if (isZdr) {
+      logger.error("Error occurred in request! -- ID " + id, {
         errorId: id,
-        path,
-        teamId: req.acuc?.team_id,
-        team_id: req.acuc?.team_id,
-      },
-    );
+        teamId,
+        team_id: teamId,
+        route: getMatchedRoutePattern(req),
+        method: req.method,
+        statusCode: 500,
+        ...redactedErrorLogMeta(err),
+      });
+    } else {
+      logger.error(
+        "Error occurred in request! (" + path + ") -- ID " + id + " -- ",
+        {
+          error: err,
+          errorId: id,
+          path,
+          teamId,
+          team_id: teamId,
+        },
+      );
+    }
     res.status(500).json({
       success: false,
       code: "UNKNOWN_ERROR",
