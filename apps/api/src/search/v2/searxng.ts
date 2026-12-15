@@ -12,6 +12,7 @@ interface SearchOptions {
   safe?: boolean;
   num_results: number;
   page?: number;
+  timeout?: number;
 }
 
 interface SearxngApiResult {
@@ -71,6 +72,7 @@ export async function searxng_search(
         "Content-Type": "application/json",
       },
       params,
+      ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
     });
 
     const data = response.data;
