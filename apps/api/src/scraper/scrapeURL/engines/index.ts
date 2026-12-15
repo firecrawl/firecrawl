@@ -339,6 +339,15 @@ async function selectFallbackList(
 
   if (hasRawBase64) {
     const rawBase64Only = isRawBase64Only(meta.options.formats);
+    if (rawBase64Only && meta.internalOptions.forceEngine === undefined) {
+      if (
+        _engines.includes("fetch") &&
+        isEngineAllowedByPolicy(meta, "fetch")
+      ) {
+        return [{ engine: "fetch", unsupportedFeatures: new Set() }];
+      }
+      return [];
+    }
     const allowedForRawBase64 = rawBase64Only
       ? new Set<string>(["fetch"])
       : new Set<string>(["fetch", "pdf", "document"]);

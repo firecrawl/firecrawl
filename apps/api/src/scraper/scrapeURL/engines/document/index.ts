@@ -20,7 +20,7 @@ import {
   documentExtensionFromContentType,
   documentExtensionFromUrlPath,
 } from "../../../../lib/document-formats";
-import { readFile, unlink } from "node:fs/promises";
+import { readFile, stat, unlink } from "node:fs/promises";
 import { hasFilePrefetchEngine } from "../utils/specialtyHandler";
 
 interface DocumentResponseMeta {
@@ -55,11 +55,21 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
   let buffer: Buffer;
   let proxyUsed: "basic" | "stealth" = "basic";
   let tempFilePath: string | null = null;
+  const wantsRawBase64 =
+    hasFormatOfType(meta.options.formats, "rawBase64") !== undefined;
 
   try {
     if (meta.documentPrefetch !== undefined && meta.documentPrefetch !== null) {
       // Use prefetched document
       tempFilePath = meta.documentPrefetch.filePath;
+      if (wantsRawBase64) {
+        const fileSize = (await stat(tempFilePath)).size;
+        if (fileSize > PDF_DOWNLOAD_MAX_FILE_SIZE) {
+          throw new UnsupportedFileError(
+            fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
+          );
+        }
+      }
       buffer = await readFile(tempFilePath);
 
       // Create a mock response object with content-type from prefetch
@@ -85,6 +95,7 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
             headers: meta.options.headers,
             signal: meta.abort.asSignal(),
           },
+          wantsRawBase64 ? PDF_DOWNLOAD_MAX_FILE_SIZE : undefined,
         ),
       );
       response = result.response;
@@ -117,17 +128,7 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
       documentExtensionFromContentType(response.headers.get("content-type")) ??
       documentExtensionFromUrlPath(new URL(response.url).pathname);
 
-    const wantsRawBase64 =
-      hasFormatOfType(meta.options.formats, "rawBase64") !== undefined;
-    let rawBase64: string | undefined;
-    if (wantsRawBase64) {
-      if (buffer.length > PDF_DOWNLOAD_MAX_FILE_SIZE) {
-        throw new UnsupportedFileError(
-          fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
-        );
-      }
-      rawBase64 = buffer.toString("base64");
-    }
+    const rawBase64 = wantsRawBase64 ? buffer.toString("base64") : undefined;
 
     const markdown = await convertDocumentToMarkdown(
       new Uint8Array(buffer),

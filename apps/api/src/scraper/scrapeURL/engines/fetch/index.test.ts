@@ -1,4 +1,19 @@
 import { createLogger } from "winston";
+import { beforeEach, vi } from "vitest";
+import type { fetch as undiciFetchFn } from "undici";
+
+vi.mock("undici", async importOriginal => {
+  const actual = await importOriginal<{
+    fetch: typeof undiciFetchFn;
+    Response: typeof Response;
+  }>();
+  return {
+    ...actual,
+    fetch: vi.fn(actual.fetch),
+  };
+});
+
+import { fetch as undiciFetch, Response as UndiciResponse } from "undici";
 import {
   decodeHtmlBuffer,
   META_CHARSET_PRESCAN_BYTES,
@@ -249,8 +264,8 @@ describe("decodeHtmlBuffer", () => {
 
 function makeFetchMeta(
   formats: Meta["options"]["formats"],
-  bodyBuffer: Buffer,
-  contentType: string,
+  bodyBuffer?: Buffer,
+  contentType?: string,
 ): Meta {
   return {
     id: "fetch-test",
@@ -270,19 +285,27 @@ function makeFetchMeta(
     pdfPrefetch: undefined,
     documentPrefetch: undefined,
     imagePrefetch: undefined,
-    fetchPrefetch: {
-      url: "https://example.com/doc",
-      status: 200,
-      contentType,
-      bodyBuffer,
-      proxyUsed: "basic",
-    },
+    fetchPrefetch:
+      bodyBuffer !== undefined
+        ? {
+            url: "https://example.com/doc",
+            status: 200,
+            contentType: contentType ?? "text/html",
+            bodyBuffer,
+            proxyUsed: "basic",
+          }
+        : undefined,
     costTracking: new CostTracking(),
     threatDecisions: [],
   };
 }
 
 describe("scrapeURLWithFetch markdown-direct and rawBase64", () => {
+  const mockedFetch = vi.mocked(undiciFetch);
+
+  beforeEach(() => {
+    mockedFetch.mockReset();
+  });
   it("populates markdown natively for text/markdown responses", async () => {
     const md = "# Hello\n\n[Link](https://example.com)";
     const res = await scrapeURLWithFetch(
@@ -331,5 +354,74 @@ describe("scrapeURLWithFetch markdown-direct and rawBase64", () => {
         ),
       ),
     ).rejects.toBeInstanceOf(UnsupportedFileError);
+  });
+
+  it("rejects declared oversized identity network responses before reading body", async () => {
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(1024));
+      },
+      cancel() {
+        cancel();
+      },
+    });
+    const fakeResponse = new UndiciResponse(stream, {
+      status: 200,
+      headers: {
+        "content-type": "text/html",
+        "content-length": String(PDF_DOWNLOAD_MAX_FILE_SIZE + 1),
+      },
+    });
+    Object.defineProperty(fakeResponse, "url", {
+      value: "https://example.com/doc",
+    });
+    mockedFetch.mockResolvedValueOnce(fakeResponse);
+
+    await expect(
+      scrapeURLWithFetch(
+        makeFetchMeta([{ type: "rawBase64" }, { type: "markdown" }]),
+      ),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips declared Content-Length fast-reject for gzip responses and enforces streamed body bounds", async () => {
+    const chunkBytes = new Uint8Array(20 * 1024 * 1024);
+    let pulls = 0;
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls++;
+        if (pulls <= 4) {
+          controller.enqueue(chunkBytes);
+        } else {
+          controller.close();
+        }
+      },
+      cancel() {
+        cancel();
+      },
+    });
+    const fakeResponse = new UndiciResponse(stream, {
+      status: 200,
+      headers: {
+        "content-type": "text/html",
+        "content-encoding": "gzip",
+        "content-length": String(PDF_DOWNLOAD_MAX_FILE_SIZE + 100),
+      },
+    });
+    Object.defineProperty(fakeResponse, "url", {
+      value: "https://example.com/doc",
+    });
+    mockedFetch.mockResolvedValueOnce(fakeResponse);
+
+    await expect(
+      scrapeURLWithFetch(
+        makeFetchMeta([{ type: "rawBase64" }, { type: "markdown" }]),
+      ),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
+    expect(pulls).toBeGreaterThanOrEqual(3);
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });

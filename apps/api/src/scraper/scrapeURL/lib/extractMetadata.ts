@@ -8,7 +8,10 @@ import type {
 import type { JsonObject } from "../../../lib/json-types";
 import { jsonObjectSchema } from "../../../lib/json-types";
 import type { Meta } from "..";
-import { extractMetadata as _extractMetadata } from "@mendable/firecrawl-rs";
+import {
+  extractBaseHref as _extractBaseHref,
+  extractMetadata as _extractMetadata,
+} from "@mendable/firecrawl-rs";
 
 const MAX_METADATA_HEADINGS = 500;
 const MAX_METADATA_HEADING_CHARS = 1000;
@@ -111,7 +114,15 @@ async function extractMetadataRust(
   html: string,
   baseUrl?: string,
 ): Promise<Partial<Document["metadata"]>> {
-  const effectiveBaseUrl = baseUrl ?? meta.rewrittenUrl ?? meta.url;
+  const pageUrl = baseUrl ?? meta.rewrittenUrl ?? meta.url;
+  let effectiveBaseUrl = pageUrl;
+  try {
+    effectiveBaseUrl = await _extractBaseHref(html, pageUrl);
+  } catch (error: unknown) {
+    meta.logger.debug("Failed to extract base href for metadata resolution", {
+      error,
+    });
+  }
   const {
     favicon: _favicon,
     canonicalUrl: _canonicalUrl,
@@ -221,6 +232,11 @@ export async function extractMetadata(
 
   const soup = load(html);
 
+  const rawBaseHref = soup("base[href]").first().attr("href")?.trim();
+  const resolvedBaseUrl = rawBaseHref
+    ? (resolveAbsoluteUrl(rawBaseHref, effectiveBaseUrl) ?? effectiveBaseUrl)
+    : effectiveBaseUrl;
+
   try {
     title = soup("title").first().text().trim() || undefined;
     description = soup('meta[name="description"]').attr("content") || undefined;
@@ -230,7 +246,7 @@ export async function extractMetadata(
       soup('link[rel*="icon"]').first().attr("href") ||
       undefined;
     if (faviconLink) {
-      favicon = resolveAbsoluteUrl(faviconLink, effectiveBaseUrl);
+      favicon = resolveAbsoluteUrl(faviconLink, resolvedBaseUrl);
     }
 
     // Assuming the language is part of the URL as per the regex pattern
@@ -334,14 +350,14 @@ export async function extractMetadata(
 
       if (!seenCanonical && hasRelToken(rel, "canonical") && rawHref.trim()) {
         seenCanonical = true;
-        canonicalUrl = resolveAbsoluteUrl(rawHref, effectiveBaseUrl);
+        canonicalUrl = resolveAbsoluteUrl(rawHref, resolvedBaseUrl);
       }
 
       if (
         extractedAlternates.length < MAX_METADATA_ALTERNATES &&
         hasRelToken(rel, "alternate")
       ) {
-        const href = resolveAbsoluteUrl(rawHref, effectiveBaseUrl);
+        const href = resolveAbsoluteUrl(rawHref, resolvedBaseUrl);
         if (href) {
           const entry: DocumentAlternateLink = { href };
           const hreflang = el.attr("hreflang")?.trim();

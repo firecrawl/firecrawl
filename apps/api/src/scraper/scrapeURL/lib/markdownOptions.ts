@@ -90,10 +90,13 @@ export function withMarkdownNegotiationHeaders(
     return { ...(headers ?? {}), Accept: accept };
   }
 
-  if (pref.length === 1 && pref[0] === "html-conversion") {
+  if (pref[0] === "html-conversion") {
+    const accept = pref.includes("markdown-direct")
+      ? "text/html, application/xhtml+xml;q=0.9, text/markdown;q=0.8, text/x-markdown;q=0.7, */*;q=0.5"
+      : "text/html, application/xhtml+xml;q=0.9, */*;q=0.8";
     return {
       ...(headers ?? {}),
-      Accept: "text/html, application/xhtml+xml;q=0.9, */*;q=0.8",
+      Accept: accept,
     };
   }
 
@@ -153,6 +156,8 @@ function isFenceClose(
 interface DelimiterIndex {
   codeSpanEnds: Map<number, number>;
   bracketMatches: Map<number, number>;
+  /** Prefix count of `"!["` occurrences: `imageMarkerPrefix[end] - imageMarkerPrefix[start] > 0` in O(1). */
+  imageMarkerPrefix: Int32Array;
   lastCloseParen: number;
   unclosedParens: Set<number>;
   unclosedTitleQuoteUntil: Record<string, number>;
@@ -237,9 +242,17 @@ function buildDelimiterIndex(text: string): DelimiterIndex {
     i++;
   }
 
+  const imageMarkerPrefix = new Int32Array(text.length + 1);
+  for (let p = 0; p < text.length; p++) {
+    imageMarkerPrefix[p + 1] =
+      imageMarkerPrefix[p] +
+      (text[p] === "!" && p + 1 < text.length && text[p + 1] === "[" ? 1 : 0);
+  }
+
   return {
     codeSpanEnds,
     bracketMatches,
+    imageMarkerPrefix,
     lastCloseParen: text.lastIndexOf(")"),
     unclosedParens: new Set(),
     unclosedTitleQuoteUntil: {},
@@ -416,221 +429,269 @@ interface TransformState {
   strippedRefs: Set<string>;
 }
 
-function transformInlineRange(
-  segment: string,
+interface LinkFrame {
+  resumeAt: number;
+  parentEnd: number;
+  parentOut: string;
+  hadImageSyntax: boolean;
+  stripLinks: boolean;
+  suffix: string;
+  refKey?: string;
+}
+
+function hasImageMarkerInRange(
+  index: DelimiterIndex,
   start: number,
   end: number,
+): boolean {
+  if (end - start < 2) {
+    return false;
+  }
+  // An image marker starting at `end - 1` has its `[` outside `[start, end)`.
+  return index.imageMarkerPrefix[end - 1] - index.imageMarkerPrefix[start] > 0;
+}
+
+function transformInlineIterative(
+  segment: string,
   index: DelimiterIndex,
   state: TransformState,
 ): string {
+  const frames: Array<LinkFrame> = [];
   let out = "";
-  let i = start;
+  let i = 0;
+  let end = segment.length;
 
-  while (i < end) {
-    const ch = segment[i];
+  for (;;) {
+    while (i < end) {
+      const ch = segment[i];
 
-    // Escaped character
-    if (ch === "\\" && i + 1 < end) {
-      out += segment.slice(i, i + 2);
-      i += 2;
-      continue;
-    }
-
-    // Inline code span
-    if (ch === "`") {
-      const codeEnd = index.codeSpanEnds.get(i);
-      if (codeEnd !== undefined && codeEnd <= end) {
-        out += segment.slice(i, codeEnd);
-        i = codeEnd;
+      // Escaped character
+      if (ch === "\\" && i + 1 < end) {
+        out += segment.slice(i, i + 2);
+        i += 2;
         continue;
       }
-      out += ch;
-      i++;
-      continue;
-    }
 
-    // Autolink: <https://...> or <mailto:...>
-    if (ch === "<" && state.stripLinks) {
-      AUTOLINK_STICKY_RE.lastIndex = i;
-      const match = AUTOLINK_STICKY_RE.exec(segment);
-      if (match && i + match[0].length <= end) {
-        const inner = match[0].slice(1, -1);
-        out += inner.toLowerCase().startsWith("mailto:")
-          ? inner.slice("mailto:".length)
-          : inner;
-        i += match[0].length;
+      // Inline code span
+      if (ch === "`") {
+        const codeEnd = index.codeSpanEnds.get(i);
+        if (codeEnd !== undefined && codeEnd <= end) {
+          out += segment.slice(i, codeEnd);
+          i = codeEnd;
+          continue;
+        }
+        out += ch;
+        i++;
         continue;
       }
-    }
 
-    // Image: ![alt](...) or ![alt][ref] or ![alt][] or ![ref]
-    if (ch === "!" && i + 1 < end && segment[i + 1] === "[") {
-      const closeBracket = index.bracketMatches.get(i + 1);
-      if (closeBracket !== undefined && closeBracket < end) {
-        const nextIdx = closeBracket + 1;
-        const altRaw = segment.slice(i + 2, closeBracket);
-
-        // Inline image: ![alt](dest)
-        if (nextIdx < end && segment[nextIdx] === "(") {
-          const destEnd = parseInlineDestination(segment, nextIdx, end, index);
-          if (destEnd !== -1) {
-            if (!state.stripImages) {
-              out += segment.slice(i, destEnd);
-            }
-            i = destEnd;
-            continue;
-          }
-        }
-
-        // Reference image: ![alt][ref] or ![alt][]
-        if (nextIdx < end && segment[nextIdx] === "[") {
-          const refClose = index.bracketMatches.get(nextIdx);
-          if (refClose !== undefined && refClose < end) {
-            const rawRef = segment.slice(nextIdx + 1, refClose);
-            const refKey = normalizeRefLabel(
-              rawRef.length > 0 ? rawRef : altRaw,
-            );
-            if (state.definedRefs.has(refKey)) {
-              if (state.stripImages) {
-                state.strippedRefs.add(refKey);
-              } else {
-                state.usedRefs.add(refKey);
-                out += segment.slice(i, refClose + 1);
-              }
-              i = refClose + 1;
-              continue;
-            }
-          }
-        }
-
-        // Shortcut reference image: ![ref]
-        const shortcutKey = normalizeRefLabel(altRaw);
-        if (
-          shortcutKey.length > 0 &&
-          state.definedRefs.has(shortcutKey) &&
-          (nextIdx >= end ||
-            (segment[nextIdx] !== "(" && segment[nextIdx] !== "["))
-        ) {
-          if (state.stripImages) {
-            state.strippedRefs.add(shortcutKey);
-          } else {
-            state.usedRefs.add(shortcutKey);
-            out += segment.slice(i, closeBracket + 1);
-          }
-          i = closeBracket + 1;
+      // Autolink: <https://...> or <mailto:...>
+      if (ch === "<" && state.stripLinks) {
+        AUTOLINK_STICKY_RE.lastIndex = i;
+        const match = AUTOLINK_STICKY_RE.exec(segment);
+        if (match && i + match[0].length <= end) {
+          const inner = match[0].slice(1, -1);
+          out += inner.toLowerCase().startsWith("mailto:")
+            ? inner.slice("mailto:".length)
+            : inner;
+          i += match[0].length;
           continue;
         }
       }
 
-      out += ch;
-      i++;
-      continue;
-    }
+      // Image: ![alt](...) or ![alt][ref] or ![alt][] or ![ref]
+      if (ch === "!" && i + 1 < end && segment[i + 1] === "[") {
+        const closeBracket = index.bracketMatches.get(i + 1);
+        if (closeBracket !== undefined && closeBracket < end) {
+          const nextIdx = closeBracket + 1;
 
-    // Link: [text](...) or [text][ref] or [text][] or [ref]
-    if (ch === "[") {
-      const closeBracket = index.bracketMatches.get(i);
-      if (closeBracket !== undefined && closeBracket < end) {
-        const nextIdx = closeBracket + 1;
-        const innerRaw = segment.slice(i + 1, closeBracket);
-        const hadImageSyntax = state.stripImages && innerRaw.includes("![");
-
-        // Inline link: [text](dest)
-        if (nextIdx < end && segment[nextIdx] === "(") {
-          const destEnd = parseInlineDestination(segment, nextIdx, end, index);
-          if (destEnd !== -1) {
-            const innerTransformed = transformInlineRange(
+          // Inline image: ![alt](dest)
+          if (nextIdx < end && segment[nextIdx] === "(") {
+            const destEnd = parseInlineDestination(
               segment,
-              i + 1,
-              closeBracket,
+              nextIdx,
+              end,
               index,
-              state,
             );
-            const label = hadImageSyntax
-              ? innerTransformed.trim()
-              : innerTransformed;
-            if (state.stripLinks) {
-              out += label;
-            } else if (hadImageSyntax && label.length === 0) {
-              // Linked image whose image was removed — drop the empty link wrapper.
-            } else {
-              out += "[" + label + "]" + segment.slice(nextIdx, destEnd);
-            }
-            i = destEnd;
-            continue;
-          }
-        }
-
-        // Reference link: [text][ref] or [text][]
-        if (nextIdx < end && segment[nextIdx] === "[") {
-          const refClose = index.bracketMatches.get(nextIdx);
-          if (refClose !== undefined && refClose < end) {
-            const rawRef = segment.slice(nextIdx + 1, refClose);
-            const refKey = normalizeRefLabel(
-              rawRef.length > 0 ? rawRef : innerRaw,
-            );
-            if (state.definedRefs.has(refKey)) {
-              const innerTransformed = transformInlineRange(
-                segment,
-                i + 1,
-                closeBracket,
-                index,
-                state,
-              );
-              const label = hadImageSyntax
-                ? innerTransformed.trim()
-                : innerTransformed;
-              if (state.stripLinks) {
-                state.strippedRefs.add(refKey);
-                out += label;
-              } else if (hadImageSyntax && label.length === 0) {
-                state.strippedRefs.add(refKey);
-              } else {
-                state.usedRefs.add(refKey);
-                out += "[" + label + "]" + segment.slice(nextIdx, refClose + 1);
+            if (destEnd !== -1) {
+              if (!state.stripImages) {
+                out += segment.slice(i, destEnd);
               }
-              i = refClose + 1;
+              i = destEnd;
+              continue;
+            }
+          }
+
+          // Reference image: ![alt][ref] or ![alt][]
+          if (nextIdx < end && segment[nextIdx] === "[") {
+            const refClose = index.bracketMatches.get(nextIdx);
+            if (refClose !== undefined && refClose < end) {
+              const rawRef = segment.slice(nextIdx + 1, refClose);
+              const refKey = normalizeRefLabel(
+                rawRef.length > 0 ? rawRef : segment.slice(i + 2, closeBracket),
+              );
+              if (state.definedRefs.has(refKey)) {
+                if (state.stripImages) {
+                  state.strippedRefs.add(refKey);
+                } else {
+                  state.usedRefs.add(refKey);
+                  out += segment.slice(i, refClose + 1);
+                }
+                i = refClose + 1;
+                continue;
+              }
+            }
+          }
+
+          // Shortcut reference image: ![ref]
+          if (
+            state.definedRefs.size > 0 &&
+            (nextIdx >= end ||
+              (segment[nextIdx] !== "(" && segment[nextIdx] !== "["))
+          ) {
+            const shortcutKey = normalizeRefLabel(
+              segment.slice(i + 2, closeBracket),
+            );
+            if (shortcutKey.length > 0 && state.definedRefs.has(shortcutKey)) {
+              if (state.stripImages) {
+                state.strippedRefs.add(shortcutKey);
+              } else {
+                state.usedRefs.add(shortcutKey);
+                out += segment.slice(i, closeBracket + 1);
+              }
+              i = closeBracket + 1;
               continue;
             }
           }
         }
 
-        // Shortcut reference link: [ref]
-        const shortcutKey = normalizeRefLabel(innerRaw);
-        if (
-          shortcutKey.length > 0 &&
-          state.definedRefs.has(shortcutKey) &&
-          (nextIdx >= end ||
-            (segment[nextIdx] !== "(" && segment[nextIdx] !== "["))
-        ) {
-          const innerTransformed = transformInlineRange(
-            segment,
-            i + 1,
-            closeBracket,
-            index,
-            state,
-          );
-          const label = hadImageSyntax
-            ? innerTransformed.trim()
-            : innerTransformed;
-          if (state.stripLinks) {
-            state.strippedRefs.add(shortcutKey);
-            out += label;
-          } else {
-            state.usedRefs.add(shortcutKey);
-            out += "[" + label + "]";
+        out += ch;
+        i++;
+        continue;
+      }
+
+      // Link: [text](...) or [text][ref] or [text][] or [ref]
+      if (ch === "[") {
+        const closeBracket = index.bracketMatches.get(i);
+        if (closeBracket !== undefined && closeBracket < end) {
+          const nextIdx = closeBracket + 1;
+          const hadImageSyntax =
+            state.stripImages &&
+            hasImageMarkerInRange(index, i + 1, closeBracket);
+
+          // Inline link: [text](dest)
+          if (nextIdx < end && segment[nextIdx] === "(") {
+            const destEnd = parseInlineDestination(
+              segment,
+              nextIdx,
+              end,
+              index,
+            );
+            if (destEnd !== -1) {
+              frames.push({
+                resumeAt: destEnd,
+                parentEnd: end,
+                parentOut: out,
+                hadImageSyntax,
+                stripLinks: state.stripLinks,
+                suffix: segment.slice(nextIdx, destEnd),
+              });
+              out = "";
+              i = i + 1;
+              end = closeBracket;
+              continue;
+            }
           }
-          i = closeBracket + 1;
-          continue;
+
+          // Reference link: [text][ref] or [text][]
+          if (
+            state.definedRefs.size > 0 &&
+            nextIdx < end &&
+            segment[nextIdx] === "["
+          ) {
+            const refClose = index.bracketMatches.get(nextIdx);
+            if (refClose !== undefined && refClose < end) {
+              const rawRef = segment.slice(nextIdx + 1, refClose);
+              const refKey = normalizeRefLabel(
+                rawRef.length > 0 ? rawRef : segment.slice(i + 1, closeBracket),
+              );
+              if (state.definedRefs.has(refKey)) {
+                frames.push({
+                  resumeAt: refClose + 1,
+                  parentEnd: end,
+                  parentOut: out,
+                  hadImageSyntax,
+                  stripLinks: state.stripLinks,
+                  suffix: segment.slice(nextIdx, refClose + 1),
+                  refKey,
+                });
+                out = "";
+                i = i + 1;
+                end = closeBracket;
+                continue;
+              }
+            }
+          }
+
+          // Shortcut reference link: [ref]
+          if (
+            state.definedRefs.size > 0 &&
+            (nextIdx >= end ||
+              (segment[nextIdx] !== "(" && segment[nextIdx] !== "["))
+          ) {
+            const shortcutKey = normalizeRefLabel(
+              segment.slice(i + 1, closeBracket),
+            );
+            if (shortcutKey.length > 0 && state.definedRefs.has(shortcutKey)) {
+              frames.push({
+                resumeAt: closeBracket + 1,
+                parentEnd: end,
+                parentOut: out,
+                hadImageSyntax,
+                stripLinks: state.stripLinks,
+                suffix: "",
+                refKey: shortcutKey,
+              });
+              out = "";
+              i = i + 1;
+              end = closeBracket;
+              continue;
+            }
+          }
         }
       }
+
+      out += ch;
+      i++;
     }
 
-    out += ch;
-    i++;
-  }
+    const frame = frames.pop();
+    if (!frame) {
+      return out;
+    }
 
-  return out;
+    const label = frame.hadImageSyntax ? out.trim() : out;
+    let piece = "";
+    if (frame.stripLinks) {
+      if (frame.refKey !== undefined) {
+        state.strippedRefs.add(frame.refKey);
+      }
+      piece = label;
+    } else if (frame.hadImageSyntax && label.length === 0) {
+      if (frame.refKey !== undefined) {
+        state.strippedRefs.add(frame.refKey);
+      }
+    } else {
+      if (frame.refKey !== undefined) {
+        state.usedRefs.add(frame.refKey);
+      }
+      piece = "[" + label + "]" + frame.suffix;
+    }
+
+    out = frame.parentOut + piece;
+    i = frame.resumeAt;
+    end = frame.parentEnd;
+  }
 }
 
 interface MarkdownChunk {
@@ -661,6 +722,8 @@ export function applyMarkdownFormatOptions(
   const definedRefs = new Set<string>();
 
   let fence: { char: "`" | "~"; len: number } | null = null;
+  let canStartIndentedCode = true;
+  let inIndentedCode = false;
   let textBuffer: Array<string> = [];
 
   const flushText = () => {
@@ -678,7 +741,28 @@ export function applyMarkdownFormatOptions(
       }
       if (isFenceClose(line, fence)) {
         fence = null;
+        canStartIndentedCode = true;
       }
+      continue;
+    }
+
+    const isBlankLine = line.trim() === "";
+    const isIndentedCodeLine =
+      !isBlankLine && (line.startsWith("    ") || line.startsWith("\t"));
+
+    if (inIndentedCode) {
+      if (isIndentedCodeLine) {
+        const lastChunk = chunks.at(-1);
+        if (lastChunk) {
+          lastChunk.content += "\n" + line;
+        }
+        continue;
+      }
+      inIndentedCode = false;
+    } else if (canStartIndentedCode && isIndentedCodeLine) {
+      flushText();
+      inIndentedCode = true;
+      chunks.push({ kind: "code", content: line });
       continue;
     }
 
@@ -686,6 +770,7 @@ export function applyMarkdownFormatOptions(
     if (opened !== null) {
       flushText();
       fence = opened;
+      canStartIndentedCode = false;
       chunks.push({ kind: "code", content: line });
       continue;
     }
@@ -695,10 +780,12 @@ export function applyMarkdownFormatOptions(
       flushText();
       const refKey = normalizeRefLabel(refMatch[1]);
       definedRefs.add(refKey);
+      canStartIndentedCode = false;
       chunks.push({ kind: "refdef", content: line, refKey });
       continue;
     }
 
+    canStartIndentedCode = isBlankLine;
     textBuffer.push(line);
   }
   flushText();
@@ -718,13 +805,7 @@ export function applyMarkdownFormatOptions(
     const index = buildDelimiterIndex(chunk.content);
     return {
       kind: "text",
-      content: transformInlineRange(
-        chunk.content,
-        0,
-        chunk.content.length,
-        index,
-        state,
-      ),
+      content: transformInlineIterative(chunk.content, index, state),
     };
   });
 

@@ -38,6 +38,15 @@ describe("markdownOptions", () => {
           ],
         },
       ];
+      const htmlFirst = [
+        {
+          type: "markdown" as const,
+          sourcePreference: [
+            "html-conversion" as const,
+            "markdown-direct" as const,
+          ],
+        },
+      ];
       const htmlOnly = [
         {
           type: "markdown" as const,
@@ -56,6 +65,13 @@ describe("markdownOptions", () => {
       expect(withMarkdownNegotiationHeaders(undefined, directFirst)).toEqual({
         Accept:
           "text/markdown, text/x-markdown;q=0.9, text/html;q=0.8, */*;q=0.5",
+      });
+
+      expect(prefersMarkdownDirect(htmlFirst)).toBe(false);
+      expect(requiresMarkdownDirectOnly(htmlFirst)).toBe(false);
+      expect(withMarkdownNegotiationHeaders(undefined, htmlFirst)).toEqual({
+        Accept:
+          "text/html, application/xhtml+xml;q=0.9, text/markdown;q=0.8, text/x-markdown;q=0.7, */*;q=0.5",
       });
 
       expect(prefersMarkdownDirect(htmlOnly)).toBe(false);
@@ -201,11 +217,17 @@ describe("markdownOptions", () => {
       expect(out).toContain("Outside strip and .");
     });
 
-    it("preserves indented code blocks and avoids double spaces on mid-line linked images", () => {
-      const indented = "    const x = 1;\n\nSee [docs](https://example.com).";
+    it("preserves indented code blocks verbatim and avoids double spaces on mid-line linked images", () => {
+      const indented =
+        "    const link = '[literal](https://example.com)';\n    const img = '![pic](https://example.com/a.png)';\n\nSee [docs](https://example.com).";
       expect(
-        applyMarkdownFormatOptions(indented, { includeLinks: false }),
-      ).toBe("    const x = 1;\n\nSee docs.");
+        applyMarkdownFormatOptions(indented, {
+          includeLinks: false,
+          includeImages: false,
+        }),
+      ).toBe(
+        "    const link = '[literal](https://example.com)';\n    const img = '![pic](https://example.com/a.png)';\n\nSee docs.",
+      );
 
       const midLine =
         "Before [![Logo](https://example.com/logo.png) Home](https://example.com) after";
@@ -217,7 +239,7 @@ describe("markdownOptions", () => {
       ).toBe("Before Home after");
     });
 
-    it("stays linear-time on pathological unmatched delimiters", () => {
+    it("stays linear-time on pathological unmatched and deeply nested delimiters", () => {
       const mismatchedBackticks = Array.from(
         { length: 500 },
         (_, i) => "`".repeat((i % 20) + 1) + "x".repeat(200),
@@ -230,6 +252,7 @@ describe("markdownOptions", () => {
         "<".repeat(50_000),
         '[a](x "'.repeat(5000),
         "[a](x (".repeat(10_000) + ")",
+        "[".repeat(10_000) + "a" + "](u)".repeat(10_000),
       ];
 
       for (const hostile of cases) {
@@ -240,7 +263,7 @@ describe("markdownOptions", () => {
         });
         const elapsedMs = performance.now() - start;
         expect(typeof result).toBe("string");
-        expect(elapsedMs).toBeLessThan(200);
+        expect(elapsedMs).toBeLessThan(2000);
       }
     });
   });

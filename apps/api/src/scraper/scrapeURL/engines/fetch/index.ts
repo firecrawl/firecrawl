@@ -31,6 +31,7 @@ interface DecodedHtmlResult {
 const fetchResponseDataSchema = z.object({
   url: z.string(),
   body: z.string(),
+  bodyBase64: z.string().optional(),
   status: z.number(),
   headers: z.array(z.tuple([z.string(), z.string()])),
 });
@@ -353,7 +354,10 @@ export async function scrapeURLWithFetch(
       url: matchingMocks[nextI].result.url ?? meta.rewrittenUrl ?? meta.url,
     });
     if (wantsRawBase64) {
-      rawBuffer = Buffer.from(response.body, "utf8");
+      rawBuffer =
+        response.bodyBase64 !== undefined
+          ? Buffer.from(response.bodyBase64, "base64")
+          : Buffer.from(response.body, "utf8");
     }
   } else {
     try {
@@ -369,7 +373,15 @@ export async function scrapeURLWithFetch(
       });
 
       const declaredLengthHeader = x.headers.get("content-length");
-      if (wantsRawBase64 && declaredLengthHeader) {
+      const contentEncoding = x.headers
+        .get("content-encoding")
+        ?.trim()
+        .toLowerCase();
+      if (
+        wantsRawBase64 &&
+        declaredLengthHeader &&
+        (!contentEncoding || contentEncoding === "identity")
+      ) {
         const declaredLength = Number(declaredLengthHeader);
         if (
           Number.isFinite(declaredLength) &&
@@ -410,6 +422,7 @@ export async function scrapeURLWithFetch(
       response = {
         url: x.url,
         body: text,
+        bodyBase64: wantsRawBase64 ? buf.toString("base64") : undefined,
         status: x.status,
         headers: [...x.headers],
       };

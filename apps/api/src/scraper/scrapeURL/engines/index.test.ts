@@ -370,6 +370,15 @@ describe("engine registry integration", () => {
     );
     expect(rawBase64Combined.map(e => e.engine)).toEqual(["fetch"]);
 
+    const rawBase64OnlyPdf = await buildFallbackList(
+      makeMeta({
+        maxAge: 60_000,
+        featureFlags: ["pdf"],
+        formats: [{ type: "rawBase64" }],
+      }),
+    );
+    expect(rawBase64OnlyPdf.map(e => e.engine)).toEqual(["fetch"]);
+
     const rawBase64LockedDown = await buildFallbackList(
       makeMeta({
         maxAge: 60_000,

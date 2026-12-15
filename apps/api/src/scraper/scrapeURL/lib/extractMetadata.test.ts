@@ -158,6 +158,27 @@ describe("extractMetadata (Rust and Cheerio fallback parity)", () => {
       ]);
     });
 
+    it("resolves canonicalUrl, alternates, and favicon against <base href> when present", async () => {
+      const html = `
+        <html><head>
+          <base href="https://cdn.example.com/docs/">
+          <link rel="icon" href="icon.png">
+          <link rel="canonical" href="guide">
+          <link rel="alternate" href="fr/guide" hreflang="fr">
+        </head><body></body></html>
+      `;
+      const metadata = await extractMetadata(
+        makeMeta("https://example.com/page"),
+        html,
+      );
+
+      expect(metadata.favicon).toBe("https://cdn.example.com/docs/icon.png");
+      expect(metadata.canonicalUrl).toBe("https://cdn.example.com/docs/guide");
+      expect(metadata.alternates).toEqual([
+        { href: "https://cdn.example.com/docs/fr/guide", hreflang: "fr" },
+      ]);
+    });
+
     it("falls back to article:author and og:author when meta[name=author] is absent", async () => {
       const articleAuthorHtml = `
         <html><head>

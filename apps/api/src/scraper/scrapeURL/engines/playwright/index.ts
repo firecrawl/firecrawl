@@ -77,6 +77,7 @@ function looksLikeChromiumPreWrapper(content: string): boolean {
   const tail = trimmed.slice(-256).toLowerCase();
   return (
     head.startsWith("<html") &&
+    head.includes('<meta name="color-scheme" content="light dark">') &&
     head.includes("<body") &&
     head.includes("<pre") &&
     tail.includes("</pre>") &&

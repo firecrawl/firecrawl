@@ -880,7 +880,10 @@ async function scrapeURLLoopIterInner(
       ? engineResult.rawBase64 !== undefined
       : hasRawBase64
         ? engineResult.rawBase64 !== undefined &&
-          (allowsEmptyContent || isLongEnough || !isGoodStatusCode)
+          (allowsEmptyContent ||
+            isLongEnough ||
+            !isGoodStatusCode ||
+            engineResult.statusCode === 204)
         : allowsEmptyContent || isLongEnough || !isGoodStatusCode;
     const isLikelyProxyError = [401, 403, 429].includes(
       engineResult.statusCode,
