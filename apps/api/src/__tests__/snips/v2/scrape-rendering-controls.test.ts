@@ -1,4 +1,10 @@
-import { describeIf, TEST_PRODUCTION } from "../lib";
+import {
+  ALLOW_TEST_SUITE_WEBSITE,
+  describeIf,
+  HAS_PLAYWRIGHT,
+  TEST_SELF_HOST,
+  TEST_SUITE_WEBSITE,
+} from "../lib";
 import type { Identity } from "./lib";
 import { idmux, scrapeTimeout, scrape, scrapeRaw } from "./lib";
 
@@ -49,18 +55,27 @@ describe("V2 Scrape Rendering Controls", () => {
     );
 
     test(
-      "rejects empty waitFor selector string",
+      "rejects empty and numeric-string waitFor selectors",
       async () => {
-        const response = await scrapeRaw(
+        const emptyResponse = await scrapeRaw(
           {
             url: "https://example.com",
             waitFor: "   ",
           },
           identity,
         );
+        expect(emptyResponse.status).toBe(400);
+        expect(emptyResponse.body.success).toBe(false);
 
-        expect(response.status).toBe(400);
-        expect(response.body.success).toBe(false);
+        const numericStringResponse = await scrapeRaw(
+          {
+            url: "https://example.com",
+            waitFor: "2000",
+          },
+          identity,
+        );
+        expect(numericStringResponse.status).toBe(400);
+        expect(numericStringResponse.body.success).toBe(false);
       },
       scrapeTimeout,
     );
@@ -83,48 +98,93 @@ describe("V2 Scrape Rendering Controls", () => {
     );
   });
 
-  describeIf(!process.env.TEST_SUITE_SELF_HOSTED && TEST_PRODUCTION)(
-    "fire-engine execution",
+  describeIf(TEST_SELF_HOST && ALLOW_TEST_SUITE_WEBSITE)(
+    "fixture rendering and frame filtering",
     () => {
+      const fixtureUrl = `${TEST_SUITE_WEBSITE}/rendering-controls.html`;
+
       test(
-        "scrapes with top-level viewport, colorScheme, selector waitFor, overlay dismissal, and includeFrames",
+        "includeFrames controls whether content and ad iframes appear in captured HTML/markdown",
         async () => {
-          const data = await scrape(
+          const allFrames = await scrape(
             {
-              url: "https://example.com",
-              formats: ["markdown", "html"],
-              viewport: { width: 1024, height: 768 },
-              colorScheme: "dark",
-              waitFor: "h1",
-              dismissCookies: true,
-              dismissPopups: true,
+              url: fixtureUrl,
+              formats: ["html", "markdown"],
+              onlyMainContent: false,
+              includeFrames: true,
+            },
+            identity,
+          );
+          expect(allFrames.html).toContain("Content Frame Sentinel");
+          expect(allFrames.html).toContain("Sponsored Ad Sentinel");
+
+          const autoFrames = await scrape(
+            {
+              url: fixtureUrl,
+              formats: ["html", "markdown"],
+              onlyMainContent: false,
               includeFrames: "auto",
             },
             identity,
           );
+          expect(autoFrames.html).toContain("Content Frame Sentinel");
+          expect(autoFrames.html).not.toContain("Sponsored Ad Sentinel");
 
-          expect(data.markdown).toContain("Example Domain");
-          expect(data.html).toContain("Example Domain");
+          const noFrames = await scrape(
+            {
+              url: fixtureUrl,
+              formats: ["html", "markdown"],
+              onlyMainContent: false,
+              includeFrames: false,
+            },
+            identity,
+          );
+          expect(noFrames.html).toContain("Rendering Controls Fixture");
+          expect(noFrames.html).not.toContain("Content Frame Sentinel");
+          expect(noFrames.html).not.toContain("Sponsored Ad Sentinel");
         },
         scrapeTimeout,
       );
 
       test(
-        "supports includeFrames: false",
+        "degrades gracefully without NoEnginesLeftError when browser-only rendering options are set on self-hosted",
         async () => {
           const data = await scrape(
             {
-              url: "https://example.com",
-              formats: ["html"],
-              includeFrames: false,
+              url: fixtureUrl,
+              formats: ["markdown"],
+              viewport: { width: 1024, height: 768 },
+              colorScheme: "dark",
+              dismissCookies: true,
+              dismissPopups: true,
             },
             identity,
           );
 
-          expect(data.html).toContain("Example Domain");
+          expect(data.markdown).toContain("Rendering Controls Fixture");
         },
         scrapeTimeout,
       );
+
+      describeIf(HAS_PLAYWRIGHT)("playwright selector waitFor", () => {
+        test(
+          "waits for a delayed CSS selector via check_selector",
+          async () => {
+            const data = await scrape(
+              {
+                url: fixtureUrl,
+                formats: ["html", "markdown"],
+                waitFor: "#delayed-ready",
+              },
+              identity,
+            );
+
+            expect(data.html).toContain("DELAYED_SELECTOR_READY");
+            expect(data.markdown).toContain("DELAYED_SELECTOR_READY");
+          },
+          scrapeTimeout,
+        );
+      });
     },
   );
 });

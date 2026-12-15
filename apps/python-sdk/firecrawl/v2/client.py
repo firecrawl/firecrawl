@@ -222,8 +222,13 @@ class FirecrawlClient:
             exclude_tags: List of tags to exclude
             only_main_content: Whether to only scrape the main content
             timeout: Timeout in milliseconds
-            wait_for: Wait for a specific element to be present
+            wait_for: Delay in milliseconds (0-60000) or a CSS selector string (up to 2048 chars) to wait for before capture
             mobile: Whether to use mobile mode
+            viewport: Top-level browser viewport dimensions (width 240-7680, height 240-4320)
+            color_scheme: Emulate prefers-color-scheme ("light" or "dark") before page load
+            dismiss_cookies: Attempt to dismiss cookie consent banners before actions and capture
+            dismiss_popups: Attempt to dismiss modal/popup overlays before actions and capture
+            include_frames: Control iframe inlining ("auto" for content-bearing frames, True for all accessible frames, False to skip)
             parsers: List of parsers to use
             actions: List of actions to perform
             location: Location to scrape
@@ -778,8 +783,13 @@ class FirecrawlClient:
             include_tags: HTML tags to include (convenience kwarg)
             exclude_tags: HTML tags to exclude (convenience kwarg)
             only_main_content: Restrict to main content (convenience kwarg)
-            wait_for: Wait condition in ms (convenience kwarg)
+            wait_for: Delay in milliseconds (0-60000) or CSS selector string to wait for (convenience kwarg)
             mobile: Emulate mobile viewport (convenience kwarg)
+            viewport: Top-level browser viewport dimensions, width 240-7680 and height 240-4320 (convenience kwarg)
+            color_scheme: Emulate prefers-color-scheme ("light" or "dark") (convenience kwarg)
+            dismiss_cookies: Attempt to dismiss cookie consent banners before actions and capture (convenience kwarg)
+            dismiss_popups: Attempt to dismiss modal/popup overlays before actions and capture (convenience kwarg)
+            include_frames: Control iframe inlining ("auto", True, or False) (convenience kwarg)
             parsers: Parser list (convenience kwarg)
             actions: Browser actions (convenience kwarg)
             location: Location settings (convenience kwarg)
@@ -949,8 +959,13 @@ class FirecrawlClient:
             exclude_tags: HTML tags to exclude (convenience kwarg)
             only_main_content: Restrict to main content (convenience kwarg)
             timeout: Scrape timeout in milliseconds (convenience kwarg)
-            wait_for: Wait condition in ms (convenience kwarg)
+            wait_for: Delay in milliseconds (0-60000) or CSS selector string to wait for (convenience kwarg)
             mobile: Emulate mobile viewport (convenience kwarg)
+            viewport: Top-level browser viewport dimensions, width 240-7680 and height 240-4320 (convenience kwarg)
+            color_scheme: Emulate prefers-color-scheme ("light" or "dark") (convenience kwarg)
+            dismiss_cookies: Attempt to dismiss cookie consent banners before actions and capture (convenience kwarg)
+            dismiss_popups: Attempt to dismiss modal/popup overlays before actions and capture (convenience kwarg)
+            include_frames: Control iframe inlining ("auto", True, or False) (convenience kwarg)
             parsers: Parser list (convenience kwarg)
             actions: Browser actions (convenience kwarg)
             location: Location settings (convenience kwarg)
@@ -1499,8 +1514,13 @@ class FirecrawlClient:
             exclude_tags: HTML tags to exclude
             only_main_content: Restrict scraping to main content
             timeout: Per-request timeout in milliseconds
-            wait_for: Wait condition in milliseconds
+            wait_for: Delay in milliseconds (0-60000) or CSS selector string to wait for before capture
             mobile: Emulate mobile viewport
+            viewport: Top-level browser viewport dimensions (width 240-7680, height 240-4320)
+            color_scheme: Emulate prefers-color-scheme ("light" or "dark") before page load
+            dismiss_cookies: Attempt to dismiss cookie consent banners before actions and capture
+            dismiss_popups: Attempt to dismiss modal/popup overlays before actions and capture
+            include_frames: Control iframe inlining ("auto" for content-bearing frames, True for all accessible frames, False to skip)
             parsers: Parser list (e.g., ["pdf"])
             actions: Browser actions to perform
             location: Location settings

@@ -527,12 +527,16 @@ def validate_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Scrape
         if isinstance(options.wait_for, int):
             if options.wait_for < 0:
                 raise ValueError("wait_for must be non-negative")
+            if options.wait_for > 60000:
+                raise ValueError("wait_for must be at most 60000 milliseconds")
         elif isinstance(options.wait_for, str):
             trimmed = options.wait_for.strip()
             if len(trimmed) == 0:
                 raise ValueError("wait_for selector must not be empty")
             if len(trimmed) > 2048:
                 raise ValueError("wait_for selector must be at most 2048 characters")
+            if trimmed[0].isdigit():
+                raise ValueError("wait_for selector must be a valid CSS selector, not a numeric string")
 
     # Validate viewport
     if options.viewport is not None:

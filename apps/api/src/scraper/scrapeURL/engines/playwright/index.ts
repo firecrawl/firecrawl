@@ -15,6 +15,8 @@ export async function scrapeURLWithPlaywright(
 
   const waitAfterLoad =
     typeof meta.options.waitFor === "number" ? meta.options.waitFor : 0;
+  const checkSelector =
+    typeof meta.options.waitFor === "string" ? meta.options.waitFor : undefined;
 
   const response = await robustFetch({
     url: microserviceUrl,
@@ -24,6 +26,7 @@ export async function scrapeURLWithPlaywright(
     body: {
       url: meta.rewrittenUrl ?? meta.url,
       wait_after_load: waitAfterLoad,
+      check_selector: checkSelector,
       timeout: meta.abort.scrapeTimeout(),
       headers: meta.options.headers,
       skip_tls_verification: meta.options.skipTlsVerification,
@@ -74,6 +77,8 @@ function landedHttpUrl(url: string | undefined): string | undefined {
 
 export function playwrightMaxReasonableTime(meta: Meta): number {
   const waitMs =
-    typeof meta.options.waitFor === "number" ? meta.options.waitFor : 0;
+    typeof meta.options.waitFor === "string"
+      ? 10_000
+      : (meta.options.waitFor ?? 0);
   return waitMs + 30_000;
 }

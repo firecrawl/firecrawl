@@ -29,8 +29,14 @@ def test_prepare_scrape_options_rendering_controls():
 
 
 def test_validate_scrape_options_rejects_invalid_rendering_controls():
+    with pytest.raises(ValueError, match="at most 60000"):
+        validate_scrape_options(ScrapeOptions(wait_for=60001))
+
     with pytest.raises(ValueError, match="wait_for selector must not be empty"):
         validate_scrape_options(ScrapeOptions(wait_for="   "))
+
+    with pytest.raises(ValueError, match="not a numeric string"):
+        validate_scrape_options(ScrapeOptions(wait_for="2000"))
 
     with pytest.raises(ValueError, match="at most 2048"):
         validate_scrape_options(ScrapeOptions(wait_for="a" * 2049))

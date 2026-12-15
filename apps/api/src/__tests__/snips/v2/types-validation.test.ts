@@ -1441,6 +1441,27 @@ describe("V2 Types Validation", () => {
       expect(batch.viewport).toEqual({ width: 1440, height: 900 });
       expect(batch.waitFor).toBe("#loaded");
       expect(batch.includeFrames).toBe("auto");
+
+      const search = searchRequestSchema.parse({
+        query: "test",
+        scrapeOptions: {
+          viewport: { width: 1280, height: 720 },
+          colorScheme: "dark",
+          waitFor: "#results",
+          dismissCookies: true,
+          dismissPopups: false,
+          includeFrames: "auto",
+        },
+      });
+      expect(search.scrapeOptions?.viewport).toEqual({
+        width: 1280,
+        height: 720,
+      });
+      expect(search.scrapeOptions?.colorScheme).toBe("dark");
+      expect(search.scrapeOptions?.waitFor).toBe("#results");
+      expect(search.scrapeOptions?.dismissCookies).toBe(true);
+      expect(search.scrapeOptions?.dismissPopups).toBe(false);
+      expect(search.scrapeOptions?.includeFrames).toBe("auto");
     });
 
     it("should reject out-of-bounds or malformed viewport dimensions", () => {
@@ -1480,6 +1501,9 @@ describe("V2 Types Validation", () => {
       );
       expect(() => scrapeOptions.parse({ waitFor: "a".repeat(2049) })).toThrow(
         "waitFor selector must be at most 2048 characters",
+      );
+      expect(() => scrapeOptions.parse({ waitFor: "2000" })).toThrow(
+        "waitFor selector must be a valid CSS selector, not a numeric string",
       );
     });
 

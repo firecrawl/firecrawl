@@ -621,6 +621,10 @@ const waitForSelectorSchema = z
   })
   .refine(val => val.length <= 2048, {
     message: "waitFor selector must be at most 2048 characters",
+  })
+  .refine(val => !/^\d/.test(val), {
+    message:
+      "waitFor selector must be a valid CSS selector, not a numeric string",
   });
 
 const waitForSchema = z

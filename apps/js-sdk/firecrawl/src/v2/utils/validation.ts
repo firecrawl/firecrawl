@@ -131,8 +131,14 @@ export function ensureValidScrapeOptions(options?: ScrapeOptions): void {
   }
   if (options.waitFor != null) {
     if (typeof options.waitFor === "number") {
+      if (!Number.isFinite(options.waitFor) || !Number.isInteger(options.waitFor)) {
+        throw new Error("waitFor must be an integer");
+      }
       if (options.waitFor < 0) {
         throw new Error("waitFor must be non-negative");
+      }
+      if (options.waitFor > 60_000) {
+        throw new Error("waitFor must be at most 60000 milliseconds");
       }
     } else if (typeof options.waitFor === "string") {
       const trimmed = options.waitFor.trim();
@@ -141,6 +147,9 @@ export function ensureValidScrapeOptions(options?: ScrapeOptions): void {
       }
       if (trimmed.length > 2048) {
         throw new Error("waitFor selector must be at most 2048 characters");
+      }
+      if (/^\d/.test(trimmed)) {
+        throw new Error("waitFor selector must be a valid CSS selector, not a numeric string");
       }
     }
   }

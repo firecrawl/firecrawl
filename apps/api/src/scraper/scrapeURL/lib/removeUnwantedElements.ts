@@ -249,9 +249,25 @@ function hasHiddenFrameStyle(style: string | undefined): boolean {
   return false;
 }
 
+function isTinyTrackingElement(
+  attribs: Record<string, string> | undefined,
+): boolean {
+  if (!attribs) {
+    return false;
+  }
+  const width = parsePxAttr(attribs.width);
+  const height = parsePxAttr(attribs.height);
+  return (
+    (width !== null && width <= 2) ||
+    (height !== null && height <= 2) ||
+    (width !== null && height !== null && width <= 10 && height <= 10)
+  );
+}
+
 function isNonContentFrame(
   attribs: Record<string, string> | undefined,
   visibleText: string,
+  hasRenderedMediaOrInteractive: boolean,
 ): boolean {
   if (attribs) {
     if ("hidden" in attribs) {
@@ -264,13 +280,7 @@ function isNonContentFrame(
       return true;
     }
 
-    const width = parsePxAttr(attribs.width);
-    const height = parsePxAttr(attribs.height);
-    if (
-      (width !== null && width <= 2) ||
-      (height !== null && height <= 2) ||
-      (width !== null && height !== null && width <= 10 && height <= 10)
-    ) {
+    if (isTinyTrackingElement(attribs)) {
       return true;
     }
 
@@ -294,7 +304,7 @@ function isNonContentFrame(
     }
   }
 
-  return visibleText.trim().length === 0;
+  return visibleText.trim().length === 0 && !hasRenderedMediaOrInteractive;
 }
 
 function filterAutoFramesHtml(html: string): string {
@@ -308,10 +318,30 @@ function filterAutoFramesHtml(html: string): string {
     const $el = soup(el);
     const clone = $el.clone();
     clone
-      .find("script, style, noscript, template, svg, head, title, meta")
+      .find(
+        'script, style, noscript, template, head, title, meta, [hidden], [aria-hidden="true"]',
+      )
       .remove();
+    clone.find("[style]").each((__, child) => {
+      if (child.type === "tag" && hasHiddenFrameStyle(child.attribs.style)) {
+        soup(child).remove();
+      }
+    });
+    let hasRenderedMediaOrInteractive = false;
+    clone
+      .find("img, video, audio, canvas, svg, table, form, object, embed")
+      .each((__, media) => {
+        if (media.type === "tag" && !isTinyTrackingElement(media.attribs)) {
+          hasRenderedMediaOrInteractive = true;
+          return false;
+        }
+        return undefined;
+      });
+    clone.find("svg").remove();
     const visibleText = clone.text();
-    if (isNonContentFrame(el.attribs, visibleText)) {
+    if (
+      isNonContentFrame(el.attribs, visibleText, hasRenderedMediaOrInteractive)
+    ) {
       $el.remove();
     }
   });

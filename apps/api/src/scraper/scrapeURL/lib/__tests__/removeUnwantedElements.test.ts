@@ -753,5 +753,26 @@ describe("htmlTransform cheerio fallback", () => {
       expect(out).toContain("Q4 Revenue Dashboard");
       expect(out).not.toContain("Invisible Text");
     });
+
+    it("preserves rendered media-only embeds and strips frames whose only text is hidden in auto mode", async () => {
+      mockTransformHtml.mockRejectedValue(new Error("native unavailable"));
+
+      const html = [
+        "<html><body>",
+        '<div data-original-tag="iframe" src="https://charts.example.com/map" width="800" height="500"><div><img src="https://charts.example.com/map.png" width="800" height="500" alt="Map" /></div></div>',
+        '<div data-original-tag="iframe" src="https://example.com/hidden-text-only"><div><span style="display: none">Hidden tracker label</span><p aria-hidden="true">Screen hidden</p></div></div>',
+        "</body></html>",
+      ].join("");
+
+      const out = await htmlTransform(html, "https://example.com/visual", {
+        ...baseOptions,
+        onlyMainContent: false,
+        includeFrames: "auto",
+      });
+
+      expect(out).toContain("https://charts.example.com/map.png");
+      expect(out).not.toContain("Hidden tracker label");
+      expect(out).not.toContain("Screen hidden");
+    });
   });
 });

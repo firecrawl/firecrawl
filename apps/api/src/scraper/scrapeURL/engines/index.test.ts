@@ -501,4 +501,51 @@ describe("engine registry integration", () => {
     const list = await buildFallbackList(meta);
     expect(list.map(e => e.engine)).toEqual(["browser-engine"]);
   });
+
+  test("keeps self-hosted engines eligible when no enabled engine declares a rendering-control flag", async () => {
+    const playwrightEngine = makeEngine("playwright", {
+      quality: 20,
+      features: { waitFor: true, waitForSelector: true },
+    });
+    const fetchEngine = makeEngine("fetch", {
+      quality: 5,
+      features: {},
+    });
+    install([playwrightEngine, fetchEngine]);
+
+    const meta = makeMeta({
+      featureFlags: ["viewport", "colorScheme", "dismissOverlays"],
+      formats: [{ type: "markdown" }],
+      options: {
+        viewport: { width: 1024, height: 768 },
+        colorScheme: "dark",
+        dismissCookies: true,
+      },
+    });
+
+    const list = await buildFallbackList(meta);
+    expect(list.map(e => e.engine)).toEqual(["playwright", "fetch"]);
+    expect(list[0]?.unsupportedFeatures.has("viewport")).toBe(true);
+  });
+
+  test("prefers playwright over fetch for waitForSelector when playwright is enabled", async () => {
+    const playwrightEngine = makeEngine("playwright", {
+      quality: 20,
+      features: { waitFor: true, waitForSelector: true },
+    });
+    const fetchEngine = makeEngine("fetch", {
+      quality: 5,
+      features: {},
+    });
+    install([playwrightEngine, fetchEngine]);
+
+    const meta = makeMeta({
+      featureFlags: ["waitFor", "waitForSelector"],
+      formats: [{ type: "markdown" }],
+      options: { waitFor: "#delayed-ready" },
+    });
+
+    const list = await buildFallbackList(meta);
+    expect(list.map(e => e.engine)).toEqual(["playwright"]);
+  });
 });
