@@ -103,7 +103,7 @@ jobs:
 
       - name: Set up Ruby
         if: ${{ env.VERSION_INCREMENTED == 'true' }}
-        uses: ruby/setup-ruby@b1da4809b005e0178fe08a1d57317bffc00b7b4c # v1
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: '3.3'
           working-directory: ./apps/ruby-sdk
