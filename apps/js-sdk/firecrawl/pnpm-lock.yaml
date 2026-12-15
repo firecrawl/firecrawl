@@ -25,8 +25,8 @@ importers:
         specifier: 1.22.0
         version: 1.22.0(debug@4.4.1)
       firecrawl:
-        specifier: 4.59.0
-        version: 4.59.0(debug@4.4.1)
+        specifier: 4.60.0
+        version: 4.60.0(debug@4.4.1)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -670,8 +670,8 @@ packages:
       picomatch:
         optional: true
 
-  firecrawl@4.59.0:
-    resolution: {integrity: sha512-qkcj8EE/RunOnRPw9l/sWdQbn6OJRtXydPkqyQ12LEQ0KA4sroiaisTCaDX8JzPwXC/Xz9H+DumJuUxr3GMkKw==}
+  firecrawl@4.60.0:
+    resolution: {integrity: sha512-hb5nr4mCaB+yF++iS3DPlJv7RgQ8w/XpeoaXcebkMfVnJy8Fnql0CWSgHmNloTKDIkWyr7RA8I2ve/KSWXcosw==}
     engines: {node: '>=18.0.0'}
 
   fix-dts-default-cjs-exports@1.0.1:
@@ -1544,7 +1544,7 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.7
 
-  firecrawl@4.59.0(debug@4.4.1):
+  firecrawl@4.60.0(debug@4.4.1):
     dependencies:
       axios: 1.22.0(debug@4.4.1)
       zod: 4.6.7

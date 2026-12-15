@@ -27,7 +27,7 @@
     "@types/express": "^5.0.6",
     "@types/node": "^22.20.8",
     "@types/user-agents": "^1.0.4",
-    "tsx": "^4.21.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3"
   },
   "packageManager": "pnpm@11.4.0"

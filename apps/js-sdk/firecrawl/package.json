@@ -27,7 +27,7 @@
   "license": "MIT",
   "dependencies": {
     "axios": "1.22.0",
-    "firecrawl": "4.59.0",
+    "firecrawl": "4.60.0",
     "zod": "^3.25.28 || ^4.6.6",
     "zod-to-json-schema": "^3.25.2"
   },
