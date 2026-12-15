@@ -212,6 +212,12 @@ describe("v2 utils: validation", () => {
         { type: "network", urls: ["https://example.com/a\u0085b"] },
       ]),
     ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "rawBase64" } as any,
+        { type: "network", urls: ["https://api.example.com/*"] },
+      ]),
+    ).toThrow(/rawBase64 format cannot be combined/i);
   });
 
   test("ensureValidParseFormats: rejects network format", () => {

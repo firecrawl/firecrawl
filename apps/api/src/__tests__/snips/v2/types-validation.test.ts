@@ -602,6 +602,40 @@ describe("V2 Types Validation", () => {
           urls: ["https://api.example.com/*"],
         },
       ]);
+
+      const crawl = crawlRequestSchema.parse({
+        url: "https://example.com",
+        scrapeOptions: {
+          formats: [
+            "markdown",
+            {
+              type: "network",
+              urls: ["https://api.example.com/*"],
+            },
+          ],
+        },
+      });
+      expect(crawl.scrapeOptions.formats).toEqual([
+        { type: "markdown" },
+        {
+          type: "network",
+          urls: ["https://api.example.com/*"],
+        },
+      ]);
+
+      expect(() =>
+        searchRequestSchema.parse({
+          query: "example",
+          scrapeOptions: {
+            formats: [
+              {
+                type: "network",
+                urls: ["https://api.example.com/*"],
+              },
+            ],
+          },
+        }),
+      ).toThrow();
     });
 
     it("should reject invalid network format inputs and incompatible combinations", () => {

@@ -899,6 +899,14 @@ class ScrapeFormats(BaseModel):
             else:
                 raise ValueError(f"Invalid format format: {format_item}")
 
+        has_raw_base64 = any(
+            (isinstance(item, dict) and item.get("type") == "rawBase64")
+            or (hasattr(item, "type") and getattr(item, "type", None) == "rawBase64")
+            for item in normalized_formats
+        )
+        if has_raw_base64 and len(normalized_formats) > 1:
+            raise ValueError("The rawBase64 format cannot be combined with other formats")
+
         return normalized_formats
 
 

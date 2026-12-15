@@ -805,6 +805,13 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                         pass
 
                 if converted_formats:
+                    has_raw_base64 = any(
+                        item == "rawBase64"
+                        or (isinstance(item, dict) and item.get("type") == "rawBase64")
+                        for item in converted_formats
+                    )
+                    if has_raw_base64 and len(converted_formats) > 1:
+                        raise ValueError("The rawBase64 format cannot be combined with other formats")
                     network_count = sum(
                         1
                         for item in converted_formats

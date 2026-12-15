@@ -513,6 +513,29 @@ class TestPrepareScrapeOptions:
                 )
             )
 
+        with pytest.raises(ValueError, match="rawBase64 format cannot be combined"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[
+                        {"type": "rawBase64"},
+                        {"type": "network", "urls": ["https://api.example.com/*"]},
+                    ]
+                )
+            )
+
+        from firecrawl.v2.types import SearchRequest
+        from firecrawl.v2.methods.search import _validate_search_request
+
+        with pytest.raises(ValueError, match="network format is not supported for search"):
+            _validate_search_request(
+                SearchRequest(
+                    query="example",
+                    scrape_options=ScrapeOptions(
+                        formats=[NetworkFormat(urls=["https://api.example.com/*"])]
+                    ),
+                )
+            )
+
         doc = Document.model_validate(
             {
                 "markdown": "# Hello",
