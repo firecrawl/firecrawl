@@ -92,10 +92,14 @@ import { createScrapeFinishedEmitter } from "../../scraper/scrapeURL/hooks";
 import type { ScrapeFinishedOutcome } from "../../scraper/scrapeURL/hooks";
 import type { JobKind } from "../../service/hooks";
 import { summarizeWebhookForLog } from "../webhook/log";
+import { createMostRecentSuccessThrottle } from "./most-recent-success-throttle";
 
 configDotenv();
 
 const jobLockExtendInterval = config.JOB_LOCK_EXTEND_INTERVAL;
+const mostRecentSuccessThrottle = createMostRecentSuccessThrottle({
+  intervalMs: config.MOST_RECENT_SUCCESS_THROTTLE_MS,
+});
 
 if (require.main === module) {
   cacheableLookup.install(http.globalAgent);
@@ -1951,11 +1955,9 @@ async function processJobWithTracing(
           if (result.success) {
             try {
               if (job.data.team_id) {
-                await redisEvictConnection.set(
-                  "most-recent-success:" + job.data.team_id,
-                  new Date().toISOString(),
-                  "EX",
-                  60 * 60 * 24,
+                await mostRecentSuccessThrottle.record(
+                  job.data.team_id,
+                  redisEvictConnection,
                 );
               }
             } catch (error: unknown) {

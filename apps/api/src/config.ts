@@ -114,6 +114,13 @@ const configSchema = z.object({
   NUQ_PREFETCH_WORKER_PORT: coercedNumberWithFallback(3011),
   NUQ_RECONCILER_WORKER_PORT: coercedNumberWithFallback(3012),
   NUQ_WAIT_MODE: z.string().optional(),
+  MOST_RECENT_SUCCESS_THROTTLE_MS: z.preprocess(value => {
+    if (typeof value !== "string") {
+      return value;
+    }
+    const trimmed = value.trim();
+    return trimmed === "" ? undefined : trimmed;
+  }, z.coerce.number().int().min(0).default(10_000)),
 
   // Harness Configuration
   HARNESS_STARTUP_TIMEOUT_MS: z.coerce.number().default(60_000),
