@@ -27,10 +27,21 @@ const IMAGE_ENRICH_CONCURRENCY = 6;
 const MAX_ENRICHED_FETCH_IMAGES = 50;
 
 export const IMAGE_FILE_ZDR_WARNING =
-  "Image file hosting (enrich: 'file') is disabled under zero data retention.";
+  "Image file hosting (enrich: 'file') is disabled under zero data retention or restricted scrape modes.";
 
 export const IMAGE_FILE_UNCONFIGURED_WARNING =
   "Image file hosting (enrich: 'file') is not configured on this instance.";
+
+function sanitizeUrlForLog(rawUrl: string): string {
+  if (rawUrl.toLowerCase().startsWith("data:")) {
+    return "[data-uri]";
+  }
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return "[redacted]";
+  }
+}
 
 export interface FetchedImageFileBuffer {
   bytes: Buffer;
@@ -50,6 +61,8 @@ export interface EnrichImagesOptions extends ImageFetchDeps {
   zeroDataRetention: boolean;
   /** When false (e.g. Safe Mode lockdown), only HTML attributes and inline data: URIs are inspected; no live HTTP requests are issued. */
   allowNetworkFetch?: boolean;
+  /** When false (no downstream file-host hook or uploader), skips full-byte downloads and buffering for enrich: ["file"]. */
+  enableFileBuffering?: boolean;
   skipTlsVerification?: boolean;
   signal?: AbortSignal;
   logger?: Logger;
@@ -116,6 +129,7 @@ export async function enrichImages(
     format,
     zeroDataRetention,
     allowNetworkFetch = true,
+    enableFileBuffering = true,
     skipTlsVerification = false,
     signal,
     logger,
@@ -152,35 +166,46 @@ export async function enrichImages(
     candidate,
   }));
 
-  const needsFullBytes = wantsVisualDedupe || wantsFile || wantsClassification;
+  const canHostFiles =
+    wantsFile &&
+    !zeroDataRetention &&
+    (Boolean(uploadFile) || enableFileBuffering);
+  const needsFullBytes =
+    wantsVisualDedupe || canHostFiles || wantsClassification;
   const needsAnyFetch = needsFullBytes || wantsDimensions;
   const attemptedUrls = new Set<string>();
 
   if (needsAnyFetch && analyzed.length > 0) {
-    const fetchLimit = Math.min(
-      analyzed.length,
-      options.maxFetchedImages ?? MAX_ENRICHED_FETCH_IMAGES,
-    );
+    const maxAllowed = options.maxFetchedImages ?? MAX_ENRICHED_FETCH_IMAGES;
+    const fetchLimit = Math.min(analyzed.length, maxAllowed);
+    if (analyzed.length > fetchLimit) {
+      warnings.push(
+        `Only the first ${fetchLimit} images were fetched for enrichment; remaining images use HTML metadata only.`,
+      );
+    }
     const toFetch = analyzed.slice(0, fetchLimit);
     const rangeProbeOnly = wantsDimensions && !needsFullBytes;
-    const maxBytes = rangeProbeOnly
-      ? DEFAULT_DIMENSION_PROBE_BYTES
-      : (options.maxImageBytes ?? DEFAULT_IMAGE_MAX_BYTES);
+    const fullMaxBytes = options.maxImageBytes ?? DEFAULT_IMAGE_MAX_BYTES;
     const timeoutMs = options.fetchTimeoutMs ?? DEFAULT_IMAGE_FETCH_TIMEOUT_MS;
 
     await runWithConcurrency(toFetch, IMAGE_ENRICH_CONCURRENCY, async item => {
       if (signal?.aborted) {
         return;
       }
-      if (!allowNetworkFetch && !item.url.toLowerCase().startsWith("data:")) {
+      const isDataUri = item.url.toLowerCase().startsWith("data:");
+      if (!allowNetworkFetch && !isDataUri) {
         return;
       }
       attemptedUrls.add(item.url);
       try {
         const fetched = await fetchImageBytes(item.url, {
           timeoutMs,
-          maxBytes,
-          rangeProbe: rangeProbeOnly,
+          // Inline data: URIs are decoded in memory; do not apply the HTTP range-probe byte cap to them.
+          maxBytes:
+            rangeProbeOnly && !isDataUri
+              ? DEFAULT_DIMENSION_PROBE_BYTES
+              : fullMaxBytes,
+          rangeProbe: rangeProbeOnly && !isDataUri,
           skipTlsVerification,
           signal,
           fetchImpl,
@@ -209,7 +234,7 @@ export async function enrichImages(
           item.fingerprint = fingerprint;
         }
 
-        if (wantsFile && !zeroDataRetention && !fetched.isPartial) {
+        if (canHostFiles && !fetched.isPartial) {
           item.fetchedBuffer = {
             bytes: fetched.bytes,
             contentType: fetched.contentType,
@@ -217,7 +242,7 @@ export async function enrichImages(
         }
       } catch (error: unknown) {
         logger?.debug("Image enrichment fetch failed", {
-          url: item.url,
+          origin: sanitizeUrlForLog(item.url),
           error,
         });
       }
@@ -229,7 +254,7 @@ export async function enrichImages(
   if (wantsClassification) {
     for (const item of kept) {
       item.classification = classifyImage(
-        item.candidate,
+        { ...item.candidate, alt: item.alt },
         {
           width: item.width,
           height: item.height,
@@ -242,7 +267,7 @@ export async function enrichImages(
   }
 
   let fetchedFiles: Map<string, FetchedImageFileBuffer> | undefined;
-  if (wantsFile && !zeroDataRetention) {
+  if (canHostFiles) {
     if (uploadFile) {
       await runWithConcurrency(kept, IMAGE_ENRICH_CONCURRENCY, async item => {
         if (!item.fetchedBuffer || signal?.aborted) {
@@ -259,7 +284,7 @@ export async function enrichImages(
           }
         } catch (error: unknown) {
           logger?.debug("Image file upload failed", {
-            url: item.url,
+            origin: sanitizeUrlForLog(item.url),
             error,
           });
         }

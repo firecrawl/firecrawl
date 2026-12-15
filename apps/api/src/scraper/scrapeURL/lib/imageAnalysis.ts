@@ -109,7 +109,6 @@ const RESIZE_QUERY_PARAMS = new Set([
   "impolicy",
   "resize",
   "size",
-  "fit",
   "auto",
   "format",
   "fm",
@@ -138,9 +137,37 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
   return false;
 }
 
+async function raceWithAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted) {
+    void promise.catch(() => undefined);
+    throw new Error("Image DNS lookup aborted");
+  }
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        onAbort = () => reject(new Error("Image DNS lookup aborted"));
+        signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } catch (error: unknown) {
+    void promise.catch(() => undefined);
+    throw error;
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
 async function resolveVerifiedRecords(
   hostname: string,
   allowLocal: boolean,
+  signal: AbortSignal,
   lookupImpl?: (hostname: string) => Promise<Array<LookupAddress>>,
 ): Promise<Array<LookupAddress> | null> {
   const cleaned = stripBrackets(hostname);
@@ -161,9 +188,10 @@ async function resolveVerifiedRecords(
 
   let records: Array<LookupAddress>;
   try {
-    records = lookupImpl
-      ? await lookupImpl(cleaned)
-      : await dnsLookup(cleaned, { all: true, verbatim: true });
+    const lookupPromise = lookupImpl
+      ? lookupImpl(cleaned)
+      : dnsLookup(cleaned, { all: true, verbatim: true });
+    records = await raceWithAbort(lookupPromise, signal);
   } catch {
     return null;
   }
@@ -419,6 +447,7 @@ export async function fetchImageBytes(
       const records = await resolveVerifiedRecords(
         parsed.hostname,
         allowLocal,
+        combinedSignal,
         options.lookupImpl,
       );
       if (!records) {
@@ -556,17 +585,20 @@ export async function fetchImageBytes(
 // ---------------------------------------------------------------------------
 
 function validDims(width: number, height: number): ImageDimensions | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height)) {
+    return null;
+  }
+  const roundedW = Math.round(width);
+  const roundedH = Math.round(height);
   if (
-    !Number.isFinite(width) ||
-    !Number.isFinite(height) ||
-    width <= 0 ||
-    height <= 0 ||
-    width > 65_536 ||
-    height > 65_536
+    roundedW <= 0 ||
+    roundedH <= 0 ||
+    roundedW > 65_536 ||
+    roundedH > 65_536
   ) {
     return null;
   }
-  return { width: Math.round(width), height: Math.round(height) };
+  return { width: roundedW, height: roundedH };
 }
 
 function parsePngDimensions(bytes: Uint8Array): ImageDimensions | null {
@@ -1363,14 +1395,9 @@ function decodeBmpSummary(bytes: Uint8Array): DecodedRasterSummary | null {
     const srcRow = pixelOffset + srcY * rowStride;
     for (let x = 0; x < width; x++) {
       const inOff = srcRow + x * bytesPerPixel;
-      acc.addPixel(
-        x,
-        y,
-        bytes[inOff + 2],
-        bytes[inOff + 1],
-        bytes[inOff],
-        bytesPerPixel === 4 ? bytes[inOff + 3] : 255,
-      );
+      // For BI_RGB (compression === 0), the 4th byte of 32-bit BMPs is unused
+      // padding (often 0), so treat it as opaque.
+      acc.addPixel(x, y, bytes[inOff + 2], bytes[inOff + 1], bytes[inOff], 255);
     }
   }
 

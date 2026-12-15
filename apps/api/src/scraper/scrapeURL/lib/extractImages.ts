@@ -155,7 +155,7 @@ function isLinkToHome($el: Cheerio<AnyNode>, baseUrl: string): boolean {
   if (!href) {
     return false;
   }
-  if (href === "/" || href === "./" || href === "#") {
+  if (href === "/") {
     return true;
   }
   try {
@@ -475,6 +475,9 @@ export function extractImageCandidates(
     if (existing.alt === null && candidate.alt !== null) {
       existing.alt = candidate.alt;
     }
+    if (candidate.source === "link-icon" && existing.source !== "link-icon") {
+      existing.source = "link-icon";
+    }
     if (existing.htmlWidth === undefined && candidate.htmlWidth !== undefined) {
       existing.htmlWidth = candidate.htmlWidth;
     }
@@ -519,10 +522,11 @@ export function extractImageCandidates(
     const htmlHeight = parsePositiveInt($el.attr("height")) ?? styleDims.height;
 
     const addImgUrl = (raw: string | undefined) => {
-      if (!raw) {
+      const trimmed = raw?.trim();
+      if (!trimmed) {
         return;
       }
-      const resolvedUrl = resolveImageUrl(raw.trim(), baseUrl, baseHref);
+      const resolvedUrl = resolveImageUrl(trimmed, baseUrl, baseHref);
       if (!resolvedUrl) {
         return;
       }
@@ -568,7 +572,11 @@ export function extractImageCandidates(
     const contextElement = $img.length > 0 ? $img[0] : element;
 
     for (const rawUrl of parseSrcsetUrls(srcset)) {
-      const resolvedUrl = resolveImageUrl(rawUrl.trim(), baseUrl, baseHref);
+      const trimmed = rawUrl.trim();
+      if (!trimmed) {
+        continue;
+      }
+      const resolvedUrl = resolveImageUrl(trimmed, baseUrl, baseHref);
       if (!resolvedUrl) {
         continue;
       }
@@ -588,86 +596,84 @@ export function extractImageCandidates(
     }
   });
 
-  // Extract from meta tags (Open Graph, Twitter Cards)
-  const ogAlt = normalizeAlt(
-    $('meta[property="og:image:alt"]').attr("content"),
-  );
-  const twitterAlt = normalizeAlt(
-    $('meta[name="twitter:image:alt"]').attr("content"),
-  );
-  const ogWidth = parsePositiveInt(
-    $('meta[property="og:image:width"]').attr("content"),
-  );
-  const ogHeight = parsePositiveInt(
-    $('meta[property="og:image:height"]').attr("content"),
-  );
+  // Extract from meta tags (Open Graph, Twitter Cards) — iterate every matching tag
+  const ogAlts = $('meta[property="og:image:alt"]')
+    .toArray()
+    .map(el => normalizeAlt($(el).attr("content")));
+  const ogWidths = $('meta[property="og:image:width"]')
+    .toArray()
+    .map(el => parsePositiveInt($(el).attr("content")));
+  const ogHeights = $('meta[property="og:image:height"]')
+    .toArray()
+    .map(el => parsePositiveInt($(el).attr("content")));
+  const twitterAlts = $('meta[name="twitter:image:alt"]')
+    .toArray()
+    .map(el => normalizeAlt($(el).attr("content")));
 
-  const metaEntries: Array<{
-    src: string | undefined;
-    alt: string | null;
-    width?: number;
-    height?: number;
-  }> = [
-    {
-      src: $('meta[property="og:image"]').attr("content"),
-      alt: ogAlt,
-      width: ogWidth,
-      height: ogHeight,
+  const addMetaSelector = (
+    selector: string,
+    getMeta: (index: number) => {
+      alt: string | null;
+      width?: number;
+      height?: number;
     },
-    {
-      src: $('meta[property="og:image:url"]').attr("content"),
-      alt: ogAlt,
-      width: ogWidth,
-      height: ogHeight,
-    },
-    {
-      src: $('meta[property="og:image:secure_url"]').attr("content"),
-      alt: ogAlt,
-      width: ogWidth,
-      height: ogHeight,
-    },
-    {
-      src: $('meta[name="twitter:image"]').attr("content"),
-      alt: twitterAlt ?? ogAlt,
-    },
-    {
-      src: $('meta[name="twitter:image:src"]').attr("content"),
-      alt: twitterAlt ?? ogAlt,
-    },
-    {
-      src: $('meta[itemprop="image"]').attr("content"),
-      alt: null,
-    },
-  ];
-
-  for (const entry of metaEntries) {
-    if (!entry.src) {
-      continue;
-    }
-    const resolvedUrl = resolveImageUrl(entry.src.trim(), baseUrl, baseHref);
-    if (!resolvedUrl) {
-      continue;
-    }
-    upsert({
-      url: resolvedUrl,
-      alt: entry.alt,
-      htmlWidth: entry.width,
-      htmlHeight: entry.height,
-      source: "meta",
-      contextHints: buildUrlContextHints(resolvedUrl),
+  ) => {
+    $(selector).each((index, element) => {
+      const trimmed = $(element).attr("content")?.trim();
+      if (!trimmed) {
+        return;
+      }
+      const resolvedUrl = resolveImageUrl(trimmed, baseUrl, baseHref);
+      if (!resolvedUrl) {
+        return;
+      }
+      const meta = getMeta(index);
+      upsert({
+        url: resolvedUrl,
+        alt: meta.alt,
+        htmlWidth: meta.width,
+        htmlHeight: meta.height,
+        source: "meta",
+        contextHints: buildUrlContextHints(resolvedUrl),
+      });
     });
-  }
+  };
+
+  addMetaSelector('meta[property="og:image"]', idx => ({
+    alt: ogAlts[idx] ?? ogAlts[0] ?? null,
+    width: ogWidths[idx] ?? ogWidths[0],
+    height: ogHeights[idx] ?? ogHeights[0],
+  }));
+  addMetaSelector('meta[property="og:image:url"]', idx => ({
+    alt: ogAlts[idx] ?? ogAlts[0] ?? null,
+    width: ogWidths[idx] ?? ogWidths[0],
+    height: ogHeights[idx] ?? ogHeights[0],
+  }));
+  addMetaSelector('meta[property="og:image:secure_url"]', idx => ({
+    alt: ogAlts[idx] ?? ogAlts[0] ?? null,
+    width: ogWidths[idx] ?? ogWidths[0],
+    height: ogHeights[idx] ?? ogHeights[0],
+  }));
+  addMetaSelector('meta[name="twitter:image"]', idx => ({
+    alt: twitterAlts[idx] ?? twitterAlts[0] ?? ogAlts[0] ?? null,
+  }));
+  addMetaSelector('meta[name="twitter:image:src"]', idx => ({
+    alt: twitterAlts[idx] ?? twitterAlts[0] ?? ogAlts[0] ?? null,
+  }));
+  addMetaSelector('meta[itemprop="image"]', () => ({
+    alt: null,
+  }));
 
   // Extract from link tags (apple-touch-icon, favicon, image_src)
   $(
     'link[rel*="icon"], link[rel*="apple-touch-icon"], link[rel*="image_src"]',
   ).each((_, element) => {
     const $el = $(element);
-    const href = $el.attr("href");
+    const href = $el.attr("href")?.trim();
     if (!href) {
       return;
     }
-    const resolvedUrl = resolveImageUrl(href.trim(), baseUrl, baseHref);
+    const resolvedUrl = resolveImageUrl(href, baseUrl, baseHref);
     if (!resolvedUrl) {
       return;
     }
@@ -682,11 +688,10 @@ export function extractImageCandidates(
     });
   });
 
-  // Extract background images from inline styles
+  // Extract background images from inline styles (omit container box dimensions)
   $("[style*='background-image']").each((_, element) => {
     const $el = $(element);
     const style = $el.attr("style") || "";
-    const styleDims = parseStyleDimensions(style);
     const matches = style.match(
       /background-image:\s*url\(['"]?([^'")]+)['"]?\)/gi,
     );
@@ -695,20 +700,15 @@ export function extractImageCandidates(
     }
     for (const match of matches) {
       const urlMatch = match.match(/url\(['"]?([^'")]+)['"]?\)/i);
-      if (urlMatch && urlMatch[1]) {
-        const resolvedUrl = resolveImageUrl(
-          urlMatch[1].trim(),
-          baseUrl,
-          baseHref,
-        );
+      const rawUrl = urlMatch?.[1]?.trim();
+      if (rawUrl) {
+        const resolvedUrl = resolveImageUrl(rawUrl, baseUrl, baseHref);
         if (!resolvedUrl) {
           continue;
         }
         upsert({
           url: resolvedUrl,
           alt: normalizeAlt($el.attr("aria-label")),
-          htmlWidth: styleDims.width,
-          htmlHeight: styleDims.height,
           source: "background",
           contextHints: buildContextHints($, element, resolvedUrl, baseUrl),
         });
@@ -719,11 +719,11 @@ export function extractImageCandidates(
   // Extract from video poster attributes
   $("video[poster]").each((_, element) => {
     const $el = $(element);
-    const poster = $el.attr("poster");
+    const poster = $el.attr("poster")?.trim();
     if (!poster) {
       return;
     }
-    const resolvedUrl = resolveImageUrl(poster.trim(), baseUrl, baseHref);
+    const resolvedUrl = resolveImageUrl(poster, baseUrl, baseHref);
     if (!resolvedUrl) {
       return;
     }

@@ -299,12 +299,15 @@ async function deriveImagesFromHTML(
     meta.internalOptions.zeroDataRetention === true ||
     meta.ctx?.zeroDataRetention === true;
 
+  const hasFileHostHook = scrapeHooks()?.has("scrape.document.final") === true;
+
   const enriched = await enrichImages({
     html: document.html,
     baseUrl: targetUrl,
     format: imagesFormat,
     zeroDataRetention,
     allowNetworkFetch: !lockdown,
+    enableFileBuffering: hasFileHostHook,
     skipTlsVerification: meta.options.skipTlsVerification,
     signal: meta.abort.asSignal(),
     logger: meta.logger,
@@ -410,7 +413,15 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
     );
   }
 
-  if (!hasImages && document.imageDetails !== undefined) {
+  const wantsImageDetails =
+    hasImages !== undefined &&
+    !isPlainImagesFormat(hasImages) &&
+    !(
+      hasImages.detailed === false &&
+      (!hasImages.enrich || hasImages.enrich.length === 0)
+    );
+
+  if (!wantsImageDetails && document.imageDetails !== undefined) {
     delete document.imageDetails;
   } else if (hasImages && document.imageDetails !== undefined) {
     const zeroDataRetention =
@@ -587,33 +598,42 @@ export async function executeTransformers(
 
   const executions: Array<[string, number]> = [];
 
-  for (const step of transformerStack) {
-    if (typeof step !== "function") {
-      const hooks = scrapeHooks();
-      if (!hooks?.has(step.hook)) {
+  try {
+    for (const step of transformerStack) {
+      if (typeof step !== "function") {
+        const hooks = scrapeHooks();
+        if (!hooks?.has(step.hook)) {
+          continue;
+        }
+        const childLogger = meta.logger.child({
+          method: "executeTransformers/" + step.hook,
+        });
+        const start = Date.now();
+        document = await hooks.transform(
+          step.hook,
+          document,
+          toScrapeMeta(meta, childLogger),
+        );
+        executions.push([step.hook, Date.now() - start]);
         continue;
       }
-      const childLogger = meta.logger.child({
-        method: "executeTransformers/" + step.hook,
-      });
+      const _meta = {
+        ...meta,
+        logger: meta.logger.child({
+          method: "executeTransformers/" + step.name,
+        }),
+      };
       const start = Date.now();
-      document = await hooks.transform(
-        step.hook,
-        document,
-        toScrapeMeta(meta, childLogger),
-      );
-      executions.push([step.hook, Date.now() - start]);
-      continue;
+      document = await step(_meta, document);
+      executions.push([step.name, Date.now() - start]);
     }
-    const _meta = {
-      ...meta,
-      logger: meta.logger.child({
-        method: "executeTransformers/" + step.name,
-      }),
-    };
-    const start = Date.now();
-    document = await step(_meta, document);
-    executions.push([step.name, Date.now() - start]);
+  } finally {
+    if (meta.state.enrichedImageFiles !== undefined) {
+      delete meta.state.enrichedImageFiles;
+    }
+    if (meta.state.enrichedImageAttemptedUrls !== undefined) {
+      delete meta.state.enrichedImageAttemptedUrls;
+    }
   }
 
   meta.logger.debug("Executed transformers.", { executions });
