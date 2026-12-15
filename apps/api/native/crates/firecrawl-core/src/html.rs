@@ -1653,6 +1653,10 @@ fn external_h1(body: &NodeRef, target: &NodeRef, min_len: usize) -> (bool, Optio
 }
 
 fn replace_body_contents(body_node: &NodeRef, heading: Option<NodeRef>, content: NodeRef) {
+  // Appending an ancestor of body under body makes the tree cyclic and later traversals never end.
+  if body_node.inclusive_ancestors().any(|a| a == content) {
+    return;
+  }
   if let Some(ref h) = heading {
     h.detach();
   }
@@ -1689,7 +1693,7 @@ fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
   let main_candidate = ["main", "[role=\"main\" i]"]
     .iter()
     .flat_map(|sel| {
-      document
+      body_node
         .select(sel)
         .into_iter()
         .flatten()
@@ -3629,6 +3633,11 @@ mod tests {
       "<html><body id=\"main\"><main><p>{long_prose}</p></main><div><p>Force included sibling</p></div></body></html>"
     );
     assert!(transform(&forced_outside, true).contains("Force included sibling"));
+
+    let role_main_on_html = format!(
+      "<html role=\"main\"><head><title>T</title></head><body><div><p>{long_prose}</p></div></body></html>"
+    );
+    assert!(transform(&role_main_on_html, true).contains("Detailed technical documentation"));
 
     let cookie_heavy = format!(
       "<html><body><div id=\"onetrust-consent-sdk\"><p>{}</p></div><main><p>{long_prose}</p></main></body></html>",
