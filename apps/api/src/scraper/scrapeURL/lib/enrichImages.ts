@@ -1,0 +1,317 @@
+import type { Logger } from "winston";
+import type {
+  DetailedImage,
+  ImageClassification,
+  ImagesFormatWithOptions,
+} from "../../../controllers/v2/types";
+import { extractImageCandidates } from "./extractImages";
+import type { ExtractedImageCandidate } from "./extractImages";
+import {
+  classifyImage,
+  computeImageVisualFingerprint,
+  dedupeVisualImages,
+  DEFAULT_DIMENSION_PROBE_BYTES,
+  DEFAULT_IMAGE_FETCH_TIMEOUT_MS,
+  DEFAULT_IMAGE_MAX_BYTES,
+  extractImageDimensions,
+  fetchImageBytes,
+} from "./imageAnalysis";
+import type {
+  BrandingImageSignals,
+  ImageFetchDeps,
+  ImageVisualFingerprint,
+  VisualDedupeItem,
+} from "./imageAnalysis";
+
+const IMAGE_ENRICH_CONCURRENCY = 6;
+const MAX_ENRICHED_FETCH_IMAGES = 50;
+
+export const IMAGE_FILE_ZDR_WARNING =
+  "Image file hosting (enrich: 'file') is disabled under zero data retention.";
+
+export const IMAGE_FILE_UNCONFIGURED_WARNING =
+  "Image file hosting (enrich: 'file') is not configured on this instance.";
+
+export interface FetchedImageFileBuffer {
+  bytes: Buffer;
+  contentType: string;
+}
+
+export type ImageFileUploader = (input: {
+  url: string;
+  bytes: Buffer;
+  contentType: string;
+}) => Promise<string | undefined>;
+
+export interface EnrichImagesOptions extends ImageFetchDeps {
+  html: string;
+  baseUrl: string;
+  format: ImagesFormatWithOptions;
+  zeroDataRetention: boolean;
+  /** When false (e.g. Safe Mode lockdown), only HTML attributes and inline data: URIs are inspected; no live HTTP requests are issued. */
+  allowNetworkFetch?: boolean;
+  skipTlsVerification?: boolean;
+  signal?: AbortSignal;
+  logger?: Logger;
+  branding?: BrandingImageSignals;
+  maxFetchedImages?: number;
+  fetchTimeoutMs?: number;
+  maxImageBytes?: number;
+  uploadFile?: ImageFileUploader;
+}
+
+export interface EnrichImagesResult {
+  images: Array<string>;
+  imageDetails?: Array<DetailedImage>;
+  fetchedFiles?: Map<string, FetchedImageFileBuffer>;
+  attemptedUrls?: Set<string>;
+  warnings: Array<string>;
+}
+
+interface AnalyzedImage extends VisualDedupeItem {
+  candidate: ExtractedImageCandidate;
+  alt: string | null;
+  width?: number;
+  height?: number;
+  contentType?: string;
+  classification?: ImageClassification;
+  fileUrl?: string;
+  fetchedBuffer?: FetchedImageFileBuffer;
+}
+
+export function isPlainImagesFormat(format: ImagesFormatWithOptions): boolean {
+  return (
+    format.detailed !== true &&
+    (!format.enrich || format.enrich.length === 0) &&
+    format.dedupe !== "visual"
+  );
+}
+
+async function runWithConcurrency<T>(
+  items: ReadonlyArray<T>,
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) {
+    return;
+  }
+  let cursor = 0;
+  const workerCount = Math.min(concurrency, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < items.length) {
+        const idx = cursor++;
+        await worker(items[idx], idx);
+      }
+    }),
+  );
+}
+
+export async function enrichImages(
+  options: EnrichImagesOptions,
+): Promise<EnrichImagesResult> {
+  const {
+    html,
+    baseUrl,
+    format,
+    zeroDataRetention,
+    allowNetworkFetch = true,
+    skipTlsVerification = false,
+    signal,
+    logger,
+    branding,
+    fetchImpl,
+    lookupImpl,
+    allowLocal,
+    uploadFile,
+  } = options;
+
+  const warnings: Array<string> = [];
+  const enrichSet = new Set(format.enrich ?? []);
+  const wantsDimensions = enrichSet.has("dimensions");
+  const wantsClassification = enrichSet.has("classification");
+  const wantsFileRequested = enrichSet.has("file");
+  const wantsVisualDedupe = format.dedupe === "visual";
+  const wantsDetailed =
+    format.detailed === true ||
+    enrichSet.size > 0 ||
+    (wantsVisualDedupe && format.detailed !== false);
+
+  let wantsFile = wantsFileRequested;
+  if (wantsFileRequested && zeroDataRetention) {
+    wantsFile = false;
+    warnings.push(IMAGE_FILE_ZDR_WARNING);
+  }
+
+  const candidates = extractImageCandidates(html, baseUrl);
+  const analyzed: Array<AnalyzedImage> = candidates.map(candidate => ({
+    url: candidate.url,
+    alt: candidate.alt,
+    width: candidate.htmlWidth,
+    height: candidate.htmlHeight,
+    candidate,
+  }));
+
+  const needsFullBytes = wantsVisualDedupe || wantsFile || wantsClassification;
+  const needsAnyFetch = needsFullBytes || wantsDimensions;
+  const attemptedUrls = new Set<string>();
+
+  if (needsAnyFetch && analyzed.length > 0) {
+    const fetchLimit = Math.min(
+      analyzed.length,
+      options.maxFetchedImages ?? MAX_ENRICHED_FETCH_IMAGES,
+    );
+    const toFetch = analyzed.slice(0, fetchLimit);
+    const rangeProbeOnly = wantsDimensions && !needsFullBytes;
+    const maxBytes = rangeProbeOnly
+      ? DEFAULT_DIMENSION_PROBE_BYTES
+      : (options.maxImageBytes ?? DEFAULT_IMAGE_MAX_BYTES);
+    const timeoutMs = options.fetchTimeoutMs ?? DEFAULT_IMAGE_FETCH_TIMEOUT_MS;
+
+    await runWithConcurrency(toFetch, IMAGE_ENRICH_CONCURRENCY, async item => {
+      if (signal?.aborted) {
+        return;
+      }
+      if (!allowNetworkFetch && !item.url.toLowerCase().startsWith("data:")) {
+        return;
+      }
+      attemptedUrls.add(item.url);
+      try {
+        const fetched = await fetchImageBytes(item.url, {
+          timeoutMs,
+          maxBytes,
+          rangeProbe: rangeProbeOnly,
+          skipTlsVerification,
+          signal,
+          fetchImpl,
+          lookupImpl,
+          allowLocal,
+        });
+        if (!fetched) {
+          return;
+        }
+
+        item.contentType = fetched.contentType;
+        item.byteLength = fetched.byteLength;
+
+        const probedDims = extractImageDimensions(
+          fetched.bytes,
+          fetched.contentType,
+        );
+        if (probedDims) {
+          item.width = probedDims.width;
+          item.height = probedDims.height;
+        }
+
+        if ((wantsVisualDedupe || wantsClassification) && !fetched.isPartial) {
+          const fingerprint: ImageVisualFingerprint =
+            computeImageVisualFingerprint(fetched.bytes, fetched.contentType);
+          item.fingerprint = fingerprint;
+        }
+
+        if (wantsFile && !zeroDataRetention && !fetched.isPartial) {
+          item.fetchedBuffer = {
+            bytes: fetched.bytes,
+            contentType: fetched.contentType,
+          };
+        }
+      } catch (error: unknown) {
+        logger?.debug("Image enrichment fetch failed", {
+          url: item.url,
+          error,
+        });
+      }
+    });
+  }
+
+  const kept = wantsVisualDedupe ? dedupeVisualImages(analyzed) : analyzed;
+
+  if (wantsClassification) {
+    for (const item of kept) {
+      item.classification = classifyImage(
+        item.candidate,
+        {
+          width: item.width,
+          height: item.height,
+          contentType: item.contentType,
+          pixelStats: item.fingerprint?.pixelStats,
+        },
+        branding,
+      );
+    }
+  }
+
+  let fetchedFiles: Map<string, FetchedImageFileBuffer> | undefined;
+  if (wantsFile && !zeroDataRetention) {
+    if (uploadFile) {
+      await runWithConcurrency(kept, IMAGE_ENRICH_CONCURRENCY, async item => {
+        if (!item.fetchedBuffer || signal?.aborted) {
+          return;
+        }
+        try {
+          const uploadedUrl = await uploadFile({
+            url: item.url,
+            bytes: item.fetchedBuffer.bytes,
+            contentType: item.fetchedBuffer.contentType,
+          });
+          if (uploadedUrl) {
+            item.fileUrl = uploadedUrl;
+          }
+        } catch (error: unknown) {
+          logger?.debug("Image file upload failed", {
+            url: item.url,
+            error,
+          });
+        }
+      });
+    } else {
+      const filesMap = new Map<string, FetchedImageFileBuffer>();
+      for (const item of kept) {
+        if (item.fetchedBuffer) {
+          filesMap.set(item.url, item.fetchedBuffer);
+        }
+      }
+      if (filesMap.size > 0) {
+        fetchedFiles = filesMap;
+      }
+    }
+  }
+
+  const images = kept.map(item => item.url);
+  if (!wantsDetailed) {
+    return { images, warnings };
+  }
+
+  const imageDetails: Array<DetailedImage> = kept.map(item => {
+    const entry: DetailedImage = {
+      url: item.url,
+      alt: item.alt,
+    };
+    if (wantsDimensions) {
+      if (item.width !== undefined) {
+        entry.width = item.width;
+      }
+      if (item.height !== undefined) {
+        entry.height = item.height;
+      }
+    }
+    if (wantsClassification && item.classification !== undefined) {
+      entry.classification = item.classification;
+    }
+    if (wantsFile && !zeroDataRetention && item.fileUrl !== undefined) {
+      entry.fileUrl = item.fileUrl;
+    }
+    return entry;
+  });
+
+  return {
+    images,
+    imageDetails,
+    fetchedFiles,
+    attemptedUrls:
+      wantsFile && !zeroDataRetention && attemptedUrls.size > 0
+        ? attemptedUrls
+        : undefined,
+    warnings,
+  };
+}

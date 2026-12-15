@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { parseMarkdown } from "../../../lib/html-to-markdown";
 import type { Meta } from "..";
 import type { Document } from "../../../controllers/v2/types";
@@ -5,6 +6,12 @@ import { htmlTransform } from "../lib/removeUnwantedElements";
 import { extractLinks } from "../lib/extractLinks";
 import { isMarkdownContentType } from "../lib/extractLinksFromMarkdown";
 import { extractImages } from "../lib/extractImages";
+import {
+  enrichImages,
+  IMAGE_FILE_UNCONFIGURED_WARNING,
+  IMAGE_FILE_ZDR_WARNING,
+  isPlainImagesFormat,
+} from "../lib/enrichImages";
 import { extractMetadata } from "../lib/extractMetadata";
 import {
   performLLMExtract,
@@ -242,25 +249,81 @@ async function deriveLinksFromHTML(
   return document;
 }
 
+const optionLockdownSchema = z.object({ lockdown: z.literal(true) });
+
+function isLockdownOrIndexOnly(meta: Meta): boolean {
+  return (
+    meta.ctx?.lockdown === true ||
+    meta.internalOptions.agentIndexOnly === true ||
+    optionLockdownSchema.safeParse(meta.options).success
+  );
+}
+
+function appendDocumentWarning(document: Document, message: string): void {
+  if (!document.warning) {
+    document.warning = message;
+  } else if (!document.warning.includes(message)) {
+    document.warning = `${document.warning} ${message}`;
+  }
+}
+
 async function deriveImagesFromHTML(
   meta: Meta,
   document: Document,
 ): Promise<Document> {
-  // Only derive if the formats has images
-  if (hasFormatOfType(meta.options.formats, "images")) {
-    if (document.html === undefined) {
-      throw new Error(
-        "html is undefined -- this transformer is being called out of order",
-      );
-    }
+  const imagesFormat = hasFormatOfType(meta.options.formats, "images");
+  if (!imagesFormat) {
+    return document;
+  }
 
-    document.images = await extractImages(
-      document.html,
-      document.metadata.url ??
-        document.metadata.sourceURL ??
-        meta.rewrittenUrl ??
-        meta.url,
+  if (document.html === undefined) {
+    throw new Error(
+      "html is undefined -- this transformer is being called out of order",
     );
+  }
+
+  const targetUrl =
+    document.metadata.url ??
+    document.metadata.sourceURL ??
+    meta.rewrittenUrl ??
+    meta.url;
+
+  if (isPlainImagesFormat(imagesFormat)) {
+    document.images = await extractImages(document.html, targetUrl);
+    return document;
+  }
+
+  const lockdown = isLockdownOrIndexOnly(meta);
+  const zeroDataRetention =
+    lockdown ||
+    meta.internalOptions.zeroDataRetention === true ||
+    meta.ctx?.zeroDataRetention === true;
+
+  const enriched = await enrichImages({
+    html: document.html,
+    baseUrl: targetUrl,
+    format: imagesFormat,
+    zeroDataRetention,
+    allowNetworkFetch: !lockdown,
+    skipTlsVerification: meta.options.skipTlsVerification,
+    signal: meta.abort.asSignal(),
+    logger: meta.logger,
+  });
+
+  document.images = enriched.images;
+  if (enriched.imageDetails !== undefined) {
+    document.imageDetails = enriched.imageDetails;
+  }
+  if (!zeroDataRetention) {
+    if (enriched.fetchedFiles) {
+      meta.state.enrichedImageFiles = enriched.fetchedFiles;
+    }
+    if (enriched.attemptedUrls) {
+      meta.state.enrichedImageAttemptedUrls = enriched.attemptedUrls;
+    }
+  }
+  for (const warning of enriched.warnings) {
+    appendDocumentWarning(document, warning);
   }
 
   return document;
@@ -345,6 +408,40 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
       "Request had format: images, but there was no images field in the result.",
       { hasImages, hasImagesField: document.images !== undefined },
     );
+  }
+
+  if (!hasImages && document.imageDetails !== undefined) {
+    delete document.imageDetails;
+  } else if (hasImages && document.imageDetails !== undefined) {
+    const zeroDataRetention =
+      isLockdownOrIndexOnly(meta) ||
+      meta.internalOptions.zeroDataRetention === true ||
+      meta.ctx?.zeroDataRetention === true;
+    const wantsFile = hasImages.enrich?.includes("file") === true;
+    if (zeroDataRetention) {
+      for (const detail of document.imageDetails) {
+        if (detail.fileUrl !== undefined) {
+          delete detail.fileUrl;
+        }
+      }
+      if (wantsFile) {
+        appendDocumentWarning(document, IMAGE_FILE_ZDR_WARNING);
+      }
+    } else if (
+      wantsFile &&
+      document.imageDetails.length > 0 &&
+      !meta.state.imageFileHostHandled &&
+      !document.imageDetails.some(detail => detail.fileUrl !== undefined)
+    ) {
+      appendDocumentWarning(document, IMAGE_FILE_UNCONFIGURED_WARNING);
+    }
+  }
+
+  if (meta.state.enrichedImageFiles !== undefined) {
+    delete meta.state.enrichedImageFiles;
+  }
+  if (meta.state.enrichedImageAttemptedUrls !== undefined) {
+    delete meta.state.enrichedImageAttemptedUrls;
   }
 
   // Handle v1 backward compatibility - don't delete fields based on v1OriginalFormat

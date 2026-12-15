@@ -490,13 +490,80 @@ const queryFormatWithOptions = z.strictObject({
 
 type QueryFormatWithOptions = z.output<typeof queryFormatWithOptions>;
 
+const imageEnrichOptionSchema = z.enum([
+  "dimensions",
+  "classification",
+  "file",
+]);
+
+export type ImageEnrichOption = z.infer<typeof imageEnrichOptionSchema>;
+
+const imageDedupeOptionSchema = z.enum(["none", "visual"]);
+
+export type ImageDedupeOption = z.infer<typeof imageDedupeOptionSchema>;
+
+export type ImageClassification =
+  | "photography"
+  | "illustration"
+  | "logo"
+  | "wordmark"
+  | "icon"
+  | "pattern"
+  | "graphic"
+  | "other";
+
+export interface DetailedImage {
+  url: string;
+  alt: string | null;
+  width?: number;
+  height?: number;
+  classification?: ImageClassification;
+  fileUrl?: string;
+}
+
+const imagesFormatWithOptions = z
+  .strictObject({
+    type: z.literal("images"),
+    detailed: z.boolean().optional(),
+    enrich: z
+      .array(imageEnrichOptionSchema)
+      .transform(values => Array.from(new Set(values)))
+      .optional(),
+    dedupe: imageDedupeOptionSchema.optional(),
+  })
+  .refine(
+    data => !(data.detailed === false && data.enrich && data.enrich.length > 0),
+    {
+      message:
+        "enrich requires detailed image output and cannot be combined with detailed: false",
+      path: ["enrich"],
+    },
+  );
+
+export type ImagesFormatWithOptions = z.output<typeof imagesFormatWithOptions>;
+
+const imageFileFormatCheckSchema = z.object({
+  type: z.literal("images"),
+  enrich: z.array(z.string()).optional(),
+});
+
+function hasImageFileEnrichment(formats: ReadonlyArray<unknown>): boolean {
+  return formats.some(format => {
+    const parsed = imageFileFormatCheckSchema.safeParse(format);
+    return parsed.success && parsed.data.enrich?.includes("file") === true;
+  });
+}
+
+const IMAGE_FILE_ZDR_ERROR_MESSAGE =
+  "Image file hosting (enrich: 'file') cannot be used with zeroDataRetention";
+
 export type FormatObject =
   | { type: "markdown" }
   | { type: "html" }
   | { type: "rawHtml" }
   | { type: "rawBase64" }
   | { type: "links" }
-  | { type: "images" }
+  | ImagesFormatWithOptions
   | { type: "summary" }
   | JsonFormatWithOptions
   | ScreenshotFormatWithOptions
@@ -626,7 +693,7 @@ const scrapeOptionFields = z.strictObject({
           z.strictObject({ type: z.literal("rawHtml") }),
           z.strictObject({ type: z.literal("rawBase64") }),
           z.strictObject({ type: z.literal("links") }),
-          z.strictObject({ type: z.literal("images") }),
+          imagesFormatWithOptions,
           z.strictObject({ type: z.literal("summary") }),
           jsonFormatWithOptions,
           screenshotFormatWithOptions,
@@ -640,6 +707,9 @@ const scrapeOptionFields = z.strictObject({
     .refine(x => {
       return x.filter(f => f.type === "screenshot").length <= 1;
     }, "You may only specify one screenshot format")
+    .refine(x => {
+      return x.filter(f => f.type === "images").length <= 1;
+    }, "You may only specify one images format")
     .refine(
       x => !x.some(f => f.type === "rawBase64") || x.length === 1,
       "The rawBase64 format cannot be combined with other formats",
@@ -808,6 +878,13 @@ const scrapeRequestSchemaBase = baseScrapeOptions.safeExtend({
 });
 
 export const scrapeRequestSchema = strictWithMessage(scrapeRequestSchemaBase)
+  .refine(
+    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
+    {
+      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+      path: ["formats"],
+    },
+  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(extractTransformRequired);
 
@@ -853,6 +930,13 @@ export const parseRequestSchema = strictWithMessage(parseRequestSchemaBase)
     x => !x.formats.some(format => format.type === "rawBase64"),
     "The rawBase64 format is not supported for parse uploads",
   )
+  .refine(
+    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
+    {
+      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+      path: ["formats"],
+    },
+  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(x => {
     const { file, ...scrapeLike } = x;
@@ -879,6 +963,13 @@ const batchScrapeRequestSchemaBase = baseScrapeOptions.safeExtend({
 export const batchScrapeRequestSchema = strictWithMessage(
   batchScrapeRequestSchemaBase,
 )
+  .refine(
+    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
+    {
+      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+      path: ["formats"],
+    },
+  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(extractTransformRequired);
 
@@ -897,6 +988,13 @@ const batchScrapeRequestSchemaNoURLValidationBase =
 export const batchScrapeRequestSchemaNoURLValidation = strictWithMessage(
   batchScrapeRequestSchemaNoURLValidationBase,
 )
+  .refine(
+    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
+    {
+      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+      path: ["formats"],
+    },
+  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(extractTransformRequired);
 
@@ -971,6 +1069,17 @@ export const crawlRequestSchema = strictWithMessage(crawlRequestSchemaBase)
   .superRefine((x, ctx) => {
     addPathRegexIssues(x, ctx);
   })
+  .refine(
+    x =>
+      !(
+        x.zeroDataRetention === true &&
+        hasImageFileEnrichment(x.scrapeOptions.formats)
+      ),
+    {
+      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+      path: ["scrapeOptions", "formats"],
+    },
+  )
   .refine(x => waitForRefine(x.scrapeOptions), waitForRefineOpts)
   .transform(x => {
     const scrapeOptionsValue = x.scrapeOptions ?? baseScrapeOptions.parse({});
@@ -1090,6 +1199,7 @@ export interface Document {
   rawBase64?: string;
   links?: Array<string>;
   images?: Array<string>;
+  imageDetails?: Array<DetailedImage>;
   screenshot?: string;
   extract?: StrictJsonValue;
   json?: StrictJsonValue;
@@ -1603,7 +1713,7 @@ const searchRequestSchemaBase = z.strictObject({
               z.strictObject({ type: z.literal("html") }),
               z.strictObject({ type: z.literal("rawHtml") }),
               z.strictObject({ type: z.literal("links") }),
-              z.strictObject({ type: z.literal("images") }),
+              imagesFormatWithOptions,
               z.strictObject({ type: z.literal("summary") }),
               jsonFormatWithOptions,
               questionFormatWithOptions,
@@ -1615,7 +1725,10 @@ const searchRequestSchemaBase = z.strictObject({
         )
         .refine(x => {
           return x.filter(f => f.type === "screenshot").length <= 1;
-        }, "You may only specify one screenshot format"),
+        }, "You may only specify one screenshot format")
+        .refine(x => {
+          return x.filter(f => f.type === "images").length <= 1;
+        }, "You may only specify one images format"),
     })
     .optional(),
 });
@@ -1803,7 +1916,7 @@ const coreScrapeFormatSchemas = {
   rawHtml: z.strictObject({ type: z.literal("rawHtml") }),
   rawBase64: z.strictObject({ type: z.literal("rawBase64") }),
   links: z.strictObject({ type: z.literal("links") }),
-  images: z.strictObject({ type: z.literal("images") }),
+  images: imagesFormatWithOptions,
   summary: z.strictObject({ type: z.literal("summary") }),
   json: jsonFormatWithOptions,
   screenshot: screenshotFormatWithOptions,
@@ -1870,6 +1983,9 @@ function createScrapeFormatsSchema(
     .refine(x => {
       return x.filter(f => hasFormatType(f, "screenshot")).length <= 1;
     }, "You may only specify one screenshot format")
+    .refine(x => {
+      return x.filter(f => hasFormatType(f, "images")).length <= 1;
+    }, "You may only specify one images format")
     .refine(
       x => !x.some(f => hasFormatType(f, "rawBase64")) || x.length === 1,
       "The rawBase64 format cannot be combined with other formats",
@@ -1893,7 +2009,10 @@ function createSearchFormatsSchema(
     }, createFormatsUnion(coreSearchFormatSchemas, extraFormats).array().prefault([]))
     .refine(x => {
       return x.filter(f => hasFormatType(f, "screenshot")).length <= 1;
-    }, "You may only specify one screenshot format");
+    }, "You may only specify one screenshot format")
+    .refine(x => {
+      return x.filter(f => hasFormatType(f, "images")).length <= 1;
+    }, "You may only specify one images format");
 }
 
 interface CheckPromptInjectionCandidate {
@@ -2148,6 +2267,17 @@ export function buildV2RequestSchemas(
             ...Object.entries(contributions.scrape),
           ]),
         )
+          .refine(
+            x =>
+              !(
+                x.zeroDataRetention === true &&
+                hasImageFileEnrichment(x.formats)
+              ),
+            {
+              message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+              path: ["formats"],
+            },
+          )
           .refine(x => waitForRefine(x), waitForRefineOpts)
           .transform((x, ctx) =>
             applyExtractTransformAndRules(
@@ -2170,6 +2300,17 @@ export function buildV2RequestSchemas(
           .refine(
             x => !x.formats.some(format => hasFormatType(format, "rawBase64")),
             "The rawBase64 format is not supported for parse uploads",
+          )
+          .refine(
+            x =>
+              !(
+                x.zeroDataRetention === true &&
+                hasImageFileEnrichment(x.formats)
+              ),
+            {
+              message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+              path: ["formats"],
+            },
           )
           .refine(x => waitForRefine(x), waitForRefineOpts)
           .transform((x, ctx) => {
@@ -2199,6 +2340,17 @@ export function buildV2RequestSchemas(
           .superRefine((x, ctx) => {
             addPathRegexIssues(x, ctx);
           })
+          .refine(
+            x =>
+              !(
+                x.zeroDataRetention === true &&
+                hasImageFileEnrichment(x.scrapeOptions.formats)
+              ),
+            {
+              message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+              path: ["scrapeOptions", "formats"],
+            },
+          )
           .refine(x => waitForRefine(x.scrapeOptions), waitForRefineOpts)
           .transform((x, ctx) => {
             const scrapeOptionsValue =
@@ -2292,6 +2444,14 @@ export function buildV2RequestSchemas(
         ...Object.entries(contributions.batchScrape),
       ]),
     )
+      .refine(
+        x =>
+          !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
+        {
+          message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+          path: ["formats"],
+        },
+      )
       .refine(x => waitForRefine(x), waitForRefineOpts)
       .transform((x, ctx) =>
         applyExtractTransformAndRules(
