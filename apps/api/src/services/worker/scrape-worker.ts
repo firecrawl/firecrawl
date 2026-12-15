@@ -1719,6 +1719,7 @@ async function processKickoffSitemapJob(
       usOnly: crawler.usOnly,
       dataPolicy: crawler.dataPolicy,
       location: job.data.location,
+      headers: sc.scrapeOptions?.headers,
       crawlId: job.data.crawl_id,
       logger,
       isPreCrawl: sc.internalOptions?.isPreCrawl ?? false,
