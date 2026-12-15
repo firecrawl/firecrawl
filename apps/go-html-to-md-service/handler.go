@@ -118,21 +118,27 @@ func (h *Handler) ConvertHTML(w http.ResponseWriter, r *http.Request) {
 	// Read and decode request body
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		logger.Error().Err(err).Msg("Failed to read request body")
+		if !zdr {
+			logger.Error().Err(err).Msg("Failed to read request body")
+		}
 		h.sendError(w, "Failed to read request body", err.Error(), http.StatusBadRequest)
 		return
 	}
 
 	var req ConvertRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		logger.Error().Err(err).Msg("Failed to parse request body")
+		if !zdr {
+			logger.Error().Err(err).Msg("Failed to parse request body")
+		}
 		h.sendError(w, "Invalid JSON in request body", err.Error(), http.StatusBadRequest)
 		return
 	}
 
 	// Validate input
 	if req.HTML == "" {
-		logger.Warn().Msg("Empty HTML field in request")
+		if !zdr {
+			logger.Warn().Msg("Empty HTML field in request")
+		}
 		h.sendError(w, "HTML field is required", "The 'html' field cannot be empty", http.StatusBadRequest)
 		return
 	}
@@ -140,7 +146,9 @@ func (h *Handler) ConvertHTML(w http.ResponseWriter, r *http.Request) {
 	// Convert HTML to Markdown
 	markdown, err := h.converter.ConvertHTMLToMarkdown(req.HTML)
 	if err != nil {
-		logger.Error().Err(err).Msg("Failed to convert HTML to Markdown")
+		if !zdr {
+			logger.Error().Err(err).Msg("Failed to convert HTML to Markdown")
+		}
 		h.sendError(w, "Failed to convert HTML to Markdown", err.Error(), http.StatusInternalServerError)
 		return
 	}
