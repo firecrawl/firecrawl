@@ -244,6 +244,10 @@ function getUnsupportedParseOptionError(reqBody: ParseRequest): string | null {
     return "Parse uploads do not support dismissPopups.";
   }
 
+  if (reqBody.includeFrames !== undefined) {
+    return "Parse uploads do not support includeFrames.";
+  }
+
   if (reqBody.proxy && reqBody.proxy !== "auto" && reqBody.proxy !== "basic") {
     return "Parse uploads only support proxy values of auto or basic.";
   }

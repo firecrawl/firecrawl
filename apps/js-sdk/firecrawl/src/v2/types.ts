@@ -405,6 +405,7 @@ export type ParseOptions = Omit<
   | "colorScheme"
   | "dismissCookies"
   | "dismissPopups"
+  | "includeFrames"
   | "actions"
   | "location"
   | "maxAge"

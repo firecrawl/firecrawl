@@ -325,7 +325,7 @@ function calculateTotalWaitTime(
     return acc;
   }, 0);
 
-  const waitForMs = typeof waitFor === "string" ? 1000 : waitFor;
+  const waitForMs = typeof waitFor === "string" ? 10_000 : waitFor;
   return waitForMs + actionWaitTime;
 }
 

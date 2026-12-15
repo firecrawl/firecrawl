@@ -57,6 +57,9 @@ def _validate_parse_options_payload(options_payload: Dict[str, Any]) -> None:
     if options_payload.get("dismissPopups"):
         raise ValueError("Parse uploads do not support dismissPopups.")
 
+    if options_payload.get("includeFrames") is not None:
+        raise ValueError("Parse uploads do not support includeFrames.")
+
     proxy = options_payload.get("proxy")
     if proxy not in (None, "auto", "basic"):
         raise ValueError("Parse uploads only support proxy values of auto or basic.")

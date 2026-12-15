@@ -64,6 +64,12 @@ def test_parse_rejects_browser_rendering_controls():
     with pytest.raises(ValueError, match="dismissPopups"):
         _validate_parse_options_payload({"dismissPopups": True})
 
+    with pytest.raises(ValueError, match="includeFrames"):
+        _validate_parse_options_payload({"includeFrames": "auto"})
+
+    with pytest.raises(ValueError, match="includeFrames"):
+        _validate_parse_options_payload({"includeFrames": False})
+
 
 def test_client_methods_expose_rendering_control_kwargs():
     import inspect

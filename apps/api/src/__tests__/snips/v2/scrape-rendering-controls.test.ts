@@ -117,6 +117,8 @@ describe("V2 Scrape Rendering Controls", () => {
           );
           expect(allFrames.html).toContain("Content Frame Sentinel");
           expect(allFrames.html).toContain("Sponsored Ad Sentinel");
+          expect(allFrames.markdown).toContain("Content Frame Sentinel");
+          expect(allFrames.markdown).toContain("Sponsored Ad Sentinel");
 
           const autoFrames = await scrape(
             {
@@ -129,6 +131,8 @@ describe("V2 Scrape Rendering Controls", () => {
           );
           expect(autoFrames.html).toContain("Content Frame Sentinel");
           expect(autoFrames.html).not.toContain("Sponsored Ad Sentinel");
+          expect(autoFrames.markdown).toContain("Content Frame Sentinel");
+          expect(autoFrames.markdown).not.toContain("Sponsored Ad Sentinel");
 
           const noFrames = await scrape(
             {
@@ -142,6 +146,9 @@ describe("V2 Scrape Rendering Controls", () => {
           expect(noFrames.html).toContain("Rendering Controls Fixture");
           expect(noFrames.html).not.toContain("Content Frame Sentinel");
           expect(noFrames.html).not.toContain("Sponsored Ad Sentinel");
+          expect(noFrames.markdown).toContain("Rendering Controls Fixture");
+          expect(noFrames.markdown).not.toContain("Content Frame Sentinel");
+          expect(noFrames.markdown).not.toContain("Sponsored Ad Sentinel");
         },
         scrapeTimeout,
       );

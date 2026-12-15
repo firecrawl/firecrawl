@@ -285,11 +285,14 @@ export function ensureValidParseOptions(options?: ParseOptions): void {
   if (raw.colorScheme !== undefined) {
     throw new Error("parse does not support colorScheme overrides");
   }
-  if (raw.dismissCookies !== undefined) {
+  if (raw.dismissCookies) {
     throw new Error("parse does not support dismissCookies");
   }
-  if (raw.dismissPopups !== undefined) {
+  if (raw.dismissPopups) {
     throw new Error("parse does not support dismissPopups");
+  }
+  if (raw.includeFrames !== undefined) {
+    throw new Error("parse does not support includeFrames");
   }
   if (
     raw.maxAge !== undefined ||

@@ -93,7 +93,7 @@ const AUTO_FRAME_NON_CONTENT_URL_PATTERNS = [
   "adroll.com",
   "adsrvr.org",
   "bidswitch.net",
-  "media.net",
+  "media.net/",
   "yieldmo.com",
   "sharethrough.com",
   "indexww.com",

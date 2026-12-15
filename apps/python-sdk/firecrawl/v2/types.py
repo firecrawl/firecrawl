@@ -913,7 +913,7 @@ class ScrapeOptions(BaseModel):
     timeout: Optional[int] = None
     wait_for: Optional[Union[int, str]] = None
     mobile: Optional[bool] = None
-    viewport: Optional[Union[Dict[str, int], Viewport]] = None
+    viewport: Optional[Viewport] = None
     color_scheme: Optional[Literal["light", "dark"]] = Field(
         default=None, alias="colorScheme"
     )
