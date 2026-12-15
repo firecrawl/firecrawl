@@ -520,3 +520,125 @@ describe("static-IP location proxy default", () => {
     expect(scrape.proxy).toBe("auto");
   });
 });
+
+describe("deterministic parse, contacts, and links formats", () => {
+  it("accepts parse, emails, phoneNumbers, and links.includeText across v2 schemas", () => {
+    const formats = [
+      {
+        type: "parse",
+        rules: {
+          title: "h1",
+          items: {
+            selector: ".item",
+            type: "list",
+            output: { name: "h2", href: "a@href" },
+          },
+        },
+      },
+      "emails",
+      "phoneNumbers",
+      { type: "links", includeText: true },
+    ];
+
+    const scrape = scrapeRequestSchema.parse({
+      url: "https://example.com",
+      formats,
+    });
+    expect(scrape.formats).toHaveLength(4);
+
+    const batch = batchScrapeRequestSchema.parse({
+      urls: ["https://example.com"],
+      formats,
+    });
+    expect(batch.formats).toHaveLength(4);
+
+    const crawl = crawlRequestSchema.parse({
+      url: "https://example.com",
+      scrapeOptions: { formats },
+    });
+    expect(crawl.scrapeOptions.formats).toHaveLength(4);
+
+    const search = searchRequestSchema.parse({
+      query: "firecrawl",
+      scrapeOptions: { formats },
+    });
+    expect(search.scrapeOptions?.formats).toHaveLength(4);
+
+    const file: UploadedParseFile = {
+      buffer: Buffer.from("<h1>Hi</h1>"),
+      filename: "page.html",
+      contentType: "text/html",
+      kind: "html",
+    };
+    const parseReq = parseRequestSchema.parse({
+      file,
+      formats,
+    });
+    expect(parseReq.formats).toHaveLength(4);
+  });
+
+  it("rejects duplicate parse formats and invalid parse rules in scrape and extension schemas", async () => {
+    expect(() =>
+      scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [
+          { type: "parse", rules: { a: "h1" } },
+          { type: "parse", rules: { b: "h2" } },
+        ],
+      }),
+    ).toThrow("You may only specify one parse format");
+
+    expect(() =>
+      scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [{ type: "parse", rules: {} }],
+      }),
+    ).toThrow(ZodError);
+
+    expect(() =>
+      scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [{ type: "links", includeText: "yes" }],
+      }),
+    ).toThrow(ZodError);
+
+    const ext: Extension = {
+      name: "extra-format",
+      request: asRequest({
+        formats: {
+          customFmt: z.strictObject({ type: z.literal("customFmt") }),
+        },
+      }),
+    };
+    const service = createService(
+      {
+        modules: defaultModules(),
+        extensions: [ext],
+      },
+      coreParts(),
+    );
+    await withService(service, async () => {
+      const schemas = getV2RequestSchemas();
+      expect(
+        schemas.scrape.safeParse({
+          url: "https://example.com",
+          formats: [
+            { type: "parse", rules: { title: "h1" } },
+            "emails",
+            "phoneNumbers",
+            { type: "links", includeText: true },
+          ],
+        }).success,
+      ).toBe(true);
+      expect(
+        schemas.scrape.safeParse({
+          url: "https://example.com",
+          formats: [
+            { type: "parse", rules: { a: "h1" } },
+            { type: "parse", rules: { b: "h2" } },
+          ],
+        }).success,
+      ).toBe(false);
+    });
+  });
+});

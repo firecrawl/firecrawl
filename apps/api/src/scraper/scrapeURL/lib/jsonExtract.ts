@@ -7,6 +7,7 @@ import {
 } from "../transformers/llmExtract";
 import { CostLimitExceededError } from "../../../lib/cost-tracking";
 import { shouldPropagateFromExtraction } from "../../../lib/error";
+import { AbortManagerThrownError } from "./abortManager";
 import { jsonRecordSchema, jsonValueSchema } from "../../../lib/json-types";
 import type {
   JsonObject,
@@ -207,6 +208,7 @@ export async function extractData({
       extractOptions.zeroDataRetention,
       extractOptions.teamFlags,
       extractOptions.ctx,
+      extractOptions.abortSignal,
     );
     const parsedGeneratedSchema = safeParseLogged(
       jsonOrRecordSchema,
@@ -316,9 +318,13 @@ export async function extractData({
   } catch (error: unknown) {
     if (
       error instanceof CostLimitExceededError ||
+      error instanceof AbortManagerThrownError ||
       shouldPropagateFromExtraction(error)
     ) {
       throw error;
+    }
+    if (extractOptions.abortSignal?.aborted) {
+      throw extractOptions.abortSignal.reason ?? error;
     }
 
     logger.error("failed during jsonExtract.ts:generateCompletions", {

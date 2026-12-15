@@ -286,6 +286,36 @@ describe("V2 Types Validation", () => {
       }
     });
 
+    it("should accept parse, emails, phoneNumbers, and links with includeText", () => {
+      const input: ScrapeRequestInput = {
+        url: "https://example.com",
+        formats: [
+          {
+            type: "parse",
+            rules: {
+              title: "h1",
+              heroHref: "a.hero@href",
+              items: {
+                selector: ".card",
+                type: "list",
+                output: { name: "h2", url: "a@href" },
+              },
+            },
+          },
+          "emails",
+          "phoneNumbers",
+          { type: "links", includeText: true },
+        ],
+      };
+
+      const result = scrapeRequestSchema.parse(input);
+      expect(result.formats).toHaveLength(4);
+      expect(result.formats[0].type).toBe("parse");
+      expect(result.formats[1].type).toBe("emails");
+      expect(result.formats[2].type).toBe("phoneNumbers");
+      expect(result.formats[3]).toEqual({ type: "links", includeText: true });
+    });
+
     it("should reject invalid URL", () => {
       const input = {
         url: "not-a-url",
@@ -490,6 +520,81 @@ describe("V2 Types Validation", () => {
       expect(result.actions).toHaveLength(3);
       expect(result.actions?.[0].type).toBe("click");
       expect(result.actions?.[1].type).toBe("wait");
+    });
+
+    it("should accept enhanced scroll directions, amount, and maxScrolls", () => {
+      const input: ScrapeRequestInput = {
+        url: "https://example.com",
+        actions: [
+          { type: "scroll", direction: "left", amount: 500, maxScrolls: 3 },
+          { type: "scroll", direction: "right", amount: "viewport" },
+          { type: "scroll", direction: "up", amount: "max", maxScrolls: 50 },
+        ],
+      };
+
+      const result = scrapeRequestSchema.parse(input);
+      expect(result.actions).toHaveLength(3);
+      expect(result.actions?.[0]).toEqual({
+        type: "scroll",
+        direction: "left",
+        amount: 500,
+        maxScrolls: 3,
+      });
+      expect(result.actions?.[1]).toEqual({
+        type: "scroll",
+        direction: "right",
+        amount: "viewport",
+      });
+      expect(result.actions?.[2]).toEqual({
+        type: "scroll",
+        direction: "up",
+        amount: "max",
+        maxScrolls: 50,
+      });
+    });
+
+    it("should reject invalid scroll amount or maxScrolls", () => {
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          actions: [{ type: "scroll", direction: "down", amount: 0 }],
+        }),
+      ).toThrow();
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          actions: [{ type: "scroll", direction: "down", amount: 100_001 }],
+        }),
+      ).toThrow();
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          actions: [{ type: "scroll", direction: "down", maxScrolls: 51 }],
+        }),
+      ).toThrow();
+    });
+
+    it("should validate timeoutBehavior option", () => {
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          timeoutBehavior: "return-partial",
+        }).timeoutBehavior,
+      ).toBe("return-partial");
+
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          timeoutBehavior: "fail",
+        }).timeoutBehavior,
+      ).toBe("fail");
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          timeoutBehavior: "invalid",
+        }),
+      ).toThrow();
     });
 
     it("should reject wait action with both milliseconds and selector", () => {
