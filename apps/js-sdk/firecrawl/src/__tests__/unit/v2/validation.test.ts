@@ -1,5 +1,10 @@
 import { describe, test, expect } from "vitest";
-import { ensureNoV1Options, ensureValidFormats, ensureValidScrapeOptions } from "../../../v2/utils/validation";
+import {
+  ensureNoV1Options,
+  ensureValidFormats,
+  ensureValidParseOptions,
+  ensureValidScrapeOptions,
+} from "../../../v2/utils/validation";
 import type { FormatOption } from "../../../v2/types";
 import { z } from "zod";
 
@@ -107,6 +112,30 @@ describe("v2 utils: validation", () => {
         dismissPopups: false,
         includeFrames: "auto",
       }),
+    ).not.toThrow();
+  });
+
+  test("ensureValidParseOptions: rejects browser-only rendering controls and allows false dismiss flags", () => {
+    expect(() =>
+      ensureValidParseOptions({ viewport: { width: 1280, height: 720 } } as any),
+    ).toThrow(/viewport/i);
+    expect(() =>
+      ensureValidParseOptions({ colorScheme: "dark" } as any),
+    ).toThrow(/colorScheme/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissCookies: true } as any),
+    ).toThrow(/dismissCookies/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissPopups: true } as any),
+    ).toThrow(/dismissPopups/i);
+    expect(() =>
+      ensureValidParseOptions({ includeFrames: "auto" } as any),
+    ).toThrow(/includeFrames/i);
+    expect(() =>
+      ensureValidParseOptions({ includeFrames: false } as any),
+    ).toThrow(/includeFrames/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissCookies: false, dismissPopups: false } as any),
     ).not.toThrow();
   });
 

@@ -774,5 +774,25 @@ describe("htmlTransform cheerio fallback", () => {
       expect(out).not.toContain("Hidden tracker label");
       expect(out).not.toContain("Screen hidden");
     });
+
+    it("preserves non-empty srcdoc iframes and strips script-only srcdoc iframes in auto mode", async () => {
+      mockTransformHtml.mockRejectedValue(new Error("native unavailable"));
+
+      const html = [
+        "<html><body>",
+        '<iframe srcdoc="<p>Inline Srcdoc Article</p>" width="800" height="400"></iframe>',
+        '<iframe srcdoc="<script>window.__t = 1;</script>"></iframe>',
+        "</body></html>",
+      ].join("");
+
+      const out = await htmlTransform(html, "https://example.com/srcdoc", {
+        ...baseOptions,
+        onlyMainContent: false,
+        includeFrames: "auto",
+      });
+
+      expect(out).toContain("Inline Srcdoc Article");
+      expect(out).not.toContain("window.__t");
+    });
   });
 });

@@ -264,10 +264,41 @@ function isTinyTrackingElement(
   );
 }
 
+function hasMeaningfulRenderedDom(
+  soup: ReturnType<typeof load>,
+  container: Cheerio<AnyNode>,
+): boolean {
+  const clone = container.clone();
+  clone
+    .find(
+      'script, style, noscript, template, head, title, meta, [hidden], [aria-hidden="true"]',
+    )
+    .remove();
+  clone.find("[style]").each((_, child) => {
+    if (child.type === "tag" && hasHiddenFrameStyle(child.attribs.style)) {
+      soup(child).remove();
+    }
+  });
+  let hasRenderedMediaOrInteractive = false;
+  clone
+    .find("img, video, audio, canvas, svg, table, form, object, embed")
+    .each((_, media) => {
+      if (media.type === "tag" && !isTinyTrackingElement(media.attribs)) {
+        hasRenderedMediaOrInteractive = true;
+        return false;
+      }
+      return undefined;
+    });
+  if (hasRenderedMediaOrInteractive) {
+    return true;
+  }
+  clone.find("svg").remove();
+  return clone.text().trim().length > 0;
+}
+
 function isNonContentFrame(
   attribs: Record<string, string> | undefined,
-  visibleText: string,
-  hasRenderedMediaOrInteractive: boolean,
+  hasRenderedContent: boolean,
 ): boolean {
   if (attribs) {
     if ("hidden" in attribs) {
@@ -304,7 +335,7 @@ function isNonContentFrame(
     }
   }
 
-  return visibleText.trim().length === 0 && !hasRenderedMediaOrInteractive;
+  return !hasRenderedContent;
 }
 
 function filterAutoFramesHtml(html: string): string {
@@ -316,32 +347,15 @@ function filterAutoFramesHtml(html: string): string {
     'div[data-original-tag="iframe"], div[data-original-tag="frame"], iframe, frame',
   ).each((_, el) => {
     const $el = soup(el);
-    const clone = $el.clone();
-    clone
-      .find(
-        'script, style, noscript, template, head, title, meta, [hidden], [aria-hidden="true"]',
-      )
-      .remove();
-    clone.find("[style]").each((__, child) => {
-      if (child.type === "tag" && hasHiddenFrameStyle(child.attribs.style)) {
-        soup(child).remove();
-      }
-    });
-    let hasRenderedMediaOrInteractive = false;
-    clone
-      .find("img, video, audio, canvas, svg, table, form, object, embed")
-      .each((__, media) => {
-        if (media.type === "tag" && !isTinyTrackingElement(media.attribs)) {
-          hasRenderedMediaOrInteractive = true;
-          return false;
-        }
-        return undefined;
-      });
-    clone.find("svg").remove();
-    const visibleText = clone.text();
-    if (
-      isNonContentFrame(el.attribs, visibleText, hasRenderedMediaOrInteractive)
-    ) {
+    let hasRenderedContent = hasMeaningfulRenderedDom(soup, $el);
+    if (!hasRenderedContent && el.attribs.srcdoc?.trim()) {
+      const srcdocSoup = load(el.attribs.srcdoc);
+      hasRenderedContent = hasMeaningfulRenderedDom(
+        srcdocSoup,
+        srcdocSoup.root(),
+      );
+    }
+    if (isNonContentFrame(el.attribs, hasRenderedContent)) {
       $el.remove();
     }
   });

@@ -2,6 +2,7 @@ import {
   ALLOW_TEST_SUITE_WEBSITE,
   describeIf,
   HAS_PLAYWRIGHT,
+  TEST_PRODUCTION,
   TEST_SELF_HOST,
   TEST_SUITE_WEBSITE,
 } from "../lib";
@@ -98,7 +99,7 @@ describe("V2 Scrape Rendering Controls", () => {
     );
   });
 
-  describeIf(TEST_SELF_HOST && ALLOW_TEST_SUITE_WEBSITE)(
+  describeIf(ALLOW_TEST_SUITE_WEBSITE)(
     "fixture rendering and frame filtering",
     () => {
       const fixtureUrl = `${TEST_SUITE_WEBSITE}/rendering-controls.html`;
@@ -153,29 +154,31 @@ describe("V2 Scrape Rendering Controls", () => {
         scrapeTimeout,
       );
 
-      test(
-        "degrades gracefully without NoEnginesLeftError when browser-only rendering options are set on self-hosted",
-        async () => {
-          const data = await scrape(
-            {
-              url: fixtureUrl,
-              formats: ["markdown"],
-              viewport: { width: 1024, height: 768 },
-              colorScheme: "dark",
-              dismissCookies: true,
-              dismissPopups: true,
-            },
-            identity,
-          );
-
-          expect(data.markdown).toContain("Rendering Controls Fixture");
-        },
-        scrapeTimeout,
-      );
-
-      describeIf(HAS_PLAYWRIGHT)("playwright selector waitFor", () => {
+      describeIf(TEST_SELF_HOST)("self-hosted graceful degradation", () => {
         test(
-          "waits for a delayed CSS selector via check_selector",
+          "degrades gracefully without NoEnginesLeftError when browser-only rendering options are set on self-hosted",
+          async () => {
+            const data = await scrape(
+              {
+                url: fixtureUrl,
+                formats: ["markdown"],
+                viewport: { width: 1024, height: 768 },
+                colorScheme: "dark",
+                dismissCookies: true,
+                dismissPopups: true,
+              },
+              identity,
+            );
+
+            expect(data.markdown).toContain("Rendering Controls Fixture");
+          },
+          scrapeTimeout,
+        );
+      });
+
+      describeIf(TEST_PRODUCTION || HAS_PLAYWRIGHT)("selector waitFor", () => {
+        test(
+          "waits for a delayed CSS selector",
           async () => {
             const data = await scrape(
               {
