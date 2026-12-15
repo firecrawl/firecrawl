@@ -15,9 +15,10 @@ use chromiumoxide::{
   cdp::browser_protocol::network::{
     EventLoadingFailed, EventLoadingFinished, EventRequestWillBeSent, ResourceType,
   },
+  error::CdpError,
   page::ScreenshotParams,
 };
-use futures::StreamExt;
+use futures::{future::BoxFuture, Stream, StreamExt};
 use tokio::sync::{Mutex, Semaphore};
 use url::Url;
 
@@ -215,11 +216,225 @@ struct Launched {
   _proxy: crate::netguard::GuardProxy,
 }
 
-pub struct BrowserPool {
+struct OpenPageError {
+  message: String,
+  connection_lost: bool,
+}
+
+trait Launcher {
+  type Session: Send + 'static;
+  type Page;
+
+  fn launch(&self) -> BoxFuture<'_, Result<Self::Session, String>>;
+  fn is_alive(&self, session: &Self::Session) -> bool;
+  fn open_page<'a>(
+    &'a self,
+    session: &'a Self::Session,
+  ) -> BoxFuture<'a, Result<Self::Page, OpenPageError>>;
+  fn stop(&self, session: Self::Session) -> BoxFuture<'_, ()>;
+}
+
+struct Pool<L: Launcher> {
+  launcher: L,
+  session: Mutex<Option<L::Session>>,
+}
+
+impl<L: Launcher> Pool<L> {
+  fn new(launcher: L) -> Self {
+    Self {
+      launcher,
+      session: Mutex::new(None),
+    }
+  }
+
+  async fn stop_current(&self) {
+    let session = self.session.lock().await.take();
+    if let Some(session) = session {
+      self.launcher.stop(session).await;
+    }
+  }
+
+  async fn ensure(&self) -> Result<(), String> {
+    let mut guard = self.session.lock().await;
+    let alive = guard
+      .as_ref()
+      .is_some_and(|session| self.launcher.is_alive(session));
+    if alive {
+      return Ok(());
+    }
+    if let Some(dead) = guard.take() {
+      self.launcher.stop(dead).await;
+    }
+    let session = self.launcher.launch().await?;
+    *guard = Some(session);
+    Ok(())
+  }
+
+  async fn open_page(&self) -> Result<L::Page, String> {
+    for attempt in 0..2 {
+      self.ensure().await?;
+      let (err, dead) = {
+        let mut guard = self.session.lock().await;
+        let Some(session) = guard.as_ref() else {
+          continue;
+        };
+        match self.launcher.open_page(session).await {
+          Ok(page) => return Ok(page),
+          Err(err) if err.connection_lost => (err, guard.take()),
+          Err(err) => return Err(err.message),
+        }
+      };
+      if let Some(dead) = dead {
+        self.launcher.stop(dead).await;
+      }
+      if attempt == 1 {
+        return Err(err.message);
+      }
+    }
+    Err("could not open a tab".to_string())
+  }
+
+  async fn shutdown(&self) {
+    self.stop_current().await;
+  }
+}
+
+async fn run_handler<S>(mut handler: S)
+where
+  S: Stream<Item = Result<(), CdpError>> + Unpin,
+{
+  while let Some(event) = handler.next().await {
+    match event {
+      Ok(()) => {}
+      // chromiumoxide reports per-command serialization errors without
+      // closing the stream; unknown or connection-level errors are fatal so
+      // the task ends and the pool replaces the browser.
+      Err(err) if !handler_error_is_transient(&err) => break,
+      Err(err) => {
+        eprintln!("[browser] ignored transient handler error: {err}");
+      }
+    }
+  }
+}
+
+fn handler_error_is_transient(err: &CdpError) -> bool {
+  matches!(err, CdpError::Serde(_) | CdpError::InvalidMessage(_, _))
+}
+
+struct ChromiumLauncher {
   chrome: PathBuf,
   policy: NetworkPolicy,
+}
+
+impl Launcher for ChromiumLauncher {
+  type Session = Launched;
+  type Page = chromiumoxide::Page;
+
+  fn launch(&self) -> BoxFuture<'_, Result<Launched, String>> {
+    Box::pin(async move {
+      let profile = std::env::temp_dir().join(format!(
+        "firecrawl-local-chrome-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+      ));
+      std::fs::create_dir_all(&profile)
+        .map_err(|e| format!("could not create a browser profile: {e}"))?;
+      // Chrome does its own networking, so it is sent through a loopback proxy
+      // that applies the network policy to every connection it opens: the
+      // page, its redirects, subresources, scripts' requests and WebSockets.
+      let proxy = crate::netguard::GuardProxy::start(self.policy)
+        .await
+        .map_err(|e| format!("could not start the browser's network guard: {e}"))?;
+      let config = BrowserConfig::builder()
+        .chrome_executable(&self.chrome)
+        .user_data_dir(&profile)
+        .new_headless_mode()
+        .respect_https_errors()
+        .window_size(1366, 900)
+        .launch_timeout(Duration::from_secs(20))
+        .request_timeout(Duration::from_secs(45))
+        .args([
+          "disable-gpu",
+          "mute-audio",
+          "hide-scrollbars",
+          "no-default-browser-check",
+          "disable-notifications",
+          "disable-save-password-bubble",
+        ])
+        .args(proxy.chrome_args())
+        .build()
+        .map_err(|e| format!("browser configuration failed: {e}"))?;
+      let (browser, handler) = Browser::launch(config)
+        .await
+        .map_err(|e| chrome_start_error(&self.chrome, &e.to_string()))?;
+      let handler = tokio::spawn(run_handler(handler));
+      Ok(Launched {
+        browser,
+        handler,
+        profile,
+        _proxy: proxy,
+      })
+    })
+  }
+
+  fn is_alive(&self, session: &Launched) -> bool {
+    !session.handler.is_finished()
+  }
+
+  fn open_page<'a>(
+    &'a self,
+    session: &'a Launched,
+  ) -> BoxFuture<'a, Result<chromiumoxide::Page, OpenPageError>> {
+    Box::pin(async move {
+      session
+        .browser
+        .new_page("about:blank")
+        .await
+        .map_err(|err| OpenPageError {
+          connection_lost: matches!(
+            err,
+            CdpError::ChannelSendError(_)
+              | CdpError::Ws(_)
+              | CdpError::Io(_)
+              | CdpError::NoResponse
+          ),
+          message: format!("could not open a tab: {err}"),
+        })
+    })
+  }
+
+  fn stop(&self, mut session: Launched) -> BoxFuture<'_, ()> {
+    Box::pin(async move {
+      if let Err(err) = session.browser.close().await {
+        eprintln!("[browser] could not close Chrome cleanly: {err}");
+      }
+      match tokio::time::timeout(Duration::from_secs(3), session.browser.wait()).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => eprintln!("[browser] could not reap Chrome: {err}"),
+        Err(_) => {
+          eprintln!("[browser] timed out waiting for Chrome to exit; killing it");
+          if let Some(Err(err)) = session.browser.kill().await {
+            eprintln!("[browser] could not kill Chrome: {err}");
+          }
+        }
+      }
+      session.handler.abort();
+      if let Err(err) = std::fs::remove_dir_all(&session.profile) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+          eprintln!(
+            "[browser] could not remove Chrome profile {}: {err}",
+            session.profile.display()
+          );
+        }
+      }
+    })
+  }
+}
+
+pub struct BrowserPool {
+  policy: NetworkPolicy,
   user_agent: String,
-  launched: Mutex<Option<Launched>>,
+  pool: Pool<ChromiumLauncher>,
   pages: Semaphore,
 }
 
@@ -269,68 +484,11 @@ impl BrowserPool {
   pub fn new(policy: NetworkPolicy, user_agent: &str, max_pages: usize) -> Option<Arc<Self>> {
     let chrome = find_chrome()?;
     Some(Arc::new(Self {
-      chrome,
       policy,
       user_agent: user_agent.to_string(),
-      launched: Mutex::new(None),
+      pool: Pool::new(ChromiumLauncher { chrome, policy }),
       pages: Semaphore::new(max_pages.max(1)),
     }))
-  }
-
-  async fn ensure_launched(&self) -> Result<(), String> {
-    let mut guard = self.launched.lock().await;
-    if guard.is_some() {
-      return Ok(());
-    }
-    let profile = std::env::temp_dir().join(format!(
-      "firecrawl-local-chrome-{}-{}",
-      std::process::id(),
-      uuid::Uuid::new_v4().simple()
-    ));
-    std::fs::create_dir_all(&profile)
-      .map_err(|e| format!("could not create a browser profile: {e}"))?;
-    // Chrome does its own networking, so it is sent through a loopback proxy
-    // that applies the network policy to every connection it opens: the
-    // page, its redirects, subresources, scripts' requests and WebSockets.
-    let proxy = crate::netguard::GuardProxy::start(self.policy)
-      .await
-      .map_err(|e| format!("could not start the browser's network guard: {e}"))?;
-    let config = BrowserConfig::builder()
-      .chrome_executable(&self.chrome)
-      .user_data_dir(&profile)
-      .new_headless_mode()
-      .respect_https_errors()
-      .window_size(1366, 900)
-      .launch_timeout(Duration::from_secs(20))
-      .request_timeout(Duration::from_secs(45))
-      .args([
-        "disable-gpu",
-        "mute-audio",
-        "hide-scrollbars",
-        "no-default-browser-check",
-        "disable-notifications",
-        "disable-save-password-bubble",
-      ])
-      .args(proxy.chrome_args())
-      .build()
-      .map_err(|e| format!("browser configuration failed: {e}"))?;
-    let (browser, mut handler) = Browser::launch(config)
-      .await
-      .map_err(|e| chrome_start_error(&self.chrome, &e.to_string()))?;
-    let handler = tokio::spawn(async move {
-      while let Some(event) = handler.next().await {
-        if event.is_err() {
-          break;
-        }
-      }
-    });
-    *guard = Some(Launched {
-      browser,
-      handler,
-      profile,
-      _proxy: proxy,
-    });
-    Ok(())
   }
 
   /// Load a page, let it settle, and return its rendered HTML.
@@ -343,17 +501,7 @@ impl BrowserPool {
   ) -> Result<Rendered, String> {
     guard::check_url(url, self.policy).map_err(|e| e.0)?;
     let _permit = self.pages.acquire().await.map_err(|e| e.to_string())?;
-    self.ensure_launched().await?;
-
-    let page = {
-      let guard = self.launched.lock().await;
-      let launched = guard.as_ref().ok_or("browser is not running")?;
-      launched
-        .browser
-        .new_page("about:blank")
-        .await
-        .map_err(|e| format!("could not open a tab: {e}"))?
-    };
+    let page = self.pool.open_page().await?;
 
     let result = tokio::time::timeout(timeout, self.drive(&page, url, wait_for, screenshot)).await;
     let _ = page.close().await;
@@ -488,12 +636,7 @@ impl BrowserPool {
 
   /// Stop Chrome and delete its throwaway profile.
   pub async fn shutdown(&self) {
-    if let Some(mut launched) = self.launched.lock().await.take() {
-      let _ = launched.browser.close().await;
-      let _ = tokio::time::timeout(Duration::from_secs(3), launched.browser.wait()).await;
-      launched.handler.abort();
-      let _ = std::fs::remove_dir_all(&launched.profile);
-    }
+    self.pool.shutdown().await;
   }
 }
 
@@ -862,5 +1005,172 @@ mod tests {
       "word ".repeat(30)
     );
     assert!(!needs_browser(&small, &"word ".repeat(30)));
+  }
+
+  struct FakeState {
+    launches: usize,
+    stops: Vec<usize>,
+    open_results: std::collections::VecDeque<Result<&'static str, OpenPageError>>,
+  }
+
+  struct FakeLauncher {
+    state: Arc<StdMutex<FakeState>>,
+  }
+
+  struct FakeSession {
+    id: usize,
+    alive: std::sync::atomic::AtomicBool,
+  }
+
+  impl FakeLauncher {
+    fn new(open_results: Vec<Result<&'static str, OpenPageError>>) -> Self {
+      Self {
+        state: Arc::new(StdMutex::new(FakeState {
+          launches: 0,
+          stops: Vec::new(),
+          open_results: open_results.into(),
+        })),
+      }
+    }
+
+    fn launches(&self) -> usize {
+      self.state.lock().unwrap().launches
+    }
+
+    fn stops(&self) -> Vec<usize> {
+      self.state.lock().unwrap().stops.clone()
+    }
+  }
+
+  impl Launcher for FakeLauncher {
+    type Session = FakeSession;
+    type Page = &'static str;
+
+    fn launch(&self) -> BoxFuture<'_, Result<FakeSession, String>> {
+      Box::pin(async move {
+        let mut state = self.state.lock().unwrap();
+        state.launches += 1;
+        Ok(FakeSession {
+          id: state.launches,
+          alive: std::sync::atomic::AtomicBool::new(true),
+        })
+      })
+    }
+
+    fn is_alive(&self, session: &FakeSession) -> bool {
+      session.alive.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn open_page<'a>(
+      &'a self,
+      _session: &'a FakeSession,
+    ) -> BoxFuture<'a, Result<&'static str, OpenPageError>> {
+      Box::pin(async move {
+        self
+          .state
+          .lock()
+          .unwrap()
+          .open_results
+          .pop_front()
+          .unwrap_or(Ok("about:blank"))
+      })
+    }
+
+    fn stop(&self, session: FakeSession) -> BoxFuture<'_, ()> {
+      Box::pin(async move {
+        self.state.lock().unwrap().stops.push(session.id);
+      })
+    }
+  }
+
+  #[tokio::test]
+  async fn dead_session_is_stopped_and_relaunched() {
+    let launcher = FakeLauncher::new(vec![]);
+    let pool = Pool::new(launcher);
+    pool.ensure().await.unwrap();
+    assert_eq!(pool.launcher.launches(), 1);
+    {
+      let guard = pool.session.lock().await;
+      guard
+        .as_ref()
+        .unwrap()
+        .alive
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    pool.ensure().await.unwrap();
+    assert_eq!(pool.launcher.launches(), 2);
+    assert_eq!(pool.launcher.stops(), vec![1]);
+    pool.ensure().await.unwrap();
+    assert_eq!(pool.launcher.launches(), 2);
+  }
+
+  #[tokio::test]
+  async fn connection_lost_on_new_page_drops_browser_and_retries_once() {
+    let launcher = FakeLauncher::new(vec![
+      Err(OpenPageError {
+        message: "could not open a tab: send failed because receiver is gone".into(),
+        connection_lost: true,
+      }),
+      Ok("page-from-new-browser"),
+    ]);
+    let pool = Pool::new(launcher);
+    let page = pool.open_page().await.unwrap();
+    assert_eq!(page, "page-from-new-browser");
+    assert_eq!(pool.launcher.launches(), 2);
+    assert_eq!(pool.launcher.stops(), vec![1]);
+  }
+
+  #[tokio::test]
+  async fn connection_lost_retries_only_once_and_drops_dead_session() {
+    let error = || OpenPageError {
+      message: "could not open a tab: send failed because receiver is gone".into(),
+      connection_lost: true,
+    };
+    let launcher = FakeLauncher::new(vec![Err(error()), Err(error())]);
+    let pool = Pool::new(launcher);
+    let message = pool.open_page().await.unwrap_err();
+    assert_eq!(
+      message,
+      "could not open a tab: send failed because receiver is gone"
+    );
+    assert_eq!(pool.launcher.launches(), 2);
+    assert_eq!(pool.launcher.stops(), vec![1, 2]);
+    assert!(pool.session.lock().await.is_none());
+  }
+
+  #[tokio::test]
+  async fn other_new_page_errors_leave_the_browser_running() {
+    let launcher = FakeLauncher::new(vec![Err(OpenPageError {
+      message: "could not open a tab: target creation failed".into(),
+      connection_lost: false,
+    })]);
+    let pool = Pool::new(launcher);
+    let message = pool.open_page().await.unwrap_err();
+    assert_eq!(message, "could not open a tab: target creation failed");
+    assert_eq!(pool.launcher.launches(), 1);
+    assert!(pool.launcher.stops().is_empty());
+    assert!(pool.session.lock().await.is_some());
+  }
+
+  #[tokio::test]
+  async fn handler_loop_ignores_transient_errors_and_stops_on_connection_loss() {
+    let polled = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = polled.clone();
+    let bad_json = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+    let invalid = "not json".to_string();
+    let invalid_json = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+    let events: Vec<Result<(), CdpError>> = vec![
+      Err(CdpError::Serde(bad_json)),
+      Ok(()),
+      Err(CdpError::InvalidMessage(invalid, invalid_json)),
+      Err(CdpError::NoResponse),
+      Ok(()),
+    ];
+    let stream = futures::stream::iter(events).map(move |item| {
+      count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+      item
+    });
+    run_handler(stream).await;
+    assert_eq!(polled.load(std::sync::atomic::Ordering::SeqCst), 4);
   }
 }
