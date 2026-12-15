@@ -336,7 +336,7 @@ async function deriveImagesFromHTML(
   if (enriched.imageDetails !== undefined) {
     document.imageDetails = enriched.imageDetails;
   }
-  if (!zeroDataRetention) {
+  if (!lockdown) {
     if (enriched.fetchedFiles) {
       meta.state.enrichedImageFiles = enriched.fetchedFiles;
     }

@@ -181,6 +181,9 @@ export async function enrichImages(
     wantsFile &&
     !zeroDataRetention &&
     (Boolean(uploadFile) || enableFileBuffering);
+  const shouldBufferForDownstream =
+    (canHostFiles && !uploadFile) ||
+    (wantsClassification && enableFileBuffering && allowNetworkFetch);
   const needsFullBytes =
     wantsVisualDedupe || canHostFiles || wantsClassification;
   const needsAnyFetch = needsFullBytes || wantsDimensions;
@@ -245,7 +248,7 @@ export async function enrichImages(
           item.fingerprint = fingerprint;
         }
 
-        if (canHostFiles && !fetched.isPartial) {
+        if ((canHostFiles || shouldBufferForDownstream) && !fetched.isPartial) {
           item.fetchedBuffer = {
             bytes: fetched.bytes,
             contentType: fetched.contentType,
@@ -278,38 +281,36 @@ export async function enrichImages(
   }
 
   let fetchedFiles: Map<string, FetchedImageFileBuffer> | undefined;
-  if (canHostFiles) {
-    if (uploadFile) {
-      await runWithConcurrency(kept, IMAGE_ENRICH_CONCURRENCY, async item => {
-        if (!item.fetchedBuffer || signal?.aborted) {
-          return;
-        }
-        try {
-          const uploadedUrl = await uploadFile({
-            url: item.url,
-            bytes: item.fetchedBuffer.bytes,
-            contentType: item.fetchedBuffer.contentType,
-          });
-          if (uploadedUrl) {
-            item.fileUrl = uploadedUrl;
-          }
-        } catch (error: unknown) {
-          logger?.debug("Image file upload failed", {
-            origin: sanitizeUrlForLog(item.url),
-            error,
-          });
-        }
-      });
-    } else {
-      const filesMap = new Map<string, FetchedImageFileBuffer>();
-      for (const item of kept) {
-        if (item.fetchedBuffer) {
-          filesMap.set(item.url, item.fetchedBuffer);
-        }
+  if (canHostFiles && uploadFile) {
+    await runWithConcurrency(kept, IMAGE_ENRICH_CONCURRENCY, async item => {
+      if (!item.fetchedBuffer || signal?.aborted) {
+        return;
       }
-      if (filesMap.size > 0) {
-        fetchedFiles = filesMap;
+      try {
+        const uploadedUrl = await uploadFile({
+          url: item.url,
+          bytes: item.fetchedBuffer.bytes,
+          contentType: item.fetchedBuffer.contentType,
+        });
+        if (uploadedUrl) {
+          item.fileUrl = uploadedUrl;
+        }
+      } catch (error: unknown) {
+        logger?.debug("Image file upload failed", {
+          origin: sanitizeUrlForLog(item.url),
+          error,
+        });
       }
+    });
+  } else if (shouldBufferForDownstream) {
+    const filesMap = new Map<string, FetchedImageFileBuffer>();
+    for (const item of kept) {
+      if (item.fetchedBuffer) {
+        filesMap.set(item.url, item.fetchedBuffer);
+      }
+    }
+    if (filesMap.size > 0) {
+      fetchedFiles = filesMap;
     }
   }
 
@@ -345,7 +346,7 @@ export async function enrichImages(
     imageDetails,
     fetchedFiles,
     attemptedUrls:
-      wantsFile && !zeroDataRetention && attemptedUrls.size > 0
+      shouldBufferForDownstream && attemptedUrls.size > 0
         ? attemptedUrls
         : undefined,
     warnings,
