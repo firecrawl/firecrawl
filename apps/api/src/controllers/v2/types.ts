@@ -1072,6 +1072,10 @@ export interface DocumentMetadata {
   indexId?: string; // ID used to store the document in the index (GCS)
   concurrencyLimited?: boolean;
   concurrencyQueueDurationMs?: number;
+  /** Number of tables found in the delivered HTML. Absent when there are none. */
+  tablesDetected?: number;
+  /** Row and column count of each table in document order. */
+  tables?: Array<{ rows: number; cols: number }>;
 }
 
 export interface Document {

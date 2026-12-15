@@ -51,6 +51,7 @@ def _map_metadata_keys(md: Dict[str, Any]) -> Dict[str, Any]:
         "creditsUsed": "credits_used",
         "concurrencyLimited": "concurrency_limited",
         "concurrencyQueueDurationMs": "concurrency_queue_duration_ms",
+        "tablesDetected": "tables_detected",
     }
 
     out: Dict[str, Any] = {}

@@ -146,6 +146,10 @@ class DocumentMetadata(BaseModel):
     credits_used: Optional[int] = None
     concurrency_limited: Optional[bool] = None
     concurrency_queue_duration_ms: Optional[int] = None
+    # Number of tables found in the delivered HTML. Absent when there are none.
+    tables_detected: Optional[int] = None
+    # Row and column count of each table in document order.
+    tables: Optional[List[Dict[str, int]]] = None
 
     # Error information
     error: Optional[str] = None
