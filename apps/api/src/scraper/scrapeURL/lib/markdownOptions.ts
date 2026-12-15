@@ -106,7 +106,8 @@ export function withMarkdownNegotiationHeaders(
 // --- Markdown link & image filtering (strictly O(N)) ---
 
 const REF_DEF_LINE_RE = /^[ ]{0,3}\[([^\]]+)\]:[ \t]*(?:<[^>\n]+>|\S+)/;
-const AUTOLINK_STICKY_RE = /<(?:https?:\/\/|mailto:)[^\s<>]+>/iy;
+const AUTOLINK_STICKY_RE =
+  /<(?:(?:https?:\/\/|mailto:)[^\s<>]+|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>/iy;
 
 function normalizeRefLabel(label: string): string {
   return label.trim().replaceAll(/\s+/g, " ").toLowerCase();

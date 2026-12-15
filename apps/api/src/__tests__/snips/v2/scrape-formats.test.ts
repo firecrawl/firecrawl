@@ -411,7 +411,7 @@ describeIf(ALLOW_TEST_SUITE_WEBSITE)("Scrape format variations", () => {
         expect(response.markdown).toBeDefined();
         expect(response.markdown?.length).toBeGreaterThan(0);
         expect(response.markdown).not.toMatch(/!\[[^\]]*\]\([^)]+\)/);
-        expect(response.markdown).not.toMatch(/\[[^\]]+\]\(https?:\/\/[^)]+\)/);
+        expect(response.markdown).not.toMatch(/\[[^\]]+\]\([^)]+\)/);
         expect(response.metadata.markdownSource).toBe("html-conversion");
         expect(Array.isArray(response.links)).toBe(true);
         expect(Array.isArray(response.metadata.headings)).toBe(true);

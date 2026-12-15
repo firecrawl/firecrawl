@@ -115,7 +115,7 @@ describe("markdownOptions", () => {
         'Visit [Firecrawl](https://firecrawl.dev "Homepage") and [**Bold** link](https://en.wikipedia.org/wiki/Rust_(programming_language)).',
         "Angle link: [Space](<https://example.com/a b>).",
         "Reference: [Guide][g], collapsed [Docs][], shortcut [Blog].",
-        "Autolink: <https://example.com/auto> and <mailto:hi@example.com>.",
+        "Autolink: <https://example.com/auto>, <mailto:hi@example.com>, and <user@example.com>.",
         "Image kept: ![Logo](https://example.com/logo.png) and ![RefImg][img].",
         "Linked image keeps image: [![Badge](https://example.com/badge.svg)](https://example.com/ci).",
         "",
@@ -131,7 +131,7 @@ describe("markdownOptions", () => {
       expect(out).toContain("Angle link: Space.");
       expect(out).toContain("Reference: Guide, collapsed Docs, shortcut Blog.");
       expect(out).toContain(
-        "Autolink: https://example.com/auto and hi@example.com.",
+        "Autolink: https://example.com/auto, hi@example.com, and user@example.com.",
       );
       expect(out).toContain(
         "Image kept: ![Logo](https://example.com/logo.png) and ![RefImg][img].",
