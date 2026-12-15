@@ -42,8 +42,15 @@ export function ensureValidFormats(formats?: FormatOption[]): void {
         fmt !== null &&
         (fmt as { type?: unknown }).type === "rawBase64"),
   );
-  if (hasRawBase64 && formats.length > 1) {
-    throw new Error("The rawBase64 format cannot be combined with other formats");
+  const hasNetwork = formats.some(
+    fmt =>
+      (typeof fmt === "string" && (fmt as string) === "network") ||
+      (typeof fmt === "object" &&
+        fmt !== null &&
+        (fmt as { type?: unknown }).type === "network"),
+  );
+  if (hasRawBase64 && hasNetwork) {
+    throw new Error("The network format cannot be combined with rawBase64");
   }
   let networkFormatCount = 0;
   for (const fmt of formats) {

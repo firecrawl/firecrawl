@@ -517,7 +517,7 @@ class TestPrepareScrapeOptions:
                 )
             )
 
-        with pytest.raises(ValueError, match="rawBase64 format cannot be combined"):
+        with pytest.raises(ValueError, match="network format cannot be combined with rawBase64"):
             prepare_scrape_options(
                 ScrapeOptions(
                     formats=[

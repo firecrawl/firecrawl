@@ -560,8 +560,27 @@ export interface NetworkResponse {
   encoding: "utf8" | "base64";
 }
 
+const markdownSourceSchema = z.enum(["html-conversion", "markdown-direct"]);
+
+export type MarkdownSource = z.infer<typeof markdownSourceSchema>;
+
+const markdownFormatWithOptions = z.strictObject({
+  type: z.literal("markdown"),
+  includeLinks: z.boolean().optional(),
+  includeImages: z.boolean().optional(),
+  sourcePreference: z
+    .array(markdownSourceSchema)
+    .min(1)
+    .refine(arr => new Set(arr).size === arr.length, {
+      message: "sourcePreference entries must be unique",
+    })
+    .optional(),
+});
+
+type MarkdownFormatWithOptions = z.output<typeof markdownFormatWithOptions>;
+
 export type FormatObject =
-  | { type: "markdown" }
+  | MarkdownFormatWithOptions
   | { type: "html" }
   | { type: "rawHtml" }
   | { type: "rawBase64" }
@@ -722,7 +741,7 @@ const scrapeOptionFields = z.strictObject({
       },
       z
         .union([
-          z.strictObject({ type: z.literal("markdown") }),
+          markdownFormatWithOptions,
           z.strictObject({ type: z.literal("html") }),
           z.strictObject({ type: z.literal("rawHtml") }),
           z.strictObject({ type: z.literal("rawBase64") }),
@@ -746,6 +765,9 @@ const scrapeOptionFields = z.strictObject({
       return x.filter(f => f.type === "screenshot").length <= 1;
     }, "You may only specify one screenshot format")
     .refine(x => {
+      return x.filter(f => f.type === "markdown").length <= 1;
+    }, "You may only specify one markdown format")
+    .refine(x => {
       return x.filter(f => f.type === "parse").length <= 1;
     }, "You may only specify one parse format")
     .refine(
@@ -753,8 +775,12 @@ const scrapeOptionFields = z.strictObject({
       "You may only specify one network format",
     )
     .refine(
-      x => !x.some(f => f.type === "rawBase64") || x.length === 1,
-      "The rawBase64 format cannot be combined with other formats",
+      x =>
+        !(
+          x.some(f => f.type === "network") &&
+          x.some(f => f.type === "rawBase64")
+        ),
+      "The network format cannot be combined with rawBase64",
     ),
   headers: z.record(z.string(), z.string()).optional(),
   includeTags: z
@@ -796,11 +822,12 @@ export const baseScrapeOptions = scrapeOptionFields.refine(
   options =>
     !(
       options.checkPromptInjection &&
-      options.formats.some(f => f.type === "rawBase64")
+      options.formats.length > 0 &&
+      options.formats.every(f => f.type === "rawBase64")
     ),
   {
     message:
-      "checkPromptInjection scans page markdown and cannot be used with the rawBase64 format.",
+      "checkPromptInjection scans page markdown and cannot be used when rawBase64 is the only format.",
     path: ["checkPromptInjection"],
   },
 );
@@ -1157,12 +1184,30 @@ export const mapRequestSchema = strictWithMessage(
 export type MapRequest = z.infer<typeof mapRequestSchema>;
 export type MapRequestInput = z.input<typeof mapRequestSchema>;
 
+export interface DocumentAlternateLink {
+  href: string;
+  hreflang?: string;
+  type?: string;
+  title?: string;
+}
+
+export interface DocumentHeading {
+  level: 1 | 2 | 3 | 4 | 5 | 6;
+  text: string;
+}
+
 export interface DocumentMetadata {
   title?: string;
   description?: string;
   language?: string;
   keywords?: string;
   robots?: string;
+  canonicalUrl?: string;
+  author?: string;
+  alternates?: Array<DocumentAlternateLink>;
+  headings?: Array<DocumentHeading>;
+  jsonLd?: Array<JsonObject>;
+  markdownSource?: MarkdownSource;
   ogTitle?: string;
   ogDescription?: string;
   ogUrl?: string;
@@ -1743,7 +1788,7 @@ const searchRequestSchemaBase = z.strictObject({
           },
           z
             .union([
-              z.strictObject({ type: z.literal("markdown") }),
+              markdownFormatWithOptions,
               z.strictObject({ type: z.literal("html") }),
               z.strictObject({ type: z.literal("rawHtml") }),
               linksFormatWithOptions,
@@ -1763,6 +1808,9 @@ const searchRequestSchemaBase = z.strictObject({
         .refine(x => {
           return x.filter(f => f.type === "screenshot").length <= 1;
         }, "You may only specify one screenshot format")
+        .refine(x => {
+          return x.filter(f => f.type === "markdown").length <= 1;
+        }, "You may only specify one markdown format")
         .refine(x => {
           return x.filter(f => f.type === "parse").length <= 1;
         }, "You may only specify one parse format"),
@@ -1948,7 +1996,7 @@ export type TokenUsage = {
 };
 
 const coreScrapeFormatSchemas = {
-  markdown: z.strictObject({ type: z.literal("markdown") }),
+  markdown: markdownFormatWithOptions,
   html: z.strictObject({ type: z.literal("html") }),
   rawHtml: z.strictObject({ type: z.literal("rawHtml") }),
   rawBase64: z.strictObject({ type: z.literal("rawBase64") }),
@@ -2028,6 +2076,9 @@ function createScrapeFormatsSchema(
       return x.filter(f => hasFormatType(f, "screenshot")).length <= 1;
     }, "You may only specify one screenshot format")
     .refine(x => {
+      return x.filter(f => hasFormatType(f, "markdown")).length <= 1;
+    }, "You may only specify one markdown format")
+    .refine(x => {
       return x.filter(f => hasFormatType(f, "parse")).length <= 1;
     }, "You may only specify one parse format")
     .refine(
@@ -2035,8 +2086,12 @@ function createScrapeFormatsSchema(
       "You may only specify one network format",
     )
     .refine(
-      x => !x.some(f => hasFormatType(f, "rawBase64")) || x.length === 1,
-      "The rawBase64 format cannot be combined with other formats",
+      x =>
+        !(
+          x.some(f => hasFormatType(f, "network")) &&
+          x.some(f => hasFormatType(f, "rawBase64"))
+        ),
+      "The network format cannot be combined with rawBase64",
     );
 }
 
@@ -2059,6 +2114,9 @@ function createSearchFormatsSchema(
       return x.filter(f => hasFormatType(f, "screenshot")).length <= 1;
     }, "You may only specify one screenshot format")
     .refine(x => {
+      return x.filter(f => hasFormatType(f, "markdown")).length <= 1;
+    }, "You may only specify one markdown format")
+    .refine(x => {
       return x.filter(f => hasFormatType(f, "parse")).length <= 1;
     }, "You may only specify one parse format");
 }
@@ -2075,11 +2133,12 @@ function applyBaseScrapeOptionsRefines<T extends CheckPromptInjectionCandidate>(
     options =>
       !(
         options.checkPromptInjection &&
-        options.formats.some(f => hasFormatType(f, "rawBase64"))
+        options.formats.length > 0 &&
+        options.formats.every(f => hasFormatType(f, "rawBase64"))
       ),
     {
       message:
-        "checkPromptInjection scans page markdown and cannot be used with the rawBase64 format.",
+        "checkPromptInjection scans page markdown and cannot be used when rawBase64 is the only format.",
       path: ["checkPromptInjection"],
     },
   );

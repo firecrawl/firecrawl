@@ -25,6 +25,7 @@ import {
 import { applyHandoffFeatureFlags } from "./lib/handoffFeatureFlags";
 import { parseMarkdown } from "../../lib/html-to-markdown";
 import { hasFormatOfType } from "../../lib/format-utils";
+import { isRawBase64Only } from "./lib/markdownOptions";
 import {
   ActionError,
   AddFeatureError,
@@ -37,6 +38,7 @@ import {
   RemoveFeatureError,
   SiteError,
   UnsupportedFileError,
+  MarkdownNotAvailableError,
   SSLError,
   PDFInsufficientTimeError,
   PDFOCRRequiredError,
@@ -829,6 +831,7 @@ async function scrapeURLLoopIterInner(
     const hasQuestion = hasFormatOfType(meta.options.formats, "question");
     const hasQuery = hasFormatOfType(meta.options.formats, "query");
     const hasRawBase64 = hasFormatOfType(meta.options.formats, "rawBase64");
+    const rawBase64Only = isRawBase64Only(meta.options.formats);
     const hasNetwork = hasFormatOfType(meta.options.formats, "network");
     const isNetworkOnly =
       hasNetwork !== undefined &&
@@ -846,7 +849,7 @@ async function scrapeURLLoopIterInner(
     const htmlSize = engineResult.html?.length ?? 0;
     const shouldSkipMarkdownCheck = htmlSize > MAX_HTML_SIZE_FOR_MARKDOWN_CHECK;
 
-    if (hasRawBase64) {
+    if (rawBase64Only) {
       checkMarkdown = engineResult.rawBase64 !== undefined ? "rawBase64" : "";
     } else if (
       meta.internalOptions.teamId === "sitemap" ||
@@ -901,11 +904,17 @@ async function scrapeURLLoopIterInner(
       service.engines.get(engine)?.allowEmptyContent === true &&
       isGoodStatusCode &&
       hasNoPageError;
-    const hasRequiredOutput = hasRawBase64
+    const hasRequiredOutput = rawBase64Only
       ? engineResult.rawBase64 !== undefined
       : isNetworkOnly
         ? engineResult.network !== undefined
-        : allowsEmptyContent || isLongEnough || !isGoodStatusCode;
+        : hasRawBase64
+          ? engineResult.rawBase64 !== undefined &&
+            (allowsEmptyContent ||
+              isLongEnough ||
+              !isGoodStatusCode ||
+              engineResult.statusCode === 204)
+          : allowsEmptyContent || isLongEnough || !isGoodStatusCode;
     const isLikelyProxyError = [401, 403, 429].includes(
       engineResult.statusCode,
     );
@@ -1997,6 +2006,14 @@ export async function scrapeURL(
           meta.logger.warn("scrapeURL: Tried to scrape unsupported file", {
             error,
           });
+        } else if (error instanceof MarkdownNotAvailableError) {
+          errorType = "MarkdownNotAvailableError";
+          meta.logger.warn(
+            "scrapeURL: Site did not publish Markdown directly as required by sourcePreference",
+            {
+              error,
+            },
+          );
         } else if (error instanceof PDFInsufficientTimeError) {
           errorType = "PDFInsufficientTimeError";
           meta.logger.warn("scrapeURL: Insufficient time to process PDF", {

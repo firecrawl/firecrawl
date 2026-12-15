@@ -904,8 +904,8 @@ class ScrapeFormats(BaseModel):
             or (hasattr(item, "type") and getattr(item, "type", None) == "rawBase64")
             for item in normalized_formats
         )
-        if has_raw_base64 and len(normalized_formats) > 1:
-            raise ValueError("The rawBase64 format cannot be combined with other formats")
+        if has_raw_base64 and network_count > 0:
+            raise ValueError("The network format cannot be combined with rawBase64")
 
         return normalized_formats
 

@@ -261,7 +261,7 @@ describe("v2 utils: validation", () => {
         { type: "rawBase64" } as any,
         { type: "network", urls: ["https://api.example.com/*"] },
       ]),
-    ).toThrow(/rawBase64 format cannot be combined/i);
+    ).toThrow(/network format cannot be combined with rawBase64/i);
   });
 
   test("ensureValidParseFormats: rejects network format", () => {
