@@ -20,6 +20,31 @@ export class EngineError extends Error {
   }
 }
 
+export class LlmNotConfiguredError extends TransportableError {
+  static readonly codes: ReadonlyArray<ErrorCode> = ["LLM_NOT_CONFIGURED"];
+
+  constructor(message: string) {
+    super("LLM_NOT_CONFIGURED", message);
+  }
+
+  get httpStatus(): number {
+    return 400;
+  }
+
+  get propagateFromExtraction(): boolean {
+    return true;
+  }
+
+  static deserialize(
+    _: ErrorCode,
+    data: ReturnType<typeof this.prototype.serialize>,
+  ) {
+    const error = new LlmNotConfiguredError(data.message);
+    error.stack = data.stack;
+    return error;
+  }
+}
+
 /** A route the team's US-only restriction rules out, because no US-based vendor serves it. */
 export class UsOnlyUnavailableError extends TransportableError {
   static readonly codes: ReadonlyArray<ErrorCode> = ["US_ONLY_UNAVAILABLE"];

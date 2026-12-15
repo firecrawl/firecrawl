@@ -28,6 +28,7 @@ import {
   SiteRestrictionError,
   SSLError,
   UnsupportedFileError,
+  LlmNotConfiguredError,
   UsOnlyUnavailableError,
   ZDRViolationError,
 } from "../scraper/scrapeURL/error";
@@ -355,6 +356,12 @@ describe("the wire form of every class", () => {
         new ActionsNotSupportedError(
           "Actions are not supported by the selected engine",
         ),
+      {},
+    ],
+    [
+      "LLM_NOT_CONFIGURED",
+      "LlmNotConfiguredError",
+      () => new LlmNotConfiguredError("No provider configured"),
       {},
     ],
     [

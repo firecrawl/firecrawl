@@ -8,6 +8,8 @@ import { config } from "../../../config";
 import { getModel } from "../../../lib/generic-ai";
 import { contextUsOnly } from "../../../lib/request-context";
 import { service } from "../../../service";
+import { queryProviders } from "../../../service/llm-providers";
+import { LlmNotConfiguredError } from "../error";
 import { calculateCost, modelPriceByName } from "./llmExtract";
 import {
   parseMarkdownToSentences,
@@ -22,12 +24,6 @@ function escapePromptTags(text: string): string {
 
 const directQuoteIndicesSchema = z.array(z.unknown());
 
-// Prefer Vertex when registered and enabled; fall back to the google provider
-// when registered, or to OpenAI otherwise.
-function hasVertex(): boolean {
-  return service.llmProviders.get("vertex")?.enabled() ?? false;
-}
-
 const QUERY_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 // The Vertex provider falls back to the "google" key, so this covers both.
@@ -37,32 +33,20 @@ const QUERY_PROVIDER_OPTIONS = {
   },
 };
 
-function buildQueryModelChain(): Array<{ name: string; provider: string }> {
-  const modelChain: Array<{ name: string; provider: string }> = [];
-  if (hasVertex()) {
-    modelChain.push({
-      name: QUERY_GEMINI_MODEL,
-      provider: "vertex",
-    });
-  } else if (service.llmProviders.get("google")?.enabled()) {
-    modelChain.push({
-      name: QUERY_GEMINI_MODEL,
-      provider: "google",
-    });
+function buildQueryModelChain(purpose: QueryPurpose) {
+  const providers = queryProviders(service.llmProviders);
+  if (providers.length === 0 && purpose === "query") {
+    throw new LlmNotConfiguredError(
+      "Query requires a configured LLM provider.",
+    );
   }
-  modelChain.push({
-    name: config.MODEL_NAME?.trim() || "gpt-4o-mini",
-    provider: service.llmProviders.get("ollama")?.enabled()
-      ? "ollama"
-      : "openai",
-  });
-  if (hasVertex()) {
-    modelChain.push({
-      name: QUERY_GEMINI_MODEL,
-      provider: "vertex",
-    });
-  }
-  return modelChain;
+  return providers.map(provider => ({
+    name:
+      provider === "vertex" || provider === "google"
+        ? QUERY_GEMINI_MODEL
+        : config.MODEL_NAME?.trim() || "gpt-4o-mini",
+    provider,
+  }));
 }
 
 // o200k_base, which gpt-4o-mini uses; a close enough estimate for Gemini to
@@ -227,7 +211,7 @@ ${escapePromptTags(indexedLines)}
     return cached;
   };
 
-  const modelChain = buildQueryModelChain();
+  const modelChain = buildQueryModelChain(purpose);
 
   for (const { name, provider } of modelChain) {
     meta.abort.throwIfAborted();
@@ -354,7 +338,7 @@ ${escapePromptTags(fitted.text)}
     return cached;
   };
 
-  const modelChain = buildQueryModelChain();
+  const modelChain = buildQueryModelChain("query");
 
   for (const { name, provider } of modelChain) {
     meta.abort.throwIfAborted();
