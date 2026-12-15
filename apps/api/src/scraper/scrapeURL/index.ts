@@ -376,6 +376,10 @@ function buildFeatureFlags(
     flags.add("image");
   }
 
+  if (hasFormatOfType(options.formats, "network")) {
+    flags.add("network");
+  }
+
   if (options.blockAds === false) {
     flags.add("disableAdblock");
   }
@@ -828,6 +832,11 @@ async function scrapeURLLoopIterInner(
     const hasQuery = hasFormatOfType(meta.options.formats, "query");
     const hasRawBase64 = hasFormatOfType(meta.options.formats, "rawBase64");
     const rawBase64Only = isRawBase64Only(meta.options.formats);
+    const hasNetwork = hasFormatOfType(meta.options.formats, "network");
+    const isNetworkOnly =
+      hasNetwork !== undefined &&
+      !meta.needsMarkdown &&
+      meta.options.formats.every(f => f.type === "network");
     const needsMarkdown =
       meta.needsMarkdown ||
       hasMarkdown ||
@@ -897,13 +906,15 @@ async function scrapeURLLoopIterInner(
       hasNoPageError;
     const hasRequiredOutput = rawBase64Only
       ? engineResult.rawBase64 !== undefined
-      : hasRawBase64
-        ? engineResult.rawBase64 !== undefined &&
-          (allowsEmptyContent ||
-            isLongEnough ||
-            !isGoodStatusCode ||
-            engineResult.statusCode === 204)
-        : allowsEmptyContent || isLongEnough || !isGoodStatusCode;
+      : isNetworkOnly
+        ? engineResult.network !== undefined
+        : hasRawBase64
+          ? engineResult.rawBase64 !== undefined &&
+            (allowsEmptyContent ||
+              isLongEnough ||
+              !isGoodStatusCode ||
+              engineResult.statusCode === 204)
+          : allowsEmptyContent || isLongEnough || !isGoodStatusCode;
     const isLikelyProxyError = [401, 403, 429].includes(
       engineResult.statusCode,
     );
@@ -1393,6 +1404,7 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
       rawBase64: engineResult.rawBase64,
       screenshot: engineResult.screenshot,
       actions: engineResult.actions,
+      network: engineResult.network,
       metadata,
     };
 

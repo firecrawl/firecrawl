@@ -38,6 +38,8 @@ export {
   type InternalAction,
   type JsonFormatWithOptions,
   type MapDocument,
+  type NetworkFormatWithOptions,
+  type NetworkResponse,
   type RequestWithAuth,
   type ScrapeOptions,
   type TeamFlags,

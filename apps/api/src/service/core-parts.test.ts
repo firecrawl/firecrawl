@@ -376,6 +376,7 @@ describe("coreParts", () => {
         includeFrames: { owner: "core", priority: 10 },
         location: { owner: "core", priority: 10 },
         mobile: { owner: "core", priority: 10 },
+        network: { owner: "core", priority: 25 },
         pdf: { owner: "core", priority: 100 },
         screenshot: { owner: "core", priority: 10 },
         "screenshot@fullScreen": { owner: "core", priority: 10 },

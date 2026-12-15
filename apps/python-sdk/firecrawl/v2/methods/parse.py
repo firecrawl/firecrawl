@@ -16,7 +16,7 @@ from ..utils.get_version import get_version
 version = get_version()
 
 ParseFileInput = Union[str, bytes, bytearray, Path, BinaryIO]
-UNSUPPORTED_PARSE_FORMATS = {"changeTracking", "screenshot", "branding", "audio", "video"}
+UNSUPPORTED_PARSE_FORMATS = {"changeTracking", "screenshot", "branding", "audio", "video", "network"}
 
 
 def _extract_format_type(format_item: Any) -> Optional[str]:
@@ -73,6 +73,8 @@ def _validate_parse_options_payload(options_payload: Dict[str, Any]) -> None:
                 raise ValueError("Parse uploads do not support screenshot output.")
             if fmt_type in {"audio", "video"}:
                 raise ValueError(f"Parse uploads do not support {fmt_type} output.")
+            if fmt_type == "network":
+                raise ValueError("Parse uploads do not support network output.")
             raise ValueError("Parse uploads do not support branding output.")
 
 

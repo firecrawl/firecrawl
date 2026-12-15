@@ -3,7 +3,12 @@ Shared validation functions for Firecrawl v2 API.
 """
 
 from typing import Optional, Dict, Any, List
-from ..types import ScrapeOptions, ScrapeFormats, VideoFormat
+from ..types import (
+    ScrapeOptions,
+    ScrapeFormats,
+    VideoFormat,
+    _validate_network_url_patterns,
+)
 
 
 def _convert_format_string(format_str: str) -> str:
@@ -500,6 +505,16 @@ def _validate_highlights_format(format_obj: Any) -> Dict[str, Any]:
     return format_obj
 
 
+def _validate_network_format(format_obj: Any) -> Dict[str, Any]:
+    """Validate and prepare network format object."""
+    if not isinstance(format_obj, dict):
+        raise ValueError("network format must be an object with 'type' and 'urls' fields")
+
+    _validate_network_url_patterns(format_obj.get('urls'))
+
+    return format_obj
+
+
 def validate_scrape_options(options: Optional[ScrapeOptions]) -> Optional[ScrapeOptions]:
     """
     Validate and normalize scrape options.
@@ -665,6 +680,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     raise ValueError("question format must be an object with 'type' and 'question' fields")
                                 if fmt == "highlights":
                                     raise ValueError("highlights format must be an object with 'type' and 'query' fields")
+                                if fmt == "network":
+                                    raise ValueError("network format must be an object with 'type' and 'urls' fields")
                                 converted_formats.append(_convert_format_string(fmt))
                             elif isinstance(fmt, dict):
                                 fmt_type = _convert_format_string(fmt.get('type')) if fmt.get('type') else None
@@ -675,6 +692,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_question_format(fmt))
                                 elif fmt_type == 'highlights':
                                     converted_formats.append(_validate_highlights_format(fmt))
+                                elif fmt_type == 'network':
+                                    converted_formats.append(_validate_network_format(fmt))
                                 elif fmt_type == 'query':
                                     converted_formats.append(_validate_query_format(fmt))
                                 elif fmt_type == 'video':
@@ -700,6 +719,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_question_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'highlights':
                                     converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
+                                elif fmt.type == 'network':
+                                    converted_formats.append(_validate_network_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'query':
                                     converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'video':
@@ -742,6 +763,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 raise ValueError("question format must be an object with 'type' and 'question' fields")
                             if fmt == "highlights":
                                 raise ValueError("highlights format must be an object with 'type' and 'query' fields")
+                            if fmt == "network":
+                                raise ValueError("network format must be an object with 'type' and 'urls' fields")
                             converted_formats.append(_convert_format_string(fmt))
                         elif isinstance(fmt, dict):
                             fmt_type = _convert_format_string(fmt.get('type')) if fmt.get('type') else None
@@ -752,6 +775,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(_validate_question_format(fmt))
                             elif fmt_type == 'highlights':
                                 converted_formats.append(_validate_highlights_format(fmt))
+                            elif fmt_type == 'network':
+                                converted_formats.append(_validate_network_format(fmt))
                             elif fmt_type == 'query':
                                 converted_formats.append(_validate_query_format(fmt))
                             elif fmt_type == 'video':
@@ -775,6 +800,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(_validate_question_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type == 'highlights':
                                 converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
+                            elif fmt.type == 'network':
+                                converted_formats.append(_validate_network_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type == 'screenshot':
                                 normalized = {'type': 'screenshot'}
                                 if getattr(fmt, 'full_page', None) is not None:
@@ -806,6 +833,20 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                         pass
 
                 if converted_formats:
+                    has_raw_base64 = any(
+                        item == "rawBase64"
+                        or (isinstance(item, dict) and item.get("type") == "rawBase64")
+                        for item in converted_formats
+                    )
+                    network_count = sum(
+                        1
+                        for item in converted_formats
+                        if isinstance(item, dict) and item.get("type") == "network"
+                    )
+                    if has_raw_base64 and network_count > 0:
+                        raise ValueError("The network format cannot be combined with rawBase64")
+                    if network_count > 1:
+                        raise ValueError("You may only specify one network format")
                     scrape_data["formats"] = converted_formats
             elif key == "actions":
                 # Handle actions conversion

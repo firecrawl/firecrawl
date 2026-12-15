@@ -2,6 +2,7 @@ import { describe, test, expect } from "vitest";
 import {
   ensureNoV1Options,
   ensureValidFormats,
+  ensureValidParseFormats,
   ensureValidParseOptions,
   ensureValidScrapeOptions,
 } from "../../../v2/utils/validation";
@@ -205,6 +206,71 @@ describe("v2 utils: validation", () => {
       { type: "changeTracking", modes: ["json"], schema: schema.shape } as any,
     ];
     expect(() => ensureValidFormats(formats)).toThrow(/\.shape property/i);
+  });
+
+  test("ensureValidFormats: validates network format options", () => {
+    expect(() =>
+      ensureValidFormats([
+        "markdown",
+        { type: "network", urls: ["https://api.example.com/*"] },
+      ]),
+    ).not.toThrow();
+
+    expect(() => ensureValidFormats(["network" as any])).toThrow(
+      /network format must be an object/i,
+    );
+    expect(() =>
+      ensureValidFormats([{ type: "network", urls: [] }]),
+    ).toThrow(/1 to 10/i);
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "network",
+          urls: Array.from({ length: 11 }, (_, i) => `https://example.com/${i}`),
+        },
+      ]),
+    ).toThrow(/1 to 10/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://api.example.com/a*"] },
+        { type: "network", urls: ["https://api.example.com/b*"] },
+      ]),
+    ).toThrow(/only specify one network format/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["/relative/path*"] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https*://example.com/*"] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://example.com/" + "a".repeat(2035)] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://example.com/a\u0085b"] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "rawBase64" } as any,
+        { type: "network", urls: ["https://api.example.com/*"] },
+      ]),
+    ).toThrow(/network format cannot be combined with rawBase64/i);
+  });
+
+  test("ensureValidParseFormats: rejects network format", () => {
+    expect(() =>
+      ensureValidParseFormats([{ type: "network", urls: ["https://api.example.com/*"] } as any]),
+    ).toThrow(/parse does not support network format/i);
+    expect(() => ensureValidParseFormats(["network" as any])).toThrow(
+      /parse does not support network format/i,
+    );
   });
 });
 

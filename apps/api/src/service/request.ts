@@ -46,6 +46,7 @@ export interface Formats {
   parse: BuiltInFormat<"parse">;
   question: BuiltInFormat<"question">;
   query: BuiltInFormat<"query">;
+  network: BuiltInFormat<"network">;
 }
 
 export type FormatName = keyof Formats;

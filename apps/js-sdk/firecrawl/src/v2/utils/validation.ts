@@ -2,6 +2,7 @@ import {
   type ChangeTrackingFormat,
   type FormatOption,
   type JsonFormat,
+  type NetworkFormat,
   type ParseFormatOption,
   type ParseOptions,
   type QuestionFormat,
@@ -12,12 +13,53 @@ import {
 } from "../types";
 import { isZodSchema, zodSchemaToJsonSchema, looksLikeZodShape } from "../../utils/zodSchemaToJson";
 
+const NETWORK_URL_PATTERN_MAX_LENGTH = 2048;
+const NETWORK_URLS_MAX_COUNT = 10;
+const NETWORK_URL_GLOB_SCHEME_REGEX = /^(?:https?|\*):\/\/\S+$/;
+
+function isValidNetworkUrlGlob(val: string): boolean {
+  if (val.length === 0 || val.length > NETWORK_URL_PATTERN_MAX_LENGTH) {
+    return false;
+  }
+  if (!NETWORK_URL_GLOB_SCHEME_REGEX.test(val)) {
+    return false;
+  }
+  for (let i = 0; i < val.length; i++) {
+    const code = val.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function ensureValidFormats(formats?: FormatOption[]): void {
   if (!formats) return;
+  const hasRawBase64 = formats.some(
+    fmt =>
+      (typeof fmt === "string" && (fmt as string) === "rawBase64") ||
+      (typeof fmt === "object" &&
+        fmt !== null &&
+        (fmt as { type?: unknown }).type === "rawBase64"),
+  );
+  const hasNetwork = formats.some(
+    fmt =>
+      (typeof fmt === "string" && (fmt as string) === "network") ||
+      (typeof fmt === "object" &&
+        fmt !== null &&
+        (fmt as { type?: unknown }).type === "network"),
+  );
+  if (hasRawBase64 && hasNetwork) {
+    throw new Error("The network format cannot be combined with rawBase64");
+  }
+  let networkFormatCount = 0;
   for (const fmt of formats) {
     if (typeof fmt === "string") {
       if (fmt === "json") {
         throw new Error("json format must be an object with { type: 'json', prompt, schema }");
+      }
+      if ((fmt as string) === "network") {
+        throw new Error("network format must be an object with { type: 'network', urls }");
       }
       continue;
     }
@@ -56,6 +98,28 @@ export function ensureValidFormats(formats?: FormatOption[]): void {
       const q = fmt as QuestionFormat;
       if (typeof q.question !== "string" || q.question.trim().length === 0) {
         throw new Error("question format requires a non-empty 'question' string");
+      }
+      continue;
+    }
+    if ((fmt as NetworkFormat).type === "network") {
+      networkFormatCount++;
+      if (networkFormatCount > 1) {
+        throw new Error("You may only specify one network format");
+      }
+      const n = fmt as NetworkFormat;
+      if (
+        !Array.isArray(n.urls) ||
+        n.urls.length === 0 ||
+        n.urls.length > NETWORK_URLS_MAX_COUNT
+      ) {
+        throw new Error("network format requires 1 to 10 URL patterns in 'urls'");
+      }
+      for (const u of n.urls) {
+        if (typeof u !== "string" || !isValidNetworkUrlGlob(u)) {
+          throw new Error(
+            "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// (max 2048 characters, no whitespace or control characters)",
+          );
+        }
       }
       continue;
     }
@@ -199,6 +263,9 @@ export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {
       if (fmt === "audio" || fmt === "video") {
         throw new Error(`parse does not support ${fmt} format`);
       }
+      if ((fmt as string) === "network") {
+        throw new Error("parse does not support network format");
+      }
       continue;
     }
 
@@ -214,6 +281,9 @@ export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {
     }
     if (type === "audio" || type === "video") {
       throw new Error(`parse does not support ${type} format`);
+    }
+    if (type === "network") {
+      throw new Error("parse does not support network format");
     }
 
     if ((fmt as JsonFormat).type === "json") {

@@ -436,6 +436,7 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
   const hasQuestionFormat = hasFormatOfType(meta.options.formats, "question");
   const hasLegacyQueryFormat = hasFormatOfType(meta.options.formats, "query");
   const hasAnswerFormat = hasQuestionFormat || hasLegacyQueryFormat;
+  const hasNetwork = hasFormatOfType(meta.options.formats, "network");
 
   if (!hasMarkdown && document.markdown !== undefined) {
     delete document.markdown;
@@ -656,6 +657,17 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
   } else if (hasAnswerFormat && document.answer === undefined) {
     meta.logger.warn(
       "Request had format question/query, but there was no answer field in the result.",
+    );
+  }
+
+  if (!hasNetwork && document.network !== undefined) {
+    meta.logger.warn(
+      "Removed network from Document because it wasn't in formats -- this is wasteful and indicates a bug.",
+    );
+    delete document.network;
+  } else if (hasNetwork && document.network === undefined) {
+    meta.logger.warn(
+      "Request had format: network, but there was no network field in the result.",
     );
   }
 

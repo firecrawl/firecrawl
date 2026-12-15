@@ -756,6 +756,175 @@ describe("V2 Types Validation", () => {
 
       expect(() => scrapeRequestSchema.parse(input)).toThrow();
     });
+
+    it("should accept valid network format on scrape and batch scrape", () => {
+      const scrape = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [
+          "markdown",
+          {
+            type: "network",
+            urls: [
+              "https://api.example.com/v1/*",
+              "http://localhost:3000/data?page=*",
+              "*://cdn.example.com/items.json",
+            ],
+          },
+        ],
+      });
+      expect(scrape.formats).toEqual([
+        { type: "markdown" },
+        {
+          type: "network",
+          urls: [
+            "https://api.example.com/v1/*",
+            "http://localhost:3000/data?page=*",
+            "*://cdn.example.com/items.json",
+          ],
+        },
+      ]);
+
+      const batch = batchScrapeRequestSchema.parse({
+        urls: ["https://example.com/a", "https://example.com/b"],
+        formats: [
+          {
+            type: "network",
+            urls: ["https://api.example.com/*"],
+          },
+        ],
+      });
+      expect(batch.formats).toEqual([
+        {
+          type: "network",
+          urls: ["https://api.example.com/*"],
+        },
+      ]);
+
+      const crawl = crawlRequestSchema.parse({
+        url: "https://example.com",
+        scrapeOptions: {
+          formats: [
+            "markdown",
+            {
+              type: "network",
+              urls: ["https://api.example.com/*"],
+            },
+          ],
+        },
+      });
+      expect(crawl.scrapeOptions.formats).toEqual([
+        { type: "markdown" },
+        {
+          type: "network",
+          urls: ["https://api.example.com/*"],
+        },
+      ]);
+
+      expect(() =>
+        searchRequestSchema.parse({
+          query: "example",
+          scrapeOptions: {
+            formats: [
+              {
+                type: "network",
+                urls: ["https://api.example.com/*"],
+              },
+            ],
+          },
+        }),
+      ).toThrow();
+    });
+
+    it("should reject invalid network format inputs and incompatible combinations", () => {
+      // Bare string "network" without urls
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: ["network"],
+        }),
+      ).toThrow(/urls/i);
+
+      // Empty urls array
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [{ type: "network", urls: [] }],
+        }),
+      ).toThrow("network format requires at least 1 URL pattern");
+
+      // More than 10 URL patterns
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "network",
+              urls: Array.from(
+                { length: 11 },
+                (_, i) => `https://api.example.com/${i}`,
+              ),
+            },
+          ],
+        }),
+      ).toThrow("network format allows at most 10 URL patterns");
+
+      // Pattern exceeding 2,048 chars
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "network",
+              urls: ["https://api.example.com/" + "a".repeat(2030)],
+            },
+          ],
+        }),
+      ).toThrow("Network URL patterns must be at most 2048 characters");
+
+      // Relative path / malformed scheme / non-HTTP(S) schemes / whitespace / C0 & C1 control chars
+      for (const badPattern of [
+        "/api/v1/*",
+        "*",
+        "https*://api.example.com/*",
+        "http*://api.example.com/*",
+        "file:///etc/passwd",
+        "chrome://settings/*",
+        "https://api.example.com/has space",
+        "https://api.example.com/bad\nline",
+        "https://api.example.com/c1\u0085char",
+      ]) {
+        expect(() =>
+          scrapeRequestSchema.parse({
+            url: "https://example.com",
+            formats: [{ type: "network", urls: [badPattern] }],
+          }),
+        ).toThrow(
+          "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// with no whitespace or control characters",
+        );
+      }
+
+      // Duplicate network format
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            { type: "network", urls: ["https://api.example.com/a*"] },
+            { type: "network", urls: ["https://api.example.com/b*"] },
+          ],
+        }),
+      ).toThrow("You may only specify one network format");
+
+      // Incompatible with rawBase64
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            "rawBase64",
+            { type: "network", urls: ["https://api.example.com/*"] },
+          ],
+        }),
+      ).toThrow("The network format cannot be combined with rawBase64");
+    });
   });
 
   describe("parseRequestSchema", () => {
@@ -771,6 +940,20 @@ describe("V2 Types Validation", () => {
           },
         }),
       ).toThrow("The rawBase64 format is not supported for parse uploads");
+    });
+
+    it("should reject network format for file uploads", () => {
+      expect(() =>
+        parseRequestSchema.parse({
+          formats: [{ type: "network", urls: ["https://api.example.com/*"] }],
+          file: {
+            buffer: Buffer.from("raw upload"),
+            filename: "upload.html",
+            contentType: "text/html",
+            kind: "html",
+          },
+        }),
+      ).toThrow("The network format is not supported for parse uploads");
     });
   });
 

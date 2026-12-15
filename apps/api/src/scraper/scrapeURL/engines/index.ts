@@ -1,5 +1,8 @@
 import type { ScrapeActionContent } from "../../../lib/entities";
-import type { ActionOutcome } from "../../../controllers/v2/types";
+import type {
+  ActionOutcome,
+  NetworkResponse,
+} from "../../../controllers/v2/types";
 import { config } from "../../../config";
 import type { JsonObject } from "../../../lib/json-types";
 import type { Meta } from "..";
@@ -60,6 +63,8 @@ export interface EngineScrapeResult {
     pdfs: Array<string>;
     outcomes?: Array<ActionOutcome>;
   };
+
+  network?: Array<NetworkResponse>;
 
   pdfMetadata?: PdfMetadata;
 
@@ -183,6 +188,7 @@ function shouldAllowCacheEngines(meta: Meta): boolean {
   };
   return (
     !hasCustomScreenshotSettings &&
+    !hasFormatOfType(meta.options.formats, "network") &&
     !hasFormatOfType(meta.options.formats, "rawBase64") &&
     !prefersMarkdownDirect(meta.options.formats) &&
     extOptions.maxAge !== 0 &&
@@ -358,6 +364,16 @@ async function selectFallbackList(
     }
   }
 
+  if (hasFormatOfType(meta.options.formats, "network")) {
+    if (meta.internalOptions.agentIndexOnly) {
+      throw new AgentIndexOnlyError();
+    }
+
+    if (extOptions.minAge !== undefined) {
+      throw new NoCachedDataError();
+    }
+  }
+
   const enabled = service.engines.enabled();
   const _engines: Array<Engine> = enabled
     .filter(engine => !engine.explicitOnly)
@@ -420,12 +436,27 @@ async function selectFallbackList(
     ? rawCurrentEngines.filter(isRawBase64CapableEngine)
     : rawCurrentEngines;
 
+  const allowedEngines = currentEngines.filter(engine =>
+    isEngineAllowedByPolicy(meta, engine),
+  );
+  const candidateEngines =
+    meta.featureFlags.has("network") &&
+    meta.internalOptions.forceEngine === undefined
+      ? allowedEngines.filter(engine => {
+          const registered = service.engines.get(engine);
+          return (
+            registered !== undefined &&
+            hasFeature(registered.features, "network")
+          );
+        })
+      : allowedEngines;
+
   // Score stealthProxy and rendering-control flags only when at least one
   // non-cache, non-file candidate engine declares support for them. Otherwise
   // counting an unsupported flag in self-hosted setups without a full browser
   // engine would exclude every available engine with NoEnginesLeftError.
   const hasCapablePageEngine = (flag: FeatureFlag): boolean =>
-    currentEngines.some(engine => {
+    candidateEngines.some(engine => {
       const registered = service.engines.get(engine);
       return (
         registered !== undefined &&
@@ -459,11 +490,7 @@ async function selectFallbackList(
     unsupportedFeatures: Set<FeatureFlag>;
   }> = [];
 
-  for (const engine of currentEngines) {
-    if (!isEngineAllowedByPolicy(meta, engine)) {
-      continue;
-    }
-
+  for (const engine of candidateEngines) {
     const registered = service.engines.get(engine);
     if (!registered) {
       meta.logger.warn("Skipping unregistered engine", { engine });
@@ -484,7 +511,11 @@ async function selectFallbackList(
       .filter(isScoredFlag)
       .reduce((a, x) => a + getFeaturePriority(x), 0);
 
-    if (supportScore >= priorityThreshold) {
+    if (
+      supportScore >= priorityThreshold ||
+      (meta.featureFlags.has("network") &&
+        hasFeature(registered.features, "network"))
+    ) {
       selectedEngines.push({ engine, supportScore, unsupportedFeatures });
     }
   }
