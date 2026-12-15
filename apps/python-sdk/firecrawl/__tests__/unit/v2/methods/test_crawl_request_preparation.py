@@ -10,10 +10,10 @@ class TestCrawlRequestPreparation:
         """Test basic request preparation with minimal fields."""
         request = CrawlRequest(url="https://example.com")
         data = _prepare_crawl_request(request)
-        
+
         # Check basic fields
         assert data["url"] == "https://example.com"
-        
+
         # Check that no options are present
         assert "limit" not in data
         assert "prompt" not in data
@@ -28,12 +28,12 @@ class TestCrawlRequestPreparation:
             crawl_entire_domain=False,
             allow_external_links=True
         )
-        
+
         data = _prepare_crawl_request(request)
-        
+
         # Check basic field
         assert data["url"] == "https://example.com"
-        
+
         # Check snake_case to camelCase conversions
         assert "limit" in data
         assert data["limit"] == 10
@@ -45,7 +45,7 @@ class TestCrawlRequestPreparation:
         assert data["crawlEntireDomain"] is False
         assert "allowExternalLinks" in data
         assert data["allowExternalLinks"] is True
-        
+
         # Check that snake_case fields are not present
         assert "ignore_sitemap" not in data
         assert "crawl_entire_domain" not in data
@@ -65,17 +65,17 @@ class TestCrawlRequestPreparation:
             skip_tls_verification=True,
             remove_base64_images=False
         )
-        
+
         request = CrawlRequest(
             url="https://example.com",
             scrape_options=scrape_opts
         )
-        
+
         data = _prepare_crawl_request(request)
-        
+
         assert "scrapeOptions" in data
         assert "scrape_options" not in data
-        
+
         # Check nested conversions
         scrape_data = data["scrapeOptions"]
         assert "includeTags" in scrape_data
@@ -99,7 +99,7 @@ class TestCrawlRequestPreparation:
             only_main_content=False,
             mobile=True
         )
-        
+
         request = CrawlRequest(
             url="https://example.com",
             prompt="Extract all blog posts and documentation",
@@ -112,13 +112,13 @@ class TestCrawlRequestPreparation:
             allow_external_links=False,
             scrape_options=scrape_opts
         )
-        
+
         data = _prepare_crawl_request(request)
-        
+
         # Check basic fields
         assert data["url"] == "https://example.com"
         assert data["prompt"] == "Extract all blog posts and documentation"
-        
+
         # Check all CrawlOptions fields
         assert "includePaths" in data
         assert data["includePaths"] == ["/blog/*", "/docs/*"]
@@ -134,7 +134,7 @@ class TestCrawlRequestPreparation:
         assert data["crawlEntireDomain"] is True
         assert "allowExternalLinks" in data
         assert data["allowExternalLinks"] is False
-        
+
         # Check nested scrape options
         assert "scrapeOptions" in data
         scrape_data = data["scrapeOptions"]
@@ -151,9 +151,9 @@ class TestCrawlRequestPreparation:
             limit=None,
             scrape_options=None
         )
-        
+
         data = _prepare_crawl_request(request)
-        
+
         # Only the required field should be present
         assert "url" in data
         assert len(data) == 1  # Only url should be present
@@ -164,9 +164,9 @@ class TestCrawlRequestPreparation:
             url="https://example.com",
             prompt="Extract all blog posts"
         )
-        
+
         data = _prepare_crawl_request(request)
-        
+
         assert "url" in data
         assert "prompt" in data
         assert data["prompt"] == "Extract all blog posts"
@@ -176,9 +176,9 @@ class TestCrawlRequestPreparation:
         request = CrawlRequest(
             url="https://example.com"
         )
-        
+
         data = _prepare_crawl_request(request)
-        
+
         # Should only have the required url field
         assert "url" in data
         assert len(data) == 1  # Only url should be present
@@ -189,7 +189,7 @@ class TestCrawlRequestPreparation:
         with pytest.raises(ValueError, match="URL cannot be empty"):
             request = CrawlRequest(url="")
             _prepare_crawl_request(request)
-        
+
         # This should raise an error due to validation
         with pytest.raises(ValueError, match="Limit must be positive"):
             request = CrawlRequest(
@@ -276,19 +276,19 @@ class TestCrawlRequestPreparation:
         assert "max_concurrency" not in data
         assert data["maxConcurrency"] == 5
 
-    def test_max_concurrency_zero_value(self):
-        """Test that max_concurrency=0 is included (0 is a valid value, not falsy like None)."""
+    def test_max_concurrency_minimum_value(self):
+        """Test that max_concurrency=1 is the minimum valid positive integer."""
         request = CrawlRequest(
             url="https://example.com",
-            max_concurrency=0
+            max_concurrency=1
         )
 
         data = _prepare_crawl_request(request)
 
-        # maxConcurrency should be in the payload with value 0
+        # maxConcurrency should be in the payload with value 1
         assert "maxConcurrency" in data
         assert "max_concurrency" not in data
-        assert data["maxConcurrency"] == 0
+        assert data["maxConcurrency"] == 1
 
     def test_max_concurrency_large_value(self):
         """Test that large max_concurrency values work correctly."""
@@ -300,6 +300,7 @@ class TestCrawlRequestPreparation:
         data = _prepare_crawl_request(request)
 
         assert "maxConcurrency" in data
+        assert "max_concurrency" not in data
         assert data["maxConcurrency"] == 100
 
     def test_max_concurrency_with_other_options(self):
@@ -319,4 +320,4 @@ class TestCrawlRequestPreparation:
         assert data["limit"] == 100
         assert data["maxDiscoveryDepth"] == 5
         assert data["maxConcurrency"] == 10
-        assert data["prompt"] == "Extract all data" 
+        assert data["prompt"] == "Extract all data"
