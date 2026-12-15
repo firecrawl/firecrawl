@@ -523,10 +523,16 @@ fn collect_rows(node: &NodeRef, in_head: bool, rows: &mut Vec<Row>, caption: &mu
           .children()
           .filter(|c| matches!(tag_of(c), Some("td") | Some("th")))
         {
-          while occupied_until.get(column).is_some_and(|&end| end > row) {
-            column += 1;
+          // In an overlapping table, keep earlier row spans intact and place
+          // the cell in the first run of free columns that fits its full width.
+          let width = cell_span(&cell);
+          let mut end = column;
+          while end - column < width {
+            if occupied_until.get(end).is_some_and(|&until| until > row) {
+              column = end + 1;
+            }
+            end += 1;
           }
-          let end = column + cell_span(&cell);
           let rowspan = attr(&cell, "rowspan").and_then(|s| s.trim().parse::<usize>().ok());
           if let Some(span) = rowspan.filter(|&n| n != 1) {
             let until = if span == 0 {
@@ -906,6 +912,21 @@ mod tests {
     assert_eq!(
       out,
       "| | | | |\n| --- | --- | --- | --- |\n| A | B | | C |\n| D | | | E |\n| F | G | | |"
+    );
+  }
+
+  #[test]
+  fn a_wide_cell_skips_a_rowspan_inside_its_width() {
+    let out = md(
+      "<table><tr><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr>\
+       <tr><td>a</td><td rowspan='4'>held</td><td>c</td><td>d</td><td>e</td></tr>\
+       <tr><td colspan='2' rowspan='2'>wide</td><td>tail</td></tr>\
+       <tr><td>left</td><td>right</td></tr>\
+       <tr><td>x</td><td>y</td><td>z</td><td>w</td></tr></table>",
+    );
+    assert_eq!(
+      out,
+      "| A | B | C | D | E |\n| --- | --- | --- | --- | --- |\n| a | held | c | d | e |\n| | | wide | | tail |\n| left | | | | right |\n| x | | y | z | w |"
     );
   }
 
