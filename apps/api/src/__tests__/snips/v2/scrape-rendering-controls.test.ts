@@ -179,8 +179,8 @@ describe("V2 Scrape Rendering Controls", () => {
               identity,
             );
 
-            expect(data.html).toContain("DELAYED_SELECTOR_READY");
-            expect(data.markdown).toContain("DELAYED_SELECTOR_READY");
+            expect(data.html).toContain("Delayed Selector Ready");
+            expect(data.markdown).toContain("Delayed Selector Ready");
           },
           scrapeTimeout,
         );
