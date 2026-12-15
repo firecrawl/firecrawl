@@ -1,3 +1,5 @@
+import pytest
+
 from firecrawl.v2.types import CrawlRequest, ScrapeOptions, WebhookConfig
 from firecrawl.v2.methods.aio.crawl import _prepare_crawl_request
 
@@ -33,6 +35,19 @@ class TestAsyncCrawlRequestPreparation:
         assert payload["allowSubdomains"] is True
         assert payload["maxConcurrency"] == 5
         assert payload["zeroDataRetention"] is True
+
+    @pytest.mark.parametrize(
+        "request_options",
+        [{}, {"max_concurrency": None}],
+        ids=["omitted", "explicit-none"],
+    )
+    def test_max_concurrency_omitted_when_unset(self, request_options):
+        req = CrawlRequest(url="https://example.com", **request_options)
+
+        payload = _prepare_crawl_request(req)
+
+        assert "maxConcurrency" not in payload
+        assert "max_concurrency" not in payload
 
     def test_webhook_preparation(self):
         # string webhook

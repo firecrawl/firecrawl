@@ -106,6 +106,7 @@ class TestCrawlRequestPreparation:
             include_paths=["/blog/*", "/docs/*"],
             exclude_paths=["/admin/*"],
             max_discovery_depth=3,
+            max_concurrency=10,
             sitemap="include",
             limit=100,
             crawl_entire_domain=True,
@@ -126,6 +127,8 @@ class TestCrawlRequestPreparation:
         assert data["excludePaths"] == ["/admin/*"]
         assert "maxDiscoveryDepth" in data
         assert data["maxDiscoveryDepth"] == 3
+        assert data["maxConcurrency"] == 10
+        assert "max_concurrency" not in data
         assert "sitemap" in data
         assert data["sitemap"] == "include"
         assert "limit" in data
