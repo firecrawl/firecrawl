@@ -328,7 +328,7 @@ class TestCrawlPagination:
         mock_response1.json.return_value = {
             "success": True,
             "data": [self.sample_doc],
-            "next": "https://api.firecrawl.dev/v2/crawl/test-crawl-123?page=2"
+            "next": "https://api.firecrawl.dev/v2/crawl/test-crawl-123?page=3"
         }
         
         mock_response2 = Mock()
@@ -493,7 +493,7 @@ class TestBatchScrapePagination:
             mock_response.json.return_value = {
                 "success": True,
                 "data": [self.sample_doc, self.sample_doc],  # 2 docs per page
-                "next": f"https://api.firecrawl.dev/v2/batch/scrape/test-batch-123?page={i+2}" if i < 4 else None
+                "next": f"https://api.firecrawl.dev/v2/batch/scrape/test-batch-123?page={i+3}" if i < 4 else None
             }
             mock_responses.append(mock_response)
         
@@ -771,7 +771,7 @@ class TestAsyncPagination:
             mock_response.json.return_value = {
                 "success": True,
                 "data": [self.sample_doc],
-                "next": f"https://api.firecrawl.dev/v2/crawl/test-async-123?page={i+2}" if i < 2 else None
+                "next": f"https://api.firecrawl.dev/v2/crawl/test-async-123?page={i+3}" if i < 2 else None
             }
             mock_responses.append(mock_response)
         
@@ -872,7 +872,7 @@ class TestPaginationEdgeCases:
         mock_response1.json.return_value = {
             "success": True,
             "data": [self.sample_doc],
-            "next": "https://api.firecrawl.dev/v2/crawl/test-123?page=2"
+            "next": "https://api.firecrawl.dev/v2/crawl/test-123?page=3"
         }
         
         # Mock second page failure
@@ -981,6 +981,39 @@ class TestRunningJobPagination:
         assert client.get.call_count == 2
         assert result.status == "scraping"
         assert len(result.data) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "kind,get_status,async_client",
+        [
+            ("crawl", get_crawl_status, False),
+            ("crawl", get_crawl_status_async, True),
+            ("batch/scrape", get_batch_scrape_status, False),
+            ("batch/scrape", get_batch_scrape_status_async, True),
+        ],
+    )
+    @pytest.mark.parametrize("cycle_length", [1, 2])
+    async def test_nonempty_pages_do_not_repeat(self, kind, get_status, async_client, cycle_length):
+        url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}"
+        cursors = [f"{url}?skip={i + 1}" for i in range(cycle_length)]
+        client = AsyncMock() if async_client else Mock()
+
+        def page(text, next_url):
+            return self._page("completed", [{"markdown": text}], next_url, async_client=async_client)
+
+        # End the fixture with a duplicate so an unguarded loop fails without hanging.
+        client.get.side_effect = [
+            page("first", cursors[0]),
+            *[page(cursor, cursors[(i + 1) % cycle_length]) for i, cursor in enumerate(cursors)],
+            page(cursors[0], None),
+        ]
+        result = get_status(client, self.job_id)
+        if async_client:
+            result = await result
+
+        requested = [call.args[0] for call in client.get.call_args_list]
+        assert requested == [f"/v2/{kind}/{self.job_id}", *cursors]
+        assert [doc.markdown for doc in result.data] == ["first", *cursors]
 
     @pytest.mark.parametrize(
         "kind,get_status",

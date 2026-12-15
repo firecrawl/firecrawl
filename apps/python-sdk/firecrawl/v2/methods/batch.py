@@ -223,7 +223,9 @@ def _fetch_all_batch_pages(
     
     start_time = time.monotonic()
     
-    while current_url:
+    # Stop before fetching a repeated next URL, even when its page contains documents.
+    seen_urls = set()
+    while current_url and current_url not in seen_urls:
         # Check pagination limits (treat 0 as a valid limit)
         if (max_pages is not None) and page_count >= max_pages:
             break
@@ -231,7 +233,7 @@ def _fetch_all_batch_pages(
         if (max_wait_time is not None) and (time.monotonic() - start_time) > max_wait_time:
             break
         
-        # Fetch next page
+        seen_urls.add(current_url)
         response = client.get(current_url)
         
         if not response.ok:
@@ -262,9 +264,6 @@ def _fetch_all_batch_pages(
         if max_results is not None and len(documents) >= max_results:
             break
         
-        # A running job repeats its cursor on an empty page until new documents finish.
-        if not page_payload["data"] and page_payload["next"] == current_url:
-            break
         current_url = page_payload["next"]
         page_count += 1
     
