@@ -1,4 +1,18 @@
-import { decodeHtmlBuffer, META_CHARSET_PRESCAN_BYTES } from "./index";
+import { createLogger } from "winston";
+import {
+  decodeHtmlBuffer,
+  META_CHARSET_PRESCAN_BYTES,
+  scrapeURLWithFetch,
+} from "./index";
+import {
+  applyScrapeOptionsDefaults,
+  scrapeOptions,
+} from "../../../../controllers/v2/types";
+import type { Meta } from "../..";
+import { AbortManager } from "../../lib/abortManager";
+import { CostTracking } from "../../../../lib/cost-tracking";
+import { UnsupportedFileError } from "../../error";
+import { PDF_DOWNLOAD_MAX_FILE_SIZE } from "../pdf/types";
 
 describe("decodeHtmlBuffer", () => {
   it("prefers the Content-Type header charset over a conflicting meta tag", () => {
@@ -230,5 +244,92 @@ describe("decodeHtmlBuffer", () => {
     expect(result.charset).toBeUndefined();
     expect(result.text.length).toBe(buf.length);
     expect(elapsedMs).toBeLessThan(500);
+  });
+});
+
+function makeFetchMeta(
+  formats: Meta["options"]["formats"],
+  bodyBuffer: Buffer,
+  contentType: string,
+): Meta {
+  return {
+    id: "fetch-test",
+    url: "https://example.com/doc",
+    ctx: { teamId: "test", zeroDataRetention: false },
+    state: {},
+    options: {
+      ...applyScrapeOptionsDefaults(scrapeOptions.parse({})),
+      formats,
+    },
+    internalOptions: { teamId: "test", orgId: null },
+    logger: createLogger({ silent: true }),
+    abort: new AbortManager(),
+    featureFlags: new Set(),
+    mock: null,
+    imageOcrEnabled: async () => false,
+    pdfPrefetch: undefined,
+    documentPrefetch: undefined,
+    imagePrefetch: undefined,
+    fetchPrefetch: {
+      url: "https://example.com/doc",
+      status: 200,
+      contentType,
+      bodyBuffer,
+      proxyUsed: "basic",
+    },
+    costTracking: new CostTracking(),
+    threatDecisions: [],
+  };
+}
+
+describe("scrapeURLWithFetch markdown-direct and rawBase64", () => {
+  it("populates markdown natively for text/markdown responses", async () => {
+    const md = "# Hello\n\n[Link](https://example.com)";
+    const res = await scrapeURLWithFetch(
+      makeFetchMeta(
+        [{ type: "markdown", sourcePreference: ["markdown-direct"] }],
+        Buffer.from(md, "utf8"),
+        "text/markdown; charset=utf-8",
+      ),
+    );
+    expect(res.markdown).toBe(md);
+    expect(res.contentType).toBe("text/markdown; charset=utf-8");
+    expect(res.rawBase64).toBeUndefined();
+  });
+
+  it("returns both rawBase64 and decoded html/markdown when rawBase64 is combined with other formats", async () => {
+    const html = "<html><body><h1>Combo</h1></body></html>";
+    const buf = Buffer.from(html, "utf8");
+    const res = await scrapeURLWithFetch(
+      makeFetchMeta(
+        [{ type: "rawBase64" }, { type: "markdown" }],
+        buf,
+        "text/html; charset=utf-8",
+      ),
+    );
+    expect(res.rawBase64).toBe(buf.toString("base64"));
+    expect(res.html).toBe(html);
+  });
+
+  it("allows arbitrary binary bytes when rawBase64 is requested alone", async () => {
+    const zipBytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01]);
+    const res = await scrapeURLWithFetch(
+      makeFetchMeta([{ type: "rawBase64" }], zipBytes, "application/zip"),
+    );
+    expect(res.rawBase64).toBe(zipBytes.toString("base64"));
+    expect(res.html).toBe("");
+  });
+
+  it("enforces payload size limits when rawBase64 is requested", async () => {
+    const oversized = Buffer.alloc(PDF_DOWNLOAD_MAX_FILE_SIZE + 1);
+    await expect(
+      scrapeURLWithFetch(
+        makeFetchMeta(
+          [{ type: "rawBase64" }, { type: "markdown" }],
+          oversized,
+          "text/html",
+        ),
+      ),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
   });
 });

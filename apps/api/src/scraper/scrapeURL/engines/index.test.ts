@@ -349,6 +349,36 @@ describe("engine registry integration", () => {
     );
     expect(customScreenshot.map(e => e.engine)).toEqual(["fetch"]);
 
+    const markdownDirectPreferred = await buildFallbackList(
+      makeMeta({
+        maxAge: 60_000,
+        formats: [
+          {
+            type: "markdown",
+            sourcePreference: ["markdown-direct", "html-conversion"],
+          },
+        ],
+      }),
+    );
+    expect(markdownDirectPreferred.map(e => e.engine)).toEqual(["fetch"]);
+
+    const rawBase64Combined = await buildFallbackList(
+      makeMeta({
+        maxAge: 60_000,
+        formats: [{ type: "rawBase64" }, { type: "markdown" }],
+      }),
+    );
+    expect(rawBase64Combined.map(e => e.engine)).toEqual(["fetch"]);
+
+    const rawBase64LockedDown = await buildFallbackList(
+      makeMeta({
+        maxAge: 60_000,
+        lockdown: true,
+        formats: [{ type: "rawBase64" }, { type: "markdown" }],
+      }),
+    );
+    expect(rawBase64LockedDown.map(e => e.engine)).toEqual([]);
+
     const lockedDown = await buildFallbackList(
       makeMeta({ maxAge: 0, lockdown: true }),
     );

@@ -4,6 +4,10 @@ import type { EngineScrapeResult } from "..";
 import type { Meta } from "../..";
 import { robustFetch } from "../../lib/fetch";
 import { getInnerJson } from "@mendable/firecrawl-rs";
+import {
+  isDirectMarkdownContentType,
+  withMarkdownNegotiationHeaders,
+} from "../../lib/markdownOptions";
 
 export async function scrapeURLWithPlaywright(
   meta: Meta,
@@ -22,7 +26,10 @@ export async function scrapeURLWithPlaywright(
       url: meta.rewrittenUrl ?? meta.url,
       wait_after_load: meta.options.waitFor,
       timeout: meta.abort.scrapeTimeout(),
-      headers: meta.options.headers,
+      headers: withMarkdownNegotiationHeaders(
+        meta.options.headers,
+        meta.options.formats,
+      ),
       skip_tls_verification: meta.options.skipTlsVerification,
     },
     method: "POST",
@@ -39,7 +46,13 @@ export async function scrapeURLWithPlaywright(
     abort: meta.abort.asSignal(),
   });
 
+  const isDirectMarkdown = isDirectMarkdownContentType(response.contentType);
   if (response.contentType?.includes("application/json")) {
+    response.content = await getInnerJson(response.content);
+  } else if (
+    isDirectMarkdown &&
+    looksLikeChromiumPreWrapper(response.content)
+  ) {
     response.content = await getInnerJson(response.content);
   }
 
@@ -49,12 +62,26 @@ export async function scrapeURLWithPlaywright(
     // requested URL for older services or a non-http(s) value (about:blank).
     url: landedHttpUrl(response.url) ?? meta.rewrittenUrl ?? meta.url,
     html: response.content,
+    markdown: isDirectMarkdown ? response.content : undefined,
     statusCode: response.pageStatusCode,
     error: response.pageError,
     contentType: response.contentType,
 
     proxyUsed: "basic",
   };
+}
+
+function looksLikeChromiumPreWrapper(content: string): boolean {
+  const trimmed = content.trim();
+  const head = trimmed.slice(0, 512).toLowerCase();
+  const tail = trimmed.slice(-256).toLowerCase();
+  return (
+    head.startsWith("<html") &&
+    head.includes("<body") &&
+    head.includes("<pre") &&
+    tail.includes("</pre>") &&
+    tail.endsWith("</html>")
+  );
 }
 
 function landedHttpUrl(url: string | undefined): string | undefined {

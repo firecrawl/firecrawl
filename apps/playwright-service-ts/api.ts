@@ -305,7 +305,9 @@ const scrapePage = async (
     if (
       ct &&
       (ct.toLowerCase().includes('application/json') ||
-        ct.toLowerCase().includes('text/plain'))
+        ct.toLowerCase().includes('text/plain') ||
+        ct.toLowerCase().includes('text/markdown') ||
+        ct.toLowerCase().includes('text/x-markdown'))
     ) {
       content = (await response.body()).toString('utf8'); // TODO: determine real encoding
       landedUrl = response.url();

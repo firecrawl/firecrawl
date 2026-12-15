@@ -556,6 +556,48 @@ export class UnsupportedFileError extends TransportableError {
   }
 }
 
+export class MarkdownNotAvailableError extends TransportableError {
+  static readonly codes: ReadonlyArray<ErrorCode> = [
+    "SCRAPE_MARKDOWN_NOT_AVAILABLE",
+  ];
+
+  get endsEngineLoop(): boolean {
+    return true;
+  }
+
+  get httpStatus(): number {
+    return 422;
+  }
+
+  constructor(public contentType?: string) {
+    const received = contentType
+      ? ` (received Content-Type: ${contentType})`
+      : "";
+    super(
+      "SCRAPE_MARKDOWN_NOT_AVAILABLE",
+      `The site did not publish Markdown directly${received}, and sourcePreference only allows "markdown-direct". Include "html-conversion" in sourcePreference to allow HTML-to-Markdown conversion as a fallback.`,
+    );
+  }
+
+  serialize() {
+    return {
+      ...super.serialize(),
+      contentType: this.contentType,
+    };
+  }
+
+  static deserialize(
+    _: ErrorCode,
+    data: ReturnType<typeof this.prototype.serialize>,
+  ) {
+    const x = new MarkdownNotAvailableError(
+      typeof data.contentType === "string" ? data.contentType : undefined,
+    );
+    x.stack = data.stack;
+    return x;
+  }
+}
+
 export class PDFAntibotError extends TransportableError {
   static readonly codes: ReadonlyArray<ErrorCode> = [
     "SCRAPE_PDF_ANTIBOT_ERROR",

@@ -15,6 +15,7 @@ import {
   isWikimediaUrl,
 } from "./wikipedia";
 import { hasFormatOfType } from "../../../lib/format-utils";
+import { isRawBase64Only, prefersMarkdownDirect } from "../lib/markdownOptions";
 import type { PdfMetadata } from "./pdf/types";
 import { AgentIndexOnlyError, NoCachedDataError } from "../error";
 import { hasCustomRequestContext } from "../lib/request-context";
@@ -174,6 +175,8 @@ function shouldAllowCacheEngines(meta: Meta): boolean {
   };
   return (
     !hasCustomScreenshotSettings &&
+    !hasFormatOfType(meta.options.formats, "rawBase64") &&
+    !prefersMarkdownDirect(meta.options.formats) &&
     extOptions.maxAge !== 0 &&
     !hasCustomRequestContext(extOptions)
   );
@@ -310,7 +313,9 @@ async function selectFallbackList(
     minAge?: number;
     lockdown?: boolean;
   };
-  if (hasFormatOfType(meta.options.formats, "rawBase64")) {
+  const hasRawBase64 =
+    hasFormatOfType(meta.options.formats, "rawBase64") !== undefined;
+  if (hasRawBase64) {
     if (meta.internalOptions.agentIndexOnly) {
       throw new AgentIndexOnlyError();
     }
@@ -319,7 +324,9 @@ async function selectFallbackList(
       throw new NoCachedDataError();
     }
 
-    return [];
+    if (extOptions.lockdown) {
+      return [];
+    }
   }
 
   const enabled = service.engines.enabled();
@@ -329,6 +336,18 @@ async function selectFallbackList(
   const cacheEngines: Array<Engine> = enabled
     .filter(engine => engine.cache === true)
     .map(engine => engine.name);
+
+  if (hasRawBase64) {
+    const rawBase64Only = isRawBase64Only(meta.options.formats);
+    const allowedForRawBase64 = rawBase64Only
+      ? new Set<string>(["fetch"])
+      : new Set<string>(["fetch", "pdf", "document"]);
+    for (let i = _engines.length - 1; i >= 0; i--) {
+      if (!allowedForRawBase64.has(_engines[i])) {
+        _engines.splice(i, 1);
+      }
+    }
+  }
 
   if (extOptions.lockdown) {
     _engines.length = 0;

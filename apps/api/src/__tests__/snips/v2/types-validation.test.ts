@@ -84,7 +84,7 @@ describe("V2 Types Validation", () => {
       expect(result.formats).toEqual([{ type: "markdown" }, { type: "html" }]);
     });
 
-    it("should only allow rawBase64 as the sole format", () => {
+    it("should allow rawBase64 alone and combined with other formats", () => {
       expect(
         scrapeRequestSchema.parse({
           url: "https://example.com/file",
@@ -92,12 +92,81 @@ describe("V2 Types Validation", () => {
         }).formats,
       ).toEqual([{ type: "rawBase64" }]);
 
-      expect(() =>
+      expect(
         scrapeRequestSchema.parse({
           url: "https://example.com/file",
           formats: ["markdown", "rawBase64"],
-        }),
-      ).toThrow("The rawBase64 format cannot be combined with other formats");
+        }).formats,
+      ).toEqual([{ type: "markdown" }, { type: "rawBase64" }]);
+
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com/file",
+          formats: [
+            {
+              type: "markdown",
+              includeLinks: false,
+              includeImages: false,
+              sourcePreference: ["markdown-direct", "html-conversion"],
+            },
+            "rawBase64",
+            "html",
+          ],
+        }).formats,
+      ).toEqual([
+        {
+          type: "markdown",
+          includeLinks: false,
+          includeImages: false,
+          sourcePreference: ["markdown-direct", "html-conversion"],
+        },
+        { type: "rawBase64" },
+        { type: "html" },
+      ]);
+    });
+
+    it("should validate markdown format options", () => {
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            { type: "markdown", sourcePreference: ["markdown-direct"] },
+          ],
+        }).formats,
+      ).toEqual([{ type: "markdown", sourcePreference: ["markdown-direct"] }]);
+
+      expect(
+        scrapeRequestSchema.safeParse({
+          url: "https://example.com",
+          formats: [{ type: "markdown", sourcePreference: [] }],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        scrapeRequestSchema.safeParse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "markdown",
+              sourcePreference: ["markdown-direct", "markdown-direct"],
+            },
+          ],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        scrapeRequestSchema.safeParse({
+          url: "https://example.com",
+          formats: [{ type: "markdown", unknownOption: true }],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        scrapeRequestSchema.safeParse({
+          url: "https://example.com",
+          formats: ["markdown", { type: "markdown", includeLinks: false }],
+        }).success,
+      ).toBe(false);
     });
 
     it("should accept valid scrape request with json format options", () => {

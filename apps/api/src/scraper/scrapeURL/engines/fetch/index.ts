@@ -2,9 +2,17 @@ import { fetch as undiciFetch } from "undici";
 import { z } from "zod";
 import type { EngineScrapeResult } from "..";
 import type { Meta } from "../..";
-import { SSLError } from "../../error";
+import { SSLError, UnsupportedFileError } from "../../error";
 import { TLS_CERT_ERROR_CODES } from "../utils/safeFetch";
 import { specialtyScrapeCheck } from "../utils/specialtyHandler";
+import { fileSizeLimitReason } from "../utils/downloadFile";
+import { PDF_DOWNLOAD_MAX_FILE_SIZE } from "../pdf/types";
+import { hasFormatOfType } from "../../../../lib/format-utils";
+import {
+  isDirectMarkdownContentType,
+  isRawBase64Only,
+  withMarkdownNegotiationHeaders,
+} from "../../lib/markdownOptions";
 import {
   getSecureDispatcher,
   InsecureConnectionError,
@@ -291,9 +299,15 @@ export async function scrapeURLWithFetch(
     tryCount: 1,
   };
 
+  const wantsRawBase64 =
+    hasFormatOfType(meta.options.formats, "rawBase64") !== undefined;
+  const rawBase64Only = isRawBase64Only(meta.options.formats);
+
   let response: FetchResponseData;
+  let rawBuffer: Buffer | undefined;
 
   if (meta.fetchPrefetch !== undefined && meta.fetchPrefetch !== null) {
+    rawBuffer = meta.fetchPrefetch.bodyBuffer;
     const { text, charset, charsetSource, decodeError } = decodeHtmlBuffer(
       meta.fetchPrefetch.bodyBuffer,
       meta.fetchPrefetch.contentType,
@@ -338,16 +352,40 @@ export async function scrapeURLWithFetch(
       ...matchingMocks[nextI].result,
       url: matchingMocks[nextI].result.url ?? meta.rewrittenUrl ?? meta.url,
     });
+    if (wantsRawBase64) {
+      rawBuffer = Buffer.from(response.body, "utf8");
+    }
   } else {
     try {
+      const requestHeaders = withMarkdownNegotiationHeaders(
+        meta.options.headers,
+        meta.options.formats,
+      );
       const x = await undiciFetch(meta.rewrittenUrl ?? meta.url, {
         dispatcher: getSecureDispatcher(meta.options.skipTlsVerification),
         redirect: "follow",
-        headers: meta.options.headers,
+        headers: requestHeaders,
         signal: meta.abort.asSignal(),
       });
 
-      const buf = Buffer.from(await x.arrayBuffer());
+      const declaredLengthHeader = x.headers.get("content-length");
+      if (wantsRawBase64 && declaredLengthHeader) {
+        const declaredLength = Number(declaredLengthHeader);
+        if (
+          Number.isFinite(declaredLength) &&
+          declaredLength > PDF_DOWNLOAD_MAX_FILE_SIZE
+        ) {
+          await x.body?.cancel().catch(() => {});
+          throw new UnsupportedFileError(
+            fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
+          );
+        }
+      }
+
+      const buf = wantsRawBase64
+        ? await readResponseBufferBounded(x, PDF_DOWNLOAD_MAX_FILE_SIZE)
+        : Buffer.from(await x.arrayBuffer());
+      rawBuffer = buf;
       const contentType = x.headers.get("content-type") ?? undefined;
       const { text, charset, charsetSource, decodeError } = decodeHtmlBuffer(
         buf,
@@ -400,19 +438,41 @@ export async function scrapeURLWithFetch(
     }
   }
 
-  await specialtyScrapeCheck(
-    meta.logger.child({ method: "scrapeURLWithFetch/specialtyScrapeCheck" }),
-    Object.fromEntries(response.headers),
-  );
+  if (
+    wantsRawBase64 &&
+    rawBuffer !== undefined &&
+    rawBuffer.length > PDF_DOWNLOAD_MAX_FILE_SIZE
+  ) {
+    throw new UnsupportedFileError(
+      fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
+    );
+  }
+
+  if (!rawBase64Only) {
+    await specialtyScrapeCheck(
+      meta.logger.child({ method: "scrapeURLWithFetch/specialtyScrapeCheck" }),
+      Object.fromEntries(response.headers),
+    );
+  }
+
+  const contentType =
+    (
+      response.headers.find(x => x[0].toLowerCase() === "content-type") ?? []
+    )[1] ?? undefined;
 
   return {
     url: response.url,
-    html: response.body,
+    html: rawBase64Only ? "" : response.body,
+    rawBase64:
+      wantsRawBase64 && rawBuffer !== undefined
+        ? rawBuffer.toString("base64")
+        : undefined,
+    markdown:
+      !rawBase64Only && isDirectMarkdownContentType(contentType)
+        ? response.body
+        : undefined,
     statusCode: response.status,
-    contentType:
-      (
-        response.headers.find(x => x[0].toLowerCase() === "content-type") ?? []
-      )[1] ?? undefined,
+    contentType,
 
     proxyUsed: "basic",
   };
@@ -420,4 +480,40 @@ export async function scrapeURLWithFetch(
 
 export function fetchMaxReasonableTime(meta: Meta): number {
   return 15_000;
+}
+
+async function readResponseBufferBounded(
+  response: Awaited<ReturnType<typeof undiciFetch>>,
+  maxBytes: number,
+): Promise<Buffer> {
+  if (!response.body) {
+    const buf = Buffer.from(await response.arrayBuffer());
+    if (buf.length > maxBytes) {
+      throw new UnsupportedFileError(fileSizeLimitReason(maxBytes));
+    }
+    return buf;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Array<Uint8Array> = [];
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const step: { done: boolean; value?: unknown } = await reader.read();
+      if (step.done) {
+        break;
+      }
+      if (step.value instanceof Uint8Array) {
+        totalBytes += step.value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new UnsupportedFileError(fileSizeLimitReason(maxBytes));
+        }
+        chunks.push(step.value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes);
 }
