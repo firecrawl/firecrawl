@@ -496,11 +496,14 @@ fn quote(node: &NodeRef) -> String {
 }
 
 struct Row {
-  cells: Vec<NodeRef>,
+  cells: Vec<(usize, NodeRef)>,
+  width: usize,
   header: bool,
 }
 
 fn collect_rows(node: &NodeRef, in_head: bool, rows: &mut Vec<Row>, caption: &mut Option<String>) {
+  // A cell may occupy columns in later rows of the same thead, tbody or tfoot.
+  let mut occupied_until: Vec<usize> = Vec::new();
   for child in node.children() {
     match tag_of(&child) {
       Some("thead") => collect_rows(&child, true, rows, caption),
@@ -512,17 +515,41 @@ fn collect_rows(node: &NodeRef, in_head: bool, rows: &mut Vec<Row>, caption: &mu
         }
       }
       Some("tr") => {
-        let cells: Vec<NodeRef> = child
+        let row = rows.len();
+        let mut cells = Vec::new();
+        let mut column = 0;
+        let mut all_th = true;
+        for cell in child
           .children()
           .filter(|c| matches!(tag_of(c), Some("td") | Some("th")))
-          .collect();
-        if cells.is_empty() {
+        {
+          while occupied_until.get(column).is_some_and(|&end| end > row) {
+            column += 1;
+          }
+          let end = column + cell_span(&cell);
+          let rowspan = attr(&cell, "rowspan").and_then(|s| s.trim().parse::<usize>().ok());
+          if let Some(span) = rowspan.filter(|&n| n != 1) {
+            let until = if span == 0 {
+              usize::MAX
+            } else {
+              row.saturating_add(span.min(65_534))
+            };
+            if occupied_until.len() < end {
+              occupied_until.resize(end, 0);
+            }
+            occupied_until[column..end].fill(until);
+          }
+          all_th &= tag_of(&cell) == Some("th");
+          cells.push((column, cell));
+          column = end;
+        }
+        if cells.is_empty() && !occupied_until.iter().any(|&end| end > row) {
           continue;
         }
-        let all_th = cells.iter().all(|c| tag_of(c) == Some("th"));
         rows.push(Row {
+          header: in_head || (all_th && !cells.is_empty()),
           cells,
-          header: in_head || all_th,
+          width: column,
         });
       }
       _ => {}
@@ -557,25 +584,21 @@ fn table(node: &NodeRef) -> String {
   if rows.is_empty() {
     return blocks(node).join("\n\n");
   }
-  let columns = rows
-    .iter()
-    .map(|r| r.cells.iter().map(cell_span).sum::<usize>())
-    .max()
-    .unwrap_or(0);
+  let columns = rows.iter().map(|r| r.width).max().unwrap_or(0);
 
   // One column, tables inside tables, or header-less tables holding whole
   // blocks of prose are page layout, not data.
   let has_header = rows.iter().any(|r| r.header)
     || rows
       .iter()
-      .any(|r| r.cells.iter().any(|c| tag_of(c) == Some("th")));
+      .any(|r| r.cells.iter().any(|(_, c)| tag_of(c) == Some("th")));
   let presentational = matches!(
     attr(node, "role").as_deref(),
     Some("presentation") | Some("none")
   );
   let prose_cells = !has_header
     && rows.iter().any(|r| {
-      r.cells.iter().any(|c| {
+      r.cells.iter().any(|(_, c)| {
         c.descendants().skip(1).any(|d| {
           matches!(
             tag_of(&d),
@@ -595,7 +618,7 @@ fn table(node: &NodeRef) -> String {
   if columns <= 1 || has_nested_table(node) || presentational || prose_cells {
     let mut parts = Vec::new();
     for row in &rows {
-      for cell in &row.cells {
+      for (_, cell) in &row.cells {
         let text = blocks(cell).join("\n\n");
         if !text.is_empty() {
           parts.push(text);
@@ -607,18 +630,12 @@ fn table(node: &NodeRef) -> String {
 
   let render = |row: &Row| -> String {
     let mut line = String::from("|");
-    let mut used = 0;
-    for cell in &row.cells {
-      let span = cell_span(cell);
-      line.push(' ');
-      line.push_str(&cell_text(cell));
-      line.push_str(" |");
-      for _ in 1..span {
-        line.push_str(" |");
+    let mut cells = row.cells.iter().peekable();
+    for column in 0..columns {
+      if let Some((_, cell)) = cells.next_if(|(start, _)| *start == column) {
+        line.push(' ');
+        line.push_str(&cell_text(cell));
       }
-      used += span;
-    }
-    for _ in used..columns {
       line.push_str(" |");
     }
     line
@@ -863,6 +880,45 @@ mod tests {
     assert_eq!(
       out,
       "| A | B | C |\n| --- | --- | --- |\n| wide | | x |\n| only | | |"
+    );
+  }
+
+  #[test]
+  fn rowspan_keeps_prices_under_their_headers() {
+    let out = md(
+      "<table><tr><th>Plan</th><th>Region</th><th>Price</th></tr>\
+       <tr><td rowspan='2'>Pro</td><td>EU</td><td>20</td></tr>\
+       <tr><td>US</td><td>25</td></tr></table>",
+    );
+    assert_eq!(
+      out,
+      "| Plan | Region | Price |\n| --- | --- | --- |\n| Pro | EU | 20 |\n| | US | 25 |"
+    );
+  }
+
+  #[test]
+  fn rowspans_end_at_their_row_group() {
+    let out = md(
+      "<table><tbody><tr><td>A</td><td rowspan='0' colspan='2'>B</td><td>C</td></tr>\
+       <tr><td>D</td><td>E</td></tr></tbody>\
+       <tbody><tr><td>F</td><td>G</td></tr></tbody></table>",
+    );
+    assert_eq!(
+      out,
+      "| | | | |\n| --- | --- | --- | --- |\n| A | B | | C |\n| D | | | E |\n| F | G | | |"
+    );
+  }
+
+  #[test]
+  fn a_covered_empty_row_consumes_one_row_of_the_span() {
+    let out = md(
+      "<table><tr><th>Day</th><th>Hours</th></tr>\
+       <tr><td colspan='2' rowspan='2'>Closed</td></tr><tr></tr>\
+       <tr><td>Monday</td><td>9–5</td></tr></table>",
+    );
+    assert_eq!(
+      out,
+      "| Day | Hours |\n| --- | --- |\n| Closed | |\n| | |\n| Monday | 9–5 |"
     );
   }
 
