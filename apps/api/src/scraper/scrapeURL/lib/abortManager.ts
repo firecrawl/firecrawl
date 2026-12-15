@@ -88,6 +88,17 @@ export class AbortManager {
     return this.aborts.some(x => x.signal.aborted);
   }
 
+  abortedTier(): AbortInstance["tier"] | null {
+    // External cancellation takes precedence over scrape/engine timeouts so
+    // callers disconnecting or cancelling a job never look like a scrape timeout.
+    for (const tier of ["external", "scrape", "engine"] as const) {
+      if (this.aborts.some(x => x.tier === tier && x.signal.aborted)) {
+        return tier;
+      }
+    }
+    return null;
+  }
+
   throwIfAborted(): void {
     for (const abort of this.aborts) {
       if (abort.signal.aborted) {

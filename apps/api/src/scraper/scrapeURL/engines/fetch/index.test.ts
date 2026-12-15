@@ -453,3 +453,74 @@ describe("scrapeURLWithFetch markdown-direct and rawBase64", () => {
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 });
+
+function makeFetchMockMeta(headers: Array<[string, string]>): Meta {
+  return {
+    id: "fetch-etag-test",
+    url: "https://example.com/page",
+    ctx: { teamId: "test-team", zeroDataRetention: false },
+    state: {},
+    options: applyScrapeOptionsDefaults(scrapeOptions.parse({})),
+    internalOptions: { teamId: "test-team", orgId: null },
+    logger: createLogger({ silent: true }),
+    abort: new AbortManager(),
+    featureFlags: new Set(),
+    mock: {
+      requests: [
+        {
+          time: 1,
+          options: {
+            url: "https://example.com/page",
+            method: "GET",
+            ignoreResponse: false,
+            ignoreFailure: false,
+            tryCount: 1,
+          },
+          result: {
+            url: "https://example.com/page",
+            body: "<html><body>Hello</body></html>",
+            status: 200,
+            headers,
+          },
+        },
+      ],
+      tracker: {},
+    },
+    imageOcrEnabled: async () => false,
+    pdfPrefetch: undefined,
+    documentPrefetch: undefined,
+    imagePrefetch: undefined,
+    fetchPrefetch: undefined,
+    costTracking: new CostTracking(),
+    threatDecisions: [],
+  };
+}
+
+describe("scrapeURLWithFetch ETag extraction", () => {
+  it.each(["ETag", "etag"])(
+    "extracts trimmed ETag header case-insensitively (%s)",
+    async headerName => {
+      const res = await scrapeURLWithFetch(
+        makeFetchMockMeta([
+          ["content-type", "text/html; charset=utf-8"],
+          [headerName, '  W/"v42"  '],
+        ]),
+      );
+      expect(res.etag).toBe('W/"v42"');
+    },
+  );
+
+  it.each<[string, Array<[string, string]>]>([
+    ["absent", [["content-type", "text/html"]]],
+    [
+      "blank",
+      [
+        ["content-type", "text/html"],
+        ["etag", "   "],
+      ],
+    ],
+  ])("omits etag when header is %s", async (_label, headers) => {
+    const res = await scrapeURLWithFetch(makeFetchMockMeta(headers));
+    expect(res.etag).toBeUndefined();
+  });
+});

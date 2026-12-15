@@ -614,6 +614,81 @@ describe("V2 Types Validation", () => {
       expect(result.actions?.[1].type).toBe("wait");
     });
 
+    it("should accept enhanced scroll directions, amount, and maxScrolls", () => {
+      const input: ScrapeRequestInput = {
+        url: "https://example.com",
+        actions: [
+          { type: "scroll", direction: "left", amount: 500, maxScrolls: 3 },
+          { type: "scroll", direction: "right", amount: "viewport" },
+          { type: "scroll", direction: "up", amount: "max", maxScrolls: 50 },
+        ],
+      };
+
+      const result = scrapeRequestSchema.parse(input);
+      expect(result.actions).toHaveLength(3);
+      expect(result.actions?.[0]).toEqual({
+        type: "scroll",
+        direction: "left",
+        amount: 500,
+        maxScrolls: 3,
+      });
+      expect(result.actions?.[1]).toEqual({
+        type: "scroll",
+        direction: "right",
+        amount: "viewport",
+      });
+      expect(result.actions?.[2]).toEqual({
+        type: "scroll",
+        direction: "up",
+        amount: "max",
+        maxScrolls: 50,
+      });
+    });
+
+    it("should reject invalid scroll amount or maxScrolls", () => {
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          actions: [{ type: "scroll", direction: "down", amount: 0 }],
+        }),
+      ).toThrow();
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          actions: [{ type: "scroll", direction: "down", amount: 100_001 }],
+        }),
+      ).toThrow();
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          actions: [{ type: "scroll", direction: "down", maxScrolls: 51 }],
+        }),
+      ).toThrow();
+    });
+
+    it("should validate timeoutBehavior option", () => {
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          timeoutBehavior: "return-partial",
+        }).timeoutBehavior,
+      ).toBe("return-partial");
+
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          timeoutBehavior: "fail",
+        }).timeoutBehavior,
+      ).toBe("fail");
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          timeoutBehavior: "invalid",
+        }),
+      ).toThrow();
+    });
+
     it("should reject wait action with both milliseconds and selector", () => {
       const input: ScrapeRequestInput = {
         url: "https://example.com",

@@ -39,6 +39,7 @@ export async function scrapeURLWithPlaywright(
       pageStatusCode: z.number(),
       pageError: z.string().optional(),
       contentType: z.string().optional(),
+      etag: z.string().optional(),
       // Optional: older playwright-service builds don't send it.
       url: z.string().optional(),
     }),
@@ -66,6 +67,7 @@ export async function scrapeURLWithPlaywright(
     statusCode: response.pageStatusCode,
     error: response.pageError,
     contentType: response.contentType,
+    etag: response.etag?.trim() || undefined,
 
     proxyUsed: "basic",
   };

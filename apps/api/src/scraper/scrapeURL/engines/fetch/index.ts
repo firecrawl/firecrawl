@@ -473,6 +473,10 @@ export async function scrapeURLWithFetch(
       response.headers.find(x => x[0].toLowerCase() === "content-type") ?? []
     )[1] ?? undefined;
 
+  const rawEtag = (
+    response.headers.find(x => x[0].toLowerCase() === "etag") ?? []
+  )[1]?.trim();
+
   return {
     url: response.url,
     html: rawBase64Only ? "" : response.body,
@@ -486,6 +490,7 @@ export async function scrapeURLWithFetch(
         : undefined,
     statusCode: response.status,
     contentType,
+    etag: rawEtag || undefined,
 
     proxyUsed: "basic",
   };

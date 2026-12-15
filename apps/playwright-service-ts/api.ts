@@ -297,12 +297,20 @@ const scrapePage = async (
     content = await page.content(),
     landedUrl = page.url();
   let ct: string | undefined = undefined;
+  let etag: string | undefined = undefined;
   if (response) {
     headers = await response.allHeaders();
     ct = Object.entries(headers).find(
       ([key]) => key.toLowerCase() === 'content-type',
     )?.[1];
     const mediaType = ct?.split(';')[0]?.trim().toLowerCase();
+    const rawEtag = Object.entries(headers).find(
+      ([key]) => key.toLowerCase() === 'etag',
+    )?.[1];
+    const trimmedEtag = rawEtag?.trim();
+    if (trimmedEtag) {
+      etag = trimmedEtag;
+    }
     if (
       mediaType === 'application/json' ||
       mediaType === 'text/plain' ||
@@ -323,6 +331,7 @@ const scrapePage = async (
     status: response ? response.status() : null,
     headers,
     contentType: ct,
+    etag,
   };
 };
 
@@ -520,6 +529,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
       pageStatusCode: result.status,
       contentType: result.contentType,
       url: result.url,
+      ...(result.etag && { etag: result.etag }),
       ...(pageError && { pageError }),
     });
   } catch (error) {
