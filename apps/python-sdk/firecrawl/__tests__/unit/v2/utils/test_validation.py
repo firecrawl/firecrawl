@@ -525,16 +525,20 @@ class TestPrepareScrapeOptions:
 
         from firecrawl.v2.types import SearchRequest
         from firecrawl.v2.methods.search import _validate_search_request
+        from firecrawl.v2.methods.aio.search import (
+            _validate_search_request as _validate_async_search_request,
+        )
 
+        search_req_with_network = SearchRequest(
+            query="example",
+            scrape_options=ScrapeOptions(
+                formats=[NetworkFormat(urls=["https://api.example.com/*"])]
+            ),
+        )
         with pytest.raises(ValueError, match="network format is not supported for search"):
-            _validate_search_request(
-                SearchRequest(
-                    query="example",
-                    scrape_options=ScrapeOptions(
-                        formats=[NetworkFormat(urls=["https://api.example.com/*"])]
-                    ),
-                )
-            )
+            _validate_search_request(search_req_with_network)
+        with pytest.raises(ValueError, match="network format is not supported for search"):
+            _validate_async_search_request(search_req_with_network)
 
         doc = Document.model_validate(
             {
