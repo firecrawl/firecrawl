@@ -267,4 +267,25 @@ describe("resolveRedirects", () => {
     ).resolves.toBe("https://www.example.org/");
     expect(undiciFetch).toHaveBeenCalledTimes(1);
   });
+
+  it("should cancel the response body when falling back to GET", async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const mockResponse = {
+      url: "https://www.example.org/",
+      body: { cancel },
+    } as unknown as UndiciResponse;
+    vi.mocked(undiciFetch)
+      .mockRejectedValueOnce(new Error("HEAD failed"))
+      .mockResolvedValueOnce(mockResponse);
+
+    await expect(
+      resolveRedirects("http://example.com", undefined),
+    ).resolves.toBe("https://www.example.org/");
+    expect(undiciFetch).toHaveBeenCalledTimes(2);
+    expect(undiciFetch).toHaveBeenLastCalledWith(
+      "http://example.com",
+      expect.objectContaining({ method: "GET", redirect: "follow" }),
+    );
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
 });
