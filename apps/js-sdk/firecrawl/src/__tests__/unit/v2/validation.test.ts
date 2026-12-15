@@ -149,6 +149,37 @@ describe("v2 utils: validation", () => {
       ensureValidFormats([{ type: "screenshot", selector: "   " }]),
     ).toThrow(/screenshot\.selector must be a non-empty string/i);
     expect(() =>
+      ensureValidFormats([{ type: "screenshot", selector: "a".repeat(2049) }]),
+    ).toThrow(/2048/);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", quality: 0 }]),
+    ).toThrow(/between 1 and 100/i);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", quality: 101 }]),
+    ).toThrow(/between 1 and 100/i);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", quality: Number.NaN }]),
+    ).toThrow(/between 1 and 100/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "screenshot", clip: { x: -1, y: 0, width: 100, height: 100 } },
+      ]),
+    ).toThrow(/invalid coordinates or dimensions/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "screenshot", clip: { x: 0, y: 0, width: 10_000, height: 4001 } },
+      ]),
+    ).toThrow(/40 megapixels/i);
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "screenshot",
+          format: "webp",
+          clip: { x: 0, y: 0, width: 16_384, height: 100 },
+        },
+      ]),
+    ).toThrow(/16383/);
+    expect(() =>
       ensureValidFormats([{ type: "screenshot", format: "gif" } as any]),
     ).toThrow(/screenshot\.format/i);
     expect(() =>

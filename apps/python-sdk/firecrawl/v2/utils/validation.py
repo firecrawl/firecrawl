@@ -478,6 +478,87 @@ def _normalize_video_format(format_obj: Dict[str, Any]) -> Dict[str, Any]:
     return normalized
 
 
+_MAX_SCREENSHOT_CLIP_DIMENSION_PX = 65_000
+_MAX_SCREENSHOT_WEBP_DIMENSION_PX = 16_383
+_MAX_SCREENSHOT_CLIP_PIXELS = 40_000_000
+_MAX_SCREENSHOT_SELECTOR_LENGTH = 2048
+
+
+def _validate_screenshot_options(normalized: Dict[str, Any]) -> None:
+    """Validate screenshot format/action options against API constraints."""
+    import math
+
+    quality = normalized.get("quality")
+    if quality is not None:
+        if (
+            isinstance(quality, bool)
+            or not isinstance(quality, (int, float))
+            or not math.isfinite(quality)
+            or quality < 1
+            or quality > 100
+        ):
+            raise ValueError("screenshot quality must be a finite number between 1 and 100")
+
+    fmt = normalized.get("format")
+    if fmt is not None and fmt not in ("png", "jpeg", "webp"):
+        raise ValueError("screenshot format must be 'png', 'jpeg', or 'webp'")
+
+    selector = normalized.get("selector")
+    if selector is not None:
+        if not isinstance(selector, str) or not selector.strip():
+            raise ValueError("screenshot selector must be a non-empty string")
+        trimmed = selector.strip()
+        if len(trimmed) > _MAX_SCREENSHOT_SELECTOR_LENGTH:
+            raise ValueError(
+                f"screenshot selector cannot exceed {_MAX_SCREENSHOT_SELECTOR_LENGTH} characters"
+            )
+        normalized["selector"] = trimmed
+
+    clip = normalized.get("clip")
+    if clip is not None:
+        if not isinstance(clip, dict):
+            raise ValueError("screenshot clip must be an object with x, y, width, and height")
+        allowed = {"x", "y", "width", "height"}
+        if set(clip.keys()) != allowed:
+            raise ValueError("screenshot clip must contain exactly x, y, width, and height")
+        x, y, width, height = clip["x"], clip["y"], clip["width"], clip["height"]
+        for val in (x, y, width, height):
+            if (
+                isinstance(val, bool)
+                or not isinstance(val, (int, float))
+                or not math.isfinite(val)
+            ):
+                raise ValueError("screenshot clip coordinates and dimensions must be finite numbers")
+        if (
+            x < 0
+            or y < 0
+            or x > _MAX_SCREENSHOT_CLIP_DIMENSION_PX
+            or y > _MAX_SCREENSHOT_CLIP_DIMENSION_PX
+            or width < 1
+            or height < 1
+            or width > _MAX_SCREENSHOT_CLIP_DIMENSION_PX
+            or height > _MAX_SCREENSHOT_CLIP_DIMENSION_PX
+        ):
+            raise ValueError("screenshot clip has invalid coordinates or dimensions")
+        if width * height > _MAX_SCREENSHOT_CLIP_PIXELS:
+            raise ValueError("screenshot clip area cannot exceed 40 megapixels")
+        if fmt == "webp" and (
+            width > _MAX_SCREENSHOT_WEBP_DIMENSION_PX
+            or height > _MAX_SCREENSHOT_WEBP_DIMENSION_PX
+        ):
+            raise ValueError(
+                f"WebP screenshots support a maximum clip width and height of {_MAX_SCREENSHOT_WEBP_DIMENSION_PX} pixels"
+            )
+
+    full_page = normalized.get("fullPage")
+    if selector is not None and full_page is True:
+        raise ValueError("Cannot combine 'selector' with 'fullPage: true'")
+    if clip is not None and full_page is True:
+        raise ValueError("Cannot combine 'clip' with 'fullPage: true'")
+    if selector is not None and clip is not None:
+        raise ValueError("Cannot combine 'selector' with 'clip'")
+
+
 def _normalize_screenshot_options(obj: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize screenshot format/action options from snake_case to camelCase."""
     normalized = {k: v for k, v in obj.items() if v is not None}
@@ -492,6 +573,7 @@ def _normalize_screenshot_options(obj: Dict[str, Any]) -> Dict[str, Any]:
     clip = normalized.get("clip")
     if hasattr(clip, "model_dump"):
         normalized["clip"] = clip.model_dump(exclude_none=True)
+    _validate_screenshot_options(normalized)
     return normalized
 
 

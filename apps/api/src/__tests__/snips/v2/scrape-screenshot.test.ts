@@ -201,6 +201,61 @@ describe("V2 Scrape Screenshot Options", () => {
         },
         scrapeTimeout,
       );
+
+      test(
+        "captures element and clipped region via screenshot actions",
+        async () => {
+          const data = await scrape(
+            {
+              url: "https://example.com",
+              actions: [
+                {
+                  type: "screenshot",
+                  selector: "h1",
+                  format: "webp",
+                  quality: 80,
+                  settleAnimations: false,
+                },
+                {
+                  type: "screenshot",
+                  clip: { x: 0, y: 0, width: 320, height: 180 },
+                  format: "jpeg",
+                  quality: 85,
+                },
+              ],
+            },
+            identity,
+          );
+
+          expect(data.actions?.screenshots).toBeDefined();
+          expect(data.actions?.screenshots).toHaveLength(2);
+          expect(data.actions?.screenshots?.[0]).toContain(".webp");
+          expect(data.actions?.screenshots?.[1]).toContain(".jpeg");
+        },
+        scrapeTimeout,
+      );
+
+      test(
+        "returns an error when screenshot action selector matches no element",
+        async () => {
+          const response = await scrapeRaw(
+            {
+              url: "https://example.com",
+              actions: [
+                {
+                  type: "screenshot",
+                  selector: "#does-not-exist-on-example-dot-com",
+                },
+              ],
+            },
+            identity,
+          );
+
+          expect(response.status).toBeGreaterThanOrEqual(400);
+          expect(response.body.success).toBe(false);
+        },
+        scrapeTimeout,
+      );
     },
   );
 });

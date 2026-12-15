@@ -12,6 +12,11 @@ import {
 } from "../types";
 import { isZodSchema, zodSchemaToJsonSchema, looksLikeZodShape } from "../../utils/zodSchemaToJson";
 
+const MAX_SCREENSHOT_CLIP_DIMENSION_PX = 65_000;
+const MAX_SCREENSHOT_WEBP_DIMENSION_PX = 16_383;
+const MAX_SCREENSHOT_CLIP_PIXELS = 40_000_000;
+const MAX_SCREENSHOT_SELECTOR_LENGTH = 2048;
+
 function validateScreenshotOptions(s: {
   fullPage?: boolean;
   quality?: number;
@@ -19,11 +24,67 @@ function validateScreenshotOptions(s: {
   clip?: { x: number; y: number; width: number; height: number };
   format?: string;
 }): void {
-  if (s.quality != null && (typeof s.quality !== "number" || s.quality < 0)) {
-    throw new Error("screenshot.quality must be a non-negative number");
+  if (
+    s.quality != null &&
+    (typeof s.quality !== "number" ||
+      !Number.isFinite(s.quality) ||
+      s.quality < 1 ||
+      s.quality > 100)
+  ) {
+    throw new Error("screenshot.quality must be a non-negative number between 1 and 100");
   }
-  if (s.selector != null && (typeof s.selector !== "string" || s.selector.trim().length === 0)) {
-    throw new Error("screenshot.selector must be a non-empty string");
+  if (s.selector != null) {
+    if (typeof s.selector !== "string" || s.selector.trim().length === 0) {
+      throw new Error("screenshot.selector must be a non-empty string");
+    }
+    if (s.selector.trim().length > MAX_SCREENSHOT_SELECTOR_LENGTH) {
+      throw new Error(
+        `screenshot.selector cannot exceed ${MAX_SCREENSHOT_SELECTOR_LENGTH} characters`,
+      );
+    }
+  }
+  if (
+    s.format != null &&
+    s.format !== "png" &&
+    s.format !== "jpeg" &&
+    s.format !== "webp"
+  ) {
+    throw new Error("screenshot.format must be 'png', 'jpeg', or 'webp'");
+  }
+  if (s.clip != null) {
+    const { x, y, width, height } = s.clip;
+    if (
+      typeof x !== "number" ||
+      typeof y !== "number" ||
+      typeof width !== "number" ||
+      typeof height !== "number" ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      x < 0 ||
+      y < 0 ||
+      x > MAX_SCREENSHOT_CLIP_DIMENSION_PX ||
+      y > MAX_SCREENSHOT_CLIP_DIMENSION_PX ||
+      width < 1 ||
+      height < 1 ||
+      width > MAX_SCREENSHOT_CLIP_DIMENSION_PX ||
+      height > MAX_SCREENSHOT_CLIP_DIMENSION_PX
+    ) {
+      throw new Error("screenshot.clip has invalid coordinates or dimensions");
+    }
+    if (width * height > MAX_SCREENSHOT_CLIP_PIXELS) {
+      throw new Error("screenshot.clip area cannot exceed 40 megapixels");
+    }
+    if (
+      s.format === "webp" &&
+      (width > MAX_SCREENSHOT_WEBP_DIMENSION_PX ||
+        height > MAX_SCREENSHOT_WEBP_DIMENSION_PX)
+    ) {
+      throw new Error(
+        `WebP screenshots support a maximum clip width and height of ${MAX_SCREENSHOT_WEBP_DIMENSION_PX} pixels`,
+      );
+    }
   }
   if (s.selector != null && s.fullPage === true) {
     throw new Error("screenshot.selector cannot be combined with fullPage: true");
@@ -33,14 +94,6 @@ function validateScreenshotOptions(s: {
   }
   if (s.selector != null && s.clip != null) {
     throw new Error("screenshot.selector cannot be combined with clip");
-  }
-  if (
-    s.format != null &&
-    s.format !== "png" &&
-    s.format !== "jpeg" &&
-    s.format !== "webp"
-  ) {
-    throw new Error("screenshot.format must be 'png', 'jpeg', or 'webp'");
   }
 }
 
