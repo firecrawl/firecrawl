@@ -2,6 +2,7 @@
 Unit tests for Firecrawl v2 pagination functionality.
 """
 
+import logging
 import pytest
 import time
 from unittest.mock import Mock, patch, AsyncMock
@@ -942,7 +943,7 @@ class TestRunningJobPagination:
         "kind,get_status",
         [("batch/scrape", get_batch_scrape_status), ("crawl", get_crawl_status)],
     )
-    def test_running_job_stops_when_cursor_repeats(self, kind, get_status):
+    def test_running_job_stops_when_cursor_repeats(self, kind, get_status, caplog):
         client = Mock()
         client.get.side_effect = self._running_responses(kind, first_page_docs=1)
 
@@ -951,6 +952,7 @@ class TestRunningJobPagination:
         assert client.get.call_count == 2
         assert result.status == "scraping"
         assert len(result.data) == 1
+        assert not caplog.records
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -972,7 +974,7 @@ class TestRunningJobPagination:
         "kind,get_status",
         [("batch/scrape", get_batch_scrape_status_async), ("crawl", get_crawl_status_async)],
     )
-    async def test_running_job_stops_when_cursor_repeats_async(self, kind, get_status):
+    async def test_running_job_stops_when_cursor_repeats_async(self, kind, get_status, caplog):
         client = AsyncMock()
         client.get.side_effect = self._running_responses(kind, async_client=True, first_page_docs=1)
 
@@ -981,6 +983,7 @@ class TestRunningJobPagination:
         assert client.get.call_count == 2
         assert result.status == "scraping"
         assert len(result.data) == 1
+        assert not caplog.records
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -993,7 +996,7 @@ class TestRunningJobPagination:
         ],
     )
     @pytest.mark.parametrize("cycle_length", [1, 2])
-    async def test_nonempty_pages_do_not_repeat(self, kind, get_status, async_client, cycle_length):
+    async def test_nonempty_pages_do_not_repeat(self, kind, get_status, async_client, cycle_length, caplog):
         url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}"
         cursors = [f"{url}?skip={i + 1}" for i in range(cycle_length)]
         client = AsyncMock() if async_client else Mock()
@@ -1014,6 +1017,38 @@ class TestRunningJobPagination:
         requested = [call.args[0] for call in client.get.call_args_list]
         assert requested == [f"/v2/{kind}/{self.job_id}", *cursors]
         assert [doc.markdown for doc in result.data] == ["first", *cursors]
+        if kind == "batch/scrape":
+            assert caplog.record_tuples == [
+                ("firecrawl", logging.WARNING, "Stopping batch pagination on a repeated next URL")
+            ]
+            assert url not in str(vars(caplog.records[0]))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "kind,get_status,async_client",
+        [
+            ("crawl", get_crawl_status, False),
+            ("crawl", get_crawl_status_async, True),
+            ("batch/scrape", get_batch_scrape_status, False),
+            ("batch/scrape", get_batch_scrape_status_async, True),
+        ],
+    )
+    async def test_distinct_cursors_keep_identical_documents(self, kind, get_status, async_client, caplog):
+        path = f"/v2/{kind}/{self.job_id}"
+        cursors = [f"https://api.firecrawl.dev{path}?skip={i}" for i in (1, 2)]
+        client = AsyncMock() if async_client else Mock()
+        client.get.side_effect = [
+            self._page("completed", [self.sample_doc], cursor, async_client=async_client)
+            for cursor in [*cursors, None]
+        ]
+
+        result = get_status(client, self.job_id)
+        if async_client:
+            result = await result
+
+        assert [call.args[0] for call in client.get.call_args_list] == [path, *cursors]
+        assert [doc.markdown for doc in result.data] == [self.sample_doc["markdown"]] * 3
+        assert not caplog.records
 
     @pytest.mark.parametrize(
         "kind,get_status",

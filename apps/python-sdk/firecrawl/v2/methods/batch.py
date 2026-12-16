@@ -2,8 +2,9 @@
 Batch scraping functionality for Firecrawl v2 API.
 """
 
+import logging
 import time
-from typing import Optional, List, Callable, Dict, Any, Union
+from typing import Optional, List, Callable, Dict, Any, Union, Set
 from ..types import (
     BatchScrapeRequest,
     BatchScrapeResponse,
@@ -194,6 +195,18 @@ def get_batch_scrape_status_page(
     )
 
 
+def _next_batch_page(page: Dict[str, Any], current_url: str, seen_urls: Set[str]) -> Optional[str]:
+    next_url = page["next"]
+    if not next_url or next_url not in seen_urls:
+        return next_url
+
+    # A running job can point back to its empty page until more results arrive.
+    if next_url == current_url and not page["data"] and page["status"] == "scraping":
+        return None
+    logging.getLogger("firecrawl").warning("Stopping batch pagination on a repeated next URL")
+    return None
+
+
 def _fetch_all_batch_pages(
     client: HttpClient,
     next_url: str,
@@ -223,9 +236,8 @@ def _fetch_all_batch_pages(
     
     start_time = time.monotonic()
     
-    # Stop before fetching a repeated next URL, even when its page contains documents.
     seen_urls = set()
-    while current_url and current_url not in seen_urls:
+    while current_url:
         # Check pagination limits (treat 0 as a valid limit)
         if (max_pages is not None) and page_count >= max_pages:
             break
@@ -238,7 +250,6 @@ def _fetch_all_batch_pages(
         
         if not response.ok:
             # Log error but continue with what we have
-            import logging
             logger = logging.getLogger("firecrawl")
             logger.warning("Failed to fetch next page", extra={"status_code": response.status_code})
             break
@@ -249,7 +260,6 @@ def _fetch_all_batch_pages(
         try:
             page_payload = _parse_batch_scrape_status_response(page_data)
         except FirecrawlError as error:
-            import logging
             logging.getLogger("firecrawl").warning("Failed to fetch next page", extra={"error": str(error)})
             break
         
@@ -264,7 +274,7 @@ def _fetch_all_batch_pages(
         if max_results is not None and len(documents) >= max_results:
             break
         
-        current_url = page_payload["next"]
+        current_url = _next_batch_page(page_payload, current_url, seen_urls)
         page_count += 1
     
     return documents

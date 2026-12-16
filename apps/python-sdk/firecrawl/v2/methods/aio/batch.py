@@ -4,7 +4,7 @@ from ...utils.http_client_async import AsyncHttpClient
 from ...utils.validation import prepare_scrape_options
 from ...utils.error_handler import FirecrawlError, handle_response_error
 from ...utils.normalize import normalize_document_input
-from ...methods.batch import validate_batch_urls
+from ...methods.batch import _next_batch_page, validate_batch_urls
 import time
 
 def _parse_batch_scrape_documents(data_list: Optional[List[Any]]) -> List[Document]:
@@ -182,9 +182,8 @@ async def _fetch_all_batch_pages_async(
     
     start_time = time.monotonic()
     
-    # Stop before fetching a repeated next URL, even when its page contains documents.
     seen_urls = set()
-    while current_url and current_url not in seen_urls:
+    while current_url:
         # Check pagination limits
         if (max_pages is not None) and (page_count >= max_pages):
             break
@@ -223,7 +222,7 @@ async def _fetch_all_batch_pages_async(
         if (max_results is not None) and (len(documents) >= max_results):
             break
         
-        current_url = page_payload["next"]
+        current_url = _next_batch_page(page_payload, current_url, seen_urls)
         page_count += 1
     
     return documents
