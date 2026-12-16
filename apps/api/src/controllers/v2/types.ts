@@ -90,7 +90,7 @@ export const URL = z
 // .refine((x) => !isUrlBlocked(x as string), UNSUPPORTED_SITE_MESSAGE)
 
 // In zod v4, .strict() returns a strict ZodObject without arguments; the custom
-// error message for unrecognized keys is produced by the error handler in src/index.ts.
+// error message for unrecognized keys is produced by src/lib/validation-error-handler.ts.
 function strictWithMessage<S extends z.ZodRawShape>(
   schema: z.ZodObject<S>,
 ): z.ZodObject<S, z.core.$strict> {
