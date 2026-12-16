@@ -1,3 +1,4 @@
+import io
 import json
 import pytest
 
@@ -30,3 +31,11 @@ class TestAsyncParseRequestPreparation:
     async def test_prepare_parse_request_rejects_missing_path(self):
         with pytest.raises(ValueError, match="File path does not exist"):
             await _prepare_parse_request("/tmp/does-not-exist-async-upload.html")
+
+
+@pytest.mark.asyncio
+async def test_async_parse_request_handles_integer_stream_name():
+    stream = io.BytesIO(b"plain text")
+    stream.name = 123
+    _, files = await _prepare_parse_request(stream)
+    assert files["file"] == ("upload", b"plain text", "application/octet-stream")
