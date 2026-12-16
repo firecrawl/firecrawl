@@ -16,6 +16,9 @@ import {
 } from "../scrapeURL/engines/utils/gunzip";
 import { SitemapError } from "../../lib/error";
 
+// Same budget /map gives a sitemap fetch (WebScraper/crawler.ts).
+export const SITEMAP_FETCH_TIMEOUT_MS = 120_000;
+
 type SitemapScrapeOptions = {
   url: string;
   maxAge: number;
@@ -26,6 +29,7 @@ type SitemapScrapeOptions = {
   crawlId: string;
   logger?: Logger;
   isPreCrawl?: boolean;
+  abort?: AbortSignal;
 };
 
 type SitemapData = {
@@ -42,12 +46,23 @@ interface SitemapScrapeOptionsInput {
 async function _getSitemapXMLGZ(
   options: SitemapScrapeOptions,
 ): Promise<string> {
-  const { buffer } = await fetchFileToBuffer(
-    options.url,
-    false,
-    undefined,
-    MAX_GUNZIPPED_FILE_SIZE,
-  );
+  let buffer: Buffer;
+  try {
+    ({ buffer } = await fetchFileToBuffer(
+      options.url,
+      false,
+      options.abort ? { signal: options.abort } : undefined,
+      MAX_GUNZIPPED_FILE_SIZE,
+    ));
+  } catch (error) {
+    if (options.abort?.aborted) {
+      throw new SitemapError(
+        "The gzipped sitemap could not be downloaded before the sitemap fetch time limit.",
+        error,
+      );
+    }
+    throw error;
+  }
   let decompressed: Buffer;
   try {
     decompressed = await gunzipBounded(buffer);
@@ -102,7 +117,15 @@ async function getSitemapXML(options: SitemapScrapeOptions): Promise<string> {
       forceEngine,
       sitemapFetch: "full",
       v0DisableJsDom: true,
-      // externalAbort: options.abort,
+      externalAbort: options.abort
+        ? {
+            signal: options.abort,
+            tier: "external",
+            throwable() {
+              return new Error("Sitemap fetch aborted");
+            },
+          }
+        : undefined,
       teamId: systemCtx.teamId,
       orgId: null,
       zeroDataRetention: systemCtx.zeroDataRetention,
@@ -181,9 +204,9 @@ export async function scrapeSitemap(
 
   for (const instruction of instructions.instructions) {
     if (instruction.action === "recurse") {
-      sitemapData.sitemaps.push(...instruction.urls.map(url => new URL(url)));
+      sitemapData.sitemaps.push(...instruction.urls.map((url) => new URL(url)));
     } else if (instruction.action === "process") {
-      sitemapData.urls.push(...instruction.urls.map(url => new URL(url)));
+      sitemapData.urls.push(...instruction.urls.map((url) => new URL(url)));
     }
   }
 

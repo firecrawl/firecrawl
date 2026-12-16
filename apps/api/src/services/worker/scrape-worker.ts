@@ -79,7 +79,10 @@ import type {
 } from "../../types";
 import { z } from "zod";
 import type { JsonObject } from "../../lib/json-types";
-import { scrapeSitemap } from "../../scraper/crawler/sitemap";
+import {
+  scrapeSitemap,
+  SITEMAP_FETCH_TIMEOUT_MS,
+} from "../../scraper/crawler/sitemap";
 import {
   withTraceContextAsync,
   withSpan,
@@ -111,7 +114,7 @@ type StoredCrawlerOptions = JobCrawlerOptions & {
 const storedCrawlerShapeSchema = z.looseObject({});
 
 const storedCrawlerObjectSchema = z.custom<StoredCrawlerOptions>(
-  value =>
+  (value) =>
     safeParseLogged(
       storedCrawlerShapeSchema,
       value,
@@ -296,7 +299,7 @@ async function applyCrawlLinksHook(
     hookInfo.bypassBilling = bypassBilling;
   }
   const transformed = await hooks.transform("crawl.links", links, hookInfo);
-  if (transformed.every(url => existing.has(url))) {
+  if (transformed.every((url) => existing.has(url))) {
     return transformed;
   }
   const revalidated = await crawler.filterLinks(
@@ -457,7 +460,7 @@ async function processJob(
         ...(remainingTime !== undefined
           ? [
               (async () => {
-                await new Promise(resolve => {
+                await new Promise((resolve) => {
                   timeoutHandle = setTimeout(resolve, remainingTime);
                 });
 
@@ -654,7 +657,7 @@ async function processJob(
             await crawlStateStore(job.data.crawl_id)
           ).sadd(
             "crawl:" + job.data.crawl_id + ":visited",
-            ...p1.map(x => x.href),
+            ...p1.map((x) => x.href),
           );
           const lockRes = x === p1.length;
 
@@ -746,7 +749,7 @@ async function processJob(
                   (discoveredJobPriority = await resolveJobPriority(
                     discoveredPriorityCtx,
                     job.data.crawl_id ? 20 : 10,
-                    error => {
+                    (error) => {
                       linkLogger.error("Failed to determine job priority", {
                         error,
                       });
@@ -907,7 +910,7 @@ async function processJob(
             webhook: summarizeWebhookForLog(job.data.webhook),
           });
           const documents = Array.isArray(data?.result?.links)
-            ? data.result.links.map(x => x.content)
+            ? data.result.links.map((x) => x.content)
             : [];
           if (job.data.crawlerOptions !== null) {
             void sender.send(WebhookEvent.CRAWL_PAGE, {
@@ -1014,7 +1017,7 @@ async function processJob(
         try {
           recorded = await Promise.race([
             recordOutcomePromise,
-            new Promise<false>(resolve => {
+            new Promise<false>((resolve) => {
               barrierTimer = setTimeout(
                 () => resolve(false),
                 SCRAPE_STATE_BARRIER_MS,
@@ -1489,7 +1492,7 @@ async function processKickoffJob(
         crawler,
       ),
       jobId,
-      await resolveJobPriority(kickoffCtx, 15, error => {
+      await resolveJobPriority(kickoffCtx, 15, (error) => {
         logger.error("Failed to determine job priority", { error });
       }),
     );
@@ -1577,12 +1580,12 @@ async function processKickoffJob(
         indexLinksLength: indexLinks.length,
       });
 
-      const jobPriority = await resolveJobPriority(kickoffCtx, 21, error => {
+      const jobPriority = await resolveJobPriority(kickoffCtx, 21, (error) => {
         logger.error("Failed to determine job priority", { error });
       });
       logger.debug("Using job priority " + jobPriority, { jobPriority });
 
-      const jobs = indexLinks.map(url => {
+      const jobs = indexLinks.map((url) => {
         const uuid = uuidv7();
         return {
           jobId: uuid,
@@ -1619,16 +1622,16 @@ async function processKickoffJob(
       const lockedIds = await lockURLsIndividually(
         job.data.crawl_id,
         sc,
-        jobs.map(x => ({ id: x.jobId, url: x.data.url })),
+        jobs.map((x) => ({ id: x.jobId, url: x.data.url })),
         kickoffZeroDataRetention,
       );
-      const lockedJobs = jobs.filter(x =>
-        lockedIds.find(y => y.id === x.jobId),
+      const lockedJobs = jobs.filter((x) =>
+        lockedIds.find((y) => y.id === x.jobId),
       );
       logger.debug("Adding scrape jobs to Redis...");
       await addCrawlJobs(
         job.data.crawl_id,
-        lockedJobs.map(x => x.jobId),
+        lockedJobs.map((x) => x.jobId),
         logger,
       );
       logger.debug("Adding scrape jobs to BullMQ...");
@@ -1722,6 +1725,7 @@ async function processKickoffSitemapJob(
       crawlId: job.data.crawl_id,
       logger,
       isPreCrawl: sc.internalOptions?.isPreCrawl ?? false,
+      abort: AbortSignal.timeout(SITEMAP_FETCH_TIMEOUT_MS),
     });
 
     const latestCrawl = await getCrawl(job.data.crawl_id);
@@ -1734,7 +1738,7 @@ async function processKickoffSitemapJob(
 
     const maxDepth = scCrawlerOptions?.maxDepth ?? 10;
     const sitemapLinks = await crawler.filterLinks(
-      results.urls.map(x => x.href),
+      results.urls.map((x) => x.href),
       Infinity,
       maxDepth,
       false,
@@ -1760,11 +1764,11 @@ async function processKickoffSitemapJob(
         urlsLength: passingURLs.length,
       });
 
-      const jobPriority = await resolveJobPriority(sitemapCtx, 21, error => {
+      const jobPriority = await resolveJobPriority(sitemapCtx, 21, (error) => {
         logger.error("Failed to determine job priority", { error });
       });
 
-      const jobs = passingURLs.map(url => ({
+      const jobs = passingURLs.map((url) => ({
         data: withCrawlerRestrictions(
           {
             url,
@@ -1798,16 +1802,16 @@ async function processKickoffSitemapJob(
       const urls = await lockURLsIndividually(
         job.data.crawl_id,
         sc,
-        jobs.map(x => ({ id: x.jobId, url: x.data.url })),
+        jobs.map((x) => ({ id: x.jobId, url: x.data.url })),
         ctx.zeroDataRetention || crawler.zeroDataRetention === true,
       );
-      const winningIds = new Set(urls.map(x => x.id));
+      const winningIds = new Set(urls.map((x) => x.id));
       await addCrawlJobs(
         job.data.crawl_id,
-        urls.map(x => x.id),
+        urls.map((x) => x.id),
         logger,
       );
-      await addScrapeJobs(jobs.filter(x => winningIds.has(x.jobId)));
+      await addScrapeJobs(jobs.filter((x) => winningIds.has(x.jobId)));
 
       logger.debug("Done queueing jobs!");
     }
@@ -1868,7 +1872,7 @@ export const processJobInternal = async (job: NuQJob<ScrapeJobData>) => {
     }
 
     return withTraceContextAsync(job.data.traceContext, () =>
-      withSpan("worker.scrape.process", async span => {
+      withSpan("worker.scrape.process", async (span) => {
         setSpanAttributes(span, {
           "worker.job_id": job.id,
           "worker.mode": job.data.mode,
