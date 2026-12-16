@@ -68,17 +68,15 @@ jobs:
           published-step: Publish to RubyGems
           paths: apps/ruby-sdk
 
-  publish:
-    name: Publish to RubyGems
+  build:
+    name: Build gem
     needs: release-summary
     if: github.ref == 'refs/heads/main'
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    environment: release
-    concurrency:
-      group: ${{ github.workflow }}-release-${{ github.ref }}
-      cancel-in-progress: false
     permissions:
       contents: read
+    outputs:
+      version_incremented: ${{ steps.version_check.outputs.version_incremented }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -93,12 +91,13 @@ jobs:
       - name: Install version check dependencies
         run: |
           python -m pip install --no-cache-dir -r .github/pip-bootstrap.txt
-          pip install requests packaging
+          python -m pip install requests==2.34.2 packaging==26.3
 
       - name: Run version check script
         id: version_check
         run: |
           VERSION_INCREMENTED=$(python .github/scripts/check_version_has_incremented.py ruby ./apps/ruby-sdk firecrawl-sdk)
+          echo "version_incremented=$VERSION_INCREMENTED" >> $GITHUB_OUTPUT
           echo "VERSION_INCREMENTED=$VERSION_INCREMENTED" >> $GITHUB_ENV
 
       - name: Set up Ruby
@@ -113,9 +112,40 @@ jobs:
         working-directory: ./apps/ruby-sdk
         run: gem build firecrawl-sdk.gemspec
 
-      - name: Publish to RubyGems
+      - name: Upload gem
         if: ${{ env.VERSION_INCREMENTED == 'true' }}
-        working-directory: ./apps/ruby-sdk
-        env:
-          GEM_HOST_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
-        run: gem push firecrawl-*.gem
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ruby-gem
+          path: apps/ruby-sdk/firecrawl-*.gem
+          if-no-files-found: error
+
+  publish:
+    name: Publish to RubyGems
+    needs: [release-summary, build]
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.version_incremented == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    concurrency:
+      group: ${{ github.workflow }}-release-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download gem
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ruby-gem
+          path: ruby-gem
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '3.3'
+
+      - name: Configure RubyGems credentials
+        uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+
+      - name: Publish to RubyGems
+        run: gem push ./ruby-gem/firecrawl-*.gem
