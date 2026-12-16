@@ -2,7 +2,7 @@ name: Audit NPM Claude Remediation
 
 on:
   workflow_run:
-    workflows: ["Audit NPM Packages"]
+    workflows: ["Audit NPM Packages", "API Core Unit Tests", "Server Test Suite"]
     types:
       - completed
   workflow_dispatch:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   scan:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.name == 'Audit NPM Packages' && github.event.workflow_run.conclusion == 'failure') }}
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 30
     permissions:
@@ -229,7 +229,14 @@ jobs:
             fi
           }
 
-          ALLOW_AUTO_MERGE="$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.allow_auto_merge // false' 2>/dev/null || echo false)"
+          ALLOW_AUTO_MERGE_ERR=""
+          if ALLOW_AUTO_MERGE="$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.allow_auto_merge // false' 2>&1)"; then
+            ALLOW_AUTO_MERGE_STATUS="ok"
+          else
+            ALLOW_AUTO_MERGE_ERR="$ALLOW_AUTO_MERGE"
+            ALLOW_AUTO_MERGE="unknown"
+            ALLOW_AUTO_MERGE_STATUS="error"
+          fi
           PR_JSON="$(gh pr view "$PR_NUMBER" --json isDraft,mergeable,mergeStateStatus,reviewDecision,autoMergeRequest,statusCheckRollup)"
 
           IS_DRAFT="$(printf '%s' "$PR_JSON" | jq -r '.isDraft')"
@@ -246,6 +253,11 @@ jobs:
 
           if [ "$HAS_AUTO_MERGE" = "true" ]; then
             echo "Auto-merge is already enabled on PR #${PR_NUMBER}."
+            exit 0
+          fi
+
+          if [ "$ALLOW_AUTO_MERGE_STATUS" != "ok" ]; then
+            request_fallback_reviewers "could not read repository allow_auto_merge setting: ${ALLOW_AUTO_MERGE_ERR}"
             exit 0
           fi
 
