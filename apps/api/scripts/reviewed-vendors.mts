@@ -105,6 +105,10 @@ export const HOSTS = {
     "wikimedia-enterprise",
     "login for the article API",
   ],
+  "console.nace.ai": [
+    "nace",
+    "Opt-in crawl goal and candidate URLs for relevance scoring. Bearer authentication, redirects refused, subject to retention, region and vendor policy.",
+  ],
   "docs.firecrawl.dev": [
     "not a vendor",
     "documentation link in user-facing messages",

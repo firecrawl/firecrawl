@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BaseScrapeOptions } from "../../controllers/v2/types";
+import express from "express";
+import request from "supertest";
+import type { BaseScrapeOptions, TeamFlags } from "../../controllers/v2/types";
+import type {
+  crawlToCrawler,
+  getCrawl,
+  saveCrawl,
+  StoredCrawl,
+} from "../../lib/crawl-redis";
+import type { DataPolicy } from "../../service";
 import type { ScrapeJobData, ScrapeJobSingleUrls } from "../../types";
 import type { NuQJob } from "./nuq";
 
@@ -11,6 +20,7 @@ const mocks = vi.hoisted(() => {
     usOnly: false,
     setBaseUrl: vi.fn(),
     isRobotsAllowed: vi.fn(() => true),
+    getRobotsTxt: vi.fn(async () => undefined),
     filterURL: vi.fn(async () => ({ allowed: true })),
     extractLinksFromContent: vi.fn(async (): Promise<Array<string>> => []),
     filterLinks: vi.fn(async (links: Array<string>) => ({
@@ -23,7 +33,13 @@ const mocks = vi.hoisted(() => {
   return {
     crawler,
     getCrawl: vi.fn(),
-    crawlToCrawler: vi.fn(() => crawler),
+    crawlToCrawler: vi.fn<
+      (...args: Parameters<typeof crawlToCrawler>) => typeof crawler & {
+        dataPolicy?: DataPolicy;
+        zeroDataRetention?: boolean;
+        lockdown?: boolean;
+      }
+    >(() => crawler),
     lockURL: vi.fn(async () => true),
     lockURLsIndividually: vi.fn(
       async (
@@ -42,7 +58,9 @@ const mocks = vi.hoisted(() => {
     finishCrawl: vi.fn(async () => undefined),
     getCrawlJobs: vi.fn(async (): Promise<Array<string>> => []),
     getDoneJobsOrderedLength: vi.fn(async () => 0),
-    saveCrawl: vi.fn(async () => undefined),
+    saveCrawl: vi.fn<(id: string, crawl: StoredCrawl) => Promise<void>>(
+      async () => undefined,
+    ),
     setCrawlError: vi.fn(async () => undefined),
     queryIndexAtSplitLevel: vi.fn(async (): Promise<Array<string>> => []),
     generateURLSplits: vi.fn((url: string) => [url]),
@@ -64,7 +82,7 @@ const mocks = vi.hoisted(() => {
         }>,
       ) => true,
     ),
-    addScrapeJobToBullMQ: vi.fn(async (..._args: Array<unknown>) => ({
+    addScrapeJobToBullMQ: vi.fn(async (_data: ScrapeJobData, _id: string) => ({
       id: "sitemap-job",
     })),
     getACUCTeam: vi.fn(async () => ({ flags: null })),
@@ -97,7 +115,8 @@ const mocks = vi.hoisted(() => {
       sadd: vi.fn(async () => 1),
       expire: vi.fn(async () => 1),
       scard: vi.fn(async () => 0),
-      set: vi.fn(async () => "OK"),
+      set: vi.fn(async (_key: string, _value: string) => "OK"),
+      get: vi.fn<(key: string) => Promise<string | null>>(),
     },
   };
 });
@@ -174,7 +193,25 @@ vi.mock("../../scraper/WebScraper/crawler", () => ({
   DenialReason: {
     ROBOTS_TXT: "robots",
   },
-  WebCrawler: class {},
+  WebCrawler: class {
+    readonly dataPolicy;
+    readonly zeroDataRetention;
+    readonly lockdown;
+
+    constructor({
+      dataPolicy,
+      zeroDataRetention,
+      lockdown,
+    }: {
+      dataPolicy?: DataPolicy;
+      zeroDataRetention?: boolean;
+      lockdown?: boolean;
+    }) {
+      this.dataPolicy = dataPolicy;
+      this.zeroDataRetention = zeroDataRetention;
+      this.lockdown = lockdown;
+    }
+  },
 }));
 
 vi.mock("../../scraper/crawler/sitemap", () => ({
@@ -193,9 +230,17 @@ vi.mock("../../controllers/v2/crawl-status", () => ({
 }));
 
 import { requestContext } from "../../lib/request-context";
+import { logger } from "../../lib/logger";
+import { crawlController } from "../../controllers/v2/crawl";
+import { buildV2RequestSchemas } from "../../controllers/v2/types";
+import { drexLinkFilter } from "../../extensions/drex-link-filter";
+import { authMiddleware } from "../../routes/shared";
+import { RateLimiterMode } from "../../types";
 import type { CrawlFinished, HookHandlers } from "../../service/hooks";
+import { openRequest } from "../../service/http";
 import { createService, replaceService } from "../../service/service";
 import { finishCrawlSuper } from "./crawl-logic";
+import { crawlGroup } from "./nuq-router";
 import { processJobInternal } from "./scrape-worker";
 
 const defaultScrapeOptions: BaseScrapeOptions = {
@@ -293,7 +338,406 @@ describe("crawl lifecycle hooks", () => {
 
   afterEach(() => {
     replaceService(undefined);
+    vi.restoreAllMocks();
   });
+
+  it("keeps goals out of forced-ZDR and lockdown crawl records and jobs while filtering ordinary opted-in crawls", async () => {
+    const stored = new Map<string, string>();
+    const actual = await vi.importActual<{
+      crawlToCrawler: typeof crawlToCrawler;
+      saveCrawl: typeof saveCrawl;
+      getCrawl: typeof getCrawl;
+    }>("../../lib/crawl-redis");
+    mocks.saveCrawl.mockImplementation(actual.saveCrawl);
+    mocks.getCrawl.mockImplementation(actual.getCrawl);
+    mocks.redisEvictConnection.set.mockImplementation(async (key, value) => {
+      stored.set(key, value);
+      return "OK";
+    });
+    mocks.redisEvictConnection.get.mockImplementation(
+      async key => stored.get(key) ?? null,
+    );
+    vi.spyOn(crawlGroup, "addGroup").mockImplementation(
+      async (id, ownerId, ttl = 0) => ({
+        id,
+        ownerId,
+        ttl,
+        createdAt: new Date(),
+        status: "active",
+      }),
+    );
+
+    const root = "https://example.com";
+    const candidates = [root + "/relevant", root + "/other"];
+    const restrictedCrawls: Array<{
+      policy: string;
+      flags: TeamFlags;
+      goal: string;
+    }> = [
+      {
+        policy: "forced-zdr",
+        flags: { scrapeZDR: "forced" },
+        goal: "drex-forced-retention-synthetic-marker",
+      },
+      {
+        policy: "lockdown",
+        flags: {
+          safeMode: true,
+          safeModeConfig: { lockdown: true, allowBypassSafeMode: true },
+        },
+        goal: "drex-lockdown-synthetic-marker",
+      },
+    ];
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      const { state } = JSON.parse(String(init?.body));
+      const firstGoal = state.crawl_goal === "find pricing";
+      return Response.json({
+        answers: {
+          link_0: { type: "noul", noul: firstGoal ? 0.8 : 0 },
+          link_1: { type: "noul", noul: firstGoal ? 0 : 0.4 },
+        },
+      });
+    });
+
+    replaceService(
+      createService(
+        {
+          modules: {
+            auth: {
+              async authenticate(req) {
+                const restriction = restrictedCrawls.find(
+                  ({ policy }) => policy === req.get("x-test-policy"),
+                );
+                const teamId = restriction?.policy ?? "team-1";
+                const caller = {
+                  teamId,
+                  chunk: { team_id: teamId, flags: restriction?.flags },
+                };
+                return { ok: true, caller };
+              },
+              async lookupTeam(teamId) {
+                return {
+                  flags:
+                    restrictedCrawls.find(({ policy }) => policy === teamId)
+                      ?.flags ?? null,
+                };
+              },
+            },
+          },
+          extensions: [drexLinkFilter({ apiKey: "fake-key", fetcher })],
+        },
+        {
+          core: { name: "core" },
+          logger: { error: vi.fn() },
+          buildRequestSchemas: buildV2RequestSchemas,
+        },
+      ),
+    );
+    const app = express();
+    app.use(express.json());
+    app.post(
+      "/v2/crawl",
+      authMiddleware(RateLimiterMode.Crawl),
+      openRequest("crawl"),
+      crawlController,
+    );
+
+    mocks.startWebScraperPipeline.mockResolvedValue({
+      success: true,
+      document: {
+        rawHtml: "<a href='/relevant'>Relevant</a><a href='/other'>Other</a>",
+        metadata: { url: root, sourceURL: root, statusCode: 200 },
+      },
+    });
+    mocks.crawler.extractLinksFromContent.mockResolvedValue(candidates);
+
+    try {
+      const settings = [
+        { goal: "find pricing", threshold: 0.5 },
+        { goal: "find docs", threshold: 0.4 },
+        undefined,
+        { goal: "vendor became disallowed", threshold: 1 },
+        ...restrictedCrawls.map(({ goal }) => ({ goal, threshold: 0.5 })),
+      ];
+      const buildCrawler = (...args: Parameters<typeof crawlToCrawler>) => {
+        const { dataPolicy, zeroDataRetention, lockdown } =
+          actual.crawlToCrawler(...args);
+        return { ...mocks.crawler, dataPolicy, zeroDataRetention, lockdown };
+      };
+      mocks.crawlToCrawler.mockImplementation(buildCrawler);
+      const replies = await Promise.all(
+        settings.map(linkFilter =>
+          request(app)
+            .post("/v2/crawl")
+            .set(
+              "x-test-policy",
+              restrictedCrawls.find(({ goal }) => goal === linkFilter?.goal)
+                ?.policy ?? "",
+            )
+            .send({ url: root, sitemap: "skip", linkFilter }),
+        ),
+      );
+      const restrictedGoals = new Set(restrictedCrawls.map(({ goal }) => goal));
+      for (const [index, reply] of replies.entries()) {
+        expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+        const setting = settings[index];
+        const saved = await actual.getCrawl(reply.body.id);
+        const kickoff = mocks.addScrapeJobToBullMQ.mock.calls.find(
+          ([data]) =>
+            data.mode === "kickoff" && data.crawl_id === reply.body.id,
+        )?.[0];
+        expect(kickoff).toBeDefined();
+        const savedJson = stored.get("crawl:" + reply.body.id);
+        expect(savedJson).toBeDefined();
+        const queuedJson = JSON.stringify(kickoff);
+        const restriction = restrictedCrawls.find(
+          ({ goal }) => goal === setting?.goal,
+        );
+        if (restriction) {
+          expect
+            .soft(savedJson, restriction.policy)
+            .not.toContain(restriction.goal);
+          expect
+            .soft(queuedJson, restriction.policy)
+            .not.toContain(restriction.goal);
+          expect(saved?.linkFilter).toBeUndefined();
+        } else {
+          expect(saved?.linkFilter).toEqual(setting);
+          if (setting) {
+            expect(savedJson).toContain(setting.goal);
+            expect(queuedJson).not.toContain(setting.goal);
+            expect(JSON.stringify(reply.body)).not.toContain(setting.goal);
+          }
+        }
+      }
+
+      const kickoffJobs = mocks.addScrapeJobToBullMQ.mock.calls.flatMap(
+        ([data, id]) =>
+          data.mode === "kickoff"
+            ? [makeNuqJob(id, structuredClone(data))]
+            : [],
+      );
+      expect(kickoffJobs).toHaveLength(settings.length);
+      expect(
+        kickoffJobs.every(
+          job => !Object.hasOwn(job.data.crawlerOptions ?? {}, "linkFilter"),
+        ),
+      ).toBe(true);
+      mocks.crawlToCrawler.mockClear();
+      await Promise.all(kickoffJobs.map(job => processJobInternal(job)));
+
+      const rootJobs = mocks.addScrapeJob.mock.calls.map(([data, id]) =>
+        makeNuqJob(String(id), structuredClone(data)),
+      );
+      expect(rootJobs).toHaveLength(settings.length);
+      mocks.crawlToCrawler.mockImplementation((...args) =>
+        args[0] === replies[3].body.id
+          ? { ...buildCrawler(...args), dataPolicy: { allowedVendors: [] } }
+          : buildCrawler(...args),
+      );
+      mocks.addScrapeJob.mockClear();
+      await Promise.all(rootJobs.map(job => processJobInternal(job)));
+      const queued = (id: string) =>
+        mocks.addScrapeJob.mock.calls
+          .map(([job]) => job)
+          .filter(job => job.crawl_id === id)
+          .map(job => job.url);
+      expect(queued(replies[0].body.id)).toEqual([candidates[0]]);
+      expect(queued(replies[1].body.id)).toEqual([candidates[1]]);
+      expect(queued(replies[2].body.id)).toEqual(candidates);
+      expect(queued(replies[3].body.id)).toEqual(candidates);
+      const pricingId = replies[0].body.id;
+      const navigation = mocks.addScrapeJob.mock.calls.find(
+        ([job]) => job.crawl_id === pricingId && job.url === candidates[0],
+      );
+      expect(navigation).toBeDefined();
+      if (!navigation) {
+        throw new Error("Expected a navigation job");
+      }
+      const answer = root + "/relevant/pricing";
+      mocks.crawler.extractLinksFromContent.mockResolvedValueOnce([answer]);
+      mocks.startWebScraperPipeline.mockResolvedValueOnce({
+        success: true,
+        document: {
+          rawHtml: "<a href='/relevant/pricing'>Pricing</a>",
+          metadata: {
+            url: navigation[0].url,
+            sourceURL: navigation[0].url,
+            statusCode: 200,
+          },
+        },
+      });
+      fetcher.mockResolvedValueOnce(
+        Response.json({
+          answers: { link_0: { type: "noul", noul: 1 } },
+        }),
+      );
+      await processJobInternal(
+        makeNuqJob(String(navigation[1]), structuredClone(navigation[0])),
+      );
+      expect(queued(pricingId)).toEqual([candidates[0], answer]);
+
+      const lockdownId = replies[settings.length - 1].body.id;
+      const workerLockdown = mocks.crawlToCrawler.mock.calls.findIndex(
+        ([id]) => id === lockdownId,
+      );
+      expect(mocks.crawlToCrawler.mock.results[workerLockdown]).toMatchObject({
+        type: "return",
+        value: { lockdown: true, zeroDataRetention: true },
+      });
+      const queuedChildren = JSON.stringify(mocks.addScrapeJob.mock.calls);
+      const logs = JSON.stringify([
+        vi.mocked(logger.debug).mock.calls,
+        vi.mocked(logger.warn).mock.calls,
+      ]);
+      for (const setting of settings) {
+        if (setting) {
+          expect(queuedChildren).not.toContain(setting.goal);
+          expect(logs).not.toContain(setting.goal);
+        }
+      }
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      for (const [_, init] of fetcher.mock.calls) {
+        for (const goal of restrictedGoals) {
+          expect(String(init?.body)).not.toContain(goal);
+        }
+      }
+    } finally {
+      mocks.getCrawl.mockReset();
+      mocks.crawlToCrawler.mockImplementation(() => mocks.crawler);
+      mocks.saveCrawl.mockReset().mockResolvedValue(undefined);
+      mocks.redisEvictConnection.set.mockReset().mockResolvedValue("OK");
+      mocks.redisEvictConnection.get.mockReset();
+    }
+  });
+
+  it.each(["request denied", "budget exhausted"])(
+    "skips Drex when the live crawler allows it but the %s",
+    async reason => {
+      const { crawlToCrawler: buildCrawler } = await vi.importActual<{
+        crawlToCrawler: typeof crawlToCrawler;
+      }>("../../lib/crawl-redis");
+      const base = baseStoredCrawl();
+      const saved = {
+        ...base,
+        scrapeOptions: defaultScrapeOptions,
+        internalOptions: {
+          ...base.internalOptions,
+          teamId: base.team_id,
+          orgId: null,
+        },
+      } satisfies StoredCrawl;
+      const ctx = {
+        ...saved.ctx,
+        dataPolicy: {
+          allowedVendors: reason === "request denied" ? ["openai"] : ["nace"],
+        },
+      };
+      const livePolicy = { allowedVendors: ["openai", "nace"] };
+      const liveCrawler = buildCrawler(
+        "crawl-policy",
+        { ...saved, ctx },
+        undefined,
+        saved.originUrl,
+        saved.crawlerOptions,
+        livePolicy,
+      );
+      const lookupTeam = vi.fn(async () => ({ dataPolicy: livePolicy }));
+      const fetcher = vi.fn<typeof fetch>(async () =>
+        Response.json({
+          answers: {
+            link_0: { type: "noul", noul: 1 },
+            link_1: { type: "noul", noul: 0 },
+          },
+        }),
+      );
+      const observeLinks = vi.fn();
+      replaceService(
+        createService(
+          {
+            modules: {
+              auth: {
+                authenticate: vi.fn(),
+                lookupTeam,
+              },
+            },
+            extensions: [
+              drexLinkFilter({ apiKey: "fake-key", fetcher }),
+              {
+                name: "observe-links",
+                hooks: {
+                  "crawl.links": (links, info) => {
+                    observeLinks(links, info);
+                    return links;
+                  },
+                },
+              },
+            ],
+          },
+          { core: { name: "core" }, logger: { error: vi.fn() } },
+        ),
+      );
+      const candidates = [
+        saved.originUrl + "/relevant",
+        saved.originUrl + "/other",
+      ];
+      mocks.getCrawl.mockResolvedValue({
+        ...saved,
+        ctx,
+        linkFilter: { goal: "find pricing", threshold: 0.5 },
+      });
+      mocks.crawlToCrawler.mockImplementationOnce(() => ({
+        ...mocks.crawler,
+        dataPolicy: liveCrawler.dataPolicy,
+      }));
+      mocks.crawler.extractLinksFromContent.mockResolvedValue(candidates);
+      mocks.startWebScraperPipeline.mockResolvedValue({
+        success: true,
+        document: {
+          rawHtml: "<a href='/relevant'>Relevant</a><a href='/other'>Other</a>",
+          metadata: {
+            url: saved.originUrl,
+            sourceURL: saved.originUrl,
+            statusCode: 200,
+          },
+        },
+      });
+
+      if (reason === "budget exhausted") {
+        mocks.redisEvictConnection.scard
+          .mockResolvedValueOnce(100)
+          .mockResolvedValueOnce(100);
+      }
+      await processJobInternal(
+        makeNuqJob("scrape-policy", {
+          ...makeFinishData({
+            team_id: ctx.teamId,
+            v1: true,
+            zeroDataRetention: false,
+          }),
+          crawl_id: "crawl-policy",
+          crawlerOptions: saved.crawlerOptions,
+          ctx: structuredClone(ctx),
+        }),
+      );
+
+      expect(lookupTeam).toHaveBeenCalledWith(ctx.teamId);
+      expect(liveCrawler.dataPolicy).toEqual(livePolicy);
+      expect(mocks.crawlToCrawler.mock.calls[0]?.[5]).toEqual(livePolicy);
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(mocks.addScrapeJob.mock.calls.map(([job]) => job.url)).toEqual(
+        reason === "budget exhausted" ? [] : candidates,
+      );
+      expect(observeLinks).toHaveBeenCalledWith(
+        candidates,
+        expect.objectContaining({
+          ctx: expect.objectContaining({
+            dataPolicy: ctx.dataPolicy,
+          }),
+        }),
+      );
+    },
+  );
 
   it("runs crawl.kickoff then crawl.links in order and transforms enqueued kickoff URLs", async () => {
     const order: Array<string> = [];

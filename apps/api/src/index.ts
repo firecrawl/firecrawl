@@ -364,7 +364,16 @@ app.use(
         Array.isArray(issues) &&
         issues.some(x => x.message === "URL uses unsupported protocol")
       ) {
-        logger.warn("Unsupported protocol error: " + JSON.stringify(req.body));
+        const body: unknown = req.body;
+        const bodyForLog =
+          body && typeof body === "object" && "linkFilter" in body
+            ? Object.fromEntries(
+                Object.entries(body).filter(([key]) => key !== "linkFilter"),
+              )
+            : body;
+        logger.warn(
+          "Unsupported protocol error: " + JSON.stringify(bodyForLog),
+        );
       }
 
       // Check for unrecognized_keys errors and replace with custom message

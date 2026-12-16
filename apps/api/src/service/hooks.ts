@@ -23,7 +23,12 @@ import type { EngineScrapeResult } from "../scraper/scrapeURL/engines";
 import type { JobCrawlerOptions } from "../types";
 import type { EngineFeatureName, EngineName } from "./engines";
 import type { RequestContext } from "./request-context";
-import type { RequestBodies, RequestKind, ScrapeOptions } from "./request";
+import type {
+  CrawlRequest,
+  RequestBodies,
+  RequestKind,
+  ScrapeOptions,
+} from "./request";
 
 export type { RequestBodies, RequestKind } from "./request";
 
@@ -312,6 +317,8 @@ export interface HookPoints {
       id: string;
       ctx: RequestContext;
       from: string;
+      /** Filter settings for a crawl permitted to use its scorer. */
+      linkFilter?: NonNullable<CrawlRequest["linkFilter"]> & { site: string };
       crawlerOptions?: JobCrawlerOptions | null;
       bypassBilling?: boolean;
     }

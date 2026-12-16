@@ -29,6 +29,12 @@ export const VENDORS = {
     hostedBy: "third-party",
     regions: ["us"],
   },
+  nace: {
+    id: "nace",
+    name: "Nace Drex",
+    hostedBy: "third-party",
+    regions: [],
+  },
   duckduckgo: {
     id: "duckduckgo",
     name: "DuckDuckGo",
