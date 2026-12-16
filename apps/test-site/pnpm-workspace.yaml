@@ -40,3 +40,6 @@ overrides:
   # GHSA-4qv8-2p9j-2685 / GHSA-f72v-6w45-q472 / GHSA-xjj6-f33q-929c:
   # pin the 8.x line only. Exact 8.12.2 cannot resolve to 9.x.
   "undici@>=8.0.0 <8.12.2": "8.12.2"
+  # GHSA-4X64-245J-54H4 / GHSA-2XP8-P559-R942 / GHSA-9J36-46C5-8QFF: css-what
+  # vulnerable >=3.0.0 <8.1.0; fixed in 8.1.0. Exact pin; cannot resolve to 9.x.
+  "css-what@>=3.0.0 <8.1.0": "8.1.0"

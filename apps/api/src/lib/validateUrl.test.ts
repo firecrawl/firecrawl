@@ -1,5 +1,6 @@
 import { fetch as undiciFetch, Response as UndiciResponse } from "undici";
 import {
+  checkAndUpdateURLForMap,
   isSameDomain,
   isSameSubdomain,
   removeDuplicateUrls,
@@ -127,6 +128,36 @@ describe("isSameSubdomain", () => {
   });
 });
 
+describe("checkAndUpdateURLForMap", () => {
+  it("strips hash fragments and trailing slashes", () => {
+    const result = checkAndUpdateURLForMap(
+      "https://example.com/advanced/datetime/#other-databases",
+    );
+    expect(result.url).toBe("https://example.com/advanced/datetime");
+    expect(result.urlObj.hash).toBe("");
+  });
+
+  it("strips hash fragments and trailing slash before query params when ignoreQueryParameters is false", () => {
+    const result = checkAndUpdateURLForMap(
+      "https://example.com/page/?a=1#section",
+      false,
+    );
+    expect(result.url).toBe("https://example.com/page?a=1");
+    expect(result.urlObj.search).toBe("?a=1");
+    expect(result.urlObj.hash).toBe("");
+  });
+
+  it("strips hash fragments, query params, and trailing slash when ignoreQueryParameters is true", () => {
+    const result = checkAndUpdateURLForMap(
+      "https://example.com/page/?a=1#section",
+      true,
+    );
+    expect(result.url).toBe("https://example.com/page");
+    expect(result.urlObj.search).toBe("");
+    expect(result.urlObj.hash).toBe("");
+  });
+});
+
 describe("removeDuplicateUrls", () => {
   it("should remove duplicate URLs with different protocols", () => {
     const urls = [
@@ -139,19 +170,45 @@ describe("removeDuplicateUrls", () => {
     expect(result).toEqual(["https://example.com"]);
   });
 
-  it("should keep URLs with different paths", () => {
+  it("should keep URLs with different paths and query params", () => {
     const urls = [
       "https://example.com/page1",
       "https://example.com/page2",
       "https://example.com/page1?param=1",
-      "https://example.com/page1#section1",
     ];
     const result = removeDuplicateUrls(urls);
     expect(result).toEqual([
       "https://example.com/page1",
       "https://example.com/page2",
       "https://example.com/page1?param=1",
-      "https://example.com/page1#section1",
+    ]);
+  });
+
+  it("should deduplicate URLs differing only by hash fragment and strip hashes", () => {
+    expect(
+      removeDuplicateUrls([
+        "https://example.com/page1",
+        "https://example.com/page1#section1",
+      ]),
+    ).toEqual(["https://example.com/page1"]);
+
+    expect(
+      removeDuplicateUrls([
+        "http://example.com/page1",
+        "https://example.com/page1#section1",
+      ]),
+    ).toEqual(["https://example.com/page1"]);
+  });
+
+  it("should keep URLs on different ports distinct", () => {
+    expect(
+      removeDuplicateUrls([
+        "https://example.com:8080/page1#a",
+        "https://example.com:8443/page1#b",
+      ]),
+    ).toEqual([
+      "https://example.com:8080/page1",
+      "https://example.com:8443/page1",
     ]);
   });
 

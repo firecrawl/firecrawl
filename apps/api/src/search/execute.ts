@@ -33,7 +33,7 @@ import {
 } from "./operators";
 import type { BillingMetadata } from "../lib/billing-types";
 import type { TeamPlanClass } from "../service/search-providers";
-import { requestContext } from "../lib/request-context";
+import { contextUsOnly, requestContext } from "../lib/request-context";
 import type { SearchHit, SearchState } from "../service/hooks";
 import type { SearchRequest } from "../service/request";
 import type { RequestContext } from "../service/request-context";
@@ -223,7 +223,7 @@ export async function executeSearch(
   }
 
   const num_results_buffer = Math.floor(limit * 2);
-  const usOnly = context.ctx?.usOnly === true || flags?.usOnly === true;
+  const usOnly = contextUsOnly(context.ctx, { flags });
 
   logger.info("Searching for results");
 

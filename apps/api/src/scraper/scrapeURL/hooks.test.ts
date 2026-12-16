@@ -185,7 +185,7 @@ describe("scrape pipeline hook points", () => {
               expect(cleaning.onlyMainContent).toBe(false);
               return {
                 ...cleaning,
-                dropSignatures: ["sig-nav"],
+                excludeTags: [...cleaning.excludeTags, ".ad-banner"],
               };
             },
             "scrape.document.markdown": (doc, meta) => {
@@ -291,8 +291,8 @@ describe("scrape pipeline hook points", () => {
 
     const cleanCall = vi
       .mocked(htmlTransform)
-      .mock.calls.find(call => call[3] !== undefined);
-    expect(cleanCall?.[3]).toEqual(["sig-nav"]);
+      .mock.calls.find(call => call[2].excludeTags?.includes(".ad-banner"));
+    expect(cleanCall?.[2].excludeTags).toEqual([".ad-banner"]);
   });
 
   it("lets scrape.start add engine features that steer engine selection", async () => {

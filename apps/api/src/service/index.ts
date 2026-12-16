@@ -62,6 +62,7 @@ export type {
   Hooks,
   HooksOf,
   HtmlCleaning,
+  HttpRequestCompleted,
   InfoOf,
   JobKind,
   MapFinishedOptions,

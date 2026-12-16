@@ -3,7 +3,11 @@ import type { Response } from "express";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { resolveRedirects as resolveRedirectsFn } from "../../lib/validateUrl";
-import type { BillingModule } from "../../service/modules";
+import { resolveRedirects } from "../../lib/validateUrl";
+import type { BillingModule, BlocklistModule } from "../../service/modules";
+import { UnsupportedSiteError } from "../../lib/error";
+import { UNSUPPORTED_SITE_MESSAGE } from "../../lib/strings";
+import { noBlocklist } from "../../service/defaults";
 
 const mocks = vi.hoisted(() => {
   const crawler = {
@@ -17,12 +21,13 @@ const mocks = vi.hoisted(() => {
   return {
     crawler,
     billingCharge: vi.fn<BillingModule["charge"]>(async () => undefined),
+    loggerInfo: vi.fn(),
   };
 });
 
 vi.mock("../../lib/logger", () => ({
   logger: {
-    info: vi.fn(),
+    info: mocks.loggerInfo,
     warn: vi.fn(),
     error: vi.fn(),
     debug: vi.fn(),
@@ -54,12 +59,13 @@ import {
 import { requestContext } from "../../lib/request-context";
 import type { HookHandlers, ResponsePayload } from "../../service/hooks";
 import { createService, replaceService } from "../../service/service";
-import { mapController } from "./map";
+import { getIgnoredMapCrawlOptions, mapController } from "./map";
 import type { MapResponse } from "./types";
 
 function installHooks(
   hooks?: HookHandlers | Array<HookHandlers>,
   report = vi.fn(),
+  blocklist?: BlocklistModule,
 ) {
   const extensions = hooks
     ? (Array.isArray(hooks) ? hooks : [hooks]).map((h, i) => ({
@@ -75,6 +81,7 @@ function installHooks(
             authorize: async () => ({ ok: true }),
             charge: mocks.billingCharge,
           },
+          blocklist: blocklist ?? noBlocklist(),
         },
         extensions,
       },
@@ -127,6 +134,7 @@ describe("map lifecycle hooks", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     replaceService(undefined);
+    vi.mocked(resolveRedirects).mockImplementation(async (url: string) => url);
     mocks.crawler.tryGetSitemap.mockResolvedValue(0);
   });
 
@@ -427,5 +435,488 @@ describe("map lifecycle hooks", () => {
       },
     );
     expect(direct).toEqual([{ url: "https://example.com/docs/a", title: "A" }]);
+  });
+
+  it("refuses cross-domain redirects to blocked hosts before fetching robots or sitemaps", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://blocked.example/landing",
+    );
+    const isBlocked = vi.fn((url: string) => url.includes("blocked.example"));
+    const collectSpy = vi.fn((urls: Array<string>) => urls);
+    const finishedSpy = vi.fn();
+
+    installHooks(
+      {
+        "map.collect": collectSpy,
+        "map.finished": finishedSpy,
+      },
+      vi.fn(),
+      { ...noBlocklist(), isBlocked },
+    );
+
+    const { status, body } = await postMap({
+      url: "https://redirect.example/start",
+      origin: "api",
+    });
+
+    expect(status).toBe(403);
+    expect(body).toEqual({
+      success: false,
+      code: "UNSUPPORTED_SITE",
+      error: UNSUPPORTED_SITE_MESSAGE,
+      jobId: expect.any(String),
+    });
+    expect(isBlocked).toHaveBeenCalledWith(
+      "https://blocked.example/landing",
+      expect.objectContaining({
+        teamId: "team-map-1",
+        orgId: "org-1",
+        zeroDataRetention: false,
+      }),
+      { origin: "api" },
+    );
+    expect(mocks.crawler.getRobotsTxt).not.toHaveBeenCalled();
+    expect(mocks.crawler.tryGetSitemap).not.toHaveBeenCalled();
+    expect(collectSpy).not.toHaveBeenCalled();
+    expect(finishedSpy).not.toHaveBeenCalled();
+    expect(mocks.billingCharge).not.toHaveBeenCalled();
+  });
+
+  it("checks both the resolved URL and the hostname-rewritten URL against the blocklist", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://blocked.example/exempt",
+    );
+    const isBlocked = vi.fn(
+      (url: string) =>
+        url.includes("blocked.example") && !url.includes("/exempt"),
+    );
+
+    installHooks(undefined, vi.fn(), { ...noBlocklist(), isBlocked });
+
+    await expect(
+      getMapResults({
+        url: "https://redirect.example/private",
+        limit: 5,
+        teamId: "team-map-1",
+        orgId: "org-1",
+        origin: "sdk",
+        flags: null,
+        crawlerOptions: { sitemap: "include" },
+      }),
+    ).rejects.toBeInstanceOf(UnsupportedSiteError);
+
+    expect(isBlocked).toHaveBeenNthCalledWith(
+      1,
+      "https://blocked.example/exempt",
+      expect.objectContaining({ teamId: "team-map-1", orgId: "org-1" }),
+      { origin: "sdk" },
+    );
+    expect(isBlocked).toHaveBeenNthCalledWith(
+      2,
+      "https://blocked.example/private",
+      expect.objectContaining({ teamId: "team-map-1", orgId: "org-1" }),
+      { origin: "sdk" },
+    );
+    expect(mocks.crawler.getRobotsTxt).not.toHaveBeenCalled();
+    expect(mocks.crawler.tryGetSitemap).not.toHaveBeenCalled();
+  });
+
+  it("allows redirects to non-blocked hosts and maps the redirected host", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://target.example/home",
+    );
+    const isBlocked = vi.fn((url: string) => url.includes("blocked.example"));
+    mocks.crawler.tryGetSitemap.mockImplementation(
+      async (cb: (urls: Array<string>) => void) => {
+        cb(["https://target.example/docs/page"]);
+        return 1;
+      },
+    );
+
+    installHooks(undefined, vi.fn(), { ...noBlocklist(), isBlocked });
+
+    const { status, body } = await postMap({
+      url: "https://redirect.example/docs",
+      sitemap: "include",
+    });
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.links).toEqual([{ url: "https://target.example/docs/page" }]);
+    expect(isBlocked).toHaveBeenCalledWith(
+      "https://target.example/home",
+      expect.objectContaining({ teamId: "team-map-1", orgId: "org-1" }),
+      { origin: "api" },
+    );
+    expect(mocks.crawler.getRobotsTxt).toHaveBeenCalledTimes(1);
+    expect(mocks.crawler.tryGetSitemap).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses same-domain redirects when the resolved URL is blocked", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://blocked.example.com/restricted",
+    );
+    const isBlocked = vi.fn((url: string) =>
+      url.includes("blocked.example.com"),
+    );
+
+    installHooks(undefined, vi.fn(), { ...noBlocklist(), isBlocked });
+
+    await expect(
+      getMapResults({
+        url: "https://example.com/start",
+        limit: 5,
+        teamId: "team-map-1",
+        orgId: "org-1",
+        flags: null,
+        crawlerOptions: { sitemap: "include" },
+      }),
+    ).rejects.toBeInstanceOf(UnsupportedSiteError);
+
+    expect(isBlocked).toHaveBeenCalledTimes(1);
+    expect(isBlocked).toHaveBeenCalledWith(
+      "https://blocked.example.com/restricted",
+      expect.objectContaining({ teamId: "team-map-1", orgId: "org-1" }),
+      { origin: null },
+    );
+    expect(mocks.crawler.getRobotsTxt).not.toHaveBeenCalled();
+    expect(mocks.crawler.tryGetSitemap).not.toHaveBeenCalled();
+  });
+
+  it("skips post-redirect blocklist check when resolvedUrl only differs by canonical root slash", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce("https://example.com/");
+    const isBlocked = vi.fn(() => false);
+
+    installHooks(undefined, vi.fn(), { ...noBlocklist(), isBlocked });
+
+    const { status, body } = await postMap({
+      url: "https://example.com",
+      sitemap: "skip",
+    });
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(isBlocked).not.toHaveBeenCalled();
+  });
+
+  describe("subpath exact-host prioritization and shadow/enforce mode", () => {
+    const originalMode = process.env.MAP_SUBPATH_EXACT_HOST_MODE;
+
+    afterEach(() => {
+      if (originalMode === undefined) {
+        delete process.env.MAP_SUBPATH_EXACT_HOST_MODE;
+      } else {
+        process.env.MAP_SUBPATH_EXACT_HOST_MODE = originalMode;
+      }
+    });
+
+    it("prioritizes exact-host URLs before limit slicing and logs shape-only shadow telemetry by default", async () => {
+      delete process.env.MAP_SUBPATH_EXACT_HOST_MODE;
+      installHooks({
+        "map.collect": () => [
+          "https://es.example.com/changes/a",
+          "https://ko.example.com/changes/b",
+          "https://example.com/changes/a",
+          "https://example.com/changes/b",
+        ],
+      });
+
+      const { status, body } = await postMap({
+        url: "https://example.com/changes/",
+        limit: 3,
+        sitemap: "skip",
+      });
+
+      expect(status).toBe(200);
+      expect(body.links).toEqual([
+        { url: "https://example.com/changes/a" },
+        { url: "https://example.com/changes/b" },
+        { url: "https://es.example.com/changes/a" },
+      ]);
+
+      const shadowCalls = mocks.loggerInfo.mock.calls.filter(
+        c => c[0] === "map_subpath_exact_host_shadow",
+      );
+      expect(shadowCalls).toHaveLength(1);
+      expect(shadowCalls[0]?.[1]).toEqual({
+        canonicalLog: "map_subpath_exact_host_shadow",
+        mode: "shadow",
+        total_before_limit: 4,
+        exact_host_before_limit: 2,
+        subdomain_before_limit: 2,
+        returned_count: 3,
+        returned_exact_host_count: 2,
+        returned_subdomain_count: 1,
+        would_return_count: 2,
+        limit: 3,
+        has_search: false,
+      });
+    });
+
+    it("excludes cross-subdomain URLs on implicit subpath maps in enforce mode while honoring explicit includeSubdomains", async () => {
+      process.env.MAP_SUBPATH_EXACT_HOST_MODE = "enforce";
+      const seenIncludeSubdomains: Array<boolean | undefined> = [];
+      installHooks({
+        "map.collect": (_urls, info) => {
+          seenIncludeSubdomains.push(info.includeSubdomains);
+          return [
+            "https://es.example.com/changes/a",
+            "https://example.com/changes/a",
+            "https://ja.example.com/changes/b",
+            "https://example.com/changes/b",
+          ];
+        },
+      });
+
+      const implicit = await postMap({
+        url: "https://example.com/changes/",
+        sitemap: "skip",
+      });
+      expect(implicit.status).toBe(200);
+      expect(implicit.body.links).toEqual([
+        { url: "https://example.com/changes/a" },
+        { url: "https://example.com/changes/b" },
+      ]);
+      expect(seenIncludeSubdomains[0]).toBe(false);
+
+      const explicit = await postMap({
+        url: "https://example.com/changes/",
+        includeSubdomains: true,
+        sitemap: "skip",
+      });
+      expect(explicit.status).toBe(200);
+      expect(explicit.body.links).toEqual([
+        { url: "https://example.com/changes/a" },
+        { url: "https://example.com/changes/b" },
+        { url: "https://es.example.com/changes/a" },
+        { url: "https://ja.example.com/changes/b" },
+      ]);
+      expect(seenIncludeSubdomains[1]).toBe(true);
+
+      const rootUrl = await postMap({
+        url: "https://example.com/",
+        sitemap: "skip",
+      });
+      expect(rootUrl.status).toBe(200);
+      expect(rootUrl.body.links).toEqual([
+        { url: "https://example.com/changes/a" },
+        { url: "https://example.com/changes/b" },
+        { url: "https://es.example.com/changes/a" },
+        { url: "https://ja.example.com/changes/b" },
+      ]);
+      expect(seenIncludeSubdomains[2]).toBe(true);
+    });
+
+    it("does not emit shadow telemetry when mode is off or includeSubdomains is explicit", async () => {
+      process.env.MAP_SUBPATH_EXACT_HOST_MODE = "shadow";
+      installHooks({
+        "map.collect": () => [
+          "https://es.example.com/changes/a",
+          "https://example.com/changes/a",
+        ],
+      });
+
+      await postMap({
+        url: "https://example.com/changes/",
+        includeSubdomains: true,
+        sitemap: "skip",
+      });
+
+      process.env.MAP_SUBPATH_EXACT_HOST_MODE = "off";
+      await postMap({
+        url: "https://example.com/changes/",
+        sitemap: "skip",
+      });
+
+      const shadowCalls = mocks.loggerInfo.mock.calls.filter(
+        c => c[0] === "map_subpath_exact_host_shadow",
+      );
+      expect(shadowCalls).toHaveLength(0);
+    });
+
+    it("logs shadow telemetry and enforces subpath scoping without map.collect hooks", async () => {
+      mocks.crawler.tryGetSitemap.mockImplementation(
+        async (cb: (urls: Array<string>) => void) => {
+          cb([
+            "https://es.example.com/changes/a",
+            "https://example.com/changes/a",
+          ]);
+          return 2;
+        },
+      );
+
+      delete process.env.MAP_SUBPATH_EXACT_HOST_MODE;
+      const shadowRes = await getMapResults({
+        url: "https://example.com/changes/",
+        limit: 5,
+        teamId: "team-map-1",
+        flags: null,
+        crawlerOptions: { sitemap: "include" },
+      });
+
+      expect(shadowRes.mapResults).toEqual([
+        { url: "https://example.com/changes/a" },
+        { url: "https://es.example.com/changes/a" },
+      ]);
+      const shadowCalls = mocks.loggerInfo.mock.calls.filter(
+        c => c[0] === "map_subpath_exact_host_shadow",
+      );
+      expect(shadowCalls).toHaveLength(1);
+
+      process.env.MAP_SUBPATH_EXACT_HOST_MODE = "enforce";
+      const enforceRes = await getMapResults({
+        url: "https://example.com/changes/",
+        limit: 5,
+        teamId: "team-map-1",
+        flags: null,
+        crawlerOptions: { sitemap: "include" },
+      });
+
+      expect(enforceRes.mapResults).toEqual([
+        { url: "https://example.com/changes/a" },
+      ]);
+    });
+
+    it("prioritizes matching exact-host URLs ahead of higher-scoring subdomains on searched maps without burying subdomain matches behind non-matches", async () => {
+      process.env.MAP_SUBPATH_EXACT_HOST_MODE = "off";
+      installHooks({
+        "map.collect": () => [
+          "https://v8.example.com/changes/v8-hook",
+          "https://example.com/changes/hook",
+          "https://example.com/changes/unrelated",
+          "https://blog.example.com/changes/blog-only",
+        ],
+      });
+
+      const searched = await postMap({
+        url: "https://example.com/changes/",
+        search: "v8 hook",
+        limit: 2,
+        sitemap: "skip",
+      });
+
+      expect(searched.status).toBe(200);
+      expect(searched.body.links).toEqual([
+        { url: "https://example.com/changes/hook" },
+        { url: "https://v8.example.com/changes/v8-hook" },
+      ]);
+
+      const subdomainOnlyMatch = await postMap({
+        url: "https://example.com/changes/",
+        search: "blog-only",
+        limit: 2,
+        sitemap: "skip",
+      });
+
+      expect(subdomainOnlyMatch.status).toBe(200);
+      expect(subdomainOnlyMatch.body.links).toEqual([
+        { url: "https://blog.example.com/changes/blog-only" },
+        { url: "https://example.com/changes/hook" },
+      ]);
+    });
+
+    it("warns and logs ignoredCrawlOptions when crawl-only options are passed to /v2/map", async () => {
+      let ignoredCrawlOptions: ReadonlyArray<string> | undefined;
+      installHooks({
+        "map.finished": event => {
+          ignoredCrawlOptions = event.options?.ignoredCrawlOptions;
+        },
+      });
+
+      const res = await postMap({
+        url: "https://example.com/some/path",
+        sitemap: "skip",
+        includePaths: ["^/blog/.*"],
+        delay: 1,
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.warning).toEqual(
+        expect.stringContaining(
+          "have no effect on /map, so remove them from the request: includePaths, delay.",
+        ),
+      );
+      expect(res.body.warning).toEqual(expect.stringContaining("base domain"));
+      expect(ignoredCrawlOptions).toEqual(["includePaths", "delay"]);
+
+      ignoredCrawlOptions = undefined;
+      const clean = await postMap({
+        url: "https://example.com",
+        sitemap: "skip",
+      });
+      expect(clean.status).toBe(200);
+      expect(clean.body.warning).toBeUndefined();
+      expect(ignoredCrawlOptions).toBeUndefined();
+
+      ignoredCrawlOptions = undefined;
+      let capturedParsedFallback: unknown;
+      const parsedApp = express();
+      parsedApp.use(express.json());
+      parsedApp.post(
+        "/v2/map",
+        async (req, res: Response<MapResponse | ResponsePayload>) => {
+          const originalJson = res.json.bind(res);
+          res.json = (payload: MapResponse | ResponsePayload) => {
+            capturedParsedFallback = payload;
+            originalJson(payload);
+            return res;
+          };
+          const authedReq = Object.assign(req, {
+            auth: { team_id: "team-map-1" },
+            ctx: { teamId: "team-map-1", zeroDataRetention: false },
+          });
+          await mapController(authedReq, res);
+        },
+      );
+      const parsedRes = await request(parsedApp).post("/v2/map").send({
+        url: "https://example.com",
+        origin: "api",
+        integration: null,
+        includeSubdomains: true,
+        ignoreQueryParameters: true,
+        sitemap: "skip",
+        limit: 5000,
+        filterByPath: true,
+        includePaths: [],
+        excludePaths: [],
+        regexOnFullURL: false,
+        deduplicateSimilarURLs: true,
+        ignoreRobotsTxt: false,
+        allowExternalLinks: false,
+        allowSubdomains: false,
+      });
+      expect(parsedRes.status).toBe(200);
+      expect(
+        jsonRecordSchema.parse(capturedParsedFallback).warning,
+      ).toBeUndefined();
+      expect(ignoredCrawlOptions).toBeUndefined();
+    });
+
+    it("getIgnoredMapCrawlOptions handles non-objects, undefined values, prototype properties, and excludes robotsUserAgent", () => {
+      expect(getIgnoredMapCrawlOptions(null)).toBeUndefined();
+      expect(getIgnoredMapCrawlOptions(undefined)).toBeUndefined();
+      expect(getIgnoredMapCrawlOptions("string")).toBeUndefined();
+      expect(getIgnoredMapCrawlOptions(["includePaths"])).toBeUndefined();
+      expect(
+        getIgnoredMapCrawlOptions({
+          includePaths: undefined,
+          robotsUserAgent: "CustomBot/1.0",
+        }),
+      ).toBeUndefined();
+
+      const inherited: unknown = Object.create({
+        includePaths: ["^/blog/.*"],
+        delay: 1,
+      });
+      expect(getIgnoredMapCrawlOptions(inherited)).toBeUndefined();
+
+      expect(
+        getIgnoredMapCrawlOptions({
+          includePaths: ["^/blog/.*"],
+          robotsUserAgent: "CustomBot/1.0",
+          delay: 1,
+        }),
+      ).toEqual(["includePaths", "delay"]);
+    });
   });
 });

@@ -12,7 +12,7 @@ import { createService, replaceService } from "../service/service";
 // Mirrors how src/index.ts mounts the handler: after the routers, as the
 // terminal error middleware.
 function appUnderTest(
-  team?: { team_id: string },
+  team: { team_id: string } | null = { team_id: "team-test" },
   ctx?: Partial<RequestContext>,
 ) {
   const app = express();
@@ -198,6 +198,16 @@ describe("unhandledErrorHandler", () => {
     const spans = await exportedSpans();
     expect(spans).toHaveLength(1);
     expect(spans[0].attributes["team.id"]).toBe("team-plain");
+  });
+
+  it("records nothing for a request that failed before it had a context", async () => {
+    const response = await request(appUnderTest(null))
+      .post("/v2/boom")
+      .send({});
+
+    expect(response.status).toBe(500);
+    expect(response.body.code).toBe("UNKNOWN_ERROR");
+    expect(await exportedSpans()).toHaveLength(0);
   });
 
   it("keeps answering 400 for malformed JSON without recording anything", async () => {

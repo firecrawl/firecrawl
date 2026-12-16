@@ -91,7 +91,8 @@ export function markRouteUnmatched(req: Request): void {
   Reflect.set(req, UNMATCHED_FLAG, true);
 }
 
-export function getRoutePattern(req: Request): string {
+/** The matched route pattern, or undefined when no route has matched yet. Never the request path. */
+export function getMatchedRoutePattern(req: Request): string | undefined {
   const route = routeWithPathSchema.safeParse(req.route);
   if (route.success) {
     return String(route.data.path);
@@ -99,5 +100,12 @@ export function getRoutePattern(req: Request): string {
   if (UNMATCHED_FLAG in req && req[UNMATCHED_FLAG] === true) {
     return UNMATCHED_ROUTE;
   }
-  return redactAdminKey(req.path).replaceAll(UUID_REGEX, ":id");
+  return undefined;
+}
+
+export function getRoutePattern(req: Request): string {
+  return (
+    getMatchedRoutePattern(req) ??
+    redactAdminKey(req.path).replaceAll(UUID_REGEX, ":id")
+  );
 }

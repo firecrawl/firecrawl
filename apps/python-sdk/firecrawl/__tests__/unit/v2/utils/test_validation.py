@@ -85,10 +85,14 @@ class TestValidateScrapeOptions:
         result = validate_scrape_options(options)
         assert result == options
 
-        # Test with very large wait_for
-        options = ScrapeOptions(wait_for=999999)
+        # Test with maximum valid wait_for (60000 ms)
+        options = ScrapeOptions(wait_for=60000)
         result = validate_scrape_options(options)
         assert result == options
+
+        # Test with wait_for above API maximum
+        with pytest.raises(ValueError, match="at most 60000"):
+            validate_scrape_options(ScrapeOptions(wait_for=999999))
 
 
 class TestPrepareScrapeOptions:
@@ -387,6 +391,162 @@ class TestPrepareScrapeOptions:
         assert "store_in_cache" not in result
         assert "max_age" not in result 
 
+    def test_prepare_screenshot_extended_options(self):
+        """Test screenshot selector, clip, format, and settle_animations normalization."""
+        from firecrawl.v2.types import ScreenshotAction, ScreenshotClip, ScreenshotFormat
+
+        options = ScrapeOptions(
+            formats=[
+                ScreenshotFormat(
+                    selector="#hero",
+                    format="webp",
+                    quality=80,
+                    settle_animations=False,
+                ),
+            ],
+            actions=[
+                ScreenshotAction(
+                    clip=ScreenshotClip(x=10, y=20, width=640, height=480),
+                    format="jpeg",
+                    quality=85,
+                    settle_animations=True,
+                ),
+            ],
+        )
+
+        result = prepare_scrape_options(options)
+        assert result["formats"] == [
+            {
+                "type": "screenshot",
+                "selector": "#hero",
+                "format": "webp",
+                "quality": 80,
+                "settleAnimations": False,
+            }
+        ]
+        assert result["actions"] == [
+            {
+                "type": "screenshot",
+                "clip": {"x": 10, "y": 20, "width": 640, "height": 480},
+                "format": "jpeg",
+                "quality": 85,
+                "settleAnimations": True,
+            }
+        ]
+
+    def test_prepare_screenshot_raw_dicts_omit_none(self):
+        """Test raw dict screenshot format/action normalization and None omission."""
+        options = ScrapeOptions(
+            formats=[
+                {
+                    "type": "screenshot",
+                    "full_page": None,
+                    "selector": ".card",
+                    "format": "webp",
+                    "settle_animations": False,
+                },
+            ],
+            actions=[
+                {
+                    "type": "screenshot",
+                    "clip": {"x": 0, "y": 50, "width": 300, "height": 200},
+                    "settle_animations": None,
+                    "format": "png",
+                },
+            ],
+        )
+
+        result = prepare_scrape_options(options)
+        assert result["formats"] == [
+            {
+                "type": "screenshot",
+                "selector": ".card",
+                "format": "webp",
+                "settleAnimations": False,
+            }
+        ]
+        assert result["actions"] == [
+            {
+                "type": "screenshot",
+                "clip": {"x": 0, "y": 50, "width": 300, "height": 200},
+                "format": "png",
+            }
+        ]
+
+    def test_prepare_screenshot_validation_rejects_invalid_options(self):
+        """Test Python SDK enforces API screenshot conflicts, quality, selector, and clip caps."""
+        with pytest.raises(ValueError, match="selector"):
+            prepare_scrape_options(
+                ScrapeOptions(formats=[{"type": "screenshot", "full_page": True, "selector": "#hero"}])
+            )
+        with pytest.raises(ValueError, match="clip"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[
+                        {
+                            "type": "screenshot",
+                            "full_page": True,
+                            "clip": {"x": 0, "y": 0, "width": 100, "height": 100},
+                        }
+                    ]
+                )
+            )
+        with pytest.raises(ValueError, match="clip"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    actions=[
+                        {
+                            "type": "screenshot",
+                            "selector": "#hero",
+                            "clip": {"x": 0, "y": 0, "width": 100, "height": 100},
+                        }
+                    ]
+                )
+            )
+        with pytest.raises(ValueError, match="quality"):
+            prepare_scrape_options(
+                ScrapeOptions(formats=[{"type": "screenshot", "quality": 0}])
+            )
+        with pytest.raises(ValueError, match="2048"):
+            prepare_scrape_options(
+                ScrapeOptions(formats=[{"type": "screenshot", "selector": "a" * 2049}])
+            )
+        with pytest.raises(ValueError, match="40 megapixels"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[
+                        {
+                            "type": "screenshot",
+                            "clip": {"x": 0, "y": 0, "width": 10000, "height": 4001},
+                        }
+                    ]
+                )
+            )
+        with pytest.raises(ValueError, match="16383"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[
+                        {
+                            "type": "screenshot",
+                            "format": "webp",
+                            "clip": {"x": 0, "y": 0, "width": 16384, "height": 100},
+                        }
+                    ]
+                )
+            )
+        with pytest.raises(ValueError, match="settleAnimations"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[{"type": "screenshot", "settle_animations": "false"}]
+                )
+            )
+        with pytest.raises(ValueError, match="fullPage"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[{"type": "screenshot", "full_page": "true"}]
+                )
+            )
+
     def test_prepare_parsers_max_pages_dict(self):
         """Ensure parser dicts convert max_pages to maxPages."""
         options = ScrapeOptions(
@@ -455,3 +615,113 @@ class TestPrepareScrapeOptions:
         assert result["minAge"] == 1000
         assert "min_age" not in result
         assert result["maxAge"] == 5000
+
+    def test_prepare_network_format_and_document_parsing(self):
+        """network format validates urls and Document parses network responses."""
+        from firecrawl.v2.types import Document, NetworkFormat
+
+        options = ScrapeOptions(
+            formats=[
+                "markdown",
+                NetworkFormat(urls=["https://api.example.com/v1/*"]),
+            ]
+        )
+        result = prepare_scrape_options(options)
+        assert result["formats"] == [
+            "markdown",
+            {"type": "network", "urls": ["https://api.example.com/v1/*"]},
+        ]
+
+        with pytest.raises(ValueError):
+            ScrapeOptions(formats=["network"])
+
+        with pytest.raises(ValueError, match="network format must be an object"):
+            prepare_scrape_options(ScrapeOptions.model_construct(formats=["network"]))
+
+        with pytest.raises(ValueError, match="1 to 10"):
+            prepare_scrape_options(
+                ScrapeOptions(formats=[{"type": "network", "urls": []}])
+            )
+
+        with pytest.raises(ValueError):
+            NetworkFormat(urls=[])
+
+        with pytest.raises(ValueError, match="full URL glob"):
+            NetworkFormat(urls=["https*://api.example.com/*"])
+
+        with pytest.raises(ValueError, match="full URL glob"):
+            prepare_scrape_options(
+                ScrapeOptions(formats=[{"type": "network", "urls": ["/relative/*"]}])
+            )
+
+        with pytest.raises(ValueError, match="full URL glob"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[
+                        {"type": "network", "urls": ["https://example.com/a\u0085b"]}
+                    ]
+                )
+            )
+
+        with pytest.raises(ValueError, match="only specify one network format"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[
+                        NetworkFormat(urls=["https://api.example.com/a*"]),
+                        NetworkFormat(urls=["https://api.example.com/b*"]),
+                    ]
+                )
+            )
+
+        with pytest.raises(ValueError, match="network format cannot be combined with rawBase64"):
+            prepare_scrape_options(
+                ScrapeOptions(
+                    formats=[
+                        {"type": "rawBase64"},
+                        {"type": "network", "urls": ["https://api.example.com/*"]},
+                    ]
+                )
+            )
+
+        from firecrawl.v2.types import SearchRequest
+        from firecrawl.v2.methods.search import _validate_search_request
+        from firecrawl.v2.methods.aio.search import (
+            _validate_search_request as _validate_async_search_request,
+        )
+
+        search_req_with_network = SearchRequest(
+            query="example",
+            scrape_options=ScrapeOptions(
+                formats=[NetworkFormat(urls=["https://api.example.com/*"])]
+            ),
+        )
+        with pytest.raises(ValueError, match="network format is not supported for search"):
+            _validate_search_request(search_req_with_network)
+        with pytest.raises(ValueError, match="network format is not supported for search"):
+            _validate_async_search_request(search_req_with_network)
+
+        doc = Document.model_validate(
+            {
+                "markdown": "# Hello",
+                "network": [
+                    {
+                        "url": "https://api.example.com/v1/items?page=1",
+                        "status": 200,
+                        "contentType": "application/json",
+                        "body": '{"ok":true}',
+                        "encoding": "utf8",
+                    }
+                ],
+            }
+        )
+        assert doc.network is not None
+        assert len(doc.network) == 1
+        assert doc.network[0].content_type == "application/json"
+        assert doc.network[0].encoding == "utf8"
+
+        from firecrawl.v2.methods.parse import _validate_parse_options_payload
+
+        with pytest.raises(ValueError, match="Parse uploads do not support network output"):
+            _validate_parse_options_payload(
+                {"formats": [{"type": "network", "urls": ["https://api.example.com/*"]}]}
+            )

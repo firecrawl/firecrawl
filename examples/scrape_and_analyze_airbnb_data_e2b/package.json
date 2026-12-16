@@ -11,16 +11,19 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "@types/node": "^20.12.12",
-    "prettier": "3.2.5",
-    "tsx": "^4.7.3",
-    "typescript": "^5.4.5"
+    "@types/node": "^20.19.43",
+    "prettier": "3.10.3",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.20.7",
     "@e2b/code-interpreter": "^0.0.2",
-    "firecrawl": "^4.45.0",
+    "firecrawl": "^4.60.0",
     "buffer": "^6.0.3",
-    "dotenv": "^16.4.5"
+    "dotenv": "^16.6.1"
+  },
+  "overrides": {
+    "axios": "1.22.0"
   }
 }

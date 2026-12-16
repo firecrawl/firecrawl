@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { config } from "./config";
-import { shutdownTracing } from "./otel";
+import { shutdownLogs, shutdownTracing } from "./otel";
 import type {
   Express,
   NextFunction,
@@ -301,7 +301,7 @@ async function startServer(port = DEFAULT_PORT) {
     try {
       await runProcessStop("api");
     } finally {
-      await shutdownTracing();
+      await Promise.all([shutdownTracing(), shutdownLogs()]);
     }
     logger.info("NUQ shutdown complete");
     process.exit(0);

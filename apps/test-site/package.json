@@ -13,14 +13,14 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/mdx": "^7.0.3",
-    "@astrojs/rss": "^4.0.19",
-    "@astrojs/sitemap": "^3.7.2",
-    "astro": "7.4.12",
+    "@astrojs/mdx": "^7.0.8",
+    "@astrojs/rss": "^4.0.20",
+    "@astrojs/sitemap": "^3.7.8",
+    "astro": "7.5.1",
     "sharp": "^0.35.4"
   },
   "devDependencies": {
-    "prettier": "^3.8.1",
+    "prettier": "^3.10.3",
     "prettier-plugin-astro": "^0.14.1"
   },
   "packageManager": "pnpm@11.4.0"

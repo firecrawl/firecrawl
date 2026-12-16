@@ -210,8 +210,58 @@ describe("Scrape tests", () => {
 
     expect(response.images).toBeDefined();
     expect(response.images?.length).toBeGreaterThan(0);
+    expect(response.imageDetails).toBeUndefined();
     // Firecrawl website should have at least the logo
     expect(response.images?.some(img => img.includes("firecrawl"))).toBe(true);
+  });
+
+  concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
+    "enriched images format returns imageDetails with dimensions, classification, and visual dedupe",
+    async () => {
+      const response = await scrape(
+        {
+          url: `${base}/blog`,
+          formats: [
+            {
+              type: "images",
+              detailed: true,
+              enrich: ["dimensions", "classification"],
+              dedupe: "visual",
+            },
+          ],
+        },
+        identity,
+      );
+
+      expect(response.images).toBeDefined();
+      expect(response.images?.length).toBeGreaterThan(0);
+      expect(response.imageDetails).toBeDefined();
+      expect(response.imageDetails?.length).toBe(response.images?.length);
+      for (const detail of response.imageDetails ?? []) {
+        expect(typeof detail.url).toBe("string");
+        expect(detail.alt === null || typeof detail.alt === "string").toBe(
+          true,
+        );
+        expect(typeof detail.classification).toBe("string");
+      }
+      expect(
+        response.imageDetails?.some(
+          d => typeof d.width === "number" && typeof d.height === "number",
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.concurrent("images format rejects enrich: ['file'] when zeroDataRetention is true", async () => {
+    const raw = await scrapeRaw(
+      {
+        url: "https://example.com",
+        zeroDataRetention: true,
+        formats: [{ type: "images", enrich: ["file"] }],
+      },
+      identity,
+    );
+    expect(raw.statusCode).toBe(400);
   });
 
   concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
@@ -1962,6 +2012,108 @@ describe("Attribute formats", () => {
       expect(Array.isArray(response.attributes)).toBe(true);
       expect(response.attributes!.length).toBe(1);
       expect(response.attributes![0].values).toEqual([]);
+    },
+    scrapeTimeout,
+  );
+
+  concurrentIf(TEST_PRODUCTION || HAS_PROXY)(
+    "should extract structured data with declarative parse rules",
+    async () => {
+      const response = await scrape(
+        {
+          url: "https://news.ycombinator.com",
+          formats: [
+            {
+              type: "parse",
+              rules: {
+                stories: {
+                  selector: ".athing",
+                  type: "list",
+                  output: {
+                    id: ":scope@id",
+                    title: ".titleline > a",
+                    url: ".titleline > a@href",
+                    missingField: ".does-not-exist",
+                  },
+                },
+                unmatchedList: {
+                  selector: ".nonexistent-list-item",
+                  type: "list",
+                },
+                unmatchedItem: ".nonexistent-heading",
+              },
+            },
+          ],
+        },
+        identity,
+      );
+
+      expect(response.parsed).toBeDefined();
+      expect(response.parsed!.unmatchedList).toEqual([]);
+      expect(response.parsed!.unmatchedItem).toBeNull();
+      const stories = response.parsed!.stories;
+      expect(Array.isArray(stories)).toBe(true);
+      if (Array.isArray(stories)) {
+        expect(stories.length).toBeGreaterThan(0);
+        expect(stories[0]).toEqual({
+          id: expect.any(String),
+          title: expect.any(String),
+          url: expect.any(String),
+          missingField: null,
+        });
+      }
+    },
+    scrapeTimeout,
+  );
+
+  concurrentIf(TEST_PRODUCTION || HAS_PROXY)(
+    "should extract emails, phoneNumbers, and links with includeText",
+    async () => {
+      const response = await scrape(
+        {
+          url: "https://news.ycombinator.com",
+          formats: [
+            "emails",
+            "phoneNumbers",
+            { type: "links", includeText: true },
+          ],
+        },
+        identity,
+      );
+
+      expect(Array.isArray(response.emails)).toBe(true);
+      expect(Array.isArray(response.phoneNumbers)).toBe(true);
+      expect(Array.isArray(response.links)).toBe(true);
+      expect(response.links!.length).toBeGreaterThan(0);
+      expect(Array.isArray(response.linksWithText)).toBe(true);
+      expect(response.linksWithText!.length).toBe(response.links!.length);
+      expect(response.linksWithText![0]).toEqual({
+        url: response.links![0],
+        text: expect.any(String),
+      });
+    },
+    scrapeTimeout,
+  );
+
+  concurrentIf(TEST_PRODUCTION || ALLOW_TEST_SUITE_WEBSITE)(
+    "should reject invalid parse rules with 400",
+    async () => {
+      const response = await scrapeRaw(
+        {
+          url: "https://httpbin.org/html",
+          formats: [
+            {
+              type: "parse",
+              rules: {
+                bad: "div[[[",
+              },
+            },
+          ],
+        },
+        identity,
+      );
+
+      expect(response.statusCode).toBe(400);
     },
     scrapeTimeout,
   );

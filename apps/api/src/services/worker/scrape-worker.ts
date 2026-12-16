@@ -58,7 +58,7 @@ import { normalizeUrlOnlyHostname } from "../../lib/canonical-url";
 
 import type { WebCrawler } from "../../scraper/WebScraper/crawler";
 import { DenialReason } from "../../scraper/WebScraper/crawler";
-import { getCrawlScope } from "../../lib/crawl-scope";
+import { getCrawlScope, stripNonRouteHash } from "../../lib/crawl-scope";
 import type { Logger } from "winston";
 import {
   CrawlDenialError,
@@ -203,6 +203,35 @@ function enrichContextWithTeam(
     enriched.rateLimitMultiplier = team.rateLimitMultiplier;
   }
   return enriched;
+}
+
+/** Child scrapes of a crawl run at least as restricted as its crawler. */
+function withCrawlerRestrictions(
+  data: ScrapeJobSingleUrls,
+  crawler: WebCrawler,
+): ScrapeJobSingleUrls {
+  const zeroDataRetention =
+    data.zeroDataRetention === true ||
+    data.ctx?.zeroDataRetention === true ||
+    data.internalOptions?.zeroDataRetention === true ||
+    crawler.zeroDataRetention === true;
+  const out: ScrapeJobSingleUrls = { ...data, zeroDataRetention };
+  if (data.ctx) {
+    out.ctx = { ...data.ctx, zeroDataRetention };
+    if (crawler.lockdown) {
+      out.ctx.lockdown = true;
+    }
+  }
+  if (data.internalOptions) {
+    out.internalOptions = { ...data.internalOptions, zeroDataRetention };
+  }
+  if (crawler.lockdown) {
+    const scrapeOptions: ScrapeJobSingleUrls["scrapeOptions"] & {
+      lockdown?: boolean;
+    } = { ...data.scrapeOptions, lockdown: true };
+    out.scrapeOptions = scrapeOptions;
+  }
+  return out;
 }
 
 type CrawlLinksHookInfo = {
@@ -397,19 +426,22 @@ async function processJob(
 
       // Discovered, sitemap and index URLs pass filterLinks before they are
       // queued. The start URL is not, so check it here, before it is fetched.
+      const sourceTeam =
+        sc && job.data.isCrawlSourceScrape
+          ? await installedService()?.modules.auth.lookupTeam?.(
+              job.data.team_id,
+            )
+          : undefined;
       if (
         sc &&
         job.data.isCrawlSourceScrape &&
         !crawlToCrawler(
           job.data.crawl_id,
           sc,
-          (
-            await installedService()?.modules.auth.lookupTeam?.(
-              job.data.team_id,
-            )
-          )?.flags ??
-            ctx.flags ??
-            null,
+          sourceTeam?.flags ?? ctx.flags ?? null,
+          undefined,
+          undefined,
+          sourceTeam?.dataPolicy,
         ).isRobotsAllowed(job.data.url)
       ) {
         throw new CrawlDenialError(DenialReason.ROBOTS_TXT, {
@@ -553,20 +585,16 @@ async function processJob(
         if (!sc) {
           throw new Error("Crawl not found");
         }
-        const teamFlags =
-          (
-            await installedService()?.modules.auth.lookupTeam?.(
-              job.data.team_id,
-            )
-          )?.flags ??
-          ctx.flags ??
-          null;
+        const team = await installedService()?.modules.auth.lookupTeam?.(
+          job.data.team_id,
+        );
         crawler = crawlToCrawler(
           job.data.crawl_id,
           sc,
-          teamFlags,
+          team?.flags ?? ctx.flags ?? null,
           sc.originUrl,
           job.data.crawlerOptions,
+          team?.dataPolicy,
         );
       }
 
@@ -578,16 +606,17 @@ async function processJob(
         normalizeURL(doc.metadata.url, sc) !==
           normalizeURL(doc.metadata.sourceURL, sc)
       ) {
+        const redirectedUrl = stripNonRouteHash(doc.metadata.url);
         // The engine has already followed the redirect, so this can only
         // keep a disallowed target out of the crawl.
-        if (!crawler.isRobotsAllowed(doc.metadata.url)) {
+        if (!crawler.isRobotsAllowed(redirectedUrl)) {
           throw new CrawlDenialError(DenialReason.ROBOTS_TXT, {
-            robotsBlockedUrl: doc.metadata.url,
+            robotsBlockedUrl: redirectedUrl,
           });
         }
 
         const filterResult = await crawler.filterURL(
-          doc.metadata.url,
+          redirectedUrl,
           doc.metadata.sourceURL,
         );
         if (!filterResult.allowed && !job.data.isCrawlSourceScrape) {
@@ -639,6 +668,11 @@ async function processJob(
       }
 
       if (crawler && sc) {
+        const linkZeroDataRetention =
+          ctx.zeroDataRetention || crawler.zeroDataRetention === true;
+        const linkLogger = linkZeroDataRetention
+          ? logger.child({ zeroDataRetention: true })
+          : logger;
         if (!sc.cancelled) {
           const scCrawlerOptions = getStoredCrawlerOptions(sc);
           const baseUrl =
@@ -659,7 +693,7 @@ async function processJob(
               Infinity,
               maxDepth,
             );
-            logger.debug("Discovered " + links.links.length + " links...", {
+            linkLogger.debug("Discovered links", {
               linksLength: links.links.length,
             });
 
@@ -671,6 +705,7 @@ async function processJob(
                 crawlId: job.data.crawl_id,
                 ctx: {
                   ...ctx,
+                  zeroDataRetention: linkZeroDataRetention,
                   orgId: ctx.orgId ?? crawlContext(sc).orgId,
                 },
                 from: baseUrl,
@@ -699,7 +734,15 @@ async function processJob(
               if (remainingLimit <= 0) {
                 break;
               }
-              if (await lockURL(job.data.crawl_id, sc, link)) {
+              if (
+                await lockURL(
+                  job.data.crawl_id,
+                  sc,
+                  link,
+                  linkLogger,
+                  linkZeroDataRetention,
+                )
+              ) {
                 remainingLimit--;
                 const jobPriority =
                   discoveredJobPriority ??
@@ -707,14 +750,14 @@ async function processJob(
                     discoveredPriorityCtx,
                     job.data.crawl_id ? 20 : 10,
                     error => {
-                      logger.error("Failed to determine job priority", {
+                      linkLogger.error("Failed to determine job priority", {
                         error,
                       });
                     },
                   ));
                 const jobId = uuidv7();
 
-                logger.debug(
+                linkLogger.debug(
                   "Determined job priority " +
                     jobPriority +
                     " for URL " +
@@ -723,43 +766,46 @@ async function processJob(
                 );
 
                 await addScrapeJob(
-                  {
-                    url: link,
-                    mode: "single_urls",
-                    ctx: job.data.ctx,
-                    team_id: sc.team_id,
-                    scrapeOptions: getV2RequestSchemas().scrapeOptions.parse(
-                      sc.scrapeOptions,
-                    ),
-                    internalOptions: sc.internalOptions,
-                    crawlerOptions: {
-                      ...scCrawlerOptions,
-                      currentDiscoveryDepth:
-                        (job.data.crawlerOptions?.currentDiscoveryDepth ?? 0) +
-                        1,
+                  withCrawlerRestrictions(
+                    {
+                      url: link,
+                      mode: "single_urls" as const,
+                      ctx: job.data.ctx,
+                      team_id: sc.team_id,
+                      scrapeOptions: getV2RequestSchemas().scrapeOptions.parse(
+                        sc.scrapeOptions,
+                      ),
+                      internalOptions: sc.internalOptions,
+                      crawlerOptions: {
+                        ...scCrawlerOptions,
+                        currentDiscoveryDepth:
+                          (job.data.crawlerOptions?.currentDiscoveryDepth ??
+                            0) + 1,
+                      },
+                      origin: job.data.origin,
+                      integration: job.data.integration,
+                      crawl_id: job.data.crawl_id,
+                      requestId: job.data.requestId,
+                      billing: job.data.billing,
+                      webhook: job.data.webhook,
+                      v1: job.data.v1,
+                      zeroDataRetention: job.data.zeroDataRetention,
+                      apiKeyId: job.data.apiKeyId,
+                      monitoring: job.data.monitoring
+                        ? {
+                            ...job.data.monitoring,
+                            source: "discovered" as const,
+                          }
+                        : undefined,
                     },
-                    origin: job.data.origin,
-                    integration: job.data.integration,
-                    crawl_id: job.data.crawl_id,
-                    requestId: job.data.requestId,
-                    billing: job.data.billing,
-                    webhook: job.data.webhook,
-                    v1: job.data.v1,
-                    zeroDataRetention: job.data.zeroDataRetention,
-                    apiKeyId: job.data.apiKeyId,
-                    monitoring: job.data.monitoring
-                      ? {
-                          ...job.data.monitoring,
-                          source: "discovered" as const,
-                        }
-                      : undefined,
-                  },
+                    crawler,
+                  ),
                   jobId,
                   jobPriority,
                 );
 
-                await addCrawlJob(job.data.crawl_id, jobId, logger);
-                logger.debug("Added job for URL " + JSON.stringify(link), {
+                await addCrawlJob(job.data.crawl_id, jobId, linkLogger);
+                linkLogger.debug("Added job for URL " + JSON.stringify(link), {
                   jobPriority,
                   url: link,
                   newJobId: jobId,
@@ -775,8 +821,9 @@ async function processJob(
 
           // Only run check after adding new jobs for discovery - mogery
           if (job.data.isCrawlSourceScrape) {
-            const sourceUrl =
-              doc.metadata.url ?? doc.metadata.sourceURL ?? job.data.url;
+            const sourceUrl = stripNonRouteHash(
+              doc.metadata.url ?? doc.metadata.sourceURL ?? job.data.url,
+            );
             const filterResult = await crawler.filterLinks(
               [sourceUrl],
               1,
@@ -1305,6 +1352,7 @@ async function addKickoffSitemapJob(
   sitemapUrl: string,
   sourceJob: NuQJob<ScrapeJobKickoff | ScrapeJobKickoffSitemap>,
   sc: StoredCrawl,
+  crawler: WebCrawler,
   logger: Logger,
 ) {
   // TEMP: max 20 sitemaps per crawl
@@ -1329,14 +1377,19 @@ async function addKickoffSitemapJob(
     return;
   }
 
+  const zeroDataRetention =
+    sourceJob.data.zeroDataRetention ||
+    (sc.zeroDataRetention ?? false) ||
+    crawler.zeroDataRetention === true;
   const jobId = uuidv7();
   await _addScrapeJobToBullMQ(
     {
       mode: "kickoff_sitemap" as const,
-      ctx: sourceJob.data.ctx,
+      ctx: sourceJob.data.ctx
+        ? { ...sourceJob.data.ctx, zeroDataRetention }
+        : undefined,
       team_id: sourceJob.data.team_id,
-      zeroDataRetention:
-        sourceJob.data.zeroDataRetention || (sc.zeroDataRetention ?? false),
+      zeroDataRetention,
       sitemapUrl,
       origin: sourceJob.data.origin,
       integration: sourceJob.data.integration,
@@ -1389,37 +1442,55 @@ async function processKickoffJob(
       job.data.crawl_id,
       sc,
       team?.flags ?? ctx.flags ?? null,
+      undefined,
+      undefined,
+      team?.dataPolicy,
     );
 
     logger.debug("Locking URL...");
-    await lockURL(job.data.crawl_id, sc, job.data.url);
+    const kickoffZeroDataRetention =
+      ctx.zeroDataRetention || crawler.zeroDataRetention === true;
+    const kickoffHookCtx: RequestContext =
+      kickoffZeroDataRetention && !ctx.zeroDataRetention
+        ? { ...ctx, zeroDataRetention: true }
+        : ctx;
+    await lockURL(
+      job.data.crawl_id,
+      sc,
+      job.data.url,
+      logger,
+      kickoffZeroDataRetention,
+    );
     const jobId = uuidv7();
     logger.debug("Adding scrape job to Redis...", { jobId });
     await addScrapeJob(
-      {
-        url: job.data.url,
-        mode: "single_urls",
-        ctx: job.data.ctx,
-        team_id: job.data.team_id,
-        crawlerOptions: job.data.crawlerOptions,
-        scrapeOptions: getV2RequestSchemas().scrapeOptions.parse(
-          job.data.scrapeOptions,
-        ),
-        internalOptions: sc.internalOptions,
-        origin: job.data.origin,
-        integration: job.data.integration,
-        crawl_id: job.data.crawl_id,
-        requestId: job.data.requestId,
-        billing: job.data.billing,
-        webhook: job.data.webhook,
-        v1: job.data.v1,
-        isCrawlSourceScrape: true,
-        zeroDataRetention: job.data.zeroDataRetention,
-        apiKeyId: job.data.apiKeyId,
-        monitoring: job.data.monitoring
-          ? { ...job.data.monitoring, source: "discovered" as const }
-          : undefined,
-      },
+      withCrawlerRestrictions(
+        {
+          url: job.data.url,
+          mode: "single_urls" as const,
+          ctx: job.data.ctx,
+          team_id: job.data.team_id,
+          crawlerOptions: job.data.crawlerOptions,
+          scrapeOptions: getV2RequestSchemas().scrapeOptions.parse(
+            job.data.scrapeOptions,
+          ),
+          internalOptions: sc.internalOptions,
+          origin: job.data.origin,
+          integration: job.data.integration,
+          crawl_id: job.data.crawl_id,
+          requestId: job.data.requestId,
+          billing: job.data.billing,
+          webhook: job.data.webhook,
+          v1: job.data.v1,
+          isCrawlSourceScrape: true,
+          zeroDataRetention: job.data.zeroDataRetention,
+          apiKeyId: job.data.apiKeyId,
+          monitoring: job.data.monitoring
+            ? { ...job.data.monitoring, source: "discovered" as const }
+            : undefined,
+        },
+        crawler,
+      ),
       jobId,
       await resolveJobPriority(kickoffCtx, 15, error => {
         logger.error("Failed to determine job priority", { error });
@@ -1437,15 +1508,16 @@ async function processKickoffJob(
         jobId: job.data.crawl_id,
         webhook: job.data.webhook,
         v0: Boolean(!job.data.v1),
+        zeroDataRetention: kickoffZeroDataRetention,
       });
       if (sender) {
         void sender.send(WebhookEvent.CRAWL_STARTED, { success: true });
       }
     }
 
-    if (!scCrawlerOptions?.ignoreSitemap) {
+    if (!scCrawlerOptions?.ignoreSitemap && !crawler.lockdown) {
       if (job.data.url.endsWith(".xml") || job.data.url.endsWith(".xml.gz")) {
-        await addKickoffSitemapJob(job.data.url, job, sc, logger);
+        await addKickoffSitemapJob(job.data.url, job, sc, crawler, logger);
       } else {
         const urlObj = new URL(job.data.url);
 
@@ -1475,7 +1547,7 @@ async function processKickoffJob(
         }
 
         for (const attempt of new Set(attempts)) {
-          await addKickoffSitemapJob(attempt, job, sc, logger);
+          await addKickoffSitemapJob(attempt, job, sc, crawler, logger);
         }
       }
     }
@@ -1485,13 +1557,13 @@ async function processKickoffJob(
       sc,
       crawler,
       job.data.url,
-      ctx,
+      kickoffHookCtx,
     );
 
     indexLinks = await applyCrawlLinksHook(indexLinks, {
       crawlId: job.data.crawl_id,
       ctx: {
-        ...ctx,
+        ...kickoffHookCtx,
         orgId: ctx.orgId ?? crawlContext(sc).orgId,
       },
       from: job.data.url,
@@ -1517,28 +1589,31 @@ async function processKickoffJob(
         const uuid = uuidv7();
         return {
           jobId: uuid,
-          data: {
-            url,
-            mode: "single_urls" as const,
-            ctx: job.data.ctx,
-            team_id: job.data.team_id,
-            crawlerOptions: job.data.crawlerOptions,
-            scrapeOptions: job.data.scrapeOptions,
-            internalOptions: sc.internalOptions,
-            origin: job.data.origin,
-            integration: job.data.integration,
-            crawl_id: job.data.crawl_id,
-            requestId: job.data.requestId,
-            billing: job.data.billing,
-            sitemapped: true,
-            webhook: job.data.webhook,
-            v1: job.data.v1,
-            zeroDataRetention: job.data.zeroDataRetention,
-            apiKeyId: job.data.apiKeyId,
-            monitoring: job.data.monitoring
-              ? { ...job.data.monitoring, source: "discovered" as const }
-              : undefined,
-          },
+          data: withCrawlerRestrictions(
+            {
+              url,
+              mode: "single_urls" as const,
+              ctx: job.data.ctx,
+              team_id: job.data.team_id,
+              crawlerOptions: job.data.crawlerOptions,
+              scrapeOptions: job.data.scrapeOptions,
+              internalOptions: sc.internalOptions,
+              origin: job.data.origin,
+              integration: job.data.integration,
+              crawl_id: job.data.crawl_id,
+              requestId: job.data.requestId,
+              billing: job.data.billing,
+              sitemapped: true,
+              webhook: job.data.webhook,
+              v1: job.data.v1,
+              zeroDataRetention: job.data.zeroDataRetention,
+              apiKeyId: job.data.apiKeyId,
+              monitoring: job.data.monitoring
+                ? { ...job.data.monitoring, source: "discovered" as const }
+                : undefined,
+            },
+            crawler,
+          ),
           priority: jobPriority,
         };
       });
@@ -1548,6 +1623,7 @@ async function processKickoffJob(
         job.data.crawl_id,
         sc,
         jobs.map(x => ({ id: x.jobId, url: x.data.url })),
+        kickoffZeroDataRetention,
       );
       const lockedJobs = jobs.filter(x =>
         lockedIds.find(y => y.id === x.jobId),
@@ -1600,7 +1676,27 @@ async function processKickoffSitemapJob(
       logger.error("Crawl not found");
       return { success: false, error: "Crawl not found" };
     }
+    if (sc.cancelled) {
+      logger.debug("Crawl cancelled, skipping sitemap fetch", {
+        sitemapUrl: job.data.sitemapUrl,
+      });
+      return { success: true };
+    }
     const scCrawlerOptions = getStoredCrawlerOptions(sc);
+    const crawlLimit = scCrawlerOptions?.limit;
+    if (typeof crawlLimit === "number") {
+      const visitedCount = await (
+        await crawlStateStore(job.data.crawl_id)
+      ).scard("crawl:" + job.data.crawl_id + ":visited_unique");
+      if (visitedCount >= crawlLimit) {
+        logger.debug("Crawl limit reached, skipping sitemap fetch", {
+          sitemapUrl: job.data.sitemapUrl,
+          visitedCount,
+          crawlLimit,
+        });
+        return { success: true };
+      }
+    }
 
     const team = await installedService()?.modules.auth.lookupTeam?.(
       job.data.team_id,
@@ -1610,18 +1706,34 @@ async function processKickoffSitemapJob(
       job.data.crawl_id,
       sc,
       team?.flags ?? ctx.flags ?? null,
+      undefined,
+      undefined,
+      team?.dataPolicy,
     );
+    if (crawler.lockdown) {
+      return { success: true };
+    }
 
     const results = await scrapeSitemap({
       url: job.data.sitemapUrl,
       maxAge: 48 * 60 * 60 * 1000,
-      zeroDataRetention: ctx.zeroDataRetention,
+      zeroDataRetention:
+        ctx.zeroDataRetention || crawler.zeroDataRetention === true,
       usOnly: crawler.usOnly,
+      dataPolicy: crawler.dataPolicy,
       location: job.data.location,
       crawlId: job.data.crawl_id,
       logger,
       isPreCrawl: sc.internalOptions?.isPreCrawl ?? false,
     });
+
+    const latestCrawl = await getCrawl(job.data.crawl_id);
+    if (!latestCrawl || latestCrawl.cancelled) {
+      logger.debug("Crawl cancelled during sitemap fetch, skipping enqueue", {
+        sitemapUrl: job.data.sitemapUrl,
+      });
+      return { success: true };
+    }
 
     const maxDepth = scCrawlerOptions?.maxDepth ?? 10;
     const sitemapLinks = await crawler.filterLinks(
@@ -1656,29 +1768,32 @@ async function processKickoffSitemapJob(
       });
 
       const jobs = passingURLs.map(url => ({
-        data: {
-          url,
-          mode: "single_urls" as const,
-          ctx: job.data.ctx,
-          team_id: job.data.team_id,
-          crawlerOptions: scCrawlerOptions,
-          scrapeOptions: sc.scrapeOptions,
-          internalOptions: sc.internalOptions,
-          origin: job.data.origin,
-          integration: job.data.integration,
-          crawl_id: job.data.crawl_id,
-          requestId: job.data.requestId,
-          billing: job.data.billing,
-          sitemapped: true,
-          webhook: job.data.webhook,
-          v1: job.data.v1,
-          zeroDataRetention:
-            job.data.zeroDataRetention || (sc.zeroDataRetention ?? false),
-          apiKeyId: job.data.apiKeyId,
-          monitoring: job.data.monitoring
-            ? { ...job.data.monitoring, source: "discovered" as const }
-            : undefined,
-        } satisfies ScrapeJobSingleUrls,
+        data: withCrawlerRestrictions(
+          {
+            url,
+            mode: "single_urls" as const,
+            ctx: job.data.ctx,
+            team_id: job.data.team_id,
+            crawlerOptions: scCrawlerOptions,
+            scrapeOptions: sc.scrapeOptions,
+            internalOptions: sc.internalOptions,
+            origin: job.data.origin,
+            integration: job.data.integration,
+            crawl_id: job.data.crawl_id,
+            requestId: job.data.requestId,
+            billing: job.data.billing,
+            sitemapped: true,
+            webhook: job.data.webhook,
+            v1: job.data.v1,
+            zeroDataRetention:
+              job.data.zeroDataRetention || (sc.zeroDataRetention ?? false),
+            apiKeyId: job.data.apiKeyId,
+            monitoring: job.data.monitoring
+              ? { ...job.data.monitoring, source: "discovered" as const }
+              : undefined,
+          } satisfies ScrapeJobSingleUrls,
+          crawler,
+        ),
         jobId: uuidv7(),
         priority: jobPriority,
       }));
@@ -1687,6 +1802,7 @@ async function processKickoffSitemapJob(
         job.data.crawl_id,
         sc,
         jobs.map(x => ({ id: x.jobId, url: x.data.url })),
+        ctx.zeroDataRetention || crawler.zeroDataRetention === true,
       );
       const winningIds = new Set(urls.map(x => x.id));
       await addCrawlJobs(
@@ -1700,15 +1816,23 @@ async function processKickoffSitemapJob(
     }
 
     if (results.sitemaps.length > 0) {
-      logger.debug("Using sitemaps of length " + results.sitemaps.length, {
-        sitemapsLength: results.sitemaps.length,
-      });
+      const limitReached =
+        typeof crawlLimit === "number" &&
+        (await (
+          await crawlStateStore(job.data.crawl_id)
+        ).scard("crawl:" + job.data.crawl_id + ":visited_unique")) >=
+          crawlLimit;
+      if (!limitReached) {
+        logger.debug("Using sitemaps of length " + results.sitemaps.length, {
+          sitemapsLength: results.sitemaps.length,
+        });
 
-      for (const sitemap of results.sitemaps) {
-        await addKickoffSitemapJob(sitemap.href, job, sc, logger);
+        for (const sitemap of results.sitemaps) {
+          await addKickoffSitemapJob(sitemap.href, job, sc, crawler, logger);
+        }
+
+        logger.debug("Done queueing sitemap jobs!");
       }
-
-      logger.debug("Done queueing sitemap jobs!");
     }
     return { success: true };
   } catch (error: unknown) {

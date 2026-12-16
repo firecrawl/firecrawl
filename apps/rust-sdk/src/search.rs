@@ -10,6 +10,14 @@ use crate::types::{
 };
 use crate::FirecrawlError;
 
+/// Search lane for `/v2/search`.
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchLane {
+    Instant,
+    Ultra,
+}
+
 /// Options for search requests.
 #[serde_with::skip_serializing_none]
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
@@ -20,6 +28,14 @@ pub struct SearchOptions {
 
     /// Search sources to query (web, news, images, alexandria, skills).
     pub sources: Option<Vec<SearchSource>>,
+
+    /// Search lane: `Instant` (default) is the standard rate; `Ultra` also calls paid
+    /// sources, up to 20 credits a search.
+    pub lane: Option<SearchLane>,
+
+    /// Deprecated: use `lane`.
+    #[deprecated(note = "use `lane`")]
+    pub enrichment: Option<bool>,
 
     /// Enable Alexandria domain-tool discovery (send alongside `sources: ["alexandria"]`).
     pub domain_tools: Option<bool>,
@@ -89,6 +105,23 @@ pub struct SearchData {
     pub tools: Option<Vec<DiscoveredTool>>,
     /// Short skill cards. Present when `skills` was requested.
     pub skills: Option<Vec<SkillCard>>,
+    /// Supplemental structured enrichment records attached alongside web results.
+    pub additional_results: Option<Vec<SearchAdditionalResult>>,
+}
+
+/// Supplemental structured enrichment record returned in `data.additionalResults`.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchAdditionalResult {
+    #[serde(rename = "type")]
+    pub result_type: String,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    pub attribution: Option<String>,
+    pub as_of: Option<String>,
+    pub data: serde_json::Value,
 }
 
 /// Short skill card returned by the `skills` search source.

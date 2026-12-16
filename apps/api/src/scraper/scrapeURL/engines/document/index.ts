@@ -3,20 +3,24 @@ import type { EngineScrapeResult } from "..";
 import {
   fetchFileGuardingProxyFailure,
   fetchFileToBuffer,
+  fileSizeLimitReason,
 } from "../utils/downloadFile";
 import { convertDocumentToMarkdown } from "@mendable/firecrawl-rs";
 import { safeMarkdownToHtml } from "../pdf/markdownToHtml";
+import { PDF_DOWNLOAD_MAX_FILE_SIZE } from "../pdf/types";
 import {
   DocumentAntibotError,
   DocumentFetchProxyError,
   EngineUnsuccessfulError,
+  UnsupportedFileError,
 } from "../../error";
+import { hasFormatOfType } from "../../../../lib/format-utils";
 import {
   documentContentTypeFromExtension,
   documentExtensionFromContentType,
   documentExtensionFromUrlPath,
 } from "../../../../lib/document-formats";
-import { readFile, unlink } from "node:fs/promises";
+import { readFile, stat, unlink } from "node:fs/promises";
 import { hasFilePrefetchEngine } from "../utils/specialtyHandler";
 
 interface DocumentResponseMeta {
@@ -51,11 +55,21 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
   let buffer: Buffer;
   let proxyUsed: "basic" | "stealth" = "basic";
   let tempFilePath: string | null = null;
+  const wantsRawBase64 =
+    hasFormatOfType(meta.options.formats, "rawBase64") !== undefined;
 
   try {
     if (meta.documentPrefetch !== undefined && meta.documentPrefetch !== null) {
       // Use prefetched document
       tempFilePath = meta.documentPrefetch.filePath;
+      if (wantsRawBase64) {
+        const fileSize = (await stat(tempFilePath)).size;
+        if (fileSize > PDF_DOWNLOAD_MAX_FILE_SIZE) {
+          throw new UnsupportedFileError(
+            fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
+          );
+        }
+      }
       buffer = await readFile(tempFilePath);
 
       // Create a mock response object with content-type from prefetch
@@ -81,6 +95,7 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
             headers: meta.options.headers,
             signal: meta.abort.asSignal(),
           },
+          wantsRawBase64 ? PDF_DOWNLOAD_MAX_FILE_SIZE : undefined,
         ),
       );
       response = result.response;
@@ -113,6 +128,8 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
       documentExtensionFromContentType(response.headers.get("content-type")) ??
       documentExtensionFromUrlPath(new URL(response.url).pathname);
 
+    const rawBase64 = wantsRawBase64 ? buffer.toString("base64") : undefined;
+
     const markdown = await convertDocumentToMarkdown(
       new Uint8Array(buffer),
       extension ?? undefined,
@@ -124,6 +141,7 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
       statusCode: response.status,
       html,
       markdown,
+      rawBase64,
       contentType:
         response.headers.get("content-type") ??
         (extension ? documentContentTypeFromExtension(extension) : null) ??
