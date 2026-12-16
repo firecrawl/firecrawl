@@ -1,0 +1,19 @@
+apps/api/src/lib/crawl-redis.ts
+  s_ebed3335e17158::t_2cce5f35b44747 815-823,827-839,843-850,856-857,860,876-889,891,893-902,904,907-908,911,919,926-967,970-972
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "97f0479b7289c31f240e38b626314b57b47e7292",
+  "prompts": {},
+  "sessions": {
+    "s_ebed3335e17158": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "51673b54-d6f0-4ca1-b756-22f5f909ee70",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Abimael Martell <1450169+abimaelmartell@users.noreply.github.com>"
+    }
+  }
+}
