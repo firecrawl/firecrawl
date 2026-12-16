@@ -136,11 +136,28 @@ class TestSearchParseContactsAndLinksFormats:
         client.post.return_value = _response(
             {
                 "web": [
-                    {"url": "https://a.example", "emails": ["team@a.example"]},
-                    {"url": "https://b.example", "phoneNumbers": ["+15551234567"]},
-                    {"url": "https://c.example", "parsed": {"title": "C"}},
+                    {
+                        "url": "https://a.example",
+                        "title": "A",
+                        "description": "Desc A",
+                        "emails": ["team@a.example"],
+                    },
+                    {
+                        "url": "https://b.example",
+                        "title": "B",
+                        "description": "Desc B",
+                        "phoneNumbers": ["+15551234567"],
+                    },
+                    {
+                        "url": "https://c.example",
+                        "title": "C",
+                        "description": "Desc C",
+                        "parsed": {"title": "C"},
+                    },
                     {
                         "url": "https://d.example",
+                        "title": "D",
+                        "description": "Desc D",
                         "linksWithText": [{"url": "https://d.example/x", "text": "X"}],
                     },
                 ]
@@ -151,9 +168,15 @@ class TestSearchParseContactsAndLinksFormats:
 
         assert len(result.web) == 4
         assert all(isinstance(item, Document) for item in result.web)
+        assert result.web[0].url == "https://a.example"
+        assert result.web[0].title == "A"
+        assert result.web[0].description == "Desc A"
         assert result.web[0].emails == ["team@a.example"]
+        assert result.web[1].url == "https://b.example"
         assert result.web[1].phone_numbers == ["+15551234567"]
+        assert result.web[2].url == "https://c.example"
         assert result.web[2].parsed == {"title": "C"}
+        assert result.web[3].url == "https://d.example"
         assert result.web[3].links_with_text == [
             LinkWithText(url="https://d.example/x", text="X")
         ]
@@ -167,11 +190,28 @@ class TestSearchParseContactsAndLinksFormats:
             return_value=_response(
                 {
                     "web": [
-                        {"url": "https://a.example", "emails": ["team@a.example"]},
-                        {"url": "https://b.example", "phoneNumbers": ["+15551234567"]},
-                        {"url": "https://c.example", "parsed": {"title": "C"}},
+                        {
+                            "url": "https://a.example",
+                            "title": "A",
+                            "description": "Desc A",
+                            "emails": ["team@a.example"],
+                        },
+                        {
+                            "url": "https://b.example",
+                            "title": "B",
+                            "description": "Desc B",
+                            "phoneNumbers": ["+15551234567"],
+                        },
+                        {
+                            "url": "https://c.example",
+                            "title": "C",
+                            "description": "Desc C",
+                            "parsed": {"title": "C"},
+                        },
                         {
                             "url": "https://d.example",
+                            "title": "D",
+                            "description": "Desc D",
                             "linksWithText": [{"url": "https://d.example/x", "text": "X"}],
                         },
                     ]
@@ -183,9 +223,15 @@ class TestSearchParseContactsAndLinksFormats:
 
         assert len(result.web) == 4
         assert all(isinstance(item, Document) for item in result.web)
+        assert result.web[0].url == "https://a.example"
+        assert result.web[0].title == "A"
+        assert result.web[0].description == "Desc A"
         assert result.web[0].emails == ["team@a.example"]
+        assert result.web[1].url == "https://b.example"
         assert result.web[1].phone_numbers == ["+15551234567"]
+        assert result.web[2].url == "https://c.example"
         assert result.web[2].parsed == {"title": "C"}
+        assert result.web[3].url == "https://d.example"
         assert result.web[3].links_with_text == [
             LinkWithText(url="https://d.example/x", text="X")
         ]

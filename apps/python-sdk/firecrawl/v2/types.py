@@ -528,6 +528,9 @@ class Document(BaseModel):
     model_config = {"populate_by_name": True}
 
     agent_hints: Optional[List[str]] = None
+    title: Optional[str] = None
+    description: Optional[str] = None
+    url: Optional[str] = None
     markdown: Optional[str] = None
     html: Optional[str] = None
     raw_html: Optional[str] = None
