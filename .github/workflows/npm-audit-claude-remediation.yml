@@ -325,24 +325,15 @@ jobs:
           REVIEWERS="$(printf '%s' "${FALLBACK_REVIEWERS:-abimaelmartell,mogery}" | tr -d '[:space:]')"
           [ -n "$REVIEWERS" ] || exit 0
 
-          PRS_TO_ESCALATE="$(
-            gh pr list --label audit-ci-remediation --state open --limit 20 \
-              --json number,isCrossRepository,isDraft,mergeable,mergeStateStatus,reviewDecision,reviewRequests,reviews,statusCheckRollup \
-              | jq -r --arg reviewers "$REVIEWERS" '
-                ($reviewers | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $fallback
-                | .[]
+          CANDIDATE_PRS="$(
+            gh pr list --state open --limit 100 \
+              --json number,isCrossRepository,labels,body \
+              | jq -r '
+                .[]
                 | select(.isCrossRepository == false)
-                | select((.reviewRequests | length) == 0)
-                | select(any((.reviews // [])[]; .author.login as $l | ($fallback | index($l)) != null) | not)
                 | select(
-                    .isDraft == true
-                    or .mergeable == "CONFLICTING"
-                    or .mergeStateStatus == "DIRTY"
-                    or .reviewDecision == "CHANGES_REQUESTED"
-                    or any((.statusCheckRollup // [])[];
-                      ((.__typename == "CheckRun") and (.conclusion | IN("FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "CANCELLED", "STARTUP_FAILURE", "STALE")))
-                      or ((.__typename == "StatusContext") and (.state | IN("FAILURE", "ERROR")))
-                    )
+                    any((.labels // [])[]; .name == "audit-ci-remediation")
+                    or ((.body // "") | test("<!--\\s*audit-ci-vuln-keys:\\s*\\[[\\s\\S]*?\\]\\s*-->"))
                   )
                 | .number
               '
@@ -350,7 +341,28 @@ jobs:
 
           while IFS= read -r pr_num; do
             [ -n "$pr_num" ] || continue
-            echo "Escalating remediation PR #${pr_num} to fallback reviewers (${REVIEWERS})."
-            gh pr edit "$pr_num" --add-reviewer "$REVIEWERS" \
-              || echo "::warning::Failed to request fallback reviewers on PR #${pr_num}."
-          done <<< "$PRS_TO_ESCALATE"
+            SHOULD_ESCALATE="$(
+              gh pr view "$pr_num" \
+                --json isDraft,mergeable,mergeStateStatus,reviewDecision,reviewRequests,reviews,statusCheckRollup \
+                | jq -r --arg reviewers "$REVIEWERS" '
+                  ($reviewers | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $fallback
+                  | ((.reviewRequests | length) == 0)
+                    and (any((.reviews // [])[]; .author.login as $l | ($fallback | index($l)) != null) | not)
+                    and (
+                      .isDraft == true
+                      or .mergeable == "CONFLICTING"
+                      or .mergeStateStatus == "DIRTY"
+                      or .reviewDecision == "CHANGES_REQUESTED"
+                      or any((.statusCheckRollup // [])[];
+                        ((.__typename == "CheckRun") and (.conclusion | IN("FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "CANCELLED", "STARTUP_FAILURE", "STALE")))
+                        or ((.__typename == "StatusContext") and (.state | IN("FAILURE", "ERROR")))
+                      )
+                    )
+                '
+            )"
+            if [ "$SHOULD_ESCALATE" = "true" ]; then
+              echo "Escalating remediation PR #${pr_num} to fallback reviewers (${REVIEWERS})."
+              gh pr edit "$pr_num" --add-reviewer "$REVIEWERS" \
+                || echo "::warning::Failed to request fallback reviewers on PR #${pr_num}."
+            fi
+          done <<< "$CANDIDATE_PRS"
