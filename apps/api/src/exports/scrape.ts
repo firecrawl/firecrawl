@@ -11,6 +11,39 @@ export {
 } from "../scraper/scrapeURL/lib/abortManager";
 export * from "../scraper/scrapeURL/lib/fetch";
 export { extractLinks } from "../scraper/scrapeURL/lib/extractLinks";
+export {
+  extractImageCandidates,
+  type ExtractedImageCandidate,
+  type ImageCandidateSource,
+  type ImageContextHints,
+} from "../scraper/scrapeURL/lib/extractImages";
+export {
+  classifyImage,
+  computeImageVisualFingerprint,
+  dedupeVisualImages,
+  extractImageDimensions,
+  fetchImageBytes,
+  hammingDistance64,
+  type BrandingImageSignals,
+  type FetchedImageBytes,
+  type FetchImageOptions,
+  type ImageDimensions,
+  type ImageFetchDeps,
+  type ImageFetchResponse,
+  type ImagePixelStats,
+  type ImageVisualFingerprint,
+  type VisualDedupeItem,
+} from "../scraper/scrapeURL/lib/imageAnalysis";
+export {
+  enrichImages,
+  IMAGE_FILE_UNCONFIGURED_WARNING,
+  IMAGE_FILE_ZDR_WARNING,
+  isPlainImagesFormat,
+  type EnrichImagesOptions,
+  type EnrichImagesResult,
+  type FetchedImageFileBuffer,
+  type ImageFileUploader,
+} from "../scraper/scrapeURL/lib/enrichImages";
 export { isMarkdownContentType } from "../scraper/scrapeURL/lib/extractLinksFromMarkdown";
 export { rewriteUrl } from "../scraper/scrapeURL/lib/rewriteUrl";
 export * from "../scraper/scrapeURL/lib/mock";

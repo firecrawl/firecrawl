@@ -1,5 +1,11 @@
 import { describe, test, expect } from "vitest";
-import { ensureNoV1Options, ensureValidFormats, ensureValidScrapeOptions } from "../../../v2/utils/validation";
+import {
+  ensureNoV1Options,
+  ensureValidFormats,
+  ensureValidParseFormats,
+  ensureValidParseOptions,
+  ensureValidScrapeOptions,
+} from "../../../v2/utils/validation";
 import type { FormatOption } from "../../../v2/types";
 import { z } from "zod";
 
@@ -87,8 +93,51 @@ describe("v2 utils: validation", () => {
   test("ensureValidScrapeOptions: validates timeout and waitFor bounds", () => {
     expect(() => ensureValidScrapeOptions({ timeout: 0 })).toThrow(/timeout must be positive/i);
     expect(() => ensureValidScrapeOptions({ waitFor: -1 })).toThrow(/waitFor must be non-negative/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: 60_001 })).toThrow(/at most 60000/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: 1.5 })).toThrow(/integer/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: "   " })).toThrow(/waitFor selector must not be empty/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: "2000" })).toThrow(/not a numeric string/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: "a".repeat(2049) })).toThrow(/at most 2048/i);
+    expect(() => ensureValidScrapeOptions({ viewport: { width: 239, height: 720 } })).toThrow(/viewport\.width/i);
+    expect(() => ensureValidScrapeOptions({ viewport: { width: 1280, height: 4321 } })).toThrow(/viewport\.height/i);
+    expect(() => ensureValidScrapeOptions({ colorScheme: "sepia" as any })).toThrow(/colorScheme/i);
+    expect(() => ensureValidScrapeOptions({ includeFrames: "all" as any })).toThrow(/includeFrames/i);
     // valid
     expect(() => ensureValidScrapeOptions({ timeout: 1000, waitFor: 0 })).not.toThrow();
+    expect(() =>
+      ensureValidScrapeOptions({
+        viewport: { width: 1280, height: 720 },
+        colorScheme: "dark",
+        waitFor: "#content",
+        dismissCookies: true,
+        dismissPopups: false,
+        includeFrames: "auto",
+      }),
+    ).not.toThrow();
+  });
+
+  test("ensureValidParseOptions: rejects browser-only rendering controls and allows false dismiss flags", () => {
+    expect(() =>
+      ensureValidParseOptions({ viewport: { width: 1280, height: 720 } } as any),
+    ).toThrow(/viewport/i);
+    expect(() =>
+      ensureValidParseOptions({ colorScheme: "dark" } as any),
+    ).toThrow(/colorScheme/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissCookies: true } as any),
+    ).toThrow(/dismissCookies/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissPopups: true } as any),
+    ).toThrow(/dismissPopups/i);
+    expect(() =>
+      ensureValidParseOptions({ includeFrames: "auto" } as any),
+    ).toThrow(/includeFrames/i);
+    expect(() =>
+      ensureValidParseOptions({ includeFrames: false } as any),
+    ).toThrow(/includeFrames/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissCookies: false, dismissPopups: false } as any),
+    ).not.toThrow();
   });
 
   test("ensureValidFormats: accepts screenshot viewport width/height", () => {
@@ -252,6 +301,71 @@ describe("v2 utils: validation", () => {
       { type: "changeTracking", modes: ["json"], schema: schema.shape } as any,
     ];
     expect(() => ensureValidFormats(formats)).toThrow(/\.shape property/i);
+  });
+
+  test("ensureValidFormats: validates network format options", () => {
+    expect(() =>
+      ensureValidFormats([
+        "markdown",
+        { type: "network", urls: ["https://api.example.com/*"] },
+      ]),
+    ).not.toThrow();
+
+    expect(() => ensureValidFormats(["network" as any])).toThrow(
+      /network format must be an object/i,
+    );
+    expect(() =>
+      ensureValidFormats([{ type: "network", urls: [] }]),
+    ).toThrow(/1 to 10/i);
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "network",
+          urls: Array.from({ length: 11 }, (_, i) => `https://example.com/${i}`),
+        },
+      ]),
+    ).toThrow(/1 to 10/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://api.example.com/a*"] },
+        { type: "network", urls: ["https://api.example.com/b*"] },
+      ]),
+    ).toThrow(/only specify one network format/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["/relative/path*"] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https*://example.com/*"] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://example.com/" + "a".repeat(2035)] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://example.com/a\u0085b"] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "rawBase64" } as any,
+        { type: "network", urls: ["https://api.example.com/*"] },
+      ]),
+    ).toThrow(/network format cannot be combined with rawBase64/i);
+  });
+
+  test("ensureValidParseFormats: rejects network format", () => {
+    expect(() =>
+      ensureValidParseFormats([{ type: "network", urls: ["https://api.example.com/*"] } as any]),
+    ).toThrow(/parse does not support network format/i);
+    expect(() => ensureValidParseFormats(["network" as any])).toThrow(
+      /parse does not support network format/i,
+    );
   });
 });
 

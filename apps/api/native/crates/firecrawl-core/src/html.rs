@@ -132,6 +132,260 @@ macro_rules! insert_meta_property {
   };
 }
 
+const MAX_METADATA_HEADINGS: usize = 500;
+const MAX_METADATA_HEADING_CHARS: usize = 1_000;
+const MAX_METADATA_ALTERNATES: usize = 500;
+const MAX_JSON_LD_ITEMS: usize = 50;
+const MAX_JSON_LD_BLOCK_BYTES: usize = 256 * 1024;
+const MAX_JSON_LD_TOTAL_BYTES: usize = 256 * 1024;
+
+const RESERVED_STRUCTURED_METADATA_KEYS: [&str; 5] =
+  ["canonicalUrl", "author", "alternates", "headings", "jsonLd"];
+
+fn has_rel_token(rel: &str, expected: &str) -> bool {
+  rel
+    .split_whitespace()
+    .any(|token| token.eq_ignore_ascii_case(expected))
+}
+
+fn extract_canonical_url(document: &NodeRef) -> Option<String> {
+  let links = document.select("link[rel][href]").ok()?;
+  for link in links {
+    let attrs = link.attributes.borrow();
+    let Some(rel) = attrs.get("rel") else {
+      continue;
+    };
+    if !has_rel_token(rel, "canonical") {
+      continue;
+    }
+    if let Some(href) = attrs.get("href").map(str::trim).filter(|s| !s.is_empty()) {
+      return Some(href.to_string());
+    }
+  }
+  None
+}
+
+fn extract_author(document: &NodeRef) -> Option<String> {
+  const AUTHOR_SELECTORS: [&str; 7] = [
+    "meta[name=\"author\" i]",
+    "meta[property=\"article:author\" i]",
+    "meta[name=\"article:author\" i]",
+    "meta[property=\"og:author\" i]",
+    "meta[name=\"og:author\" i]",
+    "meta[property=\"book:author\" i]",
+    "meta[itemprop=\"author\" i]",
+  ];
+
+  for selector in AUTHOR_SELECTORS {
+    let Ok(matches) = document.select(selector) else {
+      continue;
+    };
+    for node in matches {
+      let attrs = node.attributes.borrow();
+      if let Some(content) = attrs
+        .get("content")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      {
+        return Some(content.to_string());
+      }
+    }
+  }
+
+  None
+}
+
+fn extract_alternates(document: &NodeRef) -> Vec<Value> {
+  let mut alternates = Vec::new();
+  let Ok(links) = document.select("link[rel][href]") else {
+    return alternates;
+  };
+
+  for link in links {
+    if alternates.len() >= MAX_METADATA_ALTERNATES {
+      break;
+    }
+    let attrs = link.attributes.borrow();
+    let Some(rel) = attrs.get("rel") else {
+      continue;
+    };
+    if !has_rel_token(rel, "alternate") {
+      continue;
+    }
+    let Some(href) = attrs.get("href").map(str::trim).filter(|s| !s.is_empty()) else {
+      continue;
+    };
+
+    let mut entry = serde_json::Map::new();
+    entry.insert("href".to_string(), Value::String(href.to_string()));
+
+    if let Some(hreflang) = attrs
+      .get("hreflang")
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      entry.insert("hreflang".to_string(), Value::String(hreflang.to_string()));
+    }
+    if let Some(mime_type) = attrs.get("type").map(str::trim).filter(|s| !s.is_empty()) {
+      entry.insert("type".to_string(), Value::String(mime_type.to_string()));
+    }
+    if let Some(title) = attrs.get("title").map(str::trim).filter(|s| !s.is_empty()) {
+      entry.insert("title".to_string(), Value::String(title.to_string()));
+    }
+
+    alternates.push(Value::Object(entry));
+  }
+
+  alternates
+}
+
+fn extract_heading_text(root: &NodeRef) -> String {
+  let mut out = String::new();
+  let mut char_count = 0usize;
+  let mut pending_space = false;
+  let mut stack: Vec<NodeRef> = root.children().collect();
+  stack.reverse();
+
+  while let Some(node) = stack.pop() {
+    if char_count >= MAX_METADATA_HEADING_CHARS {
+      break;
+    }
+    if let Some(text) = node.as_text() {
+      for ch in text.borrow().chars() {
+        if ch.is_whitespace() {
+          if char_count > 0 {
+            pending_space = true;
+          }
+          continue;
+        }
+        if pending_space {
+          if char_count + 1 >= MAX_METADATA_HEADING_CHARS {
+            return out;
+          }
+          out.push(' ');
+          char_count += 1;
+          pending_space = false;
+        }
+        if char_count >= MAX_METADATA_HEADING_CHARS {
+          return out;
+        }
+        out.push(ch);
+        char_count += 1;
+      }
+      continue;
+    }
+    if let Some(el) = node.as_element() {
+      let tag = el.name.local.as_ref();
+      if tag.eq_ignore_ascii_case("script")
+        || tag.eq_ignore_ascii_case("style")
+        || tag.eq_ignore_ascii_case("noscript")
+        || tag.eq_ignore_ascii_case("template")
+      {
+        continue;
+      }
+      let children: Vec<NodeRef> = node.children().collect();
+      for child in children.into_iter().rev() {
+        stack.push(child);
+      }
+    }
+  }
+
+  out
+}
+
+fn extract_headings(document: &NodeRef) -> Vec<Value> {
+  let mut headings = Vec::new();
+  let Ok(nodes) = document.select("h1, h2, h3, h4, h5, h6") else {
+    return headings;
+  };
+
+  for heading in nodes {
+    if headings.len() >= MAX_METADATA_HEADINGS {
+      break;
+    }
+    let level: u64 = match heading.name.local.as_ref() {
+      "h1" | "H1" => 1,
+      "h2" | "H2" => 2,
+      "h3" | "H3" => 3,
+      "h4" | "H4" => 4,
+      "h5" | "H5" => 5,
+      "h6" | "H6" => 6,
+      _ => continue,
+    };
+    let text = extract_heading_text(heading.as_node());
+    if text.is_empty() {
+      continue;
+    }
+
+    let mut entry = serde_json::Map::new();
+    entry.insert("level".to_string(), Value::Number(level.into()));
+    entry.insert("text".to_string(), Value::String(text));
+    headings.push(Value::Object(entry));
+  }
+
+  headings
+}
+
+fn extract_json_ld(document: &NodeRef) -> Vec<Value> {
+  let mut results = Vec::new();
+  let mut total_bytes = 0usize;
+  let Ok(scripts) = document.select("script[type]") else {
+    return results;
+  };
+
+  for script in scripts {
+    if results.len() >= MAX_JSON_LD_ITEMS || total_bytes >= MAX_JSON_LD_TOTAL_BYTES {
+      break;
+    }
+    let is_json_ld = script
+      .attributes
+      .borrow()
+      .get("type")
+      .and_then(|t| t.split(';').next())
+      .map(str::trim)
+      .is_some_and(|t| t.eq_ignore_ascii_case("application/ld+json"));
+    if !is_json_ld {
+      continue;
+    }
+
+    let raw = script.text_contents();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_JSON_LD_BLOCK_BYTES {
+      continue;
+    }
+
+    let Ok(parsed) = serde_json::from_str::<Value>(trimmed) else {
+      continue;
+    };
+
+    let candidates: Vec<Value> = match parsed {
+      Value::Object(_) => vec![parsed],
+      Value::Array(items) => items
+        .into_iter()
+        .filter(|item| matches!(item, Value::Object(_)))
+        .collect(),
+      _ => continue,
+    };
+
+    for candidate in candidates {
+      if results.len() >= MAX_JSON_LD_ITEMS {
+        break;
+      }
+      let Ok(serialized) = serde_json::to_string(&candidate) else {
+        continue;
+      };
+      let size = serialized.len();
+      if total_bytes.saturating_add(size) > MAX_JSON_LD_TOTAL_BYTES {
+        continue;
+      }
+      total_bytes = total_bytes.saturating_add(size);
+      results.push(candidate);
+    }
+  }
+
+  results
+}
+
 /// Extract metadata from an HTML document.
 pub fn extract_metadata(
   html: &str,
@@ -246,6 +500,9 @@ pub fn extract_metadata_from_document(
       .or_else(|| attrs.get("property"))
       .or_else(|| attrs.get("itemprop"))
     {
+      if RESERVED_STRUCTURED_METADATA_KEYS.contains(&name) {
+        continue;
+      }
       if let Some(content) = attrs.get("content") {
         if let Some(v) = out.get(name) {
           match v {
@@ -306,6 +563,29 @@ pub fn extract_metadata_from_document(
     if let Some(title) = fallback_title {
       out.insert("title".to_string(), Value::String(title));
     }
+  }
+
+  if let Some(canonical_url) = extract_canonical_url(document) {
+    out.insert("canonicalUrl".to_string(), Value::String(canonical_url));
+  }
+
+  if let Some(author) = extract_author(document) {
+    out.insert("author".to_string(), Value::String(author));
+  }
+
+  let alternates = extract_alternates(document);
+  if !alternates.is_empty() {
+    out.insert("alternates".to_string(), Value::Array(alternates));
+  }
+
+  let headings = extract_headings(document);
+  if !headings.is_empty() {
+    out.insert("headings".to_string(), Value::Array(headings));
+  }
+
+  let json_ld = extract_json_ld(document);
+  if !json_ld.is_empty() {
+    out.insert("jsonLd".to_string(), Value::Array(json_ld));
   }
 
   Ok(out)
@@ -3646,5 +3926,135 @@ mod tests {
     let res = checked(&cookie_heavy, false);
     assert!(!res.main_content_misfired);
     assert!(!res.html.contains("Cookie consent preference"));
+  }
+
+  #[test]
+  fn extract_metadata_extracts_canonical_author_alternates_headings_and_json_ld() {
+    let html = r#"
+      <html lang="en">
+        <head>
+          <title>Article Title</title>
+          <link rel="canonical" href="/articles/rust-guide">
+          <link rel="alternate" href="/fr/articles/rust-guide" hreflang="fr" title="French">
+          <link rel="alternate" href="/rss.xml" type="application/rss+xml" title="RSS Feed">
+          <link rel="alternate" href="">
+          <meta property="article:author" content="Ada Lovelace">
+          <script type="application/ld+json">
+            {"@context":"https://schema.org","@type":"Article","headline":"Rust Guide"}
+          </script>
+          <script type="application/ld+json; charset=utf-8">
+            [{"@type":"BreadcrumbList","itemListElement":[]}, "ignored-primitive", {"@type":"Organization","name":"Firecrawl"}]
+          </script>
+          <script type="application/ld+json">
+            { malformed json that should be ignored
+          </script>
+        </head>
+        <body>
+          <header><h1>  Main   Title  </h1></header>
+          <main>
+            <h2>Section <span>One</span><script>ignore()</script></h2>
+            <h3>   </h3>
+            <h4>Sub <em>heading</em></h4>
+          </main>
+          <footer><h6>Footer Note</h6></footer>
+        </body>
+      </html>
+    "#;
+
+    let meta = extract_metadata(html).expect("extract_metadata succeeds");
+    assert_eq!(
+      meta.get("canonicalUrl"),
+      Some(&Value::String("/articles/rust-guide".to_string()))
+    );
+    assert_eq!(
+      meta.get("author"),
+      Some(&Value::String("Ada Lovelace".to_string()))
+    );
+
+    let alternates = meta
+      .get("alternates")
+      .and_then(Value::as_array)
+      .expect("alternates array");
+    assert_eq!(alternates.len(), 2);
+    assert_eq!(
+      alternates[0],
+      serde_json::json!({
+        "href": "/fr/articles/rust-guide",
+        "hreflang": "fr",
+        "title": "French"
+      })
+    );
+    assert_eq!(
+      alternates[1],
+      serde_json::json!({
+        "href": "/rss.xml",
+        "type": "application/rss+xml",
+        "title": "RSS Feed"
+      })
+    );
+
+    let headings = meta
+      .get("headings")
+      .and_then(Value::as_array)
+      .expect("headings array");
+    assert_eq!(
+      headings,
+      &vec![
+        serde_json::json!({ "level": 1, "text": "Main Title" }),
+        serde_json::json!({ "level": 2, "text": "Section One" }),
+        serde_json::json!({ "level": 4, "text": "Sub heading" }),
+        serde_json::json!({ "level": 6, "text": "Footer Note" }),
+      ]
+    );
+
+    let json_ld = meta
+      .get("jsonLd")
+      .and_then(Value::as_array)
+      .expect("jsonLd array");
+    assert_eq!(json_ld.len(), 3);
+    assert_eq!(json_ld[0]["@type"], "Article");
+    assert_eq!(json_ld[1]["@type"], "BreadcrumbList");
+    assert_eq!(json_ld[2]["@type"], "Organization");
+  }
+
+  #[test]
+  fn extract_metadata_caps_headings_and_json_ld_and_omits_empty() {
+    let empty =
+      extract_metadata("<html><head><title>Plain</title></head><body><p>Hello</p></body></html>")
+        .expect("extract_metadata succeeds");
+    assert!(!empty.contains_key("canonicalUrl"));
+    assert!(!empty.contains_key("author"));
+    assert!(!empty.contains_key("alternates"));
+    assert!(!empty.contains_key("headings"));
+    assert!(!empty.contains_key("jsonLd"));
+
+    let long_heading = "é".repeat(1500);
+    let mut many_headings = format!("<h1>{long_heading}</h1>");
+    for i in 0..520 {
+      many_headings.push_str(&format!("<h2>Heading {i}</h2>"));
+    }
+    let capped = extract_metadata(&format!("<html><body>{many_headings}</body></html>"))
+      .expect("extract_metadata succeeds");
+    let headings = capped
+      .get("headings")
+      .and_then(Value::as_array)
+      .expect("headings array");
+    assert_eq!(headings.len(), 500);
+    assert_eq!(
+      headings[0]["text"].as_str().expect("text").chars().count(),
+      1000
+    );
+
+    let huge_payload = "x".repeat(300 * 1024);
+    let huge_ld = format!(
+      r#"<html><head><script type="application/ld+json">{{"big":"{huge_payload}"}}</script><script type="application/ld+json">{{"@type":"WebPage"}}</script></head></html>"#
+    );
+    let ld_meta = extract_metadata(&huge_ld).expect("extract_metadata succeeds");
+    let json_ld = ld_meta
+      .get("jsonLd")
+      .and_then(Value::as_array)
+      .expect("jsonLd array");
+    assert_eq!(json_ld.len(), 1);
+    assert_eq!(json_ld[0]["@type"], "WebPage");
   }
 }

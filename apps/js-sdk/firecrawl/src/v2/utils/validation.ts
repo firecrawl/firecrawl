@@ -2,6 +2,7 @@ import {
   type ChangeTrackingFormat,
   type FormatOption,
   type JsonFormat,
+  type NetworkFormat,
   type ParseFormatOption,
   type ParseOptions,
   type QuestionFormat,
@@ -97,12 +98,53 @@ function validateScreenshotOptions(s: {
   }
 }
 
+const NETWORK_URL_PATTERN_MAX_LENGTH = 2048;
+const NETWORK_URLS_MAX_COUNT = 10;
+const NETWORK_URL_GLOB_SCHEME_REGEX = /^(?:https?|\*):\/\/\S+$/;
+
+function isValidNetworkUrlGlob(val: string): boolean {
+  if (val.length === 0 || val.length > NETWORK_URL_PATTERN_MAX_LENGTH) {
+    return false;
+  }
+  if (!NETWORK_URL_GLOB_SCHEME_REGEX.test(val)) {
+    return false;
+  }
+  for (let i = 0; i < val.length; i++) {
+    const code = val.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function ensureValidFormats(formats?: FormatOption[]): void {
   if (!formats) return;
+  const hasRawBase64 = formats.some(
+    fmt =>
+      (typeof fmt === "string" && (fmt as string) === "rawBase64") ||
+      (typeof fmt === "object" &&
+        fmt !== null &&
+        (fmt as { type?: unknown }).type === "rawBase64"),
+  );
+  const hasNetwork = formats.some(
+    fmt =>
+      (typeof fmt === "string" && (fmt as string) === "network") ||
+      (typeof fmt === "object" &&
+        fmt !== null &&
+        (fmt as { type?: unknown }).type === "network"),
+  );
+  if (hasRawBase64 && hasNetwork) {
+    throw new Error("The network format cannot be combined with rawBase64");
+  }
+  let networkFormatCount = 0;
   for (const fmt of formats) {
     if (typeof fmt === "string") {
       if (fmt === "json") {
         throw new Error("json format must be an object with { type: 'json', prompt, schema }");
+      }
+      if ((fmt as string) === "network") {
+        throw new Error("network format must be an object with { type: 'network', urls }");
       }
       continue;
     }
@@ -141,6 +183,28 @@ export function ensureValidFormats(formats?: FormatOption[]): void {
       const q = fmt as QuestionFormat;
       if (typeof q.question !== "string" || q.question.trim().length === 0) {
         throw new Error("question format requires a non-empty 'question' string");
+      }
+      continue;
+    }
+    if ((fmt as NetworkFormat).type === "network") {
+      networkFormatCount++;
+      if (networkFormatCount > 1) {
+        throw new Error("You may only specify one network format");
+      }
+      const n = fmt as NetworkFormat;
+      if (
+        !Array.isArray(n.urls) ||
+        n.urls.length === 0 ||
+        n.urls.length > NETWORK_URLS_MAX_COUNT
+      ) {
+        throw new Error("network format requires 1 to 10 URL patterns in 'urls'");
+      }
+      for (const u of n.urls) {
+        if (typeof u !== "string" || !isValidNetworkUrlGlob(u)) {
+          throw new Error(
+            "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// (max 2048 characters, no whitespace or control characters)",
+          );
+        }
       }
       continue;
     }
@@ -211,8 +275,52 @@ export function ensureValidScrapeOptions(options?: ScrapeOptions): void {
   if (options.timeout != null && options.timeout <= 0) {
     throw new Error("timeout must be positive");
   }
-  if (options.waitFor != null && options.waitFor < 0) {
-    throw new Error("waitFor must be non-negative");
+  if (options.waitFor != null) {
+    if (typeof options.waitFor === "number") {
+      if (!Number.isFinite(options.waitFor) || !Number.isInteger(options.waitFor)) {
+        throw new Error("waitFor must be an integer");
+      }
+      if (options.waitFor < 0) {
+        throw new Error("waitFor must be non-negative");
+      }
+      if (options.waitFor > 60_000) {
+        throw new Error("waitFor must be at most 60000 milliseconds");
+      }
+    } else if (typeof options.waitFor === "string") {
+      const trimmed = options.waitFor.trim();
+      if (trimmed.length === 0) {
+        throw new Error("waitFor selector must not be empty");
+      }
+      if (trimmed.length > 2048) {
+        throw new Error("waitFor selector must be at most 2048 characters");
+      }
+      if (/^\d/.test(trimmed)) {
+        throw new Error("waitFor selector must be a valid CSS selector, not a numeric string");
+      }
+    }
+  }
+  if (options.viewport != null) {
+    const { width, height } = options.viewport;
+    if (!Number.isInteger(width) || width < 240 || width > 7680) {
+      throw new Error("viewport.width must be an integer between 240 and 7680");
+    }
+    if (!Number.isInteger(height) || height < 240 || height > 4320) {
+      throw new Error("viewport.height must be an integer between 240 and 4320");
+    }
+  }
+  if (
+    options.colorScheme != null &&
+    options.colorScheme !== "light" &&
+    options.colorScheme !== "dark"
+  ) {
+    throw new Error("colorScheme must be 'light' or 'dark'");
+  }
+  if (
+    options.includeFrames != null &&
+    options.includeFrames !== "auto" &&
+    typeof options.includeFrames !== "boolean"
+  ) {
+    throw new Error("includeFrames must be 'auto' or a boolean");
   }
   ensureValidFormats(options.formats);
   if (Array.isArray(options.actions)) {
@@ -244,6 +352,9 @@ export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {
       if (fmt === "audio" || fmt === "video") {
         throw new Error(`parse does not support ${fmt} format`);
       }
+      if ((fmt as string) === "network") {
+        throw new Error("parse does not support network format");
+      }
       continue;
     }
 
@@ -259,6 +370,9 @@ export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {
     }
     if (type === "audio" || type === "video") {
       throw new Error(`parse does not support ${type} format`);
+    }
+    if (type === "network") {
+      throw new Error("parse does not support network format");
     }
 
     if ((fmt as JsonFormat).type === "json") {
@@ -323,6 +437,21 @@ export function ensureValidParseOptions(options?: ParseOptions): void {
   }
   if (raw.mobile !== undefined) {
     throw new Error("parse does not support mobile rendering");
+  }
+  if (raw.viewport !== undefined) {
+    throw new Error("parse does not support viewport overrides");
+  }
+  if (raw.colorScheme !== undefined) {
+    throw new Error("parse does not support colorScheme overrides");
+  }
+  if (raw.dismissCookies) {
+    throw new Error("parse does not support dismissCookies");
+  }
+  if (raw.dismissPopups) {
+    throw new Error("parse does not support dismissPopups");
+  }
+  if (raw.includeFrames !== undefined) {
+    throw new Error("parse does not support includeFrames");
   }
   if (
     raw.maxAge !== undefined ||

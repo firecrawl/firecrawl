@@ -52,6 +52,17 @@ function prepareSearchPayload(req: SearchRequest): Record<string, unknown> {
   if (req.threatProtection != null)
     payload.threatProtection = req.threatProtection;
   if (req.scrapeOptions) {
+    const rawFormats = (req.scrapeOptions as ScrapeOptions).formats;
+    if (
+      Array.isArray(rawFormats) &&
+      rawFormats.some(
+        fmt =>
+          (typeof fmt === "string" && fmt === "network") ||
+          (typeof fmt === "object" && fmt !== null && (fmt as { type?: unknown }).type === "network"),
+      )
+    ) {
+      throw new Error("search does not support network format");
+    }
     ensureValidScrapeOptions(req.scrapeOptions as ScrapeOptions);
     payload.scrapeOptions = req.scrapeOptions;
   }
