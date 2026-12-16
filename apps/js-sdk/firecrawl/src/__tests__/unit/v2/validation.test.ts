@@ -1,5 +1,7 @@
 import { describe, test, expect } from "vitest";
+import path from "node:path";
 import vm from "node:vm";
+import ts from "typescript";
 import {
   ensureNoV1Options,
   ensureValidFormats,
@@ -8,20 +10,15 @@ import {
   ensureValidScrapeOptions,
 } from "../../../v2/utils/validation";
 import type {
-  Document,
   EmailsFormat,
   FormatOption,
   LinksFormat,
-  LinkWithText,
   ParseFormat,
   ParseFormatOption,
   ParseRule,
   ParseRuleObject,
   ParseRules,
-  ParsedResult,
-  ParsedValue,
   PhoneNumbersFormat,
-  SearchRequest,
 } from "../../../v2/types";
 import { z } from "zod";
 
@@ -541,6 +538,14 @@ describe("v2 utils: validation", () => {
       { link: "a@123invalid" },
       { bad: "<div>hello</div>" },
       { bad: { selector: "<span>injected</span>" } },
+      { bad: "div[" },
+      { bad: "div[[[" },
+      { bad: "div]" },
+      { bad: "div:has(span" },
+      { bad: "div:has(span))" },
+      { bad: 'a[href="unclosed' },
+      { bad: { selector: "div[" } },
+      { bad: { selector: "div:not(.a" } },
       { bad: "a".repeat(1001) },
       { bad: { selector: "" } },
       { bad: { selector: "a".repeat(1001) } },
@@ -596,34 +601,138 @@ describe("v2 utils: validation", () => {
     ).toThrow(/links\.includeText must be a boolean/i);
   });
 
-  test("types: Document and SearchRequest accept parse, linksWithText, emails, and phoneNumbers", () => {
-    const link: LinkWithText = { url: "https://example.com", text: "Example" };
-    const nestedVal: ParsedValue = [{ name: "Widget", price: "$10", note: null }];
-    const parsed: ParsedResult = { title: "Catalog", items: nestedVal };
-    const doc: Document = {
-      links: ["https://example.com"],
-      linksWithText: [link],
-      emails: ["support@example.com"],
-      phoneNumbers: ["+1-555-0100"],
-      parsed,
+  test("types: TypeScript compiler verifies Document, ScrapeOptions, SearchRequest, and ParseOptions contracts", () => {
+    const fixturePath = path.resolve(
+      __dirname,
+      "../../../v2/__typecheck_parse_contacts__.ts",
+    );
+    const fixtureSource = `
+import type {
+  Document,
+  EmailsFormat,
+  FormatOption,
+  LinksFormat,
+  LinkWithText,
+  ParseFormat,
+  ParseOptions,
+  ParseRule,
+  ParseRuleObject,
+  ParseRules,
+  ParsedResult,
+  ParsedValue,
+  PhoneNumbersFormat,
+  ScrapeOptions,
+  SearchRequest,
+} from "./types";
+
+const link: LinkWithText = { url: "https://example.com", text: "Example" };
+const nestedVal: ParsedValue = [{ name: "Widget", price: "$10", note: null }];
+const parsed: ParsedResult = { title: "Catalog", items: nestedVal };
+const doc: Document = {
+  links: ["https://example.com"],
+  linksWithText: [link],
+  emails: ["support@example.com"],
+  phoneNumbers: ["+1-555-0100"],
+  parsed,
+};
+
+const titleRule: ParseRule = "h1";
+const listRule: ParseRuleObject = {
+  selector: ".card",
+  type: "list",
+  output: {
+    name: "h2",
+    href: { selector: "a", output: "@href" },
+    body: { selector: ".body", output: "html" },
+  },
+};
+const rules: ParseRules = { title: titleRule, items: listRule };
+const linksFmt: LinksFormat = { type: "links", includeText: true };
+const emailsFmt: EmailsFormat = { type: "emails" };
+const phonesFmt: PhoneNumbersFormat = { type: "phoneNumbers" };
+const parseFmt: ParseFormat = { type: "parse", rules };
+
+const scrapeOpts: ScrapeOptions = {
+  formats: ["emails", "phoneNumbers", linksFmt, emailsFmt, phonesFmt, parseFmt],
+};
+const searchReq: SearchRequest = {
+  query: "example",
+  scrapeOptions: {
+    formats: ["emails", "phoneNumbers", linksFmt, emailsFmt, phonesFmt, parseFmt],
+  },
+};
+const parseOpts: ParseOptions = {
+  formats: ["markdown", "emails", "phoneNumbers", { type: "markdown" }, linksFmt, emailsFmt, phonesFmt, parseFmt],
+};
+
+// Negative contract assertions (fail if types become overly permissive)
+// @ts-expect-error bare "parse" string is not allowed in FormatOption
+const badBareParse: FormatOption = "parse";
+// @ts-expect-error parse format requires rules
+const badMissingRules: FormatOption = { type: "parse" };
+// @ts-expect-error links.includeText must be boolean
+const badLinksIncludeText: LinksFormat = { type: "links", includeText: "yes" };
+// @ts-expect-error ParseRuleObject.type must be "item" or "list"
+const badRuleType: ParseRuleObject = { selector: "h1", type: "array" };
+// @ts-expect-error ParseRuleObject.output must be text, html, @attr, or nested ParseRules
+const badRuleOutput: ParseRuleObject = { selector: "h1", output: "markdown" };
+// @ts-expect-error SearchFormatOption excludes NetworkFormat
+const badSearchNetwork: SearchRequest = { query: "example", scrapeOptions: { formats: [{ type: "network", urls: ["https://example.com/*"] }] } };
+// @ts-expect-error Document.linksWithText items require both url and text
+const badDocLinksWithText: Document = { linksWithText: [{ url: "https://example.com" }] };
+
+export {
+  doc,
+  scrapeOpts,
+  searchReq,
+  parseOpts,
+  badBareParse,
+  badMissingRules,
+  badLinksIncludeText,
+  badRuleType,
+  badRuleOutput,
+  badSearchNetwork,
+  badDocLinksWithText,
+};
+`;
+
+    const compilerOptions: ts.CompilerOptions = {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      strict: true,
+      noUncheckedIndexedAccess: true,
+      skipLibCheck: true,
+      noEmit: true,
     };
-    const searchReq: SearchRequest = {
-      query: "example",
-      scrapeOptions: {
-        formats: [
-          "emails",
-          "phoneNumbers",
-          { type: "links", includeText: true },
-          { type: "parse", rules: { title: "h1" } },
-        ],
+    const defaultHost = ts.createCompilerHost(compilerOptions);
+    const host: ts.CompilerHost = {
+      ...defaultHost,
+      fileExists: fileName =>
+        fileName === fixturePath || defaultHost.fileExists(fileName),
+      readFile: fileName =>
+        fileName === fixturePath ? fixtureSource : defaultHost.readFile(fileName),
+      getSourceFile: (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
+        if (fileName === fixturePath) {
+          return ts.createSourceFile(fileName, fixtureSource, languageVersion);
+        }
+        return defaultHost.getSourceFile(
+          fileName,
+          languageVersion,
+          onError,
+          shouldCreateNewSourceFile,
+        );
       },
     };
 
-    expect(doc.linksWithText?.[0]?.text).toBe("Example");
-    expect(doc.emails).toEqual(["support@example.com"]);
-    expect(doc.phoneNumbers).toEqual(["+1-555-0100"]);
-    expect(doc.parsed?.title).toBe("Catalog");
-    expect(() => ensureValidScrapeOptions(searchReq.scrapeOptions)).not.toThrow();
+    const program = ts.createProgram([fixturePath], compilerOptions, host);
+    const sourceFile = program.getSourceFile(fixturePath);
+    expect(sourceFile).toBeDefined();
+    const diagnostics = ts.getPreEmitDiagnostics(program, sourceFile);
+    const formatted = diagnostics.map(d =>
+      ts.flattenDiagnosticMessageText(d.messageText, "\n"),
+    );
+    expect(formatted).toEqual([]);
   });
 });
 

@@ -168,6 +168,43 @@ function findTopLevelAtIndex(raw: string): number {
   return lastAt;
 }
 
+function hasBalancedCssDelimiters(selector: string): boolean {
+  let bracketDepth = 0;
+  let parenDepth = 0;
+  let quote: '"' | "'" | null = null;
+
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i];
+    if (ch === "\\" && i + 1 < selector.length) {
+      i++;
+      continue;
+    }
+
+    if (quote !== null) {
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "[") {
+      bracketDepth++;
+    } else if (ch === "]") {
+      bracketDepth--;
+      if (bracketDepth < 0) return false;
+    } else if (ch === "(") {
+      parenDepth++;
+    } else if (ch === ")") {
+      parenDepth--;
+      if (parenDepth < 0) return false;
+    }
+  }
+
+  return quote === null && bracketDepth === 0 && parenDepth === 0;
+}
+
 function validateParseSelector(selector: unknown): void {
   if (typeof selector !== "string") {
     throw new Error("parse rule selector must be a string");
@@ -181,7 +218,9 @@ function validateParseSelector(selector: unknown): void {
       `parse rule CSS selector must be at most ${MAX_PARSE_SELECTOR_LENGTH} characters`,
     );
   }
-  if (trimmed.startsWith("<")) {
+  // Full CSS syntax validation runs server-side; client-side checks reject
+  // HTML fragments and unbalanced quotes/brackets/parens without bundling a CSS parser.
+  if (trimmed.startsWith("<") || !hasBalancedCssDelimiters(trimmed)) {
     throw new Error(`Invalid CSS selector: "${trimmed}"`);
   }
 }
