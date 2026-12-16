@@ -16,7 +16,7 @@ from ..utils.get_version import get_version
 version = get_version()
 
 ParseFileInput = Union[str, bytes, bytearray, Path, BinaryIO]
-UNSUPPORTED_PARSE_FORMATS = {"changeTracking", "screenshot", "branding", "audio", "video"}
+UNSUPPORTED_PARSE_FORMATS = {"changeTracking", "screenshot", "branding", "audio", "video", "network"}
 
 
 def _extract_format_type(format_item: Any) -> Optional[str]:
@@ -34,7 +34,9 @@ def _validate_parse_options_payload(options_payload: Dict[str, Any]) -> None:
         raise ValueError("Parse uploads do not support actions.")
 
     wait_for = options_payload.get("waitFor")
-    if isinstance(wait_for, (int, float)) and wait_for > 0:
+    if (isinstance(wait_for, str) and len(wait_for.strip()) > 0) or (
+        isinstance(wait_for, (int, float)) and not isinstance(wait_for, bool) and wait_for > 0
+    ):
         raise ValueError("Parse uploads do not support waitFor.")
 
     if options_payload.get("location") is not None:
@@ -42,6 +44,21 @@ def _validate_parse_options_payload(options_payload: Dict[str, Any]) -> None:
 
     if options_payload.get("mobile"):
         raise ValueError("Parse uploads do not support mobile rendering.")
+
+    if options_payload.get("viewport") is not None:
+        raise ValueError("Parse uploads do not support viewport overrides.")
+
+    if options_payload.get("colorScheme") is not None:
+        raise ValueError("Parse uploads do not support colorScheme overrides.")
+
+    if options_payload.get("dismissCookies"):
+        raise ValueError("Parse uploads do not support dismissCookies.")
+
+    if options_payload.get("dismissPopups"):
+        raise ValueError("Parse uploads do not support dismissPopups.")
+
+    if options_payload.get("includeFrames") is not None:
+        raise ValueError("Parse uploads do not support includeFrames.")
 
     proxy = options_payload.get("proxy")
     if proxy not in (None, "auto", "basic"):
@@ -56,6 +73,8 @@ def _validate_parse_options_payload(options_payload: Dict[str, Any]) -> None:
                 raise ValueError("Parse uploads do not support screenshot output.")
             if fmt_type in {"audio", "video"}:
                 raise ValueError(f"Parse uploads do not support {fmt_type} output.")
+            if fmt_type == "network":
+                raise ValueError("Parse uploads do not support network output.")
             raise ValueError("Parse uploads do not support branding output.")
 
 

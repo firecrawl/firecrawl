@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { InternalOptions } from "../scraper/scrapeURL";
 import type { ScrapeOptions, TeamFlags } from "../controllers/v2/types";
-import type { RequestContext } from "../service/request-context";
+import type { DataPolicy, RequestContext } from "../service/request-context";
 import type { WebhookConfig } from "../services/webhook/types";
 import type { JobCrawlerOptions } from "../types";
 import { WebCrawler } from "../scraper/WebScraper/crawler";
@@ -16,7 +16,8 @@ import {
   setSpanAttributes,
   withZeroDataRetention,
 } from "./otel-tracer";
-import { crawlContext } from "./request-context";
+import { recordError } from "./otel-errors";
+import { contextUsOnly, crawlContext } from "./request-context";
 import {
   firstPipelineError,
   reportPipelineError,
@@ -477,6 +478,11 @@ export async function repairCrawlJobDoneMarkers(__logger: Logger = _logger) {
     try {
       await repairCrawlJobDoneMarkersOn(redis, __logger);
     } catch (error: unknown) {
+      recordError(error, {
+        source: "worker",
+        worker: "nuq-reconciler-worker",
+        zdr: true,
+      });
       __logger.error("Crawl completion marker repair failed on a store", {
         module: "crawl-redis",
         method: "repairCrawlJobDoneMarkers",
@@ -780,8 +786,12 @@ export async function lockURL(
   sc: StoredCrawl,
   url: string,
   __logger: Logger = _logger,
+  callerZeroDataRetention = false,
 ): Promise<boolean> {
-  return (await tryLockURL(id, sc, url, __logger)) === "locked";
+  return (
+    (await tryLockURL(id, sc, url, __logger, callerZeroDataRetention)) ===
+    "locked"
+  );
 }
 
 /**
@@ -794,55 +804,108 @@ export async function tryLockURL(
   sc: StoredCrawl,
   url: string,
   __logger: Logger = _logger,
+  callerZeroDataRetention = false,
 ): Promise<URLLockResult> {
-  return await withZeroDataRetention(
-    crawlContext(sc).zeroDataRetention,
-    async () => {
-      const normalizedUrl = normalizeURL(url, sc);
-      const redis = await crawlStateStore(id);
-      const limit = sc.crawlerOptions?.limit;
-      if (typeof limit === "number") {
-        if ((await redis.scard("crawl:" + id + ":visited_unique")) >= limit) {
-          return "limit_reached";
+  const zeroDataRetention =
+    crawlContext(sc).zeroDataRetention || callerZeroDataRetention;
+  // Only ever add the flag: a ZDR caller's logger must stay suppressed.
+  const logger = zeroDataRetention
+    ? __logger.child({ zeroDataRetention: true })
+    : __logger;
+  return await withZeroDataRetention(zeroDataRetention, async () => {
+    const normalizedUrl = normalizeURL(url, sc);
+    const redis = await crawlStateStore(id);
+    const limit = sc.crawlerOptions?.limit;
+    if (typeof limit === "number") {
+      if ((await redis.scard("crawl:" + id + ":visited_unique")) >= limit) {
+        return "limit_reached";
+      }
+    }
+
+    const lockTarget = !sc.crawlerOptions?.deduplicateSimilarURLs
+      ? normalizedUrl
+      : generateURLPermutations(normalizedUrl)[0].href;
+
+    // The commands are idempotent, so retry the pipeline on failure: the
+    // SADD may land before a failing command (e.g. a failed EXPIRE), and
+    // giving up then would leave the URL marked visited without being
+    // queued — a caller retry would read SADD=0 and skip it. Track whether
+    // any attempt reported the SADD as newly added, since a retry after a
+    // partial success reads 0.
+    let sawNewLock = false;
+    let locked = false;
+    let lastError: Error | null = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      let attemptError: Error | null;
+      try {
+        const pipeline = redis.pipeline();
+        pipeline.sadd("crawl:" + id + ":visited", lockTarget);
+        pipeline.expire("crawl:" + id + ":visited", 24 * 60 * 60);
+        const attemptResults = await pipeline.exec();
+        if (attemptResults?.[0]?.[1] === 1) {
+          sawNewLock = true;
         }
+        attemptError = firstPipelineError(attemptResults);
+      } catch (error: unknown) {
+        attemptError = toError(error);
       }
 
-      const lockTarget = !sc.crawlerOptions?.deduplicateSimilarURLs
-        ? normalizedUrl
-        : generateURLPermutations(normalizedUrl)[0].href;
+      if (attemptError === null) {
+        locked = true;
+        lastError = null;
+        break;
+      }
+      lastError = attemptError;
 
-      // The commands are idempotent, so retry the pipeline on failure: the
-      // SADD may land before a failing command (e.g. a failed EXPIRE), and
-      // giving up then would leave the URL marked visited without being
-      // queued — a caller retry would read SADD=0 and skip it. Track whether
-      // any attempt reported the SADD as newly added, since a retry after a
-      // partial success reads 0.
-      let sawNewLock = false;
-      let locked = false;
-      let lastError: Error | null = null;
+      logger.error("Redis pipeline command failed", {
+        module: "crawl-redis",
+        method: "lockURL",
+        crawlId: id,
+        url: normalizedUrl,
+        attempt,
+        error: attemptError,
+      });
+
+      if (attempt < 3) {
+        await sleep(50 * 2 ** attempt);
+      }
+    }
+
+    if (!locked) {
+      throw new Error("URL lock pipeline failed after retries", {
+        cause: lastError,
+      });
+    }
+
+    const res = sawNewLock;
+
+    if (res) {
+      // The visited SADD has already landed, so a caller retry would skip
+      // this URL as already-visited and it would be lost from the crawl.
+      // The visited_unique bookkeeping is idempotent — retry it before
+      // exposing the failure.
+      let uniqueLastError: Error | null = null;
       for (let attempt = 1; attempt <= 3; attempt++) {
         let attemptError: Error | null;
         try {
-          const pipeline = redis.pipeline();
-          pipeline.sadd("crawl:" + id + ":visited", lockTarget);
-          pipeline.expire("crawl:" + id + ":visited", 24 * 60 * 60);
-          const attemptResults = await pipeline.exec();
-          if (attemptResults?.[0]?.[1] === 1) {
-            sawNewLock = true;
-          }
-          attemptError = firstPipelineError(attemptResults);
+          const uniquePipeline = redis.pipeline();
+          uniquePipeline.sadd("crawl:" + id + ":visited_unique", normalizedUrl);
+          uniquePipeline.expire(
+            "crawl:" + id + ":visited_unique",
+            24 * 60 * 60,
+          );
+          attemptError = firstPipelineError(await uniquePipeline.exec());
         } catch (error: unknown) {
           attemptError = toError(error);
         }
 
         if (attemptError === null) {
-          locked = true;
-          lastError = null;
+          uniqueLastError = null;
           break;
         }
-        lastError = attemptError;
+        uniqueLastError = attemptError;
 
-        __logger.error("Redis pipeline command failed", {
+        logger.error("Redis pipeline command failed", {
           module: "crawl-redis",
           method: "lockURL",
           crawlId: id,
@@ -856,103 +919,51 @@ export async function tryLockURL(
         }
       }
 
-      if (!locked) {
-        throw new Error("URL lock pipeline failed after retries", {
-          cause: lastError,
-        });
-      }
-
-      const res = sawNewLock;
-
-      if (res) {
-        // The visited SADD has already landed, so a caller retry would skip
-        // this URL as already-visited and it would be lost from the crawl.
-        // The visited_unique bookkeeping is idempotent — retry it before
-        // exposing the failure.
-        let uniqueLastError: Error | null = null;
+      if (uniqueLastError !== null) {
+        // Roll back the locks we just acquired, so a caller retry can
+        // re-lock and queue this URL instead of skipping it as
+        // already-visited. visited_unique may have landed during a retried
+        // attempt whose EXPIRE failed, so remove it too — otherwise the
+        // stale member consumes crawl-limit budget for a URL that was
+        // never queued. The rollback itself is retried; if it still fails,
+        // Redis is having a sustained outage and the canonical logs are
+        // the signal.
         for (let attempt = 1; attempt <= 3; attempt++) {
-          let attemptError: Error | null;
+          let rollbackError: Error | null;
           try {
-            const uniquePipeline = redis.pipeline();
-            uniquePipeline.sadd(
-              "crawl:" + id + ":visited_unique",
-              normalizedUrl,
-            );
-            uniquePipeline.expire(
-              "crawl:" + id + ":visited_unique",
-              24 * 60 * 60,
-            );
-            attemptError = firstPipelineError(await uniquePipeline.exec());
+            const rollback = redis.pipeline();
+            rollback.srem("crawl:" + id + ":visited", lockTarget);
+            rollback.srem("crawl:" + id + ":visited_unique", normalizedUrl);
+            rollbackError = firstPipelineError(await rollback.exec());
           } catch (error: unknown) {
-            attemptError = toError(error);
+            rollbackError = toError(error);
           }
 
-          if (attemptError === null) {
-            uniqueLastError = null;
+          if (rollbackError === null) {
             break;
           }
-          uniqueLastError = attemptError;
 
-          __logger.error("Redis pipeline command failed", {
+          logger.error("Redis pipeline command failed", {
             module: "crawl-redis",
             method: "lockURL",
             crawlId: id,
             url: normalizedUrl,
             attempt,
-            error: attemptError,
+            error: rollbackError,
           });
 
           if (attempt < 3) {
             await sleep(50 * 2 ** attempt);
           }
         }
-
-        if (uniqueLastError !== null) {
-          // Roll back the locks we just acquired, so a caller retry can
-          // re-lock and queue this URL instead of skipping it as
-          // already-visited. visited_unique may have landed during a retried
-          // attempt whose EXPIRE failed, so remove it too — otherwise the
-          // stale member consumes crawl-limit budget for a URL that was
-          // never queued. The rollback itself is retried; if it still fails,
-          // Redis is having a sustained outage and the canonical logs are
-          // the signal.
-          for (let attempt = 1; attempt <= 3; attempt++) {
-            let rollbackError: Error | null;
-            try {
-              const rollback = redis.pipeline();
-              rollback.srem("crawl:" + id + ":visited", lockTarget);
-              rollback.srem("crawl:" + id + ":visited_unique", normalizedUrl);
-              rollbackError = firstPipelineError(await rollback.exec());
-            } catch (error: unknown) {
-              rollbackError = toError(error);
-            }
-
-            if (rollbackError === null) {
-              break;
-            }
-
-            __logger.error("Redis pipeline command failed", {
-              module: "crawl-redis",
-              method: "lockURL",
-              crawlId: id,
-              url: normalizedUrl,
-              attempt,
-              error: rollbackError,
-            });
-
-            if (attempt < 3) {
-              await sleep(50 * 2 ** attempt);
-            }
-          }
-          throw new Error("Unique URL lock pipeline failed after retries", {
-            cause: uniqueLastError,
-          });
-        }
+        throw new Error("Unique URL lock pipeline failed after retries", {
+          cause: uniqueLastError,
+        });
       }
+    }
 
-      return res ? "locked" : "already_visited";
-    },
-  );
+    return res ? "locked" : "already_visited";
+  });
 }
 
 /// NOTE: does not check limit. only use if limit is checked beforehand e.g. with sitemap
@@ -973,6 +984,7 @@ export async function lockURLs(
     module: "crawl-redis",
     method: "lockURLs",
     teamId: sc.team_id,
+    ...(crawlContext(sc).zeroDataRetention && { zeroDataRetention: true }),
   });
 
   // Add to visited_unique set
@@ -1068,12 +1080,34 @@ export async function lockURLsIndividually(
   id: string,
   sc: StoredCrawl,
   jobs: Array<{ id: string; url: string }>,
+  zeroDataRetention = false,
 ) {
   const out: typeof jobs = [];
+  if (jobs.length === 0) {
+    return out;
+  }
+
+  const limit = sc.crawlerOptions?.limit;
+  const redis = typeof limit === "number" ? await crawlStateStore(id) : null;
+  let remainingLimit =
+    typeof limit === "number" && redis
+      ? limit - (await redis.scard("crawl:" + id + ":visited_unique"))
+      : Infinity;
+  if (remainingLimit <= 0) {
+    return out;
+  }
 
   for (const job of jobs) {
-    if (await lockURL(id, sc, job.url)) {
+    if (remainingLimit <= 0 && typeof limit === "number" && redis) {
+      remainingLimit =
+        limit - (await redis.scard("crawl:" + id + ":visited_unique"));
+      if (remainingLimit <= 0) {
+        break;
+      }
+    }
+    if (await lockURL(id, sc, job.url, _logger, zeroDataRetention)) {
       out.push(job);
+      remainingLimit--;
     }
   }
 
@@ -1086,6 +1120,7 @@ export function crawlToCrawler(
   teamFlags?: TeamFlags,
   newBase?: string,
   crawlerOptions?: StoredCrawlerOptions | null,
+  teamDataPolicy?: DataPolicy,
 ): WebCrawler {
   const ctx = crawlContext(sc);
   const effectiveFlags = teamFlags ?? ctx.flags;
@@ -1113,7 +1148,13 @@ export function crawlToCrawler(
               (sc.crawlerOptions?.ignoreRobotsTxt ?? false)))
         : (sc.crawlerOptions?.ignoreRobotsTxt ?? false);
 
-  const zeroDataRetention = ctx.zeroDataRetention || forcedScrapeZdr;
+  const robotsUserAgent =
+    effectiveFlags && effectiveFlags.customRobotsAgent !== "allowed"
+      ? undefined
+      : (ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent);
+
+  const zeroDataRetention =
+    ctx.zeroDataRetention || forcedScrapeZdr || lockdown;
   const initialUrl = sc.originUrl ?? "";
 
   const crawler = new WebCrawler({
@@ -1126,13 +1167,11 @@ export function crawlToCrawler(
     excludes: (sc.crawlerOptions?.excludes ?? []).filter(
       x => x.trim().length > 0,
     ),
-    maxCrawledLinks: sc.crawlerOptions?.maxCrawledLinks ?? 1000,
     maxCrawledDepth: getAdjustedMaxDepth(
       initialUrl,
       sc.crawlerOptions?.maxDepth ?? 10,
     ),
     limit: sc.crawlerOptions?.limit ?? 10_000,
-    generateImgAltText: sc.crawlerOptions?.generateImgAltText ?? false,
     allowBackwardCrawling: sc.crawlerOptions?.allowBackwardCrawling ?? false,
     allowExternalContentLinks:
       sc.crawlerOptions?.allowExternalContentLinks ?? false,
@@ -1142,13 +1181,14 @@ export function crawlToCrawler(
     maxDiscoveryDepth: sc.crawlerOptions?.maxDiscoveryDepth,
     currentDiscoveryDepth: crawlerOptions?.currentDiscoveryDepth ?? 0,
     zeroDataRetention,
-    usOnly:
-      ctx.usOnly === true ||
-      ctx.flags?.usOnly === true ||
-      teamFlags?.usOnly === true,
+    usOnly: contextUsOnly(ctx, {
+      flags: teamFlags,
+      dataPolicy: teamDataPolicy,
+    }),
+    dataPolicy: teamDataPolicy ?? ctx.dataPolicy,
     location: sc.scrapeOptions?.location,
     headers: sc.scrapeOptions?.headers,
-    robotsUserAgent: ctx.robotsUserAgent ?? sc.crawlerOptions?.robotsUserAgent,
+    robotsUserAgent,
     lockdown,
   });
 

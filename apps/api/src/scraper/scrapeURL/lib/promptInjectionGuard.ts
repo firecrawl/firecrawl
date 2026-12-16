@@ -9,6 +9,7 @@ import { CostLimitExceededError } from "../../../lib/cost-tracking";
 import { calculateCost } from "../transformers/llmExtract";
 import { PromptInjectionDetectedError } from "../error";
 import type { TeamFlags } from "../../../controllers/v2/types";
+import type { RequestContext } from "../../../service/request-context";
 import { aiTelemetry } from "../../../lib/ai-telemetry";
 
 const GUARD_MODEL = "gpt-4o-mini";
@@ -188,9 +189,8 @@ async function classifyChunk(
   }
 }
 
-// Caps in-flight classifier calls across several concurrent scans, e.g. one
-// per page of a smart-scrape result, which would otherwise each burst up to
-// GUARD_CONCURRENCY_LIMIT calls at once.
+// Caps in-flight classifier calls across several concurrent page scans,
+// which would otherwise each burst up to GUARD_CONCURRENCY_LIMIT calls at once.
 export function createPromptInjectionGuardLimiter(): Semaphore {
   return new Semaphore(GUARD_CONCURRENCY_LIMIT);
 }
@@ -205,6 +205,7 @@ export async function checkForPromptInjection({
   metadata,
   zeroDataRetention,
   teamFlags,
+  ctx,
   limiter = createPromptInjectionGuardLimiter(),
 }: {
   markdown: string | undefined;
@@ -213,6 +214,7 @@ export async function checkForPromptInjection({
   metadata: GuardTelemetryMetadata;
   zeroDataRetention: boolean;
   teamFlags?: TeamFlags | null;
+  ctx?: RequestContext;
   limiter?: Semaphore;
 }): Promise<boolean> {
   if (!markdown || markdown.trim().length === 0) {
@@ -227,6 +229,8 @@ export async function checkForPromptInjection({
   );
 
   const model = getModel(GUARD_MODEL, "openai", {
+    ctx,
+    teamId: metadata.teamId,
     teamFlags,
     feature: "The prompt injection check",
   });

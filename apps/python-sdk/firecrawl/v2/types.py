@@ -4,6 +4,7 @@ Type definitions for Firecrawl v2 API.
 This module contains clean, modern type definitions for the v2 API.
 """
 
+import re
 import warnings
 from datetime import datetime
 from typing import Any, Dict, Generic, List, Literal, Optional, TypeVar, Union
@@ -298,11 +299,14 @@ class ProductPrice(BaseModel):
 
 
 class ProductAvailability(BaseModel):
-    """Availability information for a product or variant."""
+    """Availability information for a product or variant.
+
+    ``in_stock`` is None when the page doesn't state stock.
+    """
 
     model_config = {"extra": "allow", "populate_by_name": True}
 
-    in_stock: bool = Field(alias="inStock")
+    in_stock: Optional[bool] = Field(default=None, alias="inStock")
     text: Optional[str] = None
 
 
@@ -499,6 +503,18 @@ class PdfPage(BaseModel):
     markdown: str
 
 
+class NetworkResponse(BaseModel):
+    """A captured background network response from a scrape."""
+
+    url: str
+    status: int
+    content_type: Optional[str] = Field(default=None, alias="contentType")
+    body: str
+    encoding: Literal["utf8", "base64"]
+
+    model_config = {"populate_by_name": True}
+
+
 class Document(BaseModel):
     """A scraped document."""
 
@@ -515,6 +531,7 @@ class Document(BaseModel):
     audio: Optional[str] = None
     video: Optional[str] = None
     actions: Optional[Dict[str, Any]] = None
+    network: Optional[List[NetworkResponse]] = None
     answer: Optional[str] = None
     highlights: Optional[str] = None
     warning: Optional[str] = None
@@ -718,6 +735,15 @@ class ChangeTrackingFormat(Format):
     tag: Optional[str] = None
 
 
+class ScreenshotClip(BaseModel):
+    """Pixel region rectangle from the document origin for screenshot clipping."""
+
+    x: Union[int, float]
+    y: Union[int, float]
+    width: Union[int, float]
+    height: Union[int, float]
+
+
 class ScreenshotFormat(BaseModel):
     """Configuration for screenshot format."""
 
@@ -725,6 +751,10 @@ class ScreenshotFormat(BaseModel):
     full_page: Optional[bool] = None
     quality: Optional[int] = None
     viewport: Optional[Union[Dict[str, int], Viewport]] = None
+    selector: Optional[str] = None
+    clip: Optional[Union[Dict[str, Union[int, float]], ScreenshotClip]] = None
+    format: Optional[Literal["png", "jpeg", "webp"]] = None
+    settle_animations: Optional[bool] = None
 
 
 class AttributeSelector(BaseModel):
@@ -763,6 +793,52 @@ class QueryFormat(Format):
     mode: Optional[Literal["freeform", "directQuote"]] = None
 
 
+VideoMaxResolution = Literal[
+    "144p", "240p", "360p", "480p", "720p", "1080p", "1440p", "2160p"
+]
+
+
+class VideoFormat(Format):
+    """Configuration for video format. max_resolution caps the rendition height; omit it for best quality."""
+
+    type: Literal["video"] = "video"
+    max_resolution: Optional[VideoMaxResolution] = None
+
+
+_NETWORK_URL_PATTERN_MAX_LENGTH = 2048
+_NETWORK_URLS_MAX_COUNT = 10
+_NETWORK_URL_GLOB_SCHEME_RE = re.compile(r"^(?:https?|\*)://\S+$")
+
+
+def _validate_network_url_patterns(urls: Any) -> List[str]:
+    if not isinstance(urls, list) or len(urls) == 0 or len(urls) > _NETWORK_URLS_MAX_COUNT:
+        raise ValueError("network format requires 1 to 10 URL patterns in 'urls'")
+    for u in urls:
+        if (
+            not isinstance(u, str)
+            or len(u) == 0
+            or len(u) > _NETWORK_URL_PATTERN_MAX_LENGTH
+            or not _NETWORK_URL_GLOB_SCHEME_RE.match(u)
+            or any(ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F for ch in u)
+        ):
+            raise ValueError(
+                "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// (max 2048 characters, no whitespace or control characters)"
+            )
+    return urls
+
+
+class NetworkFormat(BaseModel):
+    """Configuration for capturing matching background network responses."""
+
+    type: Literal["network"] = "network"
+    urls: List[str] = Field(min_length=1, max_length=10)
+
+    @field_validator("urls")
+    @classmethod
+    def validate_urls(cls, v: List[str]) -> List[str]:
+        return _validate_network_url_patterns(v)
+
+
 FormatOption = Union[
     Dict[str, Any],
     FormatString,
@@ -773,6 +849,8 @@ FormatOption = Union[
     QuestionFormat,
     HighlightsFormat,
     QueryFormat,
+    VideoFormat,
+    NetworkFormat,
     Format,
 ]
 
@@ -800,6 +878,7 @@ class ScrapeFormats(BaseModel):
             return v
 
         normalized_formats = []
+        network_count = 0
         for format_item in v:
             if isinstance(format_item, str):
                 if format_item == "query":
@@ -816,12 +895,30 @@ class ScrapeFormats(BaseModel):
                     raise ValueError("question format requires a non-empty 'question' string")
                 if fmt_type == 'highlights' and (not isinstance(query, str) or not query.strip()):
                     raise ValueError("highlights format requires a non-empty 'query' string")
+                if fmt_type == 'network':
+                    network_count += 1
+                    if network_count > 1:
+                        raise ValueError("You may only specify one network format")
+                    _validate_network_url_patterns(format_item.get('urls'))
                 # Preserve dicts as-is to avoid dropping custom fields like 'schema'
+                normalized_formats.append(format_item)
+            elif isinstance(format_item, NetworkFormat):
+                network_count += 1
+                if network_count > 1:
+                    raise ValueError("You may only specify one network format")
                 normalized_formats.append(format_item)
             elif isinstance(format_item, Format):
                 normalized_formats.append(format_item)
             else:
                 raise ValueError(f"Invalid format format: {format_item}")
+
+        has_raw_base64 = any(
+            (isinstance(item, dict) and item.get("type") == "rawBase64")
+            or (hasattr(item, "type") and getattr(item, "type", None) == "rawBase64")
+            for item in normalized_formats
+        )
+        if has_raw_base64 and network_count > 0:
+            raise ValueError("The network format cannot be combined with rawBase64")
 
         return normalized_formats
 
@@ -895,8 +992,17 @@ class ScrapeOptions(BaseModel):
     exclude_tags: Optional[List[str]] = None
     only_main_content: Optional[bool] = None
     timeout: Optional[int] = None
-    wait_for: Optional[int] = None
+    wait_for: Optional[Union[int, str]] = None
     mobile: Optional[bool] = None
+    viewport: Optional[Viewport] = None
+    color_scheme: Optional[Literal["light", "dark"]] = Field(
+        default=None, alias="colorScheme"
+    )
+    dismiss_cookies: Optional[bool] = Field(default=None, alias="dismissCookies")
+    dismiss_popups: Optional[bool] = Field(default=None, alias="dismissPopups")
+    include_frames: Optional[Union[Literal["auto"], bool]] = Field(
+        default=None, alias="includeFrames"
+    )
     parsers: Optional[Union[List[str], List[Union[str, "PDFParser", "ImageParser"]]]] = None
     actions: Optional[
         List[
@@ -1032,10 +1138,15 @@ class CrawlRequest(BaseModel):
 
 
 class CrawlResponse(BaseModel):
-    """Information about a crawl job."""
+    """Information about a crawl job.
+
+    The two option fields are set only when the crawl was started with a prompt.
+    """
 
     id: str
     url: str
+    prompt_generated_options: Optional[Dict[str, Any]] = None
+    final_crawler_options: Optional[Dict[str, Any]] = None
 
 
 class CrawlJob(BaseModel):
@@ -2349,6 +2460,10 @@ class ScreenshotAction(BaseModel):
     full_page: Optional[bool] = None
     quality: Optional[int] = None
     viewport: Optional[Union[Dict[str, int], Viewport]] = None
+    selector: Optional[str] = None
+    clip: Optional[Union[Dict[str, Union[int, float]], ScreenshotClip]] = None
+    format: Optional[Literal["png", "jpeg", "webp"]] = None
+    settle_animations: Optional[bool] = None
 
 
 class ClickAction(BaseModel):
@@ -2594,6 +2709,8 @@ class SearchRequest(BaseModel):
     domain_tools: Optional[bool] = Field(default=None, alias="domainTools")
     tool_detail: Optional[Literal["compact", "summary", "full"]] = Field(default=None, alias="toolDetail")
     sources: Optional[List[SourceOption]] = None
+    lane: Optional[Literal["instant", "ultra"]] = None
+    enrichment: Optional[bool] = None
     categories: Optional[List[CategoryOption]] = None
     include_domains: Optional[List[str]] = None
     exclude_domains: Optional[List[str]] = None
@@ -2690,8 +2807,34 @@ class SkillCard(BaseModel):
     similarity: Optional[float] = None
 
 
+SearchAdditionalResultType = Literal[
+    "person",
+    "company",
+    "stock",
+    "jobs",
+    "paper",
+    "vertical",
+]
+
+
+class SearchAdditionalResult(BaseModel):
+    """Supplemental structured record attached alongside web search results."""
+
+    model_config = {"populate_by_name": True}
+
+    type: Union[SearchAdditionalResultType, str]
+    url: Optional[str] = None
+    title: Optional[str] = None
+    summary: Optional[str] = None
+    attribution: Optional[str] = None
+    as_of: Optional[str] = Field(default=None, alias="asOf")
+    data: Dict[str, Any] = Field(default_factory=dict)
+
+
 class SearchData(BaseModel):
     """Search results grouped by source type."""
+
+    model_config = {"populate_by_name": True}
 
     agent_hints: Optional[List[str]] = None
     warning: Optional[str] = None
@@ -2700,6 +2843,9 @@ class SearchData(BaseModel):
     images: Optional[List[Union[SearchResultImages, Document]]] = None
     tools: Optional[List[DiscoveredTool]] = None
     skills: Optional[List[SkillCard]] = None
+    additional_results: Optional[List[SearchAdditionalResult]] = Field(
+        default=None, alias="additionalResults"
+    )
 
     @property
     def data(self):
@@ -2714,7 +2860,9 @@ class SearchData(BaseModel):
             parts.append(f".tools ({len(self.tools)} results)")
         if self.skills:
             parts.append(f".skills ({len(self.skills)} results)")
-        available = ", ".join(parts) if parts else ".web, .news, .images, .tools, or .skills"
+        if self.additional_results:
+            parts.append(f".additional_results ({len(self.additional_results)} results)")
+        available = ", ".join(parts) if parts else ".web, .news, .images, .tools, .skills, or .additional_results"
         raise AttributeError(
             f"SearchData has no '.data'. Results are grouped by source: {available}"
         )

@@ -276,6 +276,28 @@ pub struct Viewport {
     pub height: u32,
 }
 
+/// Image format for screenshots.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreenshotImageFormat {
+    Png,
+    Jpeg,
+    Webp,
+}
+
+/// Pixel region rectangle from document origin for screenshot clipping.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct ScreenshotClip {
+    /// Horizontal offset from the document origin in pixels.
+    pub x: f64,
+    /// Vertical offset from the document origin in pixels.
+    pub y: f64,
+    /// Width of the clipped region in pixels.
+    pub width: f64,
+    /// Height of the clipped region in pixels.
+    pub height: f64,
+}
+
 /// Screenshot format options.
 #[serde_with::skip_serializing_none]
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
@@ -287,6 +309,14 @@ pub struct ScreenshotOptions {
     pub quality: Option<u8>,
     /// Custom viewport dimensions.
     pub viewport: Option<Viewport>,
+    /// CSS selector matching a visible element to capture.
+    pub selector: Option<String>,
+    /// Pixel region rectangle from document origin to capture.
+    pub clip: Option<ScreenshotClip>,
+    /// Output image format (`png`, `jpeg`, or `webp`).
+    pub format: Option<ScreenshotImageFormat>,
+    /// Whether to fast-forward/settle CSS animations before capture.
+    pub settle_animations: Option<bool>,
 }
 
 /// Change tracking format options.
@@ -341,16 +371,47 @@ pub struct JsonOptions {
     pub check_prompt_injection: Option<bool>,
 }
 
+/// Video format options.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize, Debug, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoOptions {
+    /// Caps the rendition height. Leave it unset for best quality.
+    pub max_resolution: Option<VideoMaxResolution>,
+}
+
+/// Maximum video rendition height.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoMaxResolution {
+    #[serde(rename = "144p")]
+    P144,
+    #[serde(rename = "240p")]
+    P240,
+    #[serde(rename = "360p")]
+    P360,
+    #[serde(rename = "480p")]
+    P480,
+    #[serde(rename = "720p")]
+    P720,
+    #[serde(rename = "1080p")]
+    P1080,
+    #[serde(rename = "1440p")]
+    P1440,
+    #[serde(rename = "2160p")]
+    P2160,
+}
+
 /// Top-level option keys that /v2 only accepts inside their format object in `formats`.
-const FORMAT_OPTIONS: [(&str, &str); 4] = [
+const FORMAT_OPTIONS: [(&str, &str); 5] = [
     ("jsonOptions", "json"),
     ("screenshotOptions", "screenshot"),
     ("changeTrackingOptions", "changeTracking"),
     ("attributeSelectors", "attributes"),
+    ("videoOptions", "video"),
 ];
 
-/// Moves serialized `jsonOptions`, `screenshotOptions`, `changeTrackingOptions` and
-/// `attributeSelectors` into their format object in `formats`, since /v2 rejects them as
+/// Moves serialized `jsonOptions`, `screenshotOptions`, `changeTrackingOptions`,
+/// `videoOptions` and `attributeSelectors` into their format object in `formats`, since /v2 rejects them as
 /// top-level keys. Adds the format when it is not listed.
 pub(crate) fn fold_format_options(value: &mut Value) {
     let Some(map) = value.as_object_mut() else {
@@ -470,6 +531,14 @@ pub enum Action {
         quality: Option<u8>,
         #[serde(skip_serializing_if = "Option::is_none")]
         viewport: Option<Viewport>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        selector: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        clip: Option<ScreenshotClip>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        format: Option<ScreenshotImageFormat>,
+        #[serde(rename = "settleAnimations", skip_serializing_if = "Option::is_none")]
+        settle_animations: Option<bool>,
     },
     /// Click an element.
     Click {
@@ -903,9 +972,10 @@ pub struct ProductPrice {
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ProductAvailability {
-    /// Whether the product is in stock.
-    #[serde(rename = "inStock")]
-    pub in_stock: bool,
+    /// Whether the product is in stock; `None` when the page does not state it.
+    #[serde(rename = "inStock", default)]
+    #[serialize_always]
+    pub in_stock: Option<bool>,
     /// Human-readable availability text.
     pub text: Option<String>,
 }
@@ -919,6 +989,12 @@ pub struct ProductVariant {
     pub id: Option<String>,
     /// Stock keeping unit.
     pub sku: Option<String>,
+    /// Global Trade Item Number (UPC, EAN, ISBN).
+    pub gtin: Option<String>,
+    /// Manufacturer part number.
+    pub mpn: Option<String>,
+    /// Item condition: `new`, `used`, `refurbished` or `damaged`. Kept as a string so new values still parse.
+    pub condition: Option<String>,
     /// Variant title.
     pub title: Option<String>,
     /// Variant option values (e.g. size, color).
@@ -1504,6 +1580,76 @@ mod tests {
         assert_eq!(item_json["sourceUrl"], "https://example.com/menu#i1");
         assert_eq!(item_json["availability"]["inStock"], true);
         assert_eq!(item_json["identifiers"]["merchantItemId"], "abc123");
+    }
+
+    #[test]
+    fn test_product_availability_in_stock() {
+        for (availability, expected) in [
+            (json!({ "inStock": true, "text": "In stock" }), Some(true)),
+            (json!({ "inStock": false, "text": "Sold out" }), Some(false)),
+            (json!({ "inStock": null }), None),
+            (json!({ "text": "Call for availability" }), None),
+        ] {
+            let json = json!({
+                "product": {
+                    "title": "Widget",
+                    "url": "https://example.com/widget",
+                    "variants": [{ "title": "Default", "availability": availability }]
+                }
+            });
+            let doc: Document = serde_json::from_value(json).unwrap();
+            let product = doc.product.expect("product should be present");
+            assert_eq!(product.variants[0].availability.in_stock, expected);
+        }
+    }
+
+    #[test]
+    fn test_product_availability_serializes_in_stock_key() {
+        for (in_stock, expected) in [
+            (None, serde_json::Value::Null),
+            (Some(true), json!(true)),
+            (Some(false), json!(false)),
+        ] {
+            let availability = ProductAvailability {
+                in_stock,
+                text: None,
+            };
+            let value = serde_json::to_value(&availability).unwrap();
+            let object = value.as_object().unwrap();
+            assert!(object.contains_key("inStock"));
+            assert_eq!(object["inStock"], expected);
+            assert!(!object.contains_key("text"));
+        }
+    }
+
+    #[test]
+    fn test_product_variant_identifiers_round_trip() {
+        let fixture = json!({
+            "sku": "SKU-1",
+            "gtin": "00012345678905",
+            "mpn": "MPN-1",
+            "condition": "refurbished",
+            "availability": { "inStock": null }
+        });
+        let variant: ProductVariant = serde_json::from_value(fixture.clone()).unwrap();
+        assert_eq!(variant.gtin.as_deref(), Some("00012345678905"));
+        assert_eq!(variant.mpn.as_deref(), Some("MPN-1"));
+        assert_eq!(variant.condition.as_deref(), Some("refurbished"));
+        assert_eq!(variant.availability.in_stock, None);
+        assert_eq!(serde_json::to_value(&variant).unwrap(), fixture);
+
+        let bare: ProductVariant =
+            serde_json::from_value(json!({ "availability": { "inStock": true } })).unwrap();
+        let bare_json = serde_json::to_value(&bare).unwrap();
+        for key in ["gtin", "mpn", "condition"] {
+            assert!(!bare_json.as_object().unwrap().contains_key(key));
+        }
+
+        let unknown: ProductVariant = serde_json::from_value(
+            json!({ "condition": "open-box", "availability": { "inStock": false } }),
+        )
+        .unwrap();
+        assert_eq!(unknown.condition.as_deref(), Some("open-box"));
     }
 
     #[test]

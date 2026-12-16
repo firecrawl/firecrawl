@@ -32,6 +32,8 @@ function prepareSearchPayload(req: SearchRequest): Record<string, unknown> {
   if (req.toolDetail != null) payload.toolDetail = req.toolDetail;
   if (req.domainTools != null) payload.domainTools = req.domainTools;
   if (req.sources) payload.sources = req.sources;
+  if (req.lane != null) payload.lane = req.lane;
+  if (req.enrichment != null) payload.enrichment = req.enrichment;
   if (req.categories) payload.categories = req.categories;
   if (req.includeDomains) payload.includeDomains = req.includeDomains;
   if (req.excludeDomains) payload.excludeDomains = req.excludeDomains;
@@ -50,6 +52,17 @@ function prepareSearchPayload(req: SearchRequest): Record<string, unknown> {
   if (req.threatProtection != null)
     payload.threatProtection = req.threatProtection;
   if (req.scrapeOptions) {
+    const rawFormats = (req.scrapeOptions as ScrapeOptions).formats;
+    if (
+      Array.isArray(rawFormats) &&
+      rawFormats.some(
+        fmt =>
+          (typeof fmt === "string" && fmt === "network") ||
+          (typeof fmt === "object" && fmt !== null && (fmt as { type?: unknown }).type === "network"),
+      )
+    ) {
+      throw new Error("search does not support network format");
+    }
     ensureValidScrapeOptions(req.scrapeOptions as ScrapeOptions);
     payload.scrapeOptions = req.scrapeOptions;
   }
@@ -111,6 +124,7 @@ export async function search(
       out.images = transformArray<SearchResultImages>(data.images);
     if (data.tools) out.tools = data.tools;
     if (data.skills) out.skills = data.skills;
+    if (data.additionalResults) out.additionalResults = data.additionalResults;
     Object.defineProperty(out, "data", {
       get() {
         const parts: string[] = [];
@@ -122,9 +136,11 @@ export async function search(
           parts.push(`.tools (${out.tools.length} results)`);
         if (out.skills?.length)
           parts.push(`.skills (${out.skills.length} results)`);
+        if (out.additionalResults?.length)
+          parts.push(`.additionalResults (${out.additionalResults.length} results)`);
         const available = parts.length
           ? parts.join(", ")
-          : ".web, .news, .images, .tools, or .skills";
+          : ".web, .news, .images, .tools, .skills, or .additionalResults";
         throw new Error(
           `SearchData has no '.data'. Results are grouped by source: ${available}`,
         );

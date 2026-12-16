@@ -2,6 +2,7 @@ from typing import Dict, Any, Union, List, TypeVar, Type
 from ...types import (
     DiscoveredTool,
     SkillCard,
+    SearchAdditionalResult,
     SearchRequest,
     SearchData,
     Document,
@@ -54,6 +55,10 @@ async def search(
             out.tools = [DiscoveredTool(**item) for item in data["tools"]]
         if "skills" in data:
             out.skills = [SkillCard(**item) for item in data["skills"]]
+        if "additionalResults" in data:
+            out.additional_results = [
+                SearchAdditionalResult(**item) for item in data["additionalResults"]
+            ]
         return out
     except Exception as err:
         response = getattr(err, "response", None)
@@ -147,6 +152,23 @@ def _validate_search_request(request: SearchRequest) -> SearchRequest:
 
     if request.scrape_options is not None:
         validate_scrape_options(request.scrape_options)
+        raw_formats = request.scrape_options.formats
+        format_items = (
+            raw_formats.formats
+            if hasattr(raw_formats, "formats")
+            else raw_formats
+        )
+        if isinstance(format_items, list):
+            for fmt in format_items:
+                fmt_type = (
+                    fmt
+                    if isinstance(fmt, str)
+                    else fmt.get("type")
+                    if isinstance(fmt, dict)
+                    else getattr(fmt, "type", None)
+                )
+                if fmt_type == "network":
+                    raise ValueError("The network format is not supported for search")
 
     return request
 

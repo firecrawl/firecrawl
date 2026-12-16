@@ -3,7 +3,12 @@ Shared validation functions for Firecrawl v2 API.
 """
 
 from typing import Optional, Dict, Any, List
-from ..types import ScrapeOptions, ScrapeFormats
+from ..types import (
+    ScrapeOptions,
+    ScrapeFormats,
+    VideoFormat,
+    _validate_network_url_patterns,
+)
 
 
 def _convert_format_string(format_str: str) -> str:
@@ -466,6 +471,122 @@ def _validate_query_format(format_obj: Any) -> Dict[str, Any]:
     return format_obj
 
 
+def _normalize_video_format(format_obj: Dict[str, Any]) -> Dict[str, Any]:
+    """Prepare a video format object, sending a validated max_resolution as maxResolution."""
+    max_resolution = format_obj.get("max_resolution", format_obj.get("maxResolution"))
+    normalized = {
+        k: v for k, v in format_obj.items() if k not in ("max_resolution", "maxResolution")
+    }
+    normalized["type"] = "video"
+    if max_resolution is not None:
+        normalized["maxResolution"] = VideoFormat(max_resolution=max_resolution).max_resolution
+    return normalized
+
+
+_MAX_SCREENSHOT_CLIP_DIMENSION_PX = 65_000
+_MAX_SCREENSHOT_WEBP_DIMENSION_PX = 16_383
+_MAX_SCREENSHOT_CLIP_PIXELS = 40_000_000
+_MAX_SCREENSHOT_SELECTOR_LENGTH = 2048
+
+
+def _validate_screenshot_options(normalized: Dict[str, Any]) -> None:
+    """Validate screenshot format/action options against API constraints."""
+    import math
+
+    quality = normalized.get("quality")
+    if quality is not None:
+        if (
+            isinstance(quality, bool)
+            or not isinstance(quality, (int, float))
+            or not math.isfinite(quality)
+            or quality < 1
+            or quality > 100
+        ):
+            raise ValueError("screenshot quality must be a finite number between 1 and 100")
+
+    fmt = normalized.get("format")
+    if fmt is not None and fmt not in ("png", "jpeg", "webp"):
+        raise ValueError("screenshot format must be 'png', 'jpeg', or 'webp'")
+
+    selector = normalized.get("selector")
+    if selector is not None:
+        if not isinstance(selector, str) or not selector.strip():
+            raise ValueError("screenshot selector must be a non-empty string")
+        trimmed = selector.strip()
+        if len(trimmed) > _MAX_SCREENSHOT_SELECTOR_LENGTH:
+            raise ValueError(
+                f"screenshot selector cannot exceed {_MAX_SCREENSHOT_SELECTOR_LENGTH} characters"
+            )
+        normalized["selector"] = trimmed
+
+    clip = normalized.get("clip")
+    if clip is not None:
+        if not isinstance(clip, dict):
+            raise ValueError("screenshot clip must be an object with x, y, width, and height")
+        allowed = {"x", "y", "width", "height"}
+        if set(clip.keys()) != allowed:
+            raise ValueError("screenshot clip must contain exactly x, y, width, and height")
+        x, y, width, height = clip["x"], clip["y"], clip["width"], clip["height"]
+        for val in (x, y, width, height):
+            if (
+                isinstance(val, bool)
+                or not isinstance(val, (int, float))
+                or not math.isfinite(val)
+            ):
+                raise ValueError("screenshot clip coordinates and dimensions must be finite numbers")
+        if (
+            x < 0
+            or y < 0
+            or x > _MAX_SCREENSHOT_CLIP_DIMENSION_PX
+            or y > _MAX_SCREENSHOT_CLIP_DIMENSION_PX
+            or width < 1
+            or height < 1
+            or width > _MAX_SCREENSHOT_CLIP_DIMENSION_PX
+            or height > _MAX_SCREENSHOT_CLIP_DIMENSION_PX
+        ):
+            raise ValueError("screenshot clip has invalid coordinates or dimensions")
+        if width * height > _MAX_SCREENSHOT_CLIP_PIXELS:
+            raise ValueError("screenshot clip area cannot exceed 40 megapixels")
+        if fmt == "webp" and (
+            width > _MAX_SCREENSHOT_WEBP_DIMENSION_PX
+            or height > _MAX_SCREENSHOT_WEBP_DIMENSION_PX
+        ):
+            raise ValueError(
+                f"WebP screenshots support a maximum clip width and height of {_MAX_SCREENSHOT_WEBP_DIMENSION_PX} pixels"
+            )
+
+    full_page = normalized.get("fullPage")
+    if full_page is not None and not isinstance(full_page, bool):
+        raise ValueError("screenshot fullPage must be a boolean")
+    settle_animations = normalized.get("settleAnimations")
+    if settle_animations is not None and not isinstance(settle_animations, bool):
+        raise ValueError("screenshot settleAnimations must be a boolean")
+    if selector is not None and full_page is True:
+        raise ValueError("Cannot combine 'selector' with 'fullPage: true'")
+    if clip is not None and full_page is True:
+        raise ValueError("Cannot combine 'clip' with 'fullPage: true'")
+    if selector is not None and clip is not None:
+        raise ValueError("Cannot combine 'selector' with 'clip'")
+
+
+def _normalize_screenshot_options(obj: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize screenshot format/action options from snake_case to camelCase."""
+    normalized = {k: v for k, v in obj.items() if v is not None}
+    normalized["type"] = "screenshot"
+    if "full_page" in normalized:
+        normalized["fullPage"] = normalized.pop("full_page")
+    if "settle_animations" in normalized:
+        normalized["settleAnimations"] = normalized.pop("settle_animations")
+    vp = normalized.get("viewport")
+    if hasattr(vp, "model_dump"):
+        normalized["viewport"] = vp.model_dump(exclude_none=True)
+    clip = normalized.get("clip")
+    if hasattr(clip, "model_dump"):
+        normalized["clip"] = clip.model_dump(exclude_none=True)
+    _validate_screenshot_options(normalized)
+    return normalized
+
+
 def _validate_question_format(format_obj: Any) -> Dict[str, Any]:
     """Validate and prepare question format object."""
     if not isinstance(format_obj, dict):
@@ -484,6 +605,16 @@ def _validate_highlights_format(format_obj: Any) -> Dict[str, Any]:
 
     if not isinstance(format_obj.get('query'), str) or not format_obj['query'].strip():
         raise ValueError("highlights format requires a non-empty 'query' string")
+
+    return format_obj
+
+
+def _validate_network_format(format_obj: Any) -> Dict[str, Any]:
+    """Validate and prepare network format object."""
+    if not isinstance(format_obj, dict):
+        raise ValueError("network format must be an object with 'type' and 'urls' fields")
+
+    _validate_network_url_patterns(format_obj.get('urls'))
 
     return format_obj
 
@@ -509,9 +640,33 @@ def validate_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Scrape
         raise ValueError("Timeout must be positive")
     
     # Validate wait_for
-    if options.wait_for is not None and options.wait_for < 0:
-        raise ValueError("wait_for must be non-negative")
-    
+    if options.wait_for is not None:
+        if isinstance(options.wait_for, bool):
+            raise ValueError("wait_for must be an integer or CSS selector string")
+        if isinstance(options.wait_for, int):
+            if options.wait_for < 0:
+                raise ValueError("wait_for must be non-negative")
+            if options.wait_for > 60000:
+                raise ValueError("wait_for must be at most 60000 milliseconds")
+        elif isinstance(options.wait_for, str):
+            trimmed = options.wait_for.strip()
+            if len(trimmed) == 0:
+                raise ValueError("wait_for selector must not be empty")
+            if len(trimmed) > 2048:
+                raise ValueError("wait_for selector must be at most 2048 characters")
+            if trimmed[0].isdigit():
+                raise ValueError("wait_for selector must be a valid CSS selector, not a numeric string")
+
+    # Validate viewport
+    if options.viewport is not None:
+        vp = options.viewport.model_dump() if hasattr(options.viewport, "model_dump") else options.viewport
+        width = vp.get("width") if isinstance(vp, dict) else None
+        height = vp.get("height") if isinstance(vp, dict) else None
+        if not isinstance(width, int) or isinstance(width, bool) or width < 240 or width > 7680:
+            raise ValueError("viewport.width must be an integer between 240 and 7680")
+        if not isinstance(height, int) or isinstance(height, bool) or height < 240 or height > 4320:
+            raise ValueError("viewport.height must be an integer between 240 and 4320")
+
     return options
 
 
@@ -560,6 +715,10 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
         "exclude_tags": "excludeTags",
         "only_main_content": "onlyMainContent",
         "wait_for": "waitFor",
+        "color_scheme": "colorScheme",
+        "dismiss_cookies": "dismissCookies",
+        "dismiss_popups": "dismissPopups",
+        "include_frames": "includeFrames",
         "skip_tls_verification": "skipTlsVerification",
         "remove_base64_images": "removeBase64Images",
         "fast_mode": "fastMode",
@@ -625,6 +784,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     raise ValueError("question format must be an object with 'type' and 'question' fields")
                                 if fmt == "highlights":
                                     raise ValueError("highlights format must be an object with 'type' and 'query' fields")
+                                if fmt == "network":
+                                    raise ValueError("network format must be an object with 'type' and 'urls' fields")
                                 converted_formats.append(_convert_format_string(fmt))
                             elif isinstance(fmt, dict):
                                 fmt_type = _convert_format_string(fmt.get('type')) if fmt.get('type') else None
@@ -635,18 +796,14 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_question_format(fmt))
                                 elif fmt_type == 'highlights':
                                     converted_formats.append(_validate_highlights_format(fmt))
+                                elif fmt_type == 'network':
+                                    converted_formats.append(_validate_network_format(fmt))
                                 elif fmt_type == 'query':
                                     converted_formats.append(_validate_query_format(fmt))
+                                elif fmt_type == 'video':
+                                    converted_formats.append(_normalize_video_format(fmt))
                                 elif fmt_type == 'screenshot':
-                                    # Normalize screenshot options
-                                    normalized = {**fmt, 'type': 'screenshot'}
-                                    if 'full_page' in normalized:
-                                        normalized['fullPage'] = normalized.pop('full_page')
-                                    # Normalize viewport if it's a model instance
-                                    vp = normalized.get('viewport')
-                                    if hasattr(vp, 'model_dump'):
-                                        normalized['viewport'] = vp.model_dump(exclude_none=True)
-                                    converted_formats.append(normalized)
+                                    converted_formats.append(_normalize_screenshot_options(fmt))
                                 else:
                                     if 'type' in fmt:
                                         fmt['type'] = fmt_type or fmt['type']
@@ -658,8 +815,14 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                     converted_formats.append(_validate_question_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'highlights':
                                     converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
+                                elif fmt.type == 'screenshot':
+                                    converted_formats.append(_normalize_screenshot_options(fmt.model_dump(exclude_none=True)))
+                                elif fmt.type == 'network':
+                                    converted_formats.append(_validate_network_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type == 'query':
                                     converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
+                                elif fmt.type == 'video':
+                                    converted_formats.append(_normalize_video_format(fmt.model_dump(exclude_none=True)))
                                 elif fmt.type in ('changeTracking', 'change_tracking'):
                                     data = fmt.model_dump(exclude_none=True)
                                     data['type'] = _convert_format_string(data.get('type', fmt.type))
@@ -698,6 +861,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 raise ValueError("question format must be an object with 'type' and 'question' fields")
                             if fmt == "highlights":
                                 raise ValueError("highlights format must be an object with 'type' and 'query' fields")
+                            if fmt == "network":
+                                raise ValueError("network format must be an object with 'type' and 'urls' fields")
                             converted_formats.append(_convert_format_string(fmt))
                         elif isinstance(fmt, dict):
                             fmt_type = _convert_format_string(fmt.get('type')) if fmt.get('type') else None
@@ -708,16 +873,14 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(_validate_question_format(fmt))
                             elif fmt_type == 'highlights':
                                 converted_formats.append(_validate_highlights_format(fmt))
+                            elif fmt_type == 'network':
+                                converted_formats.append(_validate_network_format(fmt))
                             elif fmt_type == 'query':
                                 converted_formats.append(_validate_query_format(fmt))
+                            elif fmt_type == 'video':
+                                converted_formats.append(_normalize_video_format(fmt))
                             elif fmt_type == 'screenshot':
-                                normalized = {**fmt, 'type': 'screenshot'}
-                                if 'full_page' in normalized:
-                                    normalized['fullPage'] = normalized.pop('full_page')
-                                vp = normalized.get('viewport')
-                                if hasattr(vp, 'model_dump'):
-                                    normalized['viewport'] = vp.model_dump(exclude_none=True)
-                                converted_formats.append(normalized)
+                                converted_formats.append(_normalize_screenshot_options(fmt))
                             else:
                                 if 'type' in fmt:
                                     fmt['type'] = fmt_type or fmt['type']
@@ -729,18 +892,14 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_formats.append(_validate_question_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type == 'highlights':
                                 converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
+                            elif fmt.type == 'network':
+                                converted_formats.append(_validate_network_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type == 'screenshot':
-                                normalized = {'type': 'screenshot'}
-                                if getattr(fmt, 'full_page', None) is not None:
-                                    normalized['fullPage'] = fmt.full_page
-                                if getattr(fmt, 'quality', None) is not None:
-                                    normalized['quality'] = fmt.quality
-                                vp = getattr(fmt, 'viewport', None)
-                                if vp is not None:
-                                    normalized['viewport'] = vp.model_dump(exclude_none=True) if hasattr(vp, 'model_dump') else vp
-                                converted_formats.append(normalized)
+                                converted_formats.append(_normalize_screenshot_options(fmt.model_dump(exclude_none=True)))
                             elif fmt.type == 'query':
                                 converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
+                            elif fmt.type == 'video':
+                                converted_formats.append(_normalize_video_format(fmt.model_dump(exclude_none=True)))
                             elif fmt.type in ('changeTracking', 'change_tracking'):
                                 data = fmt.model_dump(exclude_none=True)
                                 data['type'] = _convert_format_string(data.get('type', fmt.type))
@@ -758,27 +917,51 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                         pass
 
                 if converted_formats:
+                    has_raw_base64 = any(
+                        item == "rawBase64"
+                        or (isinstance(item, dict) and item.get("type") == "rawBase64")
+                        for item in converted_formats
+                    )
+                    network_count = sum(
+                        1
+                        for item in converted_formats
+                        if isinstance(item, dict) and item.get("type") == "network"
+                    )
+                    if has_raw_base64 and network_count > 0:
+                        raise ValueError("The network format cannot be combined with rawBase64")
+                    if network_count > 1:
+                        raise ValueError("You may only specify one network format")
                     scrape_data["formats"] = converted_formats
             elif key == "actions":
                 # Handle actions conversion
                 converted_actions = []
                 for action in value:
                     if isinstance(action, dict):
+                        if action.get("type") == "screenshot":
+                            converted_actions.append(_normalize_screenshot_options(action))
+                            continue
                         # Convert action dict
                         converted_action = {}
                         for action_key, action_value in action.items():
                             if action_key == "full_page":
                                 converted_action["fullPage"] = action_value
+                            elif action_key == "settle_animations":
+                                converted_action["settleAnimations"] = action_value
                             else:
                                 converted_action[action_key] = action_value
                         converted_actions.append(converted_action)
                     else:
                         # Handle action objects
                         action_data = action.model_dump(exclude_none=True)
+                        if action_data.get("type") == "screenshot":
+                            converted_actions.append(_normalize_screenshot_options(action_data))
+                            continue
                         converted_action = {}
                         for action_key, action_value in action_data.items():
                             if action_key == "full_page":
                                 converted_action["fullPage"] = action_value
+                            elif action_key == "settle_animations":
+                                converted_action["settleAnimations"] = action_value
                             else:
                                 converted_action[action_key] = action_value
                         converted_actions.append(converted_action)

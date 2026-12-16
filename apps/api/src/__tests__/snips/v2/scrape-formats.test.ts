@@ -387,4 +387,83 @@ describeIf(ALLOW_TEST_SUITE_WEBSITE)("Scrape format variations", () => {
       scrapeTimeout,
     );
   });
+
+  describe("Markdown format options, enriched metadata, and combined rawBase64", () => {
+    it.concurrent(
+      "supports markdown includeLinks=false, includeImages=false, and reports markdownSource and headings",
+      async () => {
+        const response = await scrape(
+          {
+            url: base,
+            formats: [
+              {
+                type: "markdown",
+                includeLinks: false,
+                includeImages: false,
+                sourcePreference: ["markdown-direct", "html-conversion"],
+              },
+              "links",
+            ],
+          },
+          identity,
+        );
+
+        expect(response.markdown).toBeDefined();
+        expect(response.markdown?.length).toBeGreaterThan(0);
+        expect(response.markdown).not.toMatch(/!\[[^\]]*\]\([^)]+\)/);
+        expect(response.markdown).not.toMatch(/\[[^\]]+\]\([^)]+\)/);
+        expect(response.metadata.markdownSource).toBe("html-conversion");
+        expect(Array.isArray(response.links)).toBe(true);
+        expect(Array.isArray(response.metadata.headings)).toBe(true);
+        expect(response.metadata.headings!.length).toBeGreaterThan(0);
+        expect(response.metadata.headings![0].level).toBeGreaterThanOrEqual(1);
+        expect(response.metadata.headings![0].level).toBeLessThanOrEqual(6);
+      },
+      scrapeTimeout,
+    );
+
+    it.concurrent(
+      "returns SCRAPE_MARKDOWN_NOT_AVAILABLE when sourcePreference requires markdown-direct on an HTML page",
+      async () => {
+        const raw = await scrapeRaw(
+          {
+            url: base,
+            formats: [
+              { type: "markdown", sourcePreference: ["markdown-direct"] },
+            ],
+          },
+          identity,
+        );
+
+        expect(raw.statusCode).toBe(422);
+        expect(raw.body.success).toBe(false);
+        expect(raw.body.code).toBe("SCRAPE_MARKDOWN_NOT_AVAILABLE");
+      },
+      scrapeTimeout,
+    );
+
+    it.concurrent(
+      "allows combining rawBase64 with markdown and html in a single scrape",
+      async () => {
+        const response = await scrape(
+          {
+            url: base,
+            formats: ["rawBase64", "markdown", "html"],
+          },
+          identity,
+        );
+
+        expect(response.rawBase64).toBeDefined();
+        expect(response.rawBase64?.length).toBeGreaterThan(0);
+        const decoded = Buffer.from(response.rawBase64!, "base64").toString(
+          "utf8",
+        );
+        expect(decoded.length).toBeGreaterThan(0);
+        expect(response.markdown).toBeDefined();
+        expect(response.markdown?.length).toBeGreaterThan(0);
+        expect(response.html).toBeDefined();
+      },
+      scrapeTimeout,
+    );
+  });
 });

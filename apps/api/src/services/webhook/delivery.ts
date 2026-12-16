@@ -72,12 +72,15 @@ export class WebhookSender {
     this.config = config;
     this.secret = secret;
     this.context = context;
-    this.logger = _logger.child({
+    const logger = _logger.child({
       module: "webhook-sender",
       teamId: context.teamId,
       jobId: context.jobId,
       isV0: context.v0,
     });
+    this.logger = context.zeroDataRetention
+      ? logger.child({ zeroDataRetention: true })
+      : logger;
   }
 
   async send<T extends WebhookEvent>(
