@@ -189,9 +189,8 @@ async function classifyChunk(
   }
 }
 
-// Caps in-flight classifier calls across several concurrent scans, e.g. one
-// per page of a smart-scrape result, which would otherwise each burst up to
-// GUARD_CONCURRENCY_LIMIT calls at once.
+// Caps in-flight classifier calls across several concurrent page scans,
+// which would otherwise each burst up to GUARD_CONCURRENCY_LIMIT calls at once.
 export function createPromptInjectionGuardLimiter(): Semaphore {
   return new Semaphore(GUARD_CONCURRENCY_LIMIT);
 }

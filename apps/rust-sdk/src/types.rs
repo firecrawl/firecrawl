@@ -276,6 +276,28 @@ pub struct Viewport {
     pub height: u32,
 }
 
+/// Image format for screenshots.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreenshotImageFormat {
+    Png,
+    Jpeg,
+    Webp,
+}
+
+/// Pixel region rectangle from document origin for screenshot clipping.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct ScreenshotClip {
+    /// Horizontal offset from the document origin in pixels.
+    pub x: f64,
+    /// Vertical offset from the document origin in pixels.
+    pub y: f64,
+    /// Width of the clipped region in pixels.
+    pub width: f64,
+    /// Height of the clipped region in pixels.
+    pub height: f64,
+}
+
 /// Screenshot format options.
 #[serde_with::skip_serializing_none]
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
@@ -287,6 +309,14 @@ pub struct ScreenshotOptions {
     pub quality: Option<u8>,
     /// Custom viewport dimensions.
     pub viewport: Option<Viewport>,
+    /// CSS selector matching a visible element to capture.
+    pub selector: Option<String>,
+    /// Pixel region rectangle from document origin to capture.
+    pub clip: Option<ScreenshotClip>,
+    /// Output image format (`png`, `jpeg`, or `webp`).
+    pub format: Option<ScreenshotImageFormat>,
+    /// Whether to fast-forward/settle CSS animations before capture.
+    pub settle_animations: Option<bool>,
 }
 
 /// Change tracking format options.
@@ -501,6 +531,14 @@ pub enum Action {
         quality: Option<u8>,
         #[serde(skip_serializing_if = "Option::is_none")]
         viewport: Option<Viewport>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        selector: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        clip: Option<ScreenshotClip>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        format: Option<ScreenshotImageFormat>,
+        #[serde(rename = "settleAnimations", skip_serializing_if = "Option::is_none")]
+        settle_animations: Option<bool>,
     },
     /// Click an element.
     Click {

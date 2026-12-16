@@ -34,6 +34,7 @@ export interface ErrorCodes {
   SCRAPE_DOCUMENT_ANTIBOT_ERROR: true;
   SCRAPE_DOCUMENT_FETCH_PROXY_ERROR: true;
   SCRAPE_UNSUPPORTED_FILE_ERROR: true;
+  SCRAPE_MARKDOWN_NOT_AVAILABLE: true;
   SCRAPE_ACTION_ERROR: true;
   SCRAPE_RACED_REDIRECT_ERROR: true;
   SCRAPE_NO_CACHED_DATA: true;
@@ -125,6 +126,7 @@ export const ERROR_CODE_FAULT_DOMAIN: Readonly<Record<ErrorCode, FaultDomain>> =
     SCRAPE_DOCUMENT_ANTIBOT_ERROR: "target_blocked",
     SCRAPE_DOCUMENT_FETCH_PROXY_ERROR: "platform_error",
     SCRAPE_UNSUPPORTED_FILE_ERROR: "target_blocked",
+    SCRAPE_MARKDOWN_NOT_AVAILABLE: "client_error",
     SCRAPE_ACTION_ERROR: "client_error",
     SCRAPE_RACED_REDIRECT_ERROR: "platform_error",
     SCRAPE_NO_CACHED_DATA: "client_error",

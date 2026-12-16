@@ -1,5 +1,11 @@
 import { describe, test, expect } from "vitest";
-import { ensureNoV1Options, ensureValidFormats, ensureValidScrapeOptions } from "../../../v2/utils/validation";
+import {
+  ensureNoV1Options,
+  ensureValidFormats,
+  ensureValidParseFormats,
+  ensureValidParseOptions,
+  ensureValidScrapeOptions,
+} from "../../../v2/utils/validation";
 import type { FormatOption } from "../../../v2/types";
 import { z } from "zod";
 
@@ -87,8 +93,51 @@ describe("v2 utils: validation", () => {
   test("ensureValidScrapeOptions: validates timeout and waitFor bounds", () => {
     expect(() => ensureValidScrapeOptions({ timeout: 0 })).toThrow(/timeout must be positive/i);
     expect(() => ensureValidScrapeOptions({ waitFor: -1 })).toThrow(/waitFor must be non-negative/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: 60_001 })).toThrow(/at most 60000/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: 1.5 })).toThrow(/integer/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: "   " })).toThrow(/waitFor selector must not be empty/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: "2000" })).toThrow(/not a numeric string/i);
+    expect(() => ensureValidScrapeOptions({ waitFor: "a".repeat(2049) })).toThrow(/at most 2048/i);
+    expect(() => ensureValidScrapeOptions({ viewport: { width: 239, height: 720 } })).toThrow(/viewport\.width/i);
+    expect(() => ensureValidScrapeOptions({ viewport: { width: 1280, height: 4321 } })).toThrow(/viewport\.height/i);
+    expect(() => ensureValidScrapeOptions({ colorScheme: "sepia" as any })).toThrow(/colorScheme/i);
+    expect(() => ensureValidScrapeOptions({ includeFrames: "all" as any })).toThrow(/includeFrames/i);
     // valid
     expect(() => ensureValidScrapeOptions({ timeout: 1000, waitFor: 0 })).not.toThrow();
+    expect(() =>
+      ensureValidScrapeOptions({
+        viewport: { width: 1280, height: 720 },
+        colorScheme: "dark",
+        waitFor: "#content",
+        dismissCookies: true,
+        dismissPopups: false,
+        includeFrames: "auto",
+      }),
+    ).not.toThrow();
+  });
+
+  test("ensureValidParseOptions: rejects browser-only rendering controls and allows false dismiss flags", () => {
+    expect(() =>
+      ensureValidParseOptions({ viewport: { width: 1280, height: 720 } } as any),
+    ).toThrow(/viewport/i);
+    expect(() =>
+      ensureValidParseOptions({ colorScheme: "dark" } as any),
+    ).toThrow(/colorScheme/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissCookies: true } as any),
+    ).toThrow(/dismissCookies/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissPopups: true } as any),
+    ).toThrow(/dismissPopups/i);
+    expect(() =>
+      ensureValidParseOptions({ includeFrames: "auto" } as any),
+    ).toThrow(/includeFrames/i);
+    expect(() =>
+      ensureValidParseOptions({ includeFrames: false } as any),
+    ).toThrow(/includeFrames/i);
+    expect(() =>
+      ensureValidParseOptions({ dismissCookies: false, dismissPopups: false } as any),
+    ).not.toThrow();
   });
 
   test("ensureValidFormats: accepts screenshot viewport width/height", () => {
@@ -97,6 +146,101 @@ describe("v2 utils: validation", () => {
     ];
     expect(() => ensureValidFormats(formats)).not.toThrow();
     expect((formats[0] as any).viewport).toEqual({ width: 800, height: 600 });
+  });
+
+  test("ensureValidFormats: accepts screenshot selector, clip, format, settleAnimations and rejects invalid combos", () => {
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "screenshot",
+          selector: "#hero",
+          format: "webp",
+          quality: 80,
+          settleAnimations: false,
+        },
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "screenshot",
+          clip: { x: 0, y: 0, width: 640, height: 480 },
+          format: "jpeg",
+          quality: 90,
+          settleAnimations: true,
+        },
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      ensureValidFormats([
+        { type: "screenshot", fullPage: true, selector: "#hero" },
+      ]),
+    ).toThrow(/selector cannot be combined with fullPage/i);
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "screenshot",
+          fullPage: true,
+          clip: { x: 0, y: 0, width: 100, height: 100 },
+        },
+      ]),
+    ).toThrow(/clip cannot be combined with fullPage/i);
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "screenshot",
+          selector: "#hero",
+          clip: { x: 0, y: 0, width: 100, height: 100 },
+        },
+      ]),
+    ).toThrow(/selector cannot be combined with clip/i);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", selector: "   " }]),
+    ).toThrow(/screenshot\.selector must be a non-empty string/i);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", selector: "a".repeat(2049) }]),
+    ).toThrow(/2048/);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", quality: 0 }]),
+    ).toThrow(/between 1 and 100/i);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", quality: 101 }]),
+    ).toThrow(/between 1 and 100/i);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", quality: Number.NaN }]),
+    ).toThrow(/between 1 and 100/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "screenshot", clip: { x: -1, y: 0, width: 100, height: 100 } },
+      ]),
+    ).toThrow(/invalid coordinates or dimensions/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "screenshot", clip: { x: 0, y: 0, width: 10_000, height: 4001 } },
+      ]),
+    ).toThrow(/40 megapixels/i);
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "screenshot",
+          format: "webp",
+          clip: { x: 0, y: 0, width: 16_384, height: 100 },
+        },
+      ]),
+    ).toThrow(/16383/);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", format: "gif" } as any]),
+    ).toThrow(/screenshot\.format/i);
+    expect(() =>
+      ensureValidScrapeOptions({
+        actions: [{ type: "screenshot", fullPage: true, selector: "#hero" }],
+      }),
+    ).toThrow(/selector cannot be combined with fullPage/i);
+    expect(() =>
+      ensureValidScrapeOptions({
+        actions: [{ type: "screenshot", selector: "  " }],
+      }),
+    ).toThrow(/screenshot\.selector must be a non-empty string/i);
   });
 
   test("ensureValidFormats: accepts question, highlights, and deprecated query formats", () => {
@@ -157,6 +301,71 @@ describe("v2 utils: validation", () => {
       { type: "changeTracking", modes: ["json"], schema: schema.shape } as any,
     ];
     expect(() => ensureValidFormats(formats)).toThrow(/\.shape property/i);
+  });
+
+  test("ensureValidFormats: validates network format options", () => {
+    expect(() =>
+      ensureValidFormats([
+        "markdown",
+        { type: "network", urls: ["https://api.example.com/*"] },
+      ]),
+    ).not.toThrow();
+
+    expect(() => ensureValidFormats(["network" as any])).toThrow(
+      /network format must be an object/i,
+    );
+    expect(() =>
+      ensureValidFormats([{ type: "network", urls: [] }]),
+    ).toThrow(/1 to 10/i);
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "network",
+          urls: Array.from({ length: 11 }, (_, i) => `https://example.com/${i}`),
+        },
+      ]),
+    ).toThrow(/1 to 10/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://api.example.com/a*"] },
+        { type: "network", urls: ["https://api.example.com/b*"] },
+      ]),
+    ).toThrow(/only specify one network format/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["/relative/path*"] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https*://example.com/*"] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://example.com/" + "a".repeat(2035)] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "network", urls: ["https://example.com/a\u0085b"] },
+      ]),
+    ).toThrow(/full URL glob/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "rawBase64" } as any,
+        { type: "network", urls: ["https://api.example.com/*"] },
+      ]),
+    ).toThrow(/network format cannot be combined with rawBase64/i);
+  });
+
+  test("ensureValidParseFormats: rejects network format", () => {
+    expect(() =>
+      ensureValidParseFormats([{ type: "network", urls: ["https://api.example.com/*"] } as any]),
+    ).toThrow(/parse does not support network format/i);
+    expect(() => ensureValidParseFormats(["network" as any])).toThrow(
+      /parse does not support network format/i,
+    );
   });
 });
 

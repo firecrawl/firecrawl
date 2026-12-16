@@ -79,6 +79,7 @@ export interface MapFinishedOptions {
     country?: string;
     languages?: Array<string>;
   };
+  ignoredCrawlOptions?: ReadonlyArray<string>;
 }
 
 /** Context shared across scrape-stage hooks for one scrape execution. */

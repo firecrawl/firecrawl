@@ -1,4 +1,4 @@
-import type { ZodTypeAny } from "zod";
+import type { AnyZodSchema } from "../utils/zodSchemaToJson";
 // Public types for Firecrawl JS/TS SDK v2 (camelCase only)
 
 export type FormatString =
@@ -30,9 +30,18 @@ export interface Format {
 export interface JsonFormat extends Format {
   type: "json";
   prompt?: string;
-  schema?: Record<string, unknown> | ZodTypeAny;
+  schema?: Record<string, unknown> | AnyZodSchema;
   /** @deprecated Use the top-level `checkPromptInjection` scrape option. */
   checkPromptInjection?: boolean;
+}
+
+export type ScreenshotImageFormat = "png" | "jpeg" | "webp";
+
+export interface ScreenshotClip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface ScreenshotFormat {
@@ -40,6 +49,10 @@ export interface ScreenshotFormat {
   fullPage?: boolean;
   quality?: number;
   viewport?: Viewport | { width: number; height: number };
+  selector?: string;
+  clip?: ScreenshotClip;
+  format?: ScreenshotImageFormat;
+  settleAnimations?: boolean;
 }
 
 export interface ChangeTrackingFormat extends Format {
@@ -50,7 +63,7 @@ export interface ChangeTrackingFormat extends Format {
    * auto-converted to JSON Schema by the SDK before being sent — see
    * `utils/validation.ts`.
    */
-  schema?: Record<string, unknown> | ZodTypeAny;
+  schema?: Record<string, unknown> | AnyZodSchema;
   prompt?: string;
   tag?: string;
 }
@@ -83,6 +96,19 @@ export interface QuestionFormat {
   question: string;
 }
 
+export interface NetworkFormat {
+  type: "network";
+  urls: string[];
+}
+
+export interface NetworkResponse {
+  url: string;
+  status: number;
+  contentType?: string;
+  body: string;
+  encoding: "utf8" | "base64";
+}
+
 export interface HighlightsFormat {
   type: "highlights";
   query: string;
@@ -105,7 +131,10 @@ export type FormatOption =
   | VideoFormat
   | QuestionFormat
   | HighlightsFormat
-  | QueryFormat;
+  | QueryFormat
+  | NetworkFormat;
+
+export type SearchFormatOption = Exclude<FormatOption, NetworkFormat>;
 
 export type ParseFormatString = Exclude<
   FormatString,
@@ -141,6 +170,10 @@ export interface ScreenshotAction {
   fullPage?: boolean;
   quality?: number;
   viewport?: Viewport | { width: number; height: number };
+  selector?: string;
+  clip?: ScreenshotClip;
+  format?: ScreenshotImageFormat;
+  settleAnimations?: boolean;
 }
 
 export interface ClickAction {
@@ -268,6 +301,15 @@ export interface PdfPageBlocks {
   items: PdfBlockItem[];
 }
 
+export interface Viewport {
+  width: number;
+  height: number;
+}
+
+export type ColorScheme = "light" | "dark";
+
+export type IncludeFrames = "auto" | boolean;
+
 export interface ScrapeOptions {
   formats?: FormatOption[];
   headers?: Record<string, string>;
@@ -275,8 +317,13 @@ export interface ScrapeOptions {
   excludeTags?: string[];
   onlyMainContent?: boolean;
   timeout?: number;
-  waitFor?: number;
+  waitFor?: number | string;
   mobile?: boolean;
+  viewport?: Viewport;
+  colorScheme?: ColorScheme;
+  dismissCookies?: boolean;
+  dismissPopups?: boolean;
+  includeFrames?: IncludeFrames;
   parsers?: Array<string | PDFParser | ImageParser>;
   actions?: ActionOption[];
   location?: LocationConfig;
@@ -387,6 +434,11 @@ export type ParseOptions = Omit<
   | "formats"
   | "waitFor"
   | "mobile"
+  | "viewport"
+  | "colorScheme"
+  | "dismissCookies"
+  | "dismissPopups"
+  | "includeFrames"
   | "actions"
   | "location"
   | "maxAge"
@@ -755,6 +807,7 @@ export interface Document {
     values: string[];
   }>;
   actions?: Record<string, unknown>;
+  network?: NetworkResponse[];
   answer?: string;
   highlights?: string;
   warning?: string;
@@ -1126,7 +1179,9 @@ export interface CategoryOption {
 
 export interface SearchRequest {
   query: string;
-  /** Enable or disable automatic supplemental structured enrichment (`data.additionalResults`). */
+  /** `instant` (default) is the standard rate; `ultra` also calls paid sources, up to 20 credits a search. */
+  lane?: "instant" | "ultra";
+  /** @deprecated Use `lane`. */
   enrichment?: boolean;
   /** Include domain-matched tools in tools alongside semantic matches. */
   domainTools?: boolean;
@@ -1162,7 +1217,9 @@ export interface SearchRequest {
   timeout?: number; // ms
   /** Generate query-relevant highlights for search results. Defaults to true. */
   highlights?: boolean;
-  scrapeOptions?: Omit<ScrapeOptions, "toolDetail">;
+  scrapeOptions?: Omit<ScrapeOptions, "toolDetail" | "formats"> & {
+    formats?: SearchFormatOption[];
+  };
   /**
    * Enterprise search options. Use `["zdr"]` for end-to-end Zero Data
    * Retention or `["anon"]` for anonymized search. Must be enabled for
@@ -1201,6 +1258,10 @@ export interface CrawlOptions {
 export interface CrawlResponse {
   id: string;
   url: string;
+  /** Options generated from `prompt`, returned only when the crawl was started with one. */
+  promptGeneratedOptions?: Record<string, unknown>;
+  /** Options the crawl runs with after the generated ones are applied, returned only with `prompt`. */
+  finalCrawlerOptions?: Record<string, unknown>;
 }
 
 export interface CrawlJob {
@@ -1276,22 +1337,11 @@ export interface FeedbackMissingContent {
   description?: string;
 }
 
-export interface FeedbackAdditionalResultItem {
-  /** 0-based index (0-7) of the entry in `data.additionalResults`. */
-  index: number;
-  helpful: boolean;
-  reason?: string;
-}
-
 export interface SearchFeedbackRequest {
   rating: FeedbackRating;
   valuableSources?: FeedbackValuableSource[];
   missingContent?: FeedbackMissingContent[];
   querySuggestions?: string;
-  /** Whether supplemental structured records in `data.additionalResults` were helpful. */
-  enrichmentHelpful?: boolean;
-  /** Optional per-item feedback on up to 8 entries in `data.additionalResults` (unique 0-based index 0-7). */
-  additionalResultsFeedback?: FeedbackAdditionalResultItem[];
   integration?: string | null;
   origin?: string;
 }
