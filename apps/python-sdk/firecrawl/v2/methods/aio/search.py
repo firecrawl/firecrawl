@@ -81,6 +81,10 @@ def _transform_array(arr: List[Any], result_type: Type[T]) -> List[Union[T, Docu
                 "html" in item or
                 "rawHtml" in item or
                 "links" in item or
+                "linksWithText" in item or
+                "emails" in item or
+                "phoneNumbers" in item or
+                "parsed" in item or
                 "screenshot" in item or
                 "changeTracking" in item or
                 "summary" in item or
