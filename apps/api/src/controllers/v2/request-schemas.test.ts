@@ -644,4 +644,52 @@ describe("deterministic parse, contacts, and links formats", () => {
       ).toBe(false);
     });
   });
+
+  it("applies date and combined domain rules on extension-built search schemas", async () => {
+    const ext: Extension = {
+      name: "extra-search-opt",
+      request: asRequest({
+        search: {
+          searchTag: z.string().optional(),
+        },
+      }),
+    };
+    const service = createService(
+      {
+        modules: defaultModules(),
+        extensions: [ext],
+      },
+      coreParts(),
+    );
+    await withService(service, async () => {
+      const schemas = getV2RequestSchemas();
+      const parsed = schemas.search.parse({
+        query: "docs",
+        includeDomains: ["example.com"],
+        excludeDomains: ["blog.example.com"],
+        date: { from: "2026-01-01", to: "2026-06-30" },
+        searchTag: "ok",
+      });
+      expect(parsed.includeDomains).toEqual(["example.com"]);
+      expect(parsed.excludeDomains).toEqual(["blog.example.com"]);
+      expect(parsed.date).toEqual({ from: "2026-01-01", to: "2026-06-30" });
+      expect(parsed.tbs).toBe("cdr:1,cd_min:01/01/2026,cd_max:06/30/2026");
+
+      expect(
+        schemas.search.safeParse({
+          query: "docs",
+          includeDomains: ["example.com"],
+          excludeDomains: ["example.com"],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        schemas.search.safeParse({
+          query: "docs",
+          date: { from: "2026-01-01" },
+          tbs: "qdr:w",
+        }).success,
+      ).toBe(false);
+    });
+  });
 });

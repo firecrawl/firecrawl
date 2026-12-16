@@ -4,6 +4,7 @@ import { config } from "../../config";
 import { z } from "zod";
 import { protocolIncluded, checkUrl } from "../../lib/validateUrl";
 import { hasReachableHost } from "../../lib/url-utils";
+import { isPrivateTargetUrl } from "../../lib/privateTarget";
 import { countries } from "../../lib/validate-country";
 import { addPathRegexIssues, pathPatternsSchema } from "../../lib/crawl-regex";
 import { addStrictSchemaIssue } from "../../lib/openai-strict-schema";
@@ -64,14 +65,14 @@ export const URL = z
   .url()
   .regex(/^https?:\/\//i, "URL uses unsupported protocol")
   .refine(x => {
-    if (config.TEST_SUITE_SELF_HOSTED && config.ALLOW_LOCAL_WEBHOOKS) {
-      if (
-        /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?([/?#]|$)/i.test(
-          x,
-        )
-      ) {
-        return true;
-      }
+    if (config.ALLOW_LOCAL_WEBHOOKS === true) {
+      return true;
+    }
+    return !isPrivateTargetUrl(x);
+  }, "URL targets a private, loopback, or reserved address")
+  .refine(x => {
+    if (config.ALLOW_LOCAL_WEBHOOKS === true && isPrivateTargetUrl(x)) {
+      return true;
     }
     // Same TLD-shaped check as before, plus IP literals — which the old
     // inline regex accepted only when the last octet had 2+ digits, so
@@ -89,7 +90,7 @@ export const URL = z
 // .refine((x) => !isUrlBlocked(x as string), UNSUPPORTED_SITE_MESSAGE)
 
 // In zod v4, .strict() returns a strict ZodObject without arguments; the custom
-// error message for unrecognized keys is produced by the error handler in src/index.ts.
+// error message for unrecognized keys is produced by src/lib/validation-error-handler.ts.
 function strictWithMessage<S extends z.ZodRawShape>(
   schema: z.ZodObject<S>,
 ): z.ZodObject<S, z.core.$strict> {
@@ -1900,22 +1901,99 @@ const searchDomainSchema = z
     "Domain must be a valid hostname without protocol or path",
   );
 
+export function isValidIsoCalendarDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1000 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
+export const isoDateStringSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be in YYYY-MM-DD format")
+  .refine(isValidIsoCalendarDate, "Date must be a valid calendar date");
+
+export const searchDateSchema = z
+  .strictObject({
+    from: isoDateStringSchema.optional(),
+    to: isoDateStringSchema.optional(),
+  })
+  .refine(
+    d => d.from !== undefined || d.to !== undefined,
+    "date must specify at least one of from or to",
+  )
+  .refine(
+    d => d.from === undefined || d.to === undefined || d.from <= d.to,
+    "date.from must be on or before date.to",
+  );
+
+export type SearchDateRange = z.infer<typeof searchDateSchema>;
+
+function isoDateToCdrDate(isoDate: string): string {
+  const [year, month, day] = isoDate.split("-");
+  return `${month}/${day}/${year}`;
+}
+
+export function formatDateRangeToTbs(date: SearchDateRange): string {
+  const parts = ["cdr:1"];
+  if (date.from !== undefined) {
+    parts.push(`cd_min:${isoDateToCdrDate(date.from)}`);
+  }
+  if (date.to !== undefined) {
+    parts.push(`cd_max:${isoDateToCdrDate(date.to)}`);
+  }
+  return parts.join(",");
+}
+
+function hasSourceTbs(
+  sources: ReadonlyArray<string | { type: string; tbs?: string }> | undefined,
+): boolean {
+  if (!sources) {
+    return false;
+  }
+  return sources.some(
+    source => typeof source !== "string" && source.tbs !== undefined,
+  );
+}
+
+function hasOverlappingDomains(
+  includeDomains: ReadonlyArray<string> | undefined,
+  excludeDomains: ReadonlyArray<string> | undefined,
+): boolean {
+  if (!includeDomains?.length || !excludeDomains?.length) {
+    return false;
+  }
+  const excluded = new Set(excludeDomains);
+  return includeDomains.some(domain => excluded.has(domain));
+}
+
 const searchRequestSchemaBase = z.strictObject({
   query: z.string(),
   limit: z.int().positive().finite().max(100).prefault(10),
   tbs: z.string().optional(),
+  date: searchDateSchema.optional(),
   filter: z.string().optional(),
   sources: z
-    .union([
-      z.array(z.enum(["web", "images", "news"])),
-      z.array(
-        z.union([
-          webSearchSourceOptions,
-          imagesSearchSourceOptions,
-          newsSearchSourceOptions,
-        ]),
-      ),
-    ])
+    .array(
+      z.union([
+        z.enum(["web", "images", "news"]),
+        webSearchSourceOptions,
+        imagesSearchSourceOptions,
+        newsSearchSourceOptions,
+      ]),
+    )
     .prefault(["web"]),
   categories: z
     .union([z.array(z.enum(["pdf"])), z.array(pdfCategoryOptions)])
@@ -2027,46 +2105,58 @@ const transformSearchRequest = <
       ([code]) => code === x.country?.toUpperCase(),
     )?.[1].name;
 
-  // Transform string array sources to object format
+  const effectiveTbs =
+    x.tbs ?? (x.date !== undefined ? formatDateRangeToTbs(x.date) : undefined);
+
+  // Transform string sources to object format and propagate effectiveTbs
   let sources: Array<SearchSourceEntry> | undefined;
   const rawSources: ReadonlyArray<string | SearchSourceEntry> | undefined =
     x.sources;
-  if (rawSources && Array.isArray(rawSources)) {
-    if (rawSources.length > 0 && typeof rawSources[0] === "string") {
-      sources = rawSources
-        .filter((s): s is string => typeof s === "string")
-        .map((s): SearchSourceEntry => {
-          switch (s) {
-            case "web":
-              return {
-                type: "web" as const,
-                tbs: x.tbs,
-                filter: x.filter,
-                lang: x.lang,
-                country,
-                location,
-              };
-            case "images":
-              return {
-                type: "images" as const,
-              };
-            case "news":
-              return {
-                type: "news" as const,
-                tbs: x.tbs,
-                lang: x.lang,
-                country,
-                location,
-              };
-            default:
-              return { type: s };
-          }
-        });
-    } else {
-      sources = rawSources.filter(
-        (entry): entry is SearchSourceEntry => typeof entry !== "string",
-      );
-    }
+  if (rawSources) {
+    sources = rawSources.map((entry): SearchSourceEntry => {
+      if (typeof entry === "string") {
+        switch (entry) {
+          case "web":
+            return {
+              type: "web" as const,
+              tbs: effectiveTbs,
+              filter: x.filter,
+              lang: x.lang,
+              country,
+              location,
+            };
+          case "images":
+            return {
+              type: "images" as const,
+            };
+          case "news":
+            return {
+              type: "news" as const,
+              tbs: effectiveTbs,
+              lang: x.lang,
+              country,
+              location,
+            };
+          default:
+            return { type: entry };
+        }
+      }
+      if (
+        effectiveTbs !== undefined &&
+        entry.type === "web" &&
+        !("tbs" in entry && entry.tbs !== undefined)
+      ) {
+        return { ...entry, type: "web" as const, tbs: effectiveTbs };
+      }
+      if (
+        effectiveTbs !== undefined &&
+        entry.type === "news" &&
+        !("tbs" in entry && entry.tbs !== undefined)
+      ) {
+        return { ...entry, type: "news" as const, tbs: effectiveTbs };
+      }
+      return entry;
+    });
   }
 
   // Transform string array categories to object format
@@ -2088,17 +2178,19 @@ const transformSearchRequest = <
     country: _country,
     location: _location,
     scrapeOptions: _scrapeOptions,
+    tbs: _tbs,
     ...rest
   } = x;
 
   return {
     ...rest,
+    tbs: effectiveTbs,
     country,
     location,
     sources: sources ?? [
       {
         type: "web" as const,
-        tbs: x.tbs,
+        tbs: effectiveTbs,
         filter: x.filter,
         lang: x.lang,
         country,
@@ -2112,8 +2204,16 @@ const transformSearchRequest = <
 
 export const searchRequestSchema = searchRequestSchemaBase
   .refine(
-    x => !(x.includeDomains?.length && x.excludeDomains?.length),
-    "includeDomains and excludeDomains cannot both be specified",
+    x => !hasOverlappingDomains(x.includeDomains, x.excludeDomains),
+    "includeDomains and excludeDomains cannot contain the same domain",
+  )
+  .refine(
+    x =>
+      !(
+        x.date !== undefined &&
+        (x.tbs !== undefined || hasSourceTbs(x.sources))
+      ),
+    "Cannot specify both date and tbs",
   )
   .refine(x => waitForRefine(x.scrapeOptions), waitForRefineOpts)
   .transform(transformSearchRequest);
@@ -2683,8 +2783,16 @@ export function buildV2RequestSchemas(
     hasFormats || hasScrapeOptionsFields || hasSearchFields || hasRules
       ? extendStrictObject(searchRequestSchemaBase, extraSearchEntries)
           .refine(
-            x => !(x.includeDomains?.length && x.excludeDomains?.length),
-            "includeDomains and excludeDomains cannot both be specified",
+            x => !hasOverlappingDomains(x.includeDomains, x.excludeDomains),
+            "includeDomains and excludeDomains cannot contain the same domain",
+          )
+          .refine(
+            x =>
+              !(
+                x.date !== undefined &&
+                (x.tbs !== undefined || hasSourceTbs(x.sources))
+              ),
+            "Cannot specify both date and tbs",
           )
           .refine(x => waitForRefine(x.scrapeOptions), waitForRefineOpts)
           .transform((x, ctx) => {

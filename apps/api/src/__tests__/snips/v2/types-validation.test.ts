@@ -1713,15 +1713,27 @@ describe("V2 Types Validation", () => {
       ]);
     });
 
-    it("should reject search request with includeDomains and excludeDomains", () => {
+    it("should accept search request with both includeDomains and excludeDomains", () => {
       const input: SearchRequestInput = {
         query: "test",
         includeDomains: ["example.com"],
-        excludeDomains: ["spam.example.com"],
+        excludeDomains: ["blog.example.com"],
+      };
+
+      const result = searchRequestSchema.parse(input);
+      expect(result.includeDomains).toEqual(["example.com"]);
+      expect(result.excludeDomains).toEqual(["blog.example.com"]);
+    });
+
+    it("should reject search request with overlapping includeDomains and excludeDomains", () => {
+      const input: SearchRequestInput = {
+        query: "test",
+        includeDomains: ["Example.com"],
+        excludeDomains: ["example.com"],
       };
 
       expect(() => searchRequestSchema.parse(input)).toThrow(
-        "includeDomains and excludeDomains cannot both be specified",
+        "includeDomains and excludeDomains cannot contain the same domain",
       );
     });
 

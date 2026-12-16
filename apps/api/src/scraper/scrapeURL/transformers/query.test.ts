@@ -46,11 +46,7 @@ import {
 import { CostTracking } from "../../../lib/cost-tracking";
 import { modelPrices } from "../../../lib/model-prices";
 import { AbortManager, AbortManagerThrownError } from "../lib/abortManager";
-import {
-  createService,
-  replaceService,
-  service,
-} from "../../../service/service";
+import { createService, replaceService } from "../../../service/service";
 import type {
   LlmModel,
   LlmProvider,
@@ -625,37 +621,42 @@ describe("performQuery freeform", () => {
     expect(highlights).toBe("hello world.");
   });
 
-  it("sets a warning instead of throwing when no matching provider is registered", async () => {
+  it.each(["freeform", "directQuote"] as const)(
+    "rejects %s without trying disabled providers",
+    async mode => {
+      useCoreProvidersOnly({ openai: false, ollama: false });
+      await expect(
+        performQuery(
+          makeMeta([{ type: "query", prompt: "what does it say?", mode }]),
+          makeDocument("hello world."),
+        ),
+      ).rejects.toMatchObject({ code: "LLM_NOT_CONFIGURED" });
+      expect(mocks.getModel).not.toHaveBeenCalled();
+      expect(mocks.generateText).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not fall back from Google to disabled OpenAI", async () => {
     replaceService(
       createService(
         { modules: {} },
         {
           core: {
             name: "core",
-            llmProviders: [],
+            llmProviders: [
+              stubProvider("google", () => true),
+              stubProvider("openai", () => false),
+            ],
           },
           logger: { error: vi.fn() },
         },
       ),
     );
-    mocks.getModel.mockImplementationOnce((name: string, provider?: string) => {
-      const providerName = provider ?? "openai";
-      const registered = service.llmProviders.get(providerName);
-      if (!registered) {
-        throw new Error(`LLM provider "${providerName}" is not registered`);
-      }
-      return registered.model(name);
-    });
-
+    mocks.generateText.mockRejectedValueOnce(new Error("upstream failed"));
     const doc = makeDocument("hello world.");
-    await performQuery(
-      makeMeta([
-        { type: "query", prompt: "what does it say?", mode: "directQuote" },
-      ]),
-      doc,
-    );
-
-    expect(doc.answer).toBeUndefined();
+    await performQuery(makeMeta([{ type: "query", prompt: "hi" }]), doc);
+    expect(mocks.getModel).toHaveBeenCalledTimes(1);
+    expect(mocks.getModel.mock.calls[0][1]).toBe("google");
     expect(doc.warning).toContain("Query generation failed after all models.");
   });
 });

@@ -66,6 +66,12 @@ security, availability, capacity, upgrades, data retention, and compliance.
   limits, scaling triggers, and upgrade and rollback procedures. The checked-in
   Compose file is a source-aligned starting point, not a production
   architecture.
+- **If you route scraping through an outbound proxy (`PROXY_SERVER`),** isolate
+  the proxy outside your internal network and configure it to block private,
+  loopback, link-local (including cloud metadata `169.254.169.254`), and
+  reserved IP ranges after DNS resolution. Keep `ALLOW_LOCAL_WEBHOOKS` unset in
+  production. See the
+  [proxy isolation and SSRF hardening guide](https://docs.firecrawl.dev/contributing/self-host#proxy-isolation-and-ssrf-hardening).
 
 Treat the Kubernetes and Helm examples as versioned starting points, not as
 evidence that these production decisions have been made for you.

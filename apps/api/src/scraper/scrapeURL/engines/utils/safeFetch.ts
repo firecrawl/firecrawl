@@ -4,7 +4,12 @@ import { Agent, interceptors, ProxyAgent } from "undici";
 import type { Dispatcher } from "undici";
 import { CookieJar } from "tough-cookie";
 import { cookie } from "http-cookie-agent/undici";
-import IPAddr from "ipaddr.js";
+import {
+  isIPPrivate,
+  isPrivateTargetHostname,
+} from "../../../../lib/privateTarget";
+
+export { isIPPrivate };
 
 // Node's certificate verification errors, which rejectUnauthorized: false
 // suppresses. CRL and OpenSSL hostname codes are omitted: Node never checks those.
@@ -36,20 +41,12 @@ export class InsecureConnectionError extends Error {
   }
 }
 
-export function isIPPrivate(address: string): boolean {
-  if (!IPAddr.isValid(address)) {
-    return false;
-  }
-
-  const addr = IPAddr.parse(address);
-  return addr.range() !== "unicast";
-}
-
 /**
- * Reject private IP literals and localhost names before dispatch, on the
- * initial request and every redirect hop. With PROXY_SERVER set, the socket
- * check below never sees the destination, so this is the only local guard.
- * Other hostnames are resolved proxy-side and must be filtered by the proxy.
+ * Reject private IP literals, localhost, and cloud metadata hostnames before
+ * dispatch, on the initial request and every redirect hop. With PROXY_SERVER
+ * set, the socket check below never sees the destination, so this is the only
+ * local guard. Other hostnames are resolved proxy-side and must be filtered by
+ * the proxy.
  */
 export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeInterceptor =
   dispatch => (options, handler) => {
@@ -64,9 +61,7 @@ export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeIntercep
         options.origin instanceof URL
           ? options.origin
           : new URL(options.origin.toString());
-      const hostname = origin.hostname.replaceAll(/^\[|\]$/g, "");
-      privateTarget =
-        isIPPrivate(hostname) || /(^|\.)localhost\.?$/.test(hostname);
+      privateTarget = isPrivateTargetHostname(origin.hostname);
     } catch {
       // Let Undici report malformed origins through its normal path.
     }
