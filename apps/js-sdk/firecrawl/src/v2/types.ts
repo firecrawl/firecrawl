@@ -7,6 +7,8 @@ export type FormatString =
   | "rawHtml"
   | "links"
   | "images"
+  | "emails"
+  | "phoneNumbers"
   | "screenshot"
   | "summary"
   | "changeTracking"
@@ -109,6 +111,56 @@ export interface NetworkResponse {
   encoding: "utf8" | "base64";
 }
 
+export interface LinksFormat {
+  type: "links";
+  includeText?: boolean;
+}
+
+export interface LinkWithText {
+  url: string;
+  text: string;
+}
+
+export interface EmailsFormat {
+  type: "emails";
+}
+
+export interface PhoneNumbersFormat {
+  type: "phoneNumbers";
+}
+
+export interface ParseRuleObject {
+  selector: string;
+  type?: "item" | "list";
+  output?: "text" | "html" | `@${string}` | ParseRules;
+}
+
+export type ParseRule = string | ParseRuleObject;
+
+export type ParseRules = {
+  [key: string]: ParseRule;
+};
+
+export type ParsedValue =
+  | string
+  | null
+  | ParsedValue[]
+  | { [key: string]: ParsedValue };
+
+export type ParsedResult = {
+  [key: string]: ParsedValue;
+};
+
+/**
+ * Deterministic CSS-rule extraction format (`{ type: "parse", rules }`).
+ * Distinct from the `/v2/parse` file-upload endpoint types (`ParseFormatString`,
+ * `ParseFormatOption`, `ParseFormatInfo`).
+ */
+export interface ParseFormat {
+  type: "parse";
+  rules: ParseRules;
+}
+
 export interface HighlightsFormat {
   type: "highlights";
   query: string;
@@ -124,6 +176,10 @@ export interface QueryFormat {
 export type FormatOption =
   | FormatString
   | Format
+  | LinksFormat
+  | EmailsFormat
+  | PhoneNumbersFormat
+  | ParseFormat
   | JsonFormat
   | ChangeTrackingFormat
   | ScreenshotFormat
@@ -141,12 +197,12 @@ export type ParseFormatString = Exclude<
   "screenshot" | "changeTracking" | "branding" | "audio" | "video"
 >;
 
-export interface ParseFormat {
-  type: ParseFormatString;
-}
-
 export type ParseFormatOption =
   | ParseFormatString
+  | { type: ParseFormatString }
+  | LinksFormat
+  | EmailsFormat
+  | PhoneNumbersFormat
   | ParseFormat
   | JsonFormat
   | AttributesFormat
@@ -794,10 +850,14 @@ export interface Document {
   html?: string;
   rawHtml?: string;
   json?: unknown;
+  parsed?: ParsedResult;
   summary?: string;
   metadata?: DocumentMetadata;
   links?: string[];
+  linksWithText?: LinkWithText[];
   images?: string[];
+  emails?: string[];
+  phoneNumbers?: string[];
   screenshot?: string;
   audio?: string;
   video?: string;
