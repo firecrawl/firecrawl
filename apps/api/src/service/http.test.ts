@@ -226,10 +226,10 @@ describe("openRequest", () => {
     const app = express();
     app.use(express.json());
     app.post("/scrape", authenticate("scrape"), openRequest("scrape"), handler);
-    const scrape = (formats: Array<unknown>) =>
+    const scrape = (formats: Array<unknown>, options = {}) =>
       request(app)
         .post("/scrape")
-        .send({ url: "https://example.com", formats });
+        .send({ url: "https://example.com", formats, ...options });
 
     await withService(testService({}, schemaParts, { billing }), async () => {
       for (const format of [
@@ -241,6 +241,14 @@ describe("openRequest", () => {
         const res = await scrape(["markdown", format]);
         expect(res.status).toBe(400);
         expect(res.body.code).toBe("LLM_NOT_CONFIGURED");
+      }
+      for (const option of ["checkPromptInjection", "onlyCleanContent"]) {
+        const res = await scrape(["markdown"], { [option]: true });
+        expect(res.status).toBe(400);
+        expect(res.body).toMatchObject({
+          code: "LLM_NOT_CONFIGURED",
+          error: expect.stringContaining(option),
+        });
       }
       expect(billing.authorize).not.toHaveBeenCalled();
       expect(billing.charge).not.toHaveBeenCalled();
@@ -277,6 +285,8 @@ describe("openRequest", () => {
           .post("/scrape")
           .send({
             url: "https://example.com",
+            checkPromptInjection: true,
+            onlyCleanContent: true,
             formats: [
               "summary",
               "json",

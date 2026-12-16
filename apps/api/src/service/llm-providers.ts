@@ -60,7 +60,7 @@ export interface LlmProviderRegistry {
   get(name: LlmProviderName | (string & {})): LlmProvider | undefined;
 }
 
-// Summary and JSON use OpenAI when available, including compatible endpoints.
+// Structured output, including the injection guard, prefers OpenAI-compatible endpoints.
 export function extractionProvider(providers: LlmProviderRegistry) {
   if (providers.get("openai")?.enabled()) {
     return "openai";

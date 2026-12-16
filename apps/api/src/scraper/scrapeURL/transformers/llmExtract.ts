@@ -1403,6 +1403,7 @@ export async function performCleanContent(
     required: ["cleanedContent"],
   };
 
+  const provider = extractionProvider(service.llmProviders);
   const generationOptions: GenerateCompletionsOptions = {
     logger: meta.logger.child({
       method: "performCleanContent/generateCompletions",
@@ -1445,13 +1446,13 @@ Return the cleaned markdown content preserving the original markdown formatting.
     previousWarning: document.warning,
     model: (() => {
       const selection = selectModelForSchema(cleanContentSchema);
-      return getModel(selection.modelName, "openai", {
+      return getModel(selection.modelName, provider, {
         ctx: meta.ctx,
         teamFlags: meta.internalOptions.teamFlags,
         feature: "onlyCleanContent",
       });
     })(),
-    retryModel: getModel("gpt-4.1-mini", "openai", {
+    retryModel: getModel("gpt-4.1-mini", provider, {
       ctx: meta.ctx,
       teamFlags: meta.internalOptions.teamFlags,
       feature: "onlyCleanContent",

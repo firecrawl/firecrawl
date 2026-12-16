@@ -25,9 +25,26 @@ beforeAll(async () => {
   });
 }, 10_000 + scrapeTimeout);
 
-describeIf(!TEST_PRODUCTION && !HAS_AI && !config.OPENAI_BASE_URL)(
+describeIf(!TEST_PRODUCTION && !HAS_AI && !config.OPENAI_BASE_URL?.trim())(
   "Scrape without an LLM provider",
   () => {
+    it.each(["checkPromptInjection", "onlyCleanContent"])(
+      "rejects markdown with %s enabled",
+      async option => {
+        const response = await scrapeRaw(
+          { url: "https://example.com", formats: ["markdown"], [option]: true },
+          identity,
+        );
+        expect(response.status).toBe(400);
+        expect(response.body).toMatchObject({
+          success: false,
+          code: "LLM_NOT_CONFIGURED",
+          error: expect.stringContaining(option),
+        });
+      },
+      scrapeTimeout,
+    );
+
     it.each([
       ["summary", "summary"],
       ["query", { type: "query", prompt: "What is this page about?" }],
