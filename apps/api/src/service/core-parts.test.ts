@@ -317,6 +317,7 @@ describe("coreParts", () => {
         AGENT_INDEX_ONLY: "core",
         CONCURRENCY_QUEUE_TIMEOUT: "core",
         CRAWL_DENIAL: "core",
+        LLM_NOT_CONFIGURED: "core",
         MAP_FAILED: "core",
         MAP_TIMEOUT: "core",
         RESERVED_CAPACITY_UNAVAILABLE: "core",

@@ -46,7 +46,6 @@ import {
 } from "../../../controllers/v2/types";
 import { AbortManager } from "../lib/abortManager";
 import { CostTracking } from "../../../lib/cost-tracking";
-import { coreLlmProviders } from "../../../lib/generic-ai";
 import { jsonRecordSchema } from "../../../lib/json-types";
 import type { JsonObject } from "../../../lib/json-types";
 import { modelPrices } from "../../../lib/model-prices";
@@ -159,7 +158,17 @@ beforeAll(() => {
     createService(
       { modules: {} },
       {
-        core: { name: "core", llmProviders: coreLlmProviders },
+        core: {
+          name: "core",
+          llmProviders: [
+            {
+              name: "openai",
+              enabled: () => true,
+              model: modelId =>
+                new MockLanguageModelV3({ modelId, provider: "openai" }),
+            },
+          ],
+        },
         logger: { error: vi.fn() },
       },
     ),

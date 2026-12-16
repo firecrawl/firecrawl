@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { config } from "../../../config";
 import {
   ALLOW_TEST_SUITE_WEBSITE,
   concurrentIf,
@@ -23,6 +24,51 @@ beforeAll(async () => {
     credits: 1_000_000,
   });
 }, 10_000 + scrapeTimeout);
+
+describeIf(!TEST_PRODUCTION && !HAS_AI && !config.OPENAI_BASE_URL?.trim())(
+  "Scrape without an LLM provider",
+  () => {
+    it.each(["checkPromptInjection", "onlyCleanContent"])(
+      "rejects markdown with %s enabled",
+      async option => {
+        const response = await scrapeRaw(
+          { url: "https://example.com", formats: ["markdown"], [option]: true },
+          identity,
+        );
+        expect(response.status).toBe(400);
+        expect(response.body).toMatchObject({
+          success: false,
+          code: "LLM_NOT_CONFIGURED",
+          error: expect.stringContaining(option),
+        });
+      },
+      scrapeTimeout,
+    );
+
+    it.each([
+      ["summary", "summary"],
+      ["query", { type: "query", prompt: "What is this page about?" }],
+      ["json", "json"],
+    ] as const)(
+      "rejects %s with configuration guidance",
+      async (type, format) => {
+        const response = await scrapeRaw(
+          { url: "https://example.com", formats: [format] },
+          identity,
+        );
+        expect(response.status).toBe(400);
+        expect(response.body).toMatchObject({
+          success: false,
+          code: "LLM_NOT_CONFIGURED",
+          error: expect.stringContaining(type),
+        });
+        expect(response.body.error).toContain("OPENAI_API_KEY");
+        expect(response.body.error).toContain("OLLAMA_BASE_URL");
+      },
+      scrapeTimeout,
+    );
+  },
+);
 
 describeIf(ALLOW_TEST_SUITE_WEBSITE)("Scrape format variations", () => {
   const base = TEST_SUITE_WEBSITE;
