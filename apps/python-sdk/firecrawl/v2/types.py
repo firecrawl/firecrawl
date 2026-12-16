@@ -924,6 +924,85 @@ def _find_top_level_at_index(raw: str) -> int:
     return last_at
 
 
+def _has_valid_parse_selector_syntax(selector: str) -> bool:
+    """Validate structural CSS selector syntax without external dependencies."""
+    stack: List[str] = []
+    quote: Optional[str] = None
+    i = 0
+    n = len(selector)
+    segment_has_token = False
+    last_non_ws = ""
+
+    while i < n:
+        ch = selector[i]
+        if ch == "\\" and i + 1 < n:
+            segment_has_token = True
+            last_non_ws = ch
+            i += 2
+            continue
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            segment_has_token = True
+            last_non_ws = ch
+            i += 1
+            continue
+        if ch == "[":
+            stack.append("[")
+            j = i + 1
+            while j < n and selector[j].isspace():
+                j += 1
+            if j < n and selector[j] == "]":
+                return False
+            segment_has_token = True
+            last_non_ws = ch
+            i += 1
+            continue
+        if ch == "(":
+            stack.append("(")
+            segment_has_token = True
+            last_non_ws = ch
+            i += 1
+            continue
+        if ch == "]":
+            if not stack or stack[-1] != "[":
+                return False
+            stack.pop()
+            segment_has_token = True
+            last_non_ws = ch
+            i += 1
+            continue
+        if ch == ")":
+            if not stack or stack[-1] != "(":
+                return False
+            stack.pop()
+            segment_has_token = True
+            last_non_ws = ch
+            i += 1
+            continue
+        if ch == "," and not stack:
+            if not segment_has_token or last_non_ws in (">", "+", "~"):
+                return False
+            segment_has_token = False
+            last_non_ws = ""
+            i += 1
+            continue
+        if not ch.isspace():
+            segment_has_token = True
+            last_non_ws = ch
+        i += 1
+
+    if quote is not None or stack:
+        return False
+    if not segment_has_token or last_non_ws in (">", "+", "~"):
+        return False
+    return True
+
+
 def _validate_parse_selector(selector: Any) -> str:
     if not isinstance(selector, str):
         raise ValueError("Selector must be a string")
@@ -934,7 +1013,7 @@ def _validate_parse_selector(selector: Any) -> str:
         raise ValueError(
             f"CSS selector must be at most {_MAX_PARSE_SELECTOR_LENGTH} characters"
         )
-    if trimmed.startswith("<"):
+    if trimmed.startswith("<") or not _has_valid_parse_selector_syntax(trimmed):
         raise ValueError(f'Invalid CSS selector: "{trimmed}"')
     return selector
 

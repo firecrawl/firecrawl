@@ -1031,6 +1031,34 @@ class TestPrepareScrapeOptions:
             ParseRulesFormat(rules={"href": "a@123"})
         with pytest.raises(ValueError, match="Invalid CSS selector"):
             ParseRulesFormat(rules={"bad": "<div>"})
+        for bad_selector in (
+            "div[",
+            "div]",
+            "div[]",
+            "div[   ]",
+            "div:not(.a",
+            "div)",
+            "div[a=(b]",
+            'a[href="unclosed',
+            "div,",
+            ",div",
+            "div,,span",
+            "div >",
+            "div +, span",
+        ):
+            with pytest.raises(ValueError, match="Invalid CSS selector"):
+                ParseRulesFormat(rules={"bad": bad_selector})
+
+        # Valid complex CSS / pseudo-selectors pass structural validation
+        valid_complex = {
+            "has": "div:has(> p)",
+            "contains": 'div:contains("a[b")',
+            "nth": "ul li:nth-child(2n+1)",
+            "multi": "h1, h2",
+            "attr": 'a[title="it\'s (ok)"]@href',
+            "escaped": r"div.foo\:bar",
+        }
+        assert ParseRulesFormat(rules=valid_complex).rules == valid_complex
         with pytest.raises(ValueError, match="at most 1000 characters"):
             ParseRulesFormat(rules={"long": "a" * 1001})
         with pytest.raises(ValueError, match="Unrecognized key"):
