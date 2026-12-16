@@ -1,0 +1,563 @@
+apps/api/src/service/service.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 5,530-532,558-568
+apps/js-sdk/firecrawl/src/__tests__/e2e/v2/extract.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 2,7,21-35
+apps/api/scripts/check-vendors.mts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-356
+apps/api/src/__tests__/snips/wikipedia-url-parser.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 4,339-369
+  s_6a7201d5c4fd9c::t_ae43673777ab39 370
+apps/playwright-service-ts/api.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 300,306-313,315-318,334,532
+apps/python-sdk/firecrawl/__tests__/unit/v2/methods/test_tools.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 180,184-185
+apps/api/src/services/worker/nuq-decoders.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 80-87,102
+apps/js-sdk/firecrawl/src/v2/methods/extract.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 5,10
+apps/rust-sdk/src/scrape.rs
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 425,427,849,922-994
+  s_6a7201d5c4fd9c::t_af18bdd18ed639 995-996
+apps/api/src/otel.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3-4,6-7,10-13,17-20,23-24,26-27,29,42-82,86-87,90-109,113-114
+.github/workflows/publish-php-sdk.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 125
+apps/api/src/scraper/scrapeURL/engines/pdf/pdfParse.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 6-7,26-43
+apps/api/src/services/queue-worker.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3-5,144-179,181,244-250,252,262
+apps/api/src/scraper/scrapeURL/lib/imageAnalysis.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-724
+apps/rust-sdk/src/search.rs
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 13-20,32-39,108-124
+apps/api/src/__tests__/snips/v2/map.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 196-213
+  s_6a7201d5c4fd9c::t_187866623e0167 195
+apps/api/src/controllers/v2/parse.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 216-219,231-249
+  s_6a7201d5c4fd9c::t_56c95b74e134a3 250
+apps/js-sdk/firecrawl/src/v2/utils/validation.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 5,16-120,123-140,146-148,189-210,229-230,263-272,278-323,326-332,355-357,374-376,441-455
+.github/workflows/scrape-evals.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 26,109
+apps/go-html-to-md-service/go.mod
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3,8,15,17-18
+apps/python-sdk/firecrawl/v2/methods/search.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 6,50-53,177-193
+apps/api/src/scraper/scrapeURL/index.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 28,41,104,312-315,331-346,379-382,834-839,852,907,909-917,1370-1381,1407,1451-1461,1628-1629,2009-2016,2118
+apps/local/src/scrape.rs
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 728-729
+apps/python-sdk/firecrawl/v2/methods/crawl.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 175-177
+apps/api/src/controllers/v2/crawl-status-ws.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 47-55,57,62,69,76,79-107,109-113,115,119,123-134,140,146-147,151-154,156-162,166-168,177-180,182-190,192-214,225-229,234-237,257-260,276-280,286-291,301,305-311,322,327-331,333,335-336,341,344-350,352-355,360-363,404-406
+apps/api/src/service/request-context.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 17-24,32
+apps/api/src/__tests__/snips/v2/scrape-rendering-controls.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-200
+apps/api/src/scraper/scrapeURL/transformers/query.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 48,238-258,260-299,312-318,323-325,327-328,336,338,350-352,356,360,376-378,385-386,408,590,662-774
+  s_6a7201d5c4fd9c::t_e986f90ae24964 775
+apps/api/src/lib/otel-errors.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-370
+apps/dot-net-sdk/Firecrawl/Models/SearchOptions.cs
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 14-17
+apps/local/scripts/vendor-native.sh
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 31-32,50,81
+apps/api/src/scraper/WebScraper/__tests__/crawler-sitemap.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-91
+apps/api/src/controllers/v2/request-schemas.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 64-67,474-647
+apps/api/src/scraper/scrapeURL/lib/extractImages.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 2-3,7-248,457-740
+apps/js-sdk/firecrawl/src/__tests__/unit/v2/waiter-pagination.unit.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-89
+apps/api/native/crates/firecrawl-core/src/crawler.rs
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 50,154-160,162-163,303,312,315-319,335,386-388,390,419-421,423,465,527-558,900,902-903,905,907-912,1445-1565
+apps/test-site/package.json
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 16-19,23
+apps/api/src/lib/request-context.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 11,50,66-68,145-174
+examples/scrape_and_analyze_airbnb_data_e2b/package.json
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 14-17,22,24-27
+.github/workflows/deploy-nuq-postgres.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 32,35
+apps/dot-net-sdk/Firecrawl/Models/SearchData.cs
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 132-157,171-173
+  s_6a7201d5c4fd9c::t_f08a000f0bef9e 131
+.github/workflows/deploy-image.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 84
+apps/api/src/scraper/scrapeURL/engines/document/index.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 6,10,15,17,23,58-59,65-72,98,131-132,144
+apps/api/src/controllers/v2/check-prompt-injection-schema.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 86-103
+apps/js-sdk/firecrawl/src/v2/methods/crawl.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 13,16,55,59-65,198,201-203,246,286-292,294-297
+apps/api/src/scraper/WebScraper/sitemap.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 13,98,108,160-162,218,296,331,382
+.github/workflows/test-local.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 21
+apps/api/src/services/redis.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 153-197
+apps/api/src/lib/parseApi.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 9
+apps/python-sdk/firecrawl/__tests__/unit/v2/test_rendering_controls.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-95
+apps/api/src/services/worker/crawl-logic.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 149,265
+apps/api/src/service/request.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 40-41,46,49
+apps/python-sdk/firecrawl/__tests__/unit/v2/utils/test_validation.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 88-89,93-96,394-549,617-727
+apps/api/src/scraper/scrapeURL/lib/enrichImages.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-373
+apps/api/src/scraper/scrapeURL/engines/fetch/index.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 5,8-15,34,54-229,233,245,261,269,279,287,303-306,308,311,356-361,364-367,371,375-400,425,454-478,482-490,492-493,502-537
+apps/api/src/exports/crawl.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 14-18
+apps/api/src/lib/vendor-registry.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-46
+apps/js-sdk/package.json
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 14-16,20,22-23
+apps/api/src/scraper/scrapeURL/transformers/generateCompletions.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 39-40,42-47,117-147,363-459
+apps/api/src/search/scrape.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 68,113-115,265-266,269,343,345-346
+apps/js-sdk/firecrawl/src/v2/methods/search.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 35-36,55-65,127,139-140,143
+.github/workflows/test-java-sdk.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 32
+apps/api/src/index.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3,304
+apps/api/src/controllers/v2/search.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 12,46-47,172,274-291,300,302-303,306,475
+apps/api/src/lib/vendors.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-75
+apps/api/src/service/core-parts.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 333,371,373,376,379,386,388
+apps/api/src/lib/otel-errors.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-244
+apps/api/src/lib/crawl-redis-zdr-log.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-119
+apps/api/src/scraper/scrapeURL/engines/fetch/index.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-526
+apps/api/scripts/reviewed-vendors.mts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-194
+apps/api/src/lib/error-serde.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 20,79
+apps/python-sdk/firecrawl/v2/utils/validation.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 6-11,486-589,612-621,643-669,718-721,787-788,799-800,806,818-821,864-865,876-877,883,895-896,898,920-933,940-942,948-949,956-958,963-964
+apps/api/src/scraper/scrapeURL/lib/__tests__/removeUnwantedElements.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1,4-12,14-15,18-24,70-102,123-797
+apps/api/src/__tests__/snips/v2/scrape-formats.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 390-468
+apps/api/src/lib/error-fault-domain.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-126
+apps/api/src/services/webhook/delivery.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 75,81-83
+apps/api/src/config.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 82-91,174-178,181
+apps/api/src/controllers/v2/types.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 23-28,319,334-335,338-412,434,445,447-450,521-523,526,561-698,700,704-707,712,714-715,818-844,861,865-868,873,876,884-892,894-903,919-920,922-926,945-946,950,958-963,976-977,982-985,1026,1081-1087,1133-1143,1170-1176,1195-1201,1276-1286,1346-1357,1364-1369,1403,1413-1422,1434,1436-1438,1442,1459,1461,1951,1954-1957,1960,1970-1979,2162,2166-2169,2174,2177,2186-2187,2190,2241-2249,2251-2260,2281-2290,2305-2306,2310,2546-2556,2580-2594,2623-2633,2727-2734
+apps/api/src/lib/logger.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 99
+apps/js-sdk/firecrawl/src/utils/zodSchemaToJson.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 4-20
+apps/rust-sdk/CHANGELOG.md
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3-25
+apps/python-sdk/firecrawl/types.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 59-60,86-87,171-172,198-199
+apps/js-sdk/firecrawl/pnpm-workspace.yaml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 26-27
+.github/workflows/test-ruby-sdk.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 29
+apps/python-sdk/firecrawl/v2/__init__.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 7,26
+apps/api/src/service/request.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 622-625
+apps/python-sdk/firecrawl/v2/methods/aio/search.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 5,58-61,155-171
+apps/api/src/__tests__/snips/v2/batch-scrape-append-zdr.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-124
+apps/api/src/lib/crawl-scope.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 26-30,51-70
+  s_6a7201d5c4fd9c::t_374674fb1fd3db 71
+apps/api/src/scraper/scrapeURL/engines/index.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 2-5,22,25-28,64,67-68,76-78,183-188,196-198,200-201,305-320,338-341,356-358,367-379,390-410,434,440-442,444-484,486,498,519-523
+apps/api/src/scraper/scrapeURL/lib/parseRules.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-425
+apps/api/src/scraper/scrapeURL/lib/extractLinks.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3,11,14-25,32,49-56,59,62-66,114,125-245
+apps/api/src/scraper/scrapeURL/transformers/performContacts.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-57
+apps/java-sdk/src/main/java/com/firecrawl/models/SearchData.java
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 17,31-34,40-41
+apps/api/src/controllers/v2/__tests__/crawl-status-next.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 87-88,96-99,114-116,129-135,253-355
+apps/api/src/controllers/v2/batch-scrape.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 76-88,123,231,330,344,377
+apps/api/src/lib/cost-tracking.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 16
+apps/api/src/lib/vendors.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-24
+apps/api/src/service/job-store.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 594-824
+apps/ruby-sdk/lib/firecrawl/models/search_options.rb
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 8,21
+apps/api/src/controllers/v2/crawl.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 291-328,330
+apps/api/src/search/operators.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 32-43
+apps/api/src/scraper/scrapeURL/lib/parseRules.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-561
+apps/api/src/scraper/scrapeURL/lib/imageAnalysis.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-2583
+apps/api/src/lib/unhandled-error-handler.test.ts
+  s_6a7201d5c4fd9c::t_45a02d64c57b43 15,203-210
+  s_6a7201d5c4fd9c::t_b224a0eb03b5bf 211-212
+.github/workflows/test-go-sdk.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 29,34
+apps/api/src/scraper/scrapeURL/engines/index.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 38,51,354-465,569-662
+apps/api/pnpm-workspace.yaml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 52,57-58,119-121
+apps/api/src/exports/scrape.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 14-46
+apps/api/src/service/hooks.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 48-49,61
+apps/api/src/scraper/scrapeURL/lib/extractLinksFromMarkdown.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 17-18,20-23,28-33,61,67-129,157-169,172-173,175-204,207-220,222-223,225-270,272,274-283,285,287-299,302-322
+.github/workflows/test-js-sdk.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 57
+apps/api/src/__tests__/snips/v2/scrape-screenshot.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-261
+apps/api/src/services/worker/nuq-worker-runner.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 4-6,76-81,86,228-245,278
+apps/api/src/scraper/scrapeURL/engines/pdf/pdfParseIsolated.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-64
+apps/api/src/lib/html-to-markdown.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 70
+apps/api/src/scraper/scrapeURL/transformers/partialTimeout.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-363
+apps/go-sdk/options.go
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 202
+apps/api/src/scraper/scrapeURL/lib/abortManager.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 93-103
+apps/php-sdk/src/Models/SearchOptions.php
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 29,52,57,66
+apps/test-site/pnpm-workspace.yaml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 43-45
+.github/workflows/publish-elixir-sdk.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 35,76,222
+apps/api/src/services/worker/nuq-worker-runner.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 17
+apps/api/src/lib/generic-ai.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 6,9,11-12,51-76,84,88-94,101,104
+apps/api/src/scraper/scrapeURL/lib/enrichImages.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-514
+.github/workflows/deploy-playwright.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 35
+apps/rust-sdk/src/types.rs
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 279-300,312-319,534-541
+apps/api/src/__tests__/snips/v2/crawl-status-cursor.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 12,178-195
+  s_6a7201d5c4fd9c::t_90c242a592c6e5 196
+apps/api/src/lib/crawl-params-preview-deprecation.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-62
+apps/js-sdk/firecrawl/src/__tests__/unit/v2/pagination.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 5,152-161
+  s_6a7201d5c4fd9c::t_93f28106275762 162
+.github/workflows/npm-audit-claude-remediation.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 93
+apps/go-sdk/version.go
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 12
+apps/js-sdk/firecrawl/src/v2/methods/agent.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 4,9
+apps/api/src/lib/map-cosine.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 52,72,74-88
+apps/api/src/exports/types.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 30,34-37,41-42
+apps/python-sdk/firecrawl/v2/methods/aio/crawl.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 117-122
+apps/api/src/__tests__/snips/v2/scrape-query.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 105
+apps/api/src/lib/map-utils.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-164
+apps/api/src/exports/telemetry.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-8
+apps/api/src/controllers/v2/map.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 2,16,26-68,89-100,145,184-190,235,258-260,269-271,279
+apps/api/src/services/redis.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 119-125,132-139
+apps/js-sdk/firecrawl/src/v1/index.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 2,179,356,461,710,713,1297,1646,1732
+apps/api/src/__tests__/snips/v2/scrape.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 213,218-266,2019-2119
+  s_6a7201d5c4fd9c::t_c8129fd100789c 2120
+apps/api/src/scraper/scrapeURL/lib/markdownOptions.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-1282
+apps/playwright-service-ts/package.json
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 19-22,24,28,30
+apps/python-sdk/firecrawl/__tests__/unit/v2/methods/test_crawl_start_response.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-81
+apps/js-sdk/firecrawl/src/v2/client.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 115,123-124
+apps/api/src/scraper/scrapeURL/transformers/llmExtract.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 30-32,601-602,615,671,715,744-748,799,828-832,955,985-990,1050-1052,1313,1316,1494-1495,1503-1523,1635-1636,1644-1664,1766,1783-1785,1839,1852-1854
+apps/test-site/public/rendering-controls.html
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-78
+apps/api/src/lib/crawl-redis.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 4,15-16,477-481,783,785-790,846,897,935,957,979,1075,1078-1090,1093-1100,1102,1115,1143-1149,1176-1180,1183
+apps/api/src/__tests__/routes/crawl-params-preview-deprecation.routes.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-192
+apps/api/src/scraper/scrapeURL/transformers/index.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1,6,9-14,24-25,28-30,32-38,45-65,76-92,94,132-137,186-196,199-201,209-213,265,306-325,330,337-354,359-362,364-366,370-416,426-428,430-432,439,443-445,498-508,522-596,663-673,686-687,689-695,703-722,729-919,923-963,986-997,1002-1011,1013-1076,1079-1099,1101-1129,1131-1151
+apps/python-sdk/firecrawl/v2/methods/parse.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 19,37-39,48-62,76-77
+apps/go-sdk/tools.go
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 45-46
+apps/api/src/__tests__/snips/v2/types-validation.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 87,95,99-192,357-502,527-556,763-837,905-1073,1090-1103,1909-2043
+apps/api/src/scraper/scrapeURL/engines/pdf/index.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 41,112-113,141,187,234-242,414-424,430
+apps/api/src/lib/request-context.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 7-8,236-264
+apps/api/src/routes/shared.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 19,24-29,46,227-229,232,482-483,485,489-490,493,497-515
+  s_6a7201d5c4fd9c::t_c5d673dc18eab2 516-517
+apps/api/src/controllers/v2/search-hooks.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 417-493
+apps/js-sdk/firecrawl/src/v2/methods/tools.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 16
+.github/workflows/deploy-go-service.yaml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 31
+.github/workflows/docker-build.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 61
+apps/api/native/package.json
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 58-59,62-64
+apps/api/src/scraper/scrapeURL/lib/jsonExtract.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 10,211,321,326-327
+  s_6a7201d5c4fd9c::t_2ba96bb0ff3eba 328
+apps/api/src/scraper/scrapeURL/lib/markdownOptions.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-318
+apps/api/src/scraper/scrapeURL/lib/extractContacts.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-188
+apps/api/src/search/execute.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 36,226
+apps/js-sdk/firecrawl/package.json
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3,29-31,40,43-45
+apps/api/src/service/modules.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 40
+apps/api/src/controllers/v2/__tests__/crawl-prompt-options.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-85
+apps/api/src/service/engines.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 34,43-46,51
+apps/api/src/scraper/WebScraper/crawler.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 17-22,34-35,100,102,107,126,148,171,265-271,336-350,352-374,376-378,380,382-385,387-392,394-397,399-404,406-407,409-432,434,436-440,442,444-449,451-455,457,459-464,466-467,469-470,472-474,478,480,482,484-489,491,493-515,547,945,947-950,961-988,990,993-1014,1019,1023,1038-1049,1051-1056,1061-1076
+apps/api/src/lib/error.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 38,52,89-245
+  s_6a7201d5c4fd9c::t_0e728d64181110 246
+apps/api/src/services/worker/nuq-prefetch-worker.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3-4,53,87-92,94
+apps/api/src/service/http.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 68,72,93-95,98
+apps/api/src/controllers/v2/__tests__/crawl-status-ws.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-428
+apps/api/src/lib/validateUrl.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 126,130-150,175-178,180,184,190,196
+apps/api/src/controllers/v2/scrape.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 224-225,227,229-232
+apps/api/src/lib/validateUrl.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3,131-160,173,184-211
+apps/api/src/routes/v2.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 22,249
+apps/api/src/lib/robots-txt.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 10,14-15,38,47,68-69
+  s_6a7201d5c4fd9c::t_df1eb4b8539a73 70
+apps/api/src/exports/util.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3-4,10
+apps/api/src/scraper/scrapeURL/lib/fetch.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 173
+apps/js-sdk/firecrawl/src/v2/methods/batch.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 13-16,183-185,188-190,224
+  s_6a7201d5c4fd9c::t_0d900d3a7a491f 12
+apps/api/src/lib/crawl-scope.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-70
+apps/api/src/scraper/scrapeURL/transformers/query.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 6,9,31,34,40-69,179,182-184,200-218,222-228,230,232-257,259-261,263-276,278-284,286-300,357,360,365,370-371,407-410,442
+apps/api/src/scraper/scrapeURL/engines/playwright/index.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 7-10,20-24,32-33,35-38,48,56,59-63,72,76,82-95,109-113
+apps/api/src/service/index.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 65
+apps/api/src/scraper/scrapeURL/lib/extractMetadata.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-255
+apps/api/src/scraper/WebScraper/__tests__/crawler.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 5,9-19,40,192-336
+apps/api/src/services/worker/nuq-fdb-worker.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 5,114-121,140-144
+apps/nuq-postgres/nuq.sql
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 19,22,173-177,181-266
+apps/python-sdk/firecrawl/__init__.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 52
+apps/api/src/search/operators.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 39-42
+apps/api/src/controllers/v2/map-hooks.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 6-10,24,30,62,68,84,137,439-921
+apps/api/src/scraper/scrapeURL/transformers/index.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 13,128-700
+apps/go-sdk/models.go
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 810-820,823-829
+apps/api/src/scraper/scrapeURL/engines/wikipedia/index.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-2,11,93-137,183-184,381
+  s_6a7201d5c4fd9c::t_043f4455c64411 382
+apps/api/src/lib/error-serde.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 13,467-471
+  s_6a7201d5c4fd9c::t_7b46d4308d0a29 472
+apps/api/sharedLibs/go-html-to-md/go.mod
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3,11
+apps/api/src/lib/map-utils.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 19-20,58-176,182,190,198,215-221,225-232,234,237-241,301,317,405-409,412-421,431-441,446-447,451,470,494-504,506,511-519,526-533,625-641,647,660,668,672-686,688
+apps/api/src/scraper/crawler/sitemap.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 6,24,78-79
+  s_6a7201d5c4fd9c::t_10bfeb742a2c9d 80
+apps/js-sdk/firecrawl/src/__tests__/unit/v2/validation.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 2-8,96-104,107-140,151-245,305-369
+apps/api/native/core-types.d.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 42
+apps/api/src/scraper/scrapeURL/engines/pdf/pdfParse.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 6,9-11,35-36,46-47,53,59-62,76
+apps/api/src/scraper/scrapeURL/lib/cacheableLookup.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3
+apps/api/src/service/hooks.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 82,114,238-247,249,263,526
+apps/api/src/services/worker/scrape-worker.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 61,208-236,429-434,441-444,588-590,594,597,609,612,614,619,671-675,696,708,737-745,753,760,769-799,801-802,807-808,824-826,1355,1380-1383,1388-1390,1392,1445-1447,1451-1463,1467-1493,1511,1518,1520,1550,1560,1566,1592-1616,1626,1679-1684,1686-1699,1709-1711,1713-1715,1720-1721,1723,1730-1737,1771-1796,1805,1819-1828,1830-1832,1834-1835
+apps/api/src/lib/otel-tracer.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1,61-64,73-77,91-94
+.github/workflows/test-elixir-sdk.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 29,34
+apps/ruby-sdk/lib/firecrawl/models/search_data.rb
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 7,13,20-21
+.github/workflows/publish-ruby-sdk.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 106
+apps/js-sdk/firecrawl/src/__tests__/unit/v2/crawl-start-response.unit.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-76
+apps/api/src/scraper/scrapeURL/lib/promptInjectionGuard.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 192-193
+apps/api/package.json
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 80,103-105,110-114,116,118,121,123,125-127,131-133,139-140,142-146,149,153-155,157,160,162,164,167-168,171-172,176-177,179,181,183
+apps/api/src/lib/unhandled-error-handler.ts
+  s_6a7201d5c4fd9c::t_c8c5fe25747cb5 9,11-15,22-23,27-32,35-36,68,71-73,77-81,86-121,128
+  s_6a7201d5c4fd9c::t_dceab73e0c0635 24-26
+  s_6a7201d5c4fd9c::t_3732cf18373ffd 126
+apps/api/src/scraper/WebScraper/__tests__/robots-user-agent.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-115
+apps/api/src/scraper/scrapeURL/lib/request-context.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 14-34
+.github/workflows/deploy-image-staging.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 59
+apps/api/src/scraper/scrapeURL/network-format.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-429
+apps/api/native/crates/firecrawl-core/src/html.rs
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 16,135-388,503-505,568-590,660-665,683-1103,1113-1116,1159-1178,1181-1201,1203-2309,2352-2353,2355-2371,2375,2380-2383,2409-2418,2798-2810,2812-2864,2866-2870,2872,2875-2895,2897-2914,2916-2919,2921-3017,3019-3024,3027,3032,3038-3055,3057-3060,3063-3064,3075-3092,3095,3099-3100,3105-3119,3211-4059
+apps/rust-sdk/Cargo.toml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3
+apps/api/src/scraper/scrapeURL/lib/removeUnwantedElements.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3-4,7-11,73-364,368-658,676-681,685-686,689-691,747,750-753,756,762-871,914-1201
+apps/api/src/service/defaults.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 490-491,544-545
+  s_6a7201d5c4fd9c::t_b3ad21673e14ea 546
+apps/api/src/scraper/scrapeURL/transformers/performParse.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-44
+apps/api/src/services/worker/crawl-hooks.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 659-835
+apps/api/src/scraper/scrapeURL/engines/metadata.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 31,41-44,48,68
+apps/api/src/scraper/scrapeURL/hooks.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 188,294-295
+apps/api/src/scraper/scrapeURL/lib/__tests__/extractLinks.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1,65-122
+  s_6a7201d5c4fd9c::t_a1851a74fc6044 123
+.github/workflows/test-rust-sdk.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 19
+apps/js-sdk/firecrawl/src/v2/types.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1,33,38-46,52-55,66,99-111,134-137,173-176,304-312,320,322-326,437-441,810,998-1015,1024,1182-1185,1220-1222,1261-1264
+apps/api/src/controllers/v2/crawl-status.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 56,58,83-103,302-326,400-409,415,418,427-436,438-460,464,469-470,477-484
+apps/python-sdk/firecrawl/v2/types.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 7,506-517,534,738-746,754-757,808-841,853,881,898-902,905-909,915-922,995,997-1005,1141-1144,1148-1149,2463-2466,2712-2713,2810-2833,2837-2838,2846-2848,2863-2865
+apps/php-sdk/src/Models/SearchData.php
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 13,19,28,34,55-59
+  s_6a7201d5c4fd9c::t_2318d65a8ee50a 60
+apps/api/src/scraper/scrapeURL/lib/extractContacts.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 1-863
+apps/api/src/lib/http-metrics.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 94-95,103-110
+apps/api/src/scraper/scrapeURL/error.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 564-605
+apps/python-sdk/firecrawl/v2/methods/scrape.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 97
+apps/api/src/services/worker/crawl-logic.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 335
+apps/java-sdk/src/main/java/com/firecrawl/models/SearchOptions.java
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 13,30,48,66-67,96
+apps/python-sdk/firecrawl/v2/client.py
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 15,106,188,190-194,225,227-231,262-266,287,545-546,569-570,592-593,729,731-735,786,788-792,828-831,907,909-913,962,964-968,1001-1003,1477,1479-1483,1517,1519-1523,1560-1564,1580,2033,2035-2039,2078-2082,2098
+.github/workflows/test-api-core.yml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 107-112
+apps/js-sdk/firecrawl/src/v2/utils/pagination.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 13-26,36,57-60,66
+apps/api/src/services/worker/nuq-reconciler-worker.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 3-4,89,110-114,131-135
+apps/api/src/search/providers.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 2,32,74
+apps/js-sdk/pnpm-workspace.yaml
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 11-12
+apps/api/src/__tests__/routes/error-code-metrics.routes.test.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 10-15,17,19,45-47,96,106,111-215
+  s_6a7201d5c4fd9c::t_d48870892af676 216-217
+apps/api/src/scraper/scrapeURL/lib/extractMetadata.ts
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 2-9,11-110,115,117-131,136,145-162,167-173,179,181-182,184,226-230,235-239,249,311-313,339-513,518,552-569
+apps/api/native/crates/firecrawl-core/src/napi_exports/wrappers.rs
+  s_6a7201d5c4fd9c::t_65c4111a2de0c8 83-98,169-182,310-326,374,540-541,546-581,657,676-685
+  s_6a7201d5c4fd9c::t_4e083660063c7e 686
+apps/api/native/Cargo.lock
+  s_6a7201d5c4fd9c::t_b6152db7822a16 19,293,314,576,578,925,927,937,939,949-950,957,959,1071,1481,1521,1531,1584,1586,1603,1605,1609,1611,1618,1623,1625,1815,1817,1975,1977,2116,2118,2122,2134,2136,2145,2147,2155,2235,2237,2393,2395,2403,2405,2412,2414,2423,2425,2470-2471,2768,2770,2879,2881,2890,2892,2896,2925,2927,2931,3503,3505
+apps/api/pnpm-lock.yaml
+  s_6a7201d5c4fd9c::t_21340cd47c72b3 28-29,61,68-69,71-72,74-75,91-96,101-105,107-108,110-111,113-114,122-123,134-135,137-138,140-141,146-147,150,155-156,161-162,167-168,176-177,179-180,186,188-189,191-192,203-204,206-207,212-213,218-219,224-225,235,237-238,240-241,243-244,258-259,261-262,264-265,267-268,270-271,275-277,282-283,291-292,297-298,303-307,309-310,313,318-319,321-322,330-331,333-334,336-337,341-342,347-348,353-354,363-368,373-378,468-469,480-482,486-487,489-490,495-497,663-664,667-668,676-677,685-686,694-695,703-704,712-713,721-722,725-726,734-735,743-744,752-753,761-762,770-771,779-780,788-789,797-798,806-807,811-812,816-817,821-822,826-827,831-832,836-838,841-843,845-846,849-850,852-853,855-864,887-889,893-895,899-901,905-907,911-913,917-919,923-925,930-932,937-939,944-946,951-953,958-960,965-967,972-974,977-979,983-985,989-991,995-997,999-1000,1005-1006,1011-1012,1017-1018,1023-1024,1029-1030,1035-1036,1042-1043,1049-1050,1056-1057,1063-1064,1070-1071,1077-1079,1082-1083,1088-1089,1094-1095,1100-1101,1111-1120,1124-1126,1130-1132,1136-1138,1142-1144,1148-1150,1155-1157,1162-1164,1169-1171,1176-1178,1181-1183,1187-1189,1193-1195,1199-1201,1292-1293,1304-1315,1340-1345,1358-1359,1364-1365,1376-1383,1386-1387,1392-1393,1398-1399,1404-1405,1410-1411,1416-1417,1422-1423,1428-1429,1435-1436,1442-1443,1449-1450,1456-1457,1463-1464,1470-1471,1477-1478,1484-1485,1490-1491,1496-1497,1502-1503,1511-1512,1514-1515,1519-1520,1524-1525,1529-1530,1534-1535,1539-1540,1544-1545,1549-1550,1555-1556,1561-1562,1567-1568,1573-1574,1579-1580,1585-1586,1591-1592,1597-1598,1602-1604,1607-1608,1612-1613,1739-1740,1745-1746,1751-1752,1757-1758,1763-1764,1769-1770,1775-1776,1781-1782,1788-1789,1795-1796,1802-1803,1809-1810,1816-1817,1823-1824,1830-1831,1837-1838,1843-1844,1849-1850,1855-1856,1962-1964,2027-2028,2030-2031,2042-2043,2075-2076,2078-2079,2084-2085,2087-2088,2105-2106,2285-2287,2289-2290,2322-2323,2344-2345,2403-2405,2424-2425,2428-2430,2432-2434,2436-2438,2440-2442,2458-2459,2488-2489,2511-2513,2575-2579,2615-2617,2622-2629,2657-2658,2685-2686,2699-2700,2753-2755,2784-2785,2804-2805,2807-2809,2835-2836,2838-2839,2842-2843,2869-2872,2892-2893,2924-2925,2947-2948,2952-2953,3054-3055,3072-3073,3135-3136,3139-3140,3201-3204,3230-3231,3234-3235,3253-3254,3269-3282,3287-3289,3310-3311,3317-3318,3320-3321,3327-3328,3335-3337,3342-3343,3390-3391,3479-3480,3509-3510,3568-3569,3633-3635,3666-3669,3685-3686,3692-3695,3716-3717,3731-3732,3736-3738,3751-3752,3766-3767,3776-3780,3908-3916,3940-3941,3944-3945,4005,4007-4008,4012,4014-4015,4018,4020,4022,4031-4039,4046,4048-4053,4090,4098,4100,4102,4134,4136,4154,4156,4160,4165-4169,4172,4179-4183,4266,4268,4270-4273,4277,4279-4280,4284,4286-4288,4290,4297,4299-4301,4305,4307-4308,4312,4319,4321,4323-4324,4328,4330-4331,4335,4337-4339,4343-4354,4358,4360-4361,4365,4367-4369,4373,4375-4378,4382,4386,4392,4395,4398,4401,4404,4407,4410,4412-4414,4418-4421,4423,4425-4427,4442,4444-4445,4450,4453,4456,4459,4462,4465,4468,4471,4474,4477,4480,4483,4486,4489,4491-4493,4496,4499,4502,4505,4507-4523,4525,4528,4531,4534,4537,4540,4543,4546,4549,4552,4555,4558,4561,4563-4565,4568,4571,4574,4577,4579-4594,4603,4605-4606,4610,4613,4616,4619,4622,4625,4628,4631,4634,4637,4639-4641,4644,4647,4650,4653,4655-4667,4671,4676,4752,4759-4771,4800-4806,4814,4822,4825-4828,4830,4833-4835,4842-4849,4851,4853,4856,4859,4862,4865,4868,4871,4874,4877,4880,4883,4886,4889,4892,4895,4898,4901,4904,4907,4912,4914,4917,4920,4923,4926,4929,4932,4935,4938,4941,4944,4947,4950,4953,4956,4959,4962,4964-4966,4969,4972,5032,5035,5038,5041,5044,5047,5050,5053,5056,5059,5062,5065,5068,5071,5074,5077,5080,5083,5086,5144-5148,5182,5186,5202,5214,5227,5239,5243,5251-5253,5255,5268,5273,5282,5293,5370,5376,5415,5417,5419-5421,5443,5461,5517,5519-5520,5551,5556,5561-5568,5585,5587,5589,5591,5593,5595,5597,5599-5600,5612,5628,5648,5658,5710-5716,5730-5731,5739-5743,5746-5749,5771,5824,5828,5830,5836,5840-5841,5916,5920-5924,5949,5978,5982,5984,6006,6010-6011,6013,6015,6018,6049,6053-6055,6061-6062,6077,6097,6099,6118,6133,6135-6137,6139-6140,6142-6144,6146-6147,6149,6234,6253,6289,6293-6298,6301,6303,6353-6355,6359,6380,6382,6384-6404,6406-6424,6450,6452-6470,6474-6478,6483-6486,6491-6494,6511,6517,6520,6524,6526,6530-6531,6540,6542-6544,6548,6578,6666,6711,6790,6843,6856,6881-6882,6894,6900-6903,6923,6944,6950,6967,6994,7000-7002,7023,7031,7035,7038,7041,7058,7062,7075-7080,7104,7106-7107,7110,7113,7116,7122
+apps/api/sharedLibs/go-html-to-md/go.sum
+  s_6a7201d5c4fd9c::t_93ef2705d49033 48-49
+apps/go-html-to-md-service/go.sum
+  s_6a7201d5c4fd9c::t_032f59e992ae18 19-20,27-28,56-57,77-78
+apps/js-sdk/firecrawl/pnpm-lock.yaml
+  s_6a7201d5c4fd9c::t_e32c8629a5367d 15,25-26,28-29,31,41-42,50-51,53-54,56-57,60,495-496,549-550,673-675,946-948,997-998,1016-1017,1027-1028,1365,1380,1386,1426,1547,1549,1818,1864,1878,1885,1892,1898,1900,1908,1912,1915,1932,1935
+apps/js-sdk/pnpm-lock.yaml
+  s_6a7201d5c4fd9c::t_e481f59b659232 9,20-21,23-24,26-27,33-34,37,39-40,42-43,229-230,251-252,307-309,392-393,397-398,402-403,405-406,416-417,525,527,545,623,625,627,696,703,710,714,720,722,724,730
+apps/local/Cargo.lock
+  s_6a7201d5c4fd9c::t_60c8b121fb86ad 351,353,503,505,513,515,525,527,1874,1876,2011,2013,2218,2220,2224,2236,2238,2247,2249,2490,2492,2500,2502,2509,2511,2520,2522,2854,2856
+apps/playwright-service-ts/pnpm-lock.yaml
+  s_6a7201d5c4fd9c::t_cbaf0dbe829f99 20-21,23-24,26-27,29-30,35-36,42-43,48-49,230-231,272-273,305-306,344-345,411-412,463-464,468-469,554-555,575-577,669,673,677,692,703,708,745,761,814,818-819,842,918,952,954,956,1075,1093
+apps/rust-sdk/Cargo.lock
+  s_6a7201d5c4fd9c::t_2e38f135f9d4e8 57-62,145,147,155,157,163,168,170,174,237,494,680-687,689,691-698,702-703,705-787,868,870,875,882,1019-1033,1177,1179,1181,1353,1355,1363,1365,1372,1374,1383,1385,1408,1410,1412,1418-1419,1430,1432,1437,1646,1648,1722,1724,1735,1813,1815
+apps/test-site/pnpm-lock.yaml
+  s_6a7201d5c4fd9c::t_f496b70ab6d433 28,35-36,38-39,41-42,44-45,51-52,59-60,65-66,71-72,77-78,84-85,91-92,98-99,105-107,110-111,116-117,122-123,126-127,133-134,136-137,139-140,142-143,145-146,163-164,166-167,169-170,176-177,261-262,265-266,272-273,281-282,465-471,478-479,481-482,487-488,493-494,499-500,505-506,511-512,517-518,524-525,531-532,538-539,545-546,552-553,559-560,565-566,570-571,576-577,593-596,605-608,617-620,629-632,641-644,653-656,665-668,756-757,799-802,842-844,914-915,927-934,1003-1004,1370-1377,1417-1419,1450-1451,1458-1459,1547-1548,1591-1597,1599-1601,1616-1619,1657-1658,1804-1805,1810,1847-1848,1886,1889,1892,1895,1898,1901,1904,1907,1909-1911,1914,1917,1920,1922-1938,1942,1953,1964,1966,1986,1988,1993,1995-1996,1999,2021,2027,2032,2034,2044,2046-2048,2051-2054,2056-2057,2113,2115,2117,2119,2121,2124,2132,2148,2308,2310-2311,2319,2321,2324,2327,2330,2333,2336,2339,2342,2345,2348,2351,2354,2357,2360,2362,2365,2368,2389-2396,2409-2414,2425-2429,2438-2441,2454-2459,2468-2471,2482-2486,2565,2567-2570,2572,2574,2579,2584,2587,2596,2600,2603-2604,2608,2615-2616,2633,2677-2678,2700,2715,2771,2789-2792,2871,3576-3579,3617-3618,3654,3658,3663,3666,3812,3814,3817-3832,3920-3929,3931-3933,3945-3946,3979,3988,4105,4109-4110,4115,4118,4120
+examples/scrape_and_analyze_airbnb_data_e2b/package-lock.json
+  s_6a7201d5c4fd9c::t_dad9ecce91baf9 15-16,19-22,62-64,79-81,96-98,113-115,130-132,147-149,164-166,181-183,198-200,215-217,232-234,249-251,266-268,283-285,300-302,317-319,334-336,351-353,368-370,385-387,402-404,419-421,436-438,453-455,470-472,487-489,504-507,509,521-526,683-686,777-779,790-815,827-829,1197-1199,1201,1227-1229,1233,1246-1248,1250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f8977d142942b4896f3191b00bbd3b09f01bcd2c",
+  "prompts": {},
+  "sessions": {
+    "s_6a7201d5c4fd9c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cc25e5bc-9ab3-420e-8413-1c98a5787305",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Abimael Martell <1450169+abimaelmartell@users.noreply.github.com>"
+    }
+  }
+}
