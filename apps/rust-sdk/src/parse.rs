@@ -306,8 +306,25 @@ fn unfold_parse_rules(value: &mut Value) {
     }
 }
 
+fn validate_parse_options(options: &ParseOptions) -> Result<(), String> {
+    let has_parse_format = options
+        .formats
+        .as_ref()
+        .is_some_and(|formats| formats.contains(&ParseFormat::Parse));
+    match &options.parse_rules {
+        Some(rules) if rules.is_empty() => {
+            Err("ParseOptions::parse_rules must contain at least one field".to_string())
+        }
+        None if has_parse_format => {
+            Err("ParseFormat::Parse requires ParseOptions::parse_rules to be set".to_string())
+        }
+        _ => Ok(()),
+    }
+}
+
 impl Serialize for ParseOptions {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        validate_parse_options(self).map_err(ser::Error::custom)?;
         let mut value = ParseOptions::serialize(self, serde_json::value::Serializer)
             .map_err(ser::Error::custom)?;
         fold_format_options(&mut value);
@@ -321,7 +338,9 @@ impl<'de> Deserialize<'de> for ParseOptions {
         let mut value = Value::deserialize(deserializer)?;
         unfold_format_options(&mut value);
         unfold_parse_rules(&mut value);
-        ParseOptions::deserialize(value).map_err(de::Error::custom)
+        let parsed = ParseOptions::deserialize(value).map_err(de::Error::custom)?;
+        validate_parse_options(&parsed).map_err(de::Error::custom)?;
+        Ok(parsed)
     }
 }
 
@@ -346,6 +365,7 @@ impl Client {
         }
 
         let mut options = options.into().unwrap_or_default();
+        validate_parse_options(&options).map_err(FirecrawlError::Misuse)?;
         if options.origin.is_none() {
             options.origin = Some(format!("rust-sdk@{}", env!("CARGO_PKG_VERSION")));
         }
@@ -809,17 +829,33 @@ mod tests {
         );
         assert!(rules_only_payload.get("parseRules").is_none());
 
-        // Missing or null rules in a parse format object are rejected on deserialize.
+        // Missing, null, non-object, or empty rules in parse options are rejected.
         for bad in [
+            json!({ "formats": ["parse"] }),
             json!({ "formats": [{ "type": "parse" }] }),
             json!({ "formats": [{ "type": "parse", "rules": null }] }),
             json!({ "formats": [{ "type": "parse", "rules": "h1" }] }),
+            json!({ "formats": [{ "type": "parse", "rules": {} }] }),
         ] {
             assert!(
                 serde_json::from_value::<ParseOptions>(bad.clone()).is_err(),
                 "expected ParseOptions deserialize error for {bad}"
             );
         }
+
+        // ParseFormat::Parse without parse_rules, or empty parse_rules, fails serialization.
+        let parse_without_rules = ParseOptions {
+            formats: Some(vec![ParseFormat::Parse]),
+            ..Default::default()
+        };
+        assert!(serde_json::to_value(&parse_without_rules).is_err());
+
+        let parse_with_empty_rules = ParseOptions {
+            formats: Some(vec![ParseFormat::Parse]),
+            parse_rules: Some(ParseRules::new()),
+            ..Default::default()
+        };
+        assert!(serde_json::to_value(&parse_with_empty_rules).is_err());
 
         // /v2/parse does not support the network format.
         assert!(serde_json::from_value::<ParseFormat>(json!("network")).is_err());
@@ -903,5 +939,26 @@ mod tests {
         );
         assert_eq!(doc.parsed, Some(json!({ "heading": "Hello" })));
         mock.assert();
+    }
+
+    #[tokio::test]
+    async fn test_parse_rejects_parse_format_without_rules_before_request() {
+        let client = Client::new_selfhosted("http://127.0.0.1:9", Some("test_key")).unwrap();
+        let file = ParseFile::from_bytes("page.html", b"<h1>Hello</h1>".to_vec());
+
+        let result = client
+            .parse(
+                file,
+                ParseOptions {
+                    formats: Some(vec![ParseFormat::Parse]),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+        assert!(
+            matches!(result, Err(FirecrawlError::Misuse(ref msg)) if msg.contains("parse_rules")),
+            "Expected FirecrawlError::Misuse for ParseFormat::Parse without parse_rules, got: {result:?}"
+        );
     }
 }

@@ -194,8 +194,56 @@ impl<'de> Deserialize<'de> for LinksFormatOptions {
     }
 }
 
+const NETWORK_URL_PATTERN_MAX_LENGTH: usize = 2048;
+const NETWORK_URLS_MAX_COUNT: usize = 10;
+
+fn is_valid_network_url_glob(pattern: &str) -> bool {
+    let rest = pattern
+        .strip_prefix("https://")
+        .or_else(|| pattern.strip_prefix("http://"))
+        .or_else(|| pattern.strip_prefix("*://"));
+    let Some(rest) = rest else {
+        return false;
+    };
+    if rest.is_empty() {
+        return false;
+    }
+    pattern.chars().all(|ch| {
+        let code = ch as u32;
+        !ch.is_whitespace() && code > 0x1f && !(0x7f..=0x9f).contains(&code)
+    })
+}
+
+fn validate_network_urls(urls: &[String]) -> Result<(), String> {
+    if urls.is_empty() {
+        return Err("network format requires at least 1 URL pattern".to_string());
+    }
+    if urls.len() > NETWORK_URLS_MAX_COUNT {
+        return Err(format!(
+            "network format allows at most {NETWORK_URLS_MAX_COUNT} URL patterns"
+        ));
+    }
+    for pattern in urls {
+        if pattern.is_empty() {
+            return Err("Network URL patterns must not be empty".to_string());
+        }
+        if pattern.encode_utf16().count() > NETWORK_URL_PATTERN_MAX_LENGTH {
+            return Err(format!(
+                "Network URL patterns must be at most {NETWORK_URL_PATTERN_MAX_LENGTH} characters"
+            ));
+        }
+        if !is_valid_network_url_glob(pattern) {
+            return Err(
+                "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// with no whitespace or control characters"
+                    .to_string(),
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Options for the `network` format (`{ "type": "network", "urls": [...] }`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetworkFormatOptions {
     /// Full URL glob patterns (1 to 10, starting with `http://`, `https://`, or `*://`)
     /// matching network responses to capture.
@@ -215,6 +263,7 @@ impl Serialize for NetworkFormatOptions {
     where
         S: Serializer,
     {
+        validate_network_urls(&self.urls).map_err(ser::Error::custom)?;
         NetworkFormatWire {
             format_type: "network".to_string(),
             urls: self.urls.clone(),
@@ -234,6 +283,7 @@ impl<'de> Deserialize<'de> for NetworkFormatOptions {
                 "network format object must have type network",
             ));
         }
+        validate_network_urls(&wire.urls).map_err(de::Error::custom)?;
 
         Ok(Self { urls: wire.urls })
     }
@@ -369,7 +419,7 @@ impl From<ParseRuleObject> for ParseRule {
 }
 
 /// Options for the deterministic CSS `parse` format (`{ "type": "parse", "rules": ... }`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseFormatOptions {
     /// Declarative CSS extraction rules mapping output field names to rules.
     pub rules: ParseRules,
@@ -388,6 +438,11 @@ impl Serialize for ParseFormatOptions {
     where
         S: Serializer,
     {
+        if self.rules.is_empty() {
+            return Err(ser::Error::custom(
+                "Parse rules must contain at least one field",
+            ));
+        }
         ParseFormatWire {
             format_type: "parse".to_string(),
             rules: self.rules.clone(),
@@ -405,6 +460,11 @@ impl<'de> Deserialize<'de> for ParseFormatOptions {
         if wire.format_type != "parse" {
             return Err(de::Error::custom(
                 "parse format object must have type parse",
+            ));
+        }
+        if wire.rules.is_empty() {
+            return Err(de::Error::custom(
+                "Parse rules must contain at least one field",
             ));
         }
 
@@ -2095,6 +2155,43 @@ mod tests {
 
         let deserialized: Format = serde_json::from_value(serialized).unwrap();
         assert_eq!(deserialized, format);
+
+        // Empty list, >10 patterns, malformed globs, whitespace, control chars, and >2048 chars fail.
+        let eleven_urls: Vec<String> = (0..11)
+            .map(|i| format!("https://api.example.com/v{i}/*"))
+            .collect();
+        let oversized = format!("https://example.com/{}", "a".repeat(2040));
+        let invalid_cases: Vec<Vec<String>> = vec![
+            vec![],
+            eleven_urls,
+            vec!["".to_string()],
+            vec!["https://".to_string()],
+            vec!["ftp://example.com/*".to_string()],
+            vec!["example.com/*".to_string()],
+            vec!["https://example.com/a b".to_string()],
+            vec!["https://example.com/a\x00b".to_string()],
+            vec!["https://example.com/a\u{0085}b".to_string()],
+            vec![oversized],
+        ];
+        for urls in invalid_cases {
+            let opts = NetworkFormatOptions { urls: urls.clone() };
+            assert!(
+                serde_json::to_value(&opts).is_err(),
+                "expected NetworkFormatOptions serialize error for {urls:?}"
+            );
+            assert!(
+                serde_json::from_value::<Format>(json!({ "type": "network", "urls": urls }))
+                    .is_err(),
+                "expected Format::Network deserialize error for {urls:?}"
+            );
+        }
+
+        // Empty parse rules are rejected on both serialize and deserialize.
+        let empty_parse = ParseFormatOptions {
+            rules: ParseRules::new(),
+        };
+        assert!(serde_json::to_value(&empty_parse).is_err());
+        assert!(serde_json::from_value::<Format>(json!({ "type": "parse", "rules": {} })).is_err());
     }
 
     #[test]

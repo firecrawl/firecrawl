@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::client::Client;
 use crate::scrape::ScrapeOptions;
 use crate::types::{
-    DiscoveredTool, Document, SearchCategory, SearchResultImage, SearchResultNews, SearchResultWeb,
-    SearchSource,
+    DiscoveredTool, Document, Format, SearchCategory, SearchResultImage, SearchResultNews,
+    SearchResultWeb, SearchSource,
 };
 use crate::FirecrawlError;
 
@@ -250,6 +250,20 @@ impl Client {
             return Err(FirecrawlError::Misuse("Query cannot be empty".into()));
         }
         let mut options = options.into().unwrap_or_default();
+        if options
+            .scrape_options
+            .as_ref()
+            .and_then(|scrape| scrape.formats.as_ref())
+            .is_some_and(|formats| {
+                formats
+                    .iter()
+                    .any(|format| matches!(format, Format::Network(_)))
+            })
+        {
+            return Err(FirecrawlError::Misuse(
+                "The network format is not supported for search".into(),
+            ));
+        }
         if options.origin.is_none() {
             options.origin = Some(format!("rust-sdk@{}", env!("CARGO_PKG_VERSION")));
         }
@@ -645,5 +659,29 @@ mod tests {
             }
             SearchResultOrDocument::WebResult(_) => panic!("Expected Document, got WebResult"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_search_rejects_network_format_before_request() {
+        let client = Client::new_selfhosted("http://127.0.0.1:9", Some("test_key")).unwrap();
+        let result = client
+            .search(
+                "firecrawl",
+                SearchOptions {
+                    scrape_options: Some(ScrapeOptions {
+                        formats: Some(vec![Format::Network(crate::NetworkFormatOptions {
+                            urls: vec!["https://api.example.com/*".to_string()],
+                        })]),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+        assert!(
+            matches!(result, Err(FirecrawlError::Misuse(ref msg)) if msg.contains("network")),
+            "Expected FirecrawlError::Misuse for network format in search, got: {result:?}"
+        );
     }
 }
