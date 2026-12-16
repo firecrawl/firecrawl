@@ -7,7 +7,12 @@ from ..types import (
     ScrapeOptions,
     ScrapeFormats,
     VideoFormat,
+    LinksFormat,
+    EmailsFormat,
+    PhoneNumbersFormat,
+    ParseRulesFormat,
     _validate_network_url_patterns,
+    _validate_and_normalize_parse_rules,
 )
 
 
@@ -24,6 +29,7 @@ def _convert_format_string(format_str: str) -> str:
     format_mapping = {
         "raw_html": "rawHtml",
         "change_tracking": "changeTracking",
+        "phone_numbers": "phoneNumbers",
         "screenshot_full_page": "screenshot@fullPage"
     }
     return format_mapping.get(format_str, format_str)
@@ -619,6 +625,144 @@ def _validate_network_format(format_obj: Any) -> Dict[str, Any]:
     return format_obj
 
 
+def _normalize_links_format(format_obj: Any) -> Dict[str, Any]:
+    """Validate and normalize links format object (include_text -> includeText)."""
+    if not isinstance(format_obj, dict):
+        raise ValueError("links format must be an object with 'type' field")
+
+    allowed_input_keys = {"type", "include_text", "includeText"}
+    extra_keys = set(format_obj.keys()) - allowed_input_keys
+    if extra_keys:
+        raise ValueError(
+            f"Unrecognized key(s) in links format: {', '.join(sorted(extra_keys))}"
+        )
+
+    has_snake = "include_text" in format_obj and format_obj["include_text"] is not None
+    has_camel = "includeText" in format_obj and format_obj["includeText"] is not None
+    if has_snake and not isinstance(format_obj["include_text"], bool):
+        raise ValueError("links format 'includeText' must be a boolean")
+    if has_camel and not isinstance(format_obj["includeText"], bool):
+        raise ValueError("links format 'includeText' must be a boolean")
+    if has_snake and has_camel and format_obj["include_text"] != format_obj["includeText"]:
+        raise ValueError(
+            "links format cannot specify conflicting 'include_text' and 'includeText' values"
+        )
+
+    normalized: Dict[str, Any] = {"type": "links"}
+    if has_snake:
+        normalized["includeText"] = format_obj["include_text"]
+    elif has_camel:
+        normalized["includeText"] = format_obj["includeText"]
+
+    return normalized
+
+
+def _validate_simple_format(format_obj: Any, expected_type: str) -> Dict[str, Any]:
+    """Validate a strict type-only format object (e.g. emails, phoneNumbers)."""
+    if not isinstance(format_obj, dict):
+        raise ValueError(f"{expected_type} format must be an object with 'type' field")
+
+    extra_keys = set(format_obj.keys()) - {"type"}
+    if extra_keys:
+        raise ValueError(
+            f"Unrecognized key(s) in {expected_type} format: {', '.join(sorted(extra_keys))}"
+        )
+
+    return {"type": expected_type}
+
+
+def _validate_parse_format(format_obj: Any) -> Dict[str, Any]:
+    """Validate and prepare deterministic CSS parse format object."""
+    if not isinstance(format_obj, dict):
+        raise ValueError("parse format must be an object with 'type' and 'rules' fields")
+
+    if format_obj.get("type") != "parse":
+        raise ValueError("parse format must have type='parse'")
+
+    extra_keys = set(format_obj.keys()) - {"type", "rules"}
+    if extra_keys:
+        raise ValueError(
+            f"Unrecognized key(s) in parse format: {', '.join(sorted(extra_keys))}"
+        )
+
+    normalized_rules = _validate_and_normalize_parse_rules(format_obj.get("rules"))
+    return {"type": "parse", "rules": normalized_rules}
+
+
+def _convert_format_item(fmt: Any) -> Any:
+    """Validate and convert a single format item to its wire representation."""
+    if isinstance(fmt, str):
+        if fmt == "json":
+            raise ValueError("json format must be an object with 'type', 'prompt', and 'schema' fields")
+        if fmt == "query":
+            raise ValueError("query format must be an object with 'type' and 'prompt' fields")
+        if fmt == "question":
+            raise ValueError("question format must be an object with 'type' and 'question' fields")
+        if fmt == "highlights":
+            raise ValueError("highlights format must be an object with 'type' and 'query' fields")
+        if fmt == "network":
+            raise ValueError("network format must be an object with 'type' and 'urls' fields")
+        if fmt == "parse":
+            raise ValueError("parse format must be an object with 'type' and 'rules' fields")
+        return _convert_format_string(fmt)
+    if isinstance(fmt, dict):
+        fmt_type = _convert_format_string(fmt.get('type')) if fmt.get('type') else None
+        if fmt_type == 'json':
+            return _validate_json_format({**fmt, 'type': 'json'})
+        if fmt_type == 'question':
+            return _validate_question_format(fmt)
+        if fmt_type == 'highlights':
+            return _validate_highlights_format(fmt)
+        if fmt_type == 'network':
+            return _validate_network_format(fmt)
+        if fmt_type == 'parse':
+            return _validate_parse_format(fmt)
+        if fmt_type == 'links':
+            return _normalize_links_format(fmt)
+        if fmt_type == 'emails':
+            return _validate_simple_format(fmt, 'emails')
+        if fmt_type == 'phoneNumbers':
+            return _validate_simple_format(fmt, 'phoneNumbers')
+        if fmt_type == 'query':
+            return _validate_query_format(fmt)
+        if fmt_type == 'video':
+            return _normalize_video_format(fmt)
+        if fmt_type == 'screenshot':
+            return _normalize_screenshot_options(fmt)
+        if 'type' in fmt:
+            fmt['type'] = fmt_type or fmt['type']
+        return fmt
+    if hasattr(fmt, 'type'):
+        if fmt.type == 'json':
+            return _validate_json_format(fmt.model_dump())
+        if fmt.type == 'question':
+            return _validate_question_format(fmt.model_dump(exclude_none=True))
+        if fmt.type == 'highlights':
+            return _validate_highlights_format(fmt.model_dump(exclude_none=True))
+        if fmt.type == 'screenshot':
+            return _normalize_screenshot_options(fmt.model_dump(exclude_none=True))
+        if fmt.type == 'network':
+            return _validate_network_format(fmt.model_dump(exclude_none=True))
+        if isinstance(fmt, ParseRulesFormat) or fmt.type == 'parse':
+            return _validate_parse_format(fmt.model_dump(exclude_none=True))
+        if isinstance(fmt, LinksFormat):
+            return _normalize_links_format(fmt.model_dump(exclude_none=True))
+        if isinstance(fmt, EmailsFormat):
+            return {"type": "emails"}
+        if isinstance(fmt, PhoneNumbersFormat):
+            return {"type": "phoneNumbers"}
+        if fmt.type == 'query':
+            return _validate_query_format(fmt.model_dump(exclude_none=True))
+        if fmt.type == 'video':
+            return _normalize_video_format(fmt.model_dump(exclude_none=True))
+        if fmt.type in ('changeTracking', 'change_tracking'):
+            data = fmt.model_dump(exclude_none=True)
+            data['type'] = _convert_format_string(data.get('type', fmt.type))
+            return data
+        return _convert_format_string(fmt.type)
+    return fmt
+
+
 def validate_scrape_options(options: Optional[ScrapeOptions]) -> Optional[ScrapeOptions]:
     """
     Validate and normalize scrape options.
@@ -666,6 +810,38 @@ def validate_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Scrape
             raise ValueError("viewport.width must be an integer between 240 and 7680")
         if not isinstance(height, int) or isinstance(height, bool) or height < 240 or height > 4320:
             raise ValueError("viewport.height must be an integer between 240 and 4320")
+
+    # Validate parse, links, and contact format constraints early so direct
+    # callers of validate_scrape_options catch invalid inputs consistently.
+    raw_formats = getattr(options, "formats", None)
+    format_items = (
+        raw_formats.formats
+        if isinstance(raw_formats, ScrapeFormats)
+        else raw_formats
+    )
+    if isinstance(format_items, list):
+        parse_count = 0
+        for fmt in format_items:
+            if fmt == "parse":
+                raise ValueError("parse format must be an object with 'type' and 'rules' fields")
+            if isinstance(fmt, dict):
+                fmt_type = _convert_format_string(fmt.get("type")) if fmt.get("type") else None
+                if fmt_type == "parse":
+                    parse_count += 1
+                    _validate_parse_format(fmt)
+                elif fmt_type == "links":
+                    _normalize_links_format(fmt)
+                elif fmt_type == "emails":
+                    _validate_simple_format(fmt, "emails")
+                elif fmt_type == "phoneNumbers":
+                    _validate_simple_format(fmt, "phoneNumbers")
+            elif isinstance(fmt, ParseRulesFormat) or (
+                hasattr(fmt, "type") and getattr(fmt, "type", None) == "parse"
+            ):
+                parse_count += 1
+                _validate_parse_format(fmt.model_dump(exclude_none=True))
+            if parse_count > 1:
+                raise ValueError("You may only specify one parse format")
 
     return options
 
@@ -775,62 +951,7 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                     # Include explicit list first
                     if original_formats.formats:
                         for fmt in original_formats.formats:
-                            if isinstance(fmt, str):
-                                if fmt == "json":
-                                    raise ValueError("json format must be an object with 'type', 'prompt', and 'schema' fields")
-                                if fmt == "query":
-                                    raise ValueError("query format must be an object with 'type' and 'prompt' fields")
-                                if fmt == "question":
-                                    raise ValueError("question format must be an object with 'type' and 'question' fields")
-                                if fmt == "highlights":
-                                    raise ValueError("highlights format must be an object with 'type' and 'query' fields")
-                                if fmt == "network":
-                                    raise ValueError("network format must be an object with 'type' and 'urls' fields")
-                                converted_formats.append(_convert_format_string(fmt))
-                            elif isinstance(fmt, dict):
-                                fmt_type = _convert_format_string(fmt.get('type')) if fmt.get('type') else None
-                                if fmt_type == 'json':
-                                    validated_json = _validate_json_format({**fmt, 'type': 'json'})
-                                    converted_formats.append(validated_json)
-                                elif fmt_type == 'question':
-                                    converted_formats.append(_validate_question_format(fmt))
-                                elif fmt_type == 'highlights':
-                                    converted_formats.append(_validate_highlights_format(fmt))
-                                elif fmt_type == 'network':
-                                    converted_formats.append(_validate_network_format(fmt))
-                                elif fmt_type == 'query':
-                                    converted_formats.append(_validate_query_format(fmt))
-                                elif fmt_type == 'video':
-                                    converted_formats.append(_normalize_video_format(fmt))
-                                elif fmt_type == 'screenshot':
-                                    converted_formats.append(_normalize_screenshot_options(fmt))
-                                else:
-                                    if 'type' in fmt:
-                                        fmt['type'] = fmt_type or fmt['type']
-                                    converted_formats.append(fmt)
-                            elif hasattr(fmt, 'type'):
-                                if fmt.type == 'json':
-                                    converted_formats.append(_validate_json_format(fmt.model_dump()))
-                                elif fmt.type == 'question':
-                                    converted_formats.append(_validate_question_format(fmt.model_dump(exclude_none=True)))
-                                elif fmt.type == 'highlights':
-                                    converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
-                                elif fmt.type == 'screenshot':
-                                    converted_formats.append(_normalize_screenshot_options(fmt.model_dump(exclude_none=True)))
-                                elif fmt.type == 'network':
-                                    converted_formats.append(_validate_network_format(fmt.model_dump(exclude_none=True)))
-                                elif fmt.type == 'query':
-                                    converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
-                                elif fmt.type == 'video':
-                                    converted_formats.append(_normalize_video_format(fmt.model_dump(exclude_none=True)))
-                                elif fmt.type in ('changeTracking', 'change_tracking'):
-                                    data = fmt.model_dump(exclude_none=True)
-                                    data['type'] = _convert_format_string(data.get('type', fmt.type))
-                                    converted_formats.append(data)
-                                else:
-                                    converted_formats.append(_convert_format_string(fmt.type))
-                            else:
-                                converted_formats.append(fmt)
+                            converted_formats.append(_convert_format_item(fmt))
 
                     # Add booleans from ScrapeFormats
                     if original_formats.markdown:
@@ -843,6 +964,10 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                         converted_formats.append("summary")
                     if original_formats.links:
                         converted_formats.append("links")
+                    if original_formats.emails:
+                        converted_formats.append("emails")
+                    if original_formats.phone_numbers:
+                        converted_formats.append("phoneNumbers")
                     if original_formats.screenshot:
                         converted_formats.append("screenshot")
                     if original_formats.change_tracking:
@@ -852,62 +977,7 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                     # supply the full json format object explicitly.
                 elif isinstance(original_formats, list):
                     for fmt in original_formats:
-                        if isinstance(fmt, str):
-                            if fmt == "json":
-                                raise ValueError("json format must be an object with 'type', 'prompt', and 'schema' fields")
-                            if fmt == "query":
-                                raise ValueError("query format must be an object with 'type' and 'prompt' fields")
-                            if fmt == "question":
-                                raise ValueError("question format must be an object with 'type' and 'question' fields")
-                            if fmt == "highlights":
-                                raise ValueError("highlights format must be an object with 'type' and 'query' fields")
-                            if fmt == "network":
-                                raise ValueError("network format must be an object with 'type' and 'urls' fields")
-                            converted_formats.append(_convert_format_string(fmt))
-                        elif isinstance(fmt, dict):
-                            fmt_type = _convert_format_string(fmt.get('type')) if fmt.get('type') else None
-                            if fmt_type == 'json':
-                                validated_json = _validate_json_format({**fmt, 'type': 'json'})
-                                converted_formats.append(validated_json)
-                            elif fmt_type == 'question':
-                                converted_formats.append(_validate_question_format(fmt))
-                            elif fmt_type == 'highlights':
-                                converted_formats.append(_validate_highlights_format(fmt))
-                            elif fmt_type == 'network':
-                                converted_formats.append(_validate_network_format(fmt))
-                            elif fmt_type == 'query':
-                                converted_formats.append(_validate_query_format(fmt))
-                            elif fmt_type == 'video':
-                                converted_formats.append(_normalize_video_format(fmt))
-                            elif fmt_type == 'screenshot':
-                                converted_formats.append(_normalize_screenshot_options(fmt))
-                            else:
-                                if 'type' in fmt:
-                                    fmt['type'] = fmt_type or fmt['type']
-                                converted_formats.append(fmt)
-                        elif hasattr(fmt, 'type'):
-                            if fmt.type == 'json':
-                                converted_formats.append(_validate_json_format(fmt.model_dump()))
-                            elif fmt.type == 'question':
-                                converted_formats.append(_validate_question_format(fmt.model_dump(exclude_none=True)))
-                            elif fmt.type == 'highlights':
-                                converted_formats.append(_validate_highlights_format(fmt.model_dump(exclude_none=True)))
-                            elif fmt.type == 'network':
-                                converted_formats.append(_validate_network_format(fmt.model_dump(exclude_none=True)))
-                            elif fmt.type == 'screenshot':
-                                converted_formats.append(_normalize_screenshot_options(fmt.model_dump(exclude_none=True)))
-                            elif fmt.type == 'query':
-                                converted_formats.append(_validate_query_format(fmt.model_dump(exclude_none=True)))
-                            elif fmt.type == 'video':
-                                converted_formats.append(_normalize_video_format(fmt.model_dump(exclude_none=True)))
-                            elif fmt.type in ('changeTracking', 'change_tracking'):
-                                data = fmt.model_dump(exclude_none=True)
-                                data['type'] = _convert_format_string(data.get('type', fmt.type))
-                                converted_formats.append(data)
-                            else:
-                                converted_formats.append(_convert_format_string(fmt.type))
-                        else:
-                            converted_formats.append(fmt)
+                        converted_formats.append(_convert_format_item(fmt))
                 else:
                     # Fallback: try to iterate over value if it's a list-like
                     try:
@@ -927,10 +997,17 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                         for item in converted_formats
                         if isinstance(item, dict) and item.get("type") == "network"
                     )
+                    parse_count = sum(
+                        1
+                        for item in converted_formats
+                        if isinstance(item, dict) and item.get("type") == "parse"
+                    )
                     if has_raw_base64 and network_count > 0:
                         raise ValueError("The network format cannot be combined with rawBase64")
                     if network_count > 1:
                         raise ValueError("You may only specify one network format")
+                    if parse_count > 1:
+                        raise ValueError("You may only specify one parse format")
                     scrape_data["formats"] = converted_formats
             elif key == "actions":
                 # Handle actions conversion

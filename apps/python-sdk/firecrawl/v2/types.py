@@ -503,6 +503,13 @@ class PdfPage(BaseModel):
     markdown: str
 
 
+class LinkWithText(BaseModel):
+    """A link extracted from a page along with its anchor text."""
+
+    url: str
+    text: str
+
+
 class NetworkResponse(BaseModel):
     """A captured background network response from a scrape."""
 
@@ -518,6 +525,8 @@ class NetworkResponse(BaseModel):
 class Document(BaseModel):
     """A scraped document."""
 
+    model_config = {"populate_by_name": True}
+
     agent_hints: Optional[List[str]] = None
     markdown: Optional[str] = None
     html: Optional[str] = None
@@ -526,7 +535,11 @@ class Document(BaseModel):
     summary: Optional[str] = None
     metadata: Optional[DocumentMetadata] = None
     links: Optional[List[str]] = None
+    links_with_text: Optional[List[LinkWithText]] = Field(default=None, alias="linksWithText")
     images: Optional[List[str]] = None
+    emails: Optional[List[str]] = None
+    phone_numbers: Optional[List[str]] = Field(default=None, alias="phoneNumbers")
+    parsed: Optional[Dict[str, Any]] = None
     screenshot: Optional[str] = None
     audio: Optional[str] = None
     video: Optional[str] = None
@@ -685,6 +698,8 @@ FormatString = Literal[
     "rawHtml",
     "links",
     "images",
+    "emails",
+    "phoneNumbers",
     "screenshot",
     "summary",
     "changeTracking",
@@ -699,6 +714,7 @@ FormatString = Literal[
     # snake_case versions (user-friendly)
     "raw_html",
     "change_tracking",
+    "phone_numbers",
 ]
 
 
@@ -839,6 +855,239 @@ class NetworkFormat(BaseModel):
         return _validate_network_url_patterns(v)
 
 
+class LinksFormat(Format):
+    """Configuration for links extraction format."""
+
+    type: Literal["links"] = "links"
+    include_text: Optional[bool] = Field(default=None, alias="includeText")
+
+    model_config = {"populate_by_name": True, "extra": "forbid"}
+
+    @field_validator("include_text", mode="before")
+    @classmethod
+    def validate_include_text(cls, v: Any) -> Optional[bool]:
+        if v is not None and not isinstance(v, bool):
+            raise ValueError("links format 'includeText' must be a boolean")
+        return v
+
+
+class EmailsFormat(Format):
+    """Configuration for emails extraction format."""
+
+    type: Literal["emails"] = "emails"
+
+    model_config = {"extra": "forbid"}
+
+
+class PhoneNumbersFormat(Format):
+    """Configuration for phone numbers extraction format."""
+
+    type: Literal["phoneNumbers"] = "phoneNumbers"
+
+    model_config = {"extra": "forbid"}
+
+
+_MAX_PARSE_DEPTH = 5
+_MAX_PARSE_FIELDS = 100
+_MAX_PARSE_SELECTOR_LENGTH = 1000
+_PARSE_ATTR_NAME_RE = re.compile(r"\A[a-zA-Z_][a-zA-Z0-9_.:-]*\Z")
+_FORBIDDEN_PARSE_RULE_KEYS = frozenset({"__proto__", "constructor", "prototype"})
+_ALLOWED_PARSE_RULE_OBJECT_KEYS = frozenset({"selector", "type", "output"})
+
+
+def _find_top_level_at_index(raw: str) -> int:
+    """Find the last '@' outside [...] attribute selectors and quoted strings."""
+    bracket_depth = 0
+    quote: Optional[str] = None
+    last_at = -1
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]" and bracket_depth > 0:
+            bracket_depth -= 1
+        elif ch == "@" and bracket_depth == 0:
+            last_at = i
+        i += 1
+    return last_at
+
+
+def _validate_parse_selector(selector: Any) -> str:
+    if not isinstance(selector, str):
+        raise ValueError("Selector must be a string")
+    trimmed = selector.strip()
+    if not trimmed:
+        raise ValueError("Selector must not be empty")
+    if len(trimmed) > _MAX_PARSE_SELECTOR_LENGTH:
+        raise ValueError(
+            f"CSS selector must be at most {_MAX_PARSE_SELECTOR_LENGTH} characters"
+        )
+    if trimmed.startswith("<"):
+        raise ValueError(f'Invalid CSS selector: "{trimmed}"')
+    return selector
+
+
+def _validate_parse_output_string(raw_output: str) -> str:
+    if raw_output in ("text", "html"):
+        return raw_output
+    if raw_output.startswith("@"):
+        attr_name = raw_output[1:]
+        if not attr_name or not _PARSE_ATTR_NAME_RE.match(attr_name):
+            raise ValueError(f'Invalid attribute name "{attr_name}" in output')
+        return raw_output
+    raise ValueError('Rule output string must be "text", "html", or "@<attribute>"')
+
+
+def _validate_and_normalize_parse_rules(
+    rules: Any,
+    depth: int = 1,
+    state: Optional[Dict[str, int]] = None,
+) -> Dict[str, Any]:
+    """Validate and normalize a deterministic CSS parse rules tree."""
+    if not isinstance(rules, dict):
+        raise ValueError("Parse rules must be a non-empty object")
+    if len(rules) == 0:
+        raise ValueError("Parse rules must contain at least one field")
+
+    if state is None:
+        state = {"field_count": 0}
+
+    out: Dict[str, Any] = {}
+    for key, rule in rules.items():
+        if not isinstance(key, str) or not key.strip() or key in _FORBIDDEN_PARSE_RULE_KEYS:
+            raise ValueError(f'Invalid parse rule field name "{key}"')
+
+        state["field_count"] += 1
+        if state["field_count"] > _MAX_PARSE_FIELDS:
+            raise ValueError(
+                f"Parse rules cannot exceed {_MAX_PARSE_FIELDS} total fields"
+            )
+
+        if isinstance(rule, str):
+            trimmed = rule.strip()
+            if not trimmed:
+                raise ValueError("Rule selector must not be empty")
+            at_index = _find_top_level_at_index(trimmed)
+            if at_index != -1:
+                selector = trimmed[:at_index].strip()
+                attr_name = trimmed[at_index + 1 :].strip()
+                if not selector:
+                    raise ValueError(
+                        "Shorthand rule must include a CSS selector before '@'"
+                    )
+                _validate_parse_selector(selector)
+                if not attr_name or not _PARSE_ATTR_NAME_RE.match(attr_name):
+                    raise ValueError(f'Invalid attribute name "{attr_name}" after \'@\'')
+            else:
+                _validate_parse_selector(trimmed)
+            out[key] = rule
+            continue
+
+        if isinstance(rule, ParseRule):
+            rule_dict = rule.model_dump(exclude_none=True)
+        elif isinstance(rule, dict):
+            rule_dict = rule
+        else:
+            raise ValueError(
+                "Each parse rule must be a CSS selector string or a rule object"
+            )
+
+        for prop_key in rule_dict.keys():
+            if prop_key not in _ALLOWED_PARSE_RULE_OBJECT_KEYS:
+                raise ValueError(f'Unrecognized key "{prop_key}" in parse rule')
+
+        raw_selector = rule_dict.get("selector")
+        _validate_parse_selector(raw_selector)
+
+        normalized_rule: Dict[str, Any] = {"selector": raw_selector}
+
+        raw_type = rule_dict.get("type")
+        if raw_type is not None:
+            if raw_type not in ("item", "list"):
+                raise ValueError('Rule type must be "item" or "list"')
+            normalized_rule["type"] = raw_type
+
+        raw_output = rule_dict.get("output")
+        if raw_output is not None:
+            if isinstance(raw_output, str):
+                normalized_rule["output"] = _validate_parse_output_string(raw_output)
+            elif isinstance(raw_output, dict):
+                if depth >= _MAX_PARSE_DEPTH:
+                    raise ValueError(
+                        f"Parse rules cannot exceed maximum nesting depth of {_MAX_PARSE_DEPTH}"
+                    )
+                normalized_rule["output"] = _validate_and_normalize_parse_rules(
+                    raw_output,
+                    depth=depth + 1,
+                    state=state,
+                )
+            else:
+                raise ValueError(
+                    'Rule output must be "text", "html", "@<attribute>", or a nested rules object'
+                )
+
+        out[key] = normalized_rule
+
+    return out
+
+
+class ParseRule(BaseModel):
+    """A structured CSS extraction rule for the deterministic parse format."""
+
+    selector: str
+    type: Optional[Literal["item", "list"]] = None
+    output: Optional[Union[str, Dict[str, Union[str, "ParseRule", Dict[str, Any]]]]] = None
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("selector")
+    @classmethod
+    def validate_selector(cls, v: str) -> str:
+        return _validate_parse_selector(v)
+
+    @field_validator("output")
+    @classmethod
+    def validate_output(cls, v: Any) -> Any:
+        if v is None:
+            return v
+        if isinstance(v, str):
+            return _validate_parse_output_string(v)
+        if isinstance(v, dict):
+            return _validate_and_normalize_parse_rules(v, depth=2, state={"field_count": 1})
+        raise ValueError(
+            'Rule output must be "text", "html", "@<attribute>", or a nested rules object'
+        )
+
+
+ParseRule.model_rebuild()
+
+
+class ParseRulesFormat(BaseModel):
+    """Configuration for deterministic CSS rule-based structured extraction."""
+
+    type: Literal["parse"] = "parse"
+    rules: Dict[str, Any]
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("rules")
+    @classmethod
+    def validate_rules(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        return _validate_and_normalize_parse_rules(v)
+
+
 FormatOption = Union[
     Dict[str, Any],
     FormatString,
@@ -851,6 +1100,10 @@ FormatOption = Union[
     QueryFormat,
     VideoFormat,
     NetworkFormat,
+    LinksFormat,
+    EmailsFormat,
+    PhoneNumbersFormat,
+    ParseRulesFormat,
     Format,
 ]
 
@@ -866,9 +1119,23 @@ class ScrapeFormats(BaseModel):
     summary: bool = False
     links: bool = False
     images: bool = False
+    emails: bool = False
+    phone_numbers: bool = False
     screenshot: bool = False
     change_tracking: bool = False
     json: bool = False
+
+    @field_validator("formats", mode="before")
+    @classmethod
+    def reject_bare_parse_format(cls, v):
+        """Reject bare 'parse' string before Union validation."""
+        if isinstance(v, list):
+            for item in v:
+                if item == "parse":
+                    raise ValueError(
+                        "parse format must be an object with 'type' and 'rules' fields"
+                    )
+        return v
 
     @field_validator("formats")
     @classmethod
@@ -879,10 +1146,13 @@ class ScrapeFormats(BaseModel):
 
         normalized_formats = []
         network_count = 0
+        parse_count = 0
         for format_item in v:
             if isinstance(format_item, str):
                 if format_item == "query":
                     raise ValueError("query format must be an object with 'type' and 'prompt' fields")
+                if format_item == "parse":
+                    raise ValueError("parse format must be an object with 'type' and 'rules' fields")
                 normalized_formats.append(Format(type=format_item))
             elif isinstance(format_item, dict):
                 fmt_type = format_item.get('type')
@@ -900,6 +1170,16 @@ class ScrapeFormats(BaseModel):
                     if network_count > 1:
                         raise ValueError("You may only specify one network format")
                     _validate_network_url_patterns(format_item.get('urls'))
+                if fmt_type == 'parse':
+                    parse_count += 1
+                    if parse_count > 1:
+                        raise ValueError("You may only specify one parse format")
+                    extra_keys = set(format_item.keys()) - {"type", "rules"}
+                    if extra_keys:
+                        raise ValueError(
+                            f"Unrecognized key(s) in parse format: {', '.join(sorted(extra_keys))}"
+                        )
+                    _validate_and_normalize_parse_rules(format_item.get('rules'))
                 # Preserve dicts as-is to avoid dropping custom fields like 'schema'
                 normalized_formats.append(format_item)
             elif isinstance(format_item, NetworkFormat):
@@ -907,7 +1187,12 @@ class ScrapeFormats(BaseModel):
                 if network_count > 1:
                     raise ValueError("You may only specify one network format")
                 normalized_formats.append(format_item)
-            elif isinstance(format_item, Format):
+            elif isinstance(format_item, ParseRulesFormat):
+                parse_count += 1
+                if parse_count > 1:
+                    raise ValueError("You may only specify one parse format")
+                normalized_formats.append(format_item)
+            elif isinstance(format_item, (Format, ScreenshotFormat)):
                 normalized_formats.append(format_item)
             else:
                 raise ValueError(f"Invalid format format: {format_item}")
@@ -1055,6 +1340,18 @@ class ScrapeOptions(BaseModel):
     tool_detail: Optional[Literal["compact", "summary", "full"]] = Field(default=None, alias="toolDetail")
 
     model_config = {"populate_by_name": True}
+
+    @field_validator("formats", mode="before")
+    @classmethod
+    def reject_bare_parse_format(cls, v):
+        """Reject bare 'parse' string before Union validation."""
+        if isinstance(v, list):
+            for item in v:
+                if item == "parse":
+                    raise ValueError(
+                        "parse format must be an object with 'type' and 'rules' fields"
+                    )
+        return v
 
     @field_validator("formats")
     @classmethod
