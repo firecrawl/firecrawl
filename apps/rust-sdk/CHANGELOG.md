@@ -1,9 +1,26 @@
 ## CHANGELOG
 
-## [Unreleased]
+## [2.25.0] - 2026-12-16
 
 ### Added
 
+- `Format::Network` (`NetworkFormatOptions`) captures HTTP responses matching
+  URL glob patterns (`urls`) and returns them on `Document::network` as
+  `NetworkResponse` records with `NetworkEncoding` (`Utf8` or `Base64`).
+- `Format::Parse` (`ParseFormatOptions`) and `ParseOptions::parse_rules`
+  (`ParseRules`, `ParseRule`, `ParseRuleObject`, `ParseRuleType`,
+  `ParseRuleOutput`) extract deterministic structured JSON using declarative CSS
+  rules, returned on `Document::parsed`.
+- `Format::Emails` and `Format::PhoneNumbers` (and matching `ParseFormat`
+  variants) extract contact addresses and numbers onto `Document::emails` and
+  `Document::phone_numbers`.
+- `Format::LinksWithOptions` and `ParseFormat::LinksWithOptions`
+  (`LinksFormatOptions { include_text }`) request links with visible anchor text
+  on `Document::links_with_text` (`LinkWithText`) without changing
+  `Format::Links`.
+- Extended `ScreenshotOptions` and `Action::Screenshot` with `selector`, `clip`
+  (`ScreenshotClip`), `format` (`ScreenshotImageFormat`), and
+  `settle_animations`.
 - `SearchOptions::lane` picks the search lane (`SearchLane::Instant` or
   `SearchLane::Ultra`).
 

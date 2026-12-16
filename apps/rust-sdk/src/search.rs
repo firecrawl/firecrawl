@@ -165,7 +165,12 @@ impl<'de> serde::Deserialize<'de> for SearchResultOrDocument {
         let is_document = value.get("markdown").is_some()
             || value.get("html").is_some()
             || value.get("rawHtml").is_some()
-            || value.get("metadata").is_some();
+            || value.get("metadata").is_some()
+            || value.get("linksWithText").is_some()
+            || value.get("emails").is_some()
+            || value.get("phoneNumbers").is_some()
+            || value.get("parsed").is_some()
+            || value.get("network").is_some();
 
         if is_document {
             Document::deserialize(value)
@@ -612,5 +617,33 @@ mod tests {
         }
 
         mock.assert();
+    }
+
+    #[test]
+    fn test_search_result_with_parsed_contacts_or_links_with_text_is_document() {
+        let entry: SearchResultOrDocument = serde_json::from_value(json!({
+            "url": "https://example.com/contact",
+            "emails": ["team@example.com"],
+            "phoneNumbers": ["+1-555-0100"],
+            "linksWithText": [{ "url": "https://example.com/docs", "text": "Docs" }],
+            "parsed": { "heading": "Contact" }
+        }))
+        .unwrap();
+
+        match entry {
+            SearchResultOrDocument::Document(doc) => {
+                assert_eq!(doc.emails, Some(vec!["team@example.com".to_string()]));
+                assert_eq!(doc.phone_numbers, Some(vec!["+1-555-0100".to_string()]));
+                assert_eq!(
+                    doc.links_with_text,
+                    Some(vec![crate::LinkWithText {
+                        url: "https://example.com/docs".to_string(),
+                        text: "Docs".to_string(),
+                    }])
+                );
+                assert_eq!(doc.parsed, Some(json!({ "heading": "Contact" })));
+            }
+            SearchResultOrDocument::WebResult(_) => panic!("Expected Document, got WebResult"),
+        }
     }
 }
