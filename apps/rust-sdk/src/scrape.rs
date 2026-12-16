@@ -1413,4 +1413,161 @@ mod tests {
         assert!(result.is_err());
         mock.assert();
     }
+
+    #[test]
+    fn test_scrape_options_network_parse_contacts_and_links_round_trip() {
+        let mut rules = crate::ParseRules::new();
+        rules.insert("title".to_string(), "h1".into());
+        rules.insert(
+            "items".to_string(),
+            crate::ParseRuleObject {
+                selector: "li.item".to_string(),
+                rule_type: Some(crate::ParseRuleType::List),
+                output: Some(crate::ParseRuleOutput::Attribute("data-sku".to_string())),
+            }
+            .into(),
+        );
+
+        let options = ScrapeOptions {
+            formats: Some(vec![
+                Format::Markdown,
+                Format::Emails,
+                Format::PhoneNumbers,
+                Format::LinksWithOptions(crate::LinksFormatOptions {
+                    include_text: Some(true),
+                }),
+                Format::Parse(crate::ParseFormatOptions { rules }),
+                Format::Network(crate::NetworkFormatOptions {
+                    urls: vec!["https://api.example.com/v1/*".to_string()],
+                }),
+            ]),
+            screenshot_options: Some(ScreenshotOptions {
+                full_page: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let payload = serde_json::to_value(&options).unwrap();
+        assert_eq!(
+            payload["formats"],
+            json!([
+                "markdown",
+                "emails",
+                "phoneNumbers",
+                { "type": "links", "includeText": true },
+                {
+                    "type": "parse",
+                    "rules": {
+                        "items": {
+                            "selector": "li.item",
+                            "type": "list",
+                            "output": "@data-sku"
+                        },
+                        "title": "h1"
+                    }
+                },
+                {
+                    "type": "network",
+                    "urls": ["https://api.example.com/v1/*"]
+                },
+                {
+                    "type": "screenshot",
+                    "fullPage": true
+                }
+            ])
+        );
+
+        let restored: ScrapeOptions = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&restored).unwrap(), payload);
+    }
+
+    #[tokio::test]
+    async fn test_scrape_network_parse_contacts_and_links_with_mock() {
+        let mut server = mockito::Server::new_async().await;
+
+        let mock = server
+            .mock("POST", "/v2/scrape")
+            .match_body(mockito::Matcher::PartialJson(json!({
+                "url": "https://example.com",
+                "formats": [
+                    "emails",
+                    "phoneNumbers",
+                    { "type": "links", "includeText": true },
+                    { "type": "parse", "rules": { "title": "h1" } },
+                    { "type": "network", "urls": ["https://api.example.com/*"] }
+                ]
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "success": true,
+                    "data": {
+                        "links": ["https://example.com/docs"],
+                        "linksWithText": [
+                            { "url": "https://example.com/docs", "text": "Documentation" }
+                        ],
+                        "emails": ["support@example.com"],
+                        "phoneNumbers": ["+1-555-0199"],
+                        "parsed": { "title": "Welcome" },
+                        "network": [
+                            {
+                                "url": "https://api.example.com/config",
+                                "status": 200,
+                                "contentType": "application/json",
+                                "body": "{\"ok\":true}",
+                                "encoding": "utf8"
+                            }
+                        ]
+                    }
+                })
+                .to_string(),
+            )
+            .create();
+
+        let mut rules = crate::ParseRules::new();
+        rules.insert("title".to_string(), "h1".into());
+
+        let client = Client::new_selfhosted(server.url(), Some("test_key")).unwrap();
+        let doc = client
+            .scrape(
+                "https://example.com",
+                ScrapeOptions {
+                    formats: Some(vec![
+                        Format::Emails,
+                        Format::PhoneNumbers,
+                        Format::LinksWithOptions(crate::LinksFormatOptions {
+                            include_text: Some(true),
+                        }),
+                        Format::Parse(crate::ParseFormatOptions { rules }),
+                        Format::Network(crate::NetworkFormatOptions {
+                            urls: vec!["https://api.example.com/*".to_string()],
+                        }),
+                    ]),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(doc.emails, Some(vec!["support@example.com".to_string()]));
+        assert_eq!(doc.phone_numbers, Some(vec!["+1-555-0199".to_string()]));
+        assert_eq!(
+            doc.links_with_text,
+            Some(vec![crate::LinkWithText {
+                url: "https://example.com/docs".to_string(),
+                text: "Documentation".to_string(),
+            }])
+        );
+        assert_eq!(doc.parsed, Some(json!({ "title": "Welcome" })));
+        let network = doc.network.expect("network responses should be present");
+        assert_eq!(network.len(), 1);
+        assert_eq!(network[0].url, "https://api.example.com/config");
+        assert_eq!(network[0].status, 200);
+        assert_eq!(network[0].content_type.as_deref(), Some("application/json"));
+        assert_eq!(network[0].body, "{\"ok\":true}");
+        assert_eq!(network[0].encoding, crate::NetworkEncoding::Utf8);
+        mock.assert();
+    }
 }

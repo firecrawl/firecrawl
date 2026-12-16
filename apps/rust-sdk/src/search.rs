@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::client::Client;
 use crate::scrape::ScrapeOptions;
 use crate::types::{
-    DiscoveredTool, Document, SearchCategory, SearchResultImage, SearchResultNews, SearchResultWeb,
-    SearchSource,
+    DiscoveredTool, Document, Format, SearchCategory, SearchResultImage, SearchResultNews,
+    SearchResultWeb, SearchSource,
 };
 use crate::FirecrawlError;
 
@@ -165,7 +165,12 @@ impl<'de> serde::Deserialize<'de> for SearchResultOrDocument {
         let is_document = value.get("markdown").is_some()
             || value.get("html").is_some()
             || value.get("rawHtml").is_some()
-            || value.get("metadata").is_some();
+            || value.get("metadata").is_some()
+            || value.get("linksWithText").is_some()
+            || value.get("emails").is_some()
+            || value.get("phoneNumbers").is_some()
+            || value.get("parsed").is_some()
+            || value.get("network").is_some();
 
         if is_document {
             Document::deserialize(value)
@@ -245,6 +250,20 @@ impl Client {
             return Err(FirecrawlError::Misuse("Query cannot be empty".into()));
         }
         let mut options = options.into().unwrap_or_default();
+        if options
+            .scrape_options
+            .as_ref()
+            .and_then(|scrape| scrape.formats.as_ref())
+            .is_some_and(|formats| {
+                formats
+                    .iter()
+                    .any(|format| matches!(format, Format::Network(_)))
+            })
+        {
+            return Err(FirecrawlError::Misuse(
+                "The network format is not supported for search".into(),
+            ));
+        }
         if options.origin.is_none() {
             options.origin = Some(format!("rust-sdk@{}", env!("CARGO_PKG_VERSION")));
         }
@@ -612,5 +631,57 @@ mod tests {
         }
 
         mock.assert();
+    }
+
+    #[test]
+    fn test_search_result_with_parsed_contacts_or_links_with_text_is_document() {
+        let entry: SearchResultOrDocument = serde_json::from_value(json!({
+            "url": "https://example.com/contact",
+            "emails": ["team@example.com"],
+            "phoneNumbers": ["+1-555-0100"],
+            "linksWithText": [{ "url": "https://example.com/docs", "text": "Docs" }],
+            "parsed": { "heading": "Contact" }
+        }))
+        .unwrap();
+
+        match entry {
+            SearchResultOrDocument::Document(doc) => {
+                assert_eq!(doc.emails, Some(vec!["team@example.com".to_string()]));
+                assert_eq!(doc.phone_numbers, Some(vec!["+1-555-0100".to_string()]));
+                assert_eq!(
+                    doc.links_with_text,
+                    Some(vec![crate::LinkWithText {
+                        url: "https://example.com/docs".to_string(),
+                        text: "Docs".to_string(),
+                    }])
+                );
+                assert_eq!(doc.parsed, Some(json!({ "heading": "Contact" })));
+            }
+            SearchResultOrDocument::WebResult(_) => panic!("Expected Document, got WebResult"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_search_rejects_network_format_before_request() {
+        let client = Client::new_selfhosted("http://127.0.0.1:9", Some("test_key")).unwrap();
+        let result = client
+            .search(
+                "firecrawl",
+                SearchOptions {
+                    scrape_options: Some(ScrapeOptions {
+                        formats: Some(vec![Format::Network(crate::NetworkFormatOptions {
+                            urls: vec!["https://api.example.com/*".to_string()],
+                        })]),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+        assert!(
+            matches!(result, Err(FirecrawlError::Misuse(ref msg)) if msg.contains("network")),
+            "Expected FirecrawlError::Misuse for network format in search, got: {result:?}"
+        );
     }
 }
