@@ -395,12 +395,15 @@ def batch_scrape(
     )
 
 
-def validate_batch_urls(urls: List[str]) -> List[str]:
+def validate_batch_urls(
+    urls: List[str], *, ignore_invalid_urls: bool = False
+) -> List[str]:
     """
     Validate and normalize a list of URLs for batch scraping.
     
     Args:
         urls: List of URLs to validate
+        ignore_invalid_urls: Let the API validate URL syntax and report skipped strings
         
     Returns:
         Validated list of URLs
@@ -413,11 +416,11 @@ def validate_batch_urls(urls: List[str]) -> List[str]:
     
     validated_urls = []
     for url in urls:
-        if not url or not isinstance(url, str):
+        if not isinstance(url, str) or (not url and not ignore_invalid_urls):
             raise ValueError(f"Invalid URL: {url}")
         
-        # Basic URL validation
-        if not (url.startswith("http://") or url.startswith("https://")):
+        # The API owns URL validation when the caller wants it to report skipped URLs.
+        if not ignore_invalid_urls and not (url.startswith("http://") or url.startswith("https://")):
             raise ValueError(f"URL must start with http:// or https://: {url}")
         
         validated_urls.append(url.strip())
@@ -447,7 +450,7 @@ def prepare_batch_scrape_request(
     Returns:
         Request payload dictionary
     """
-    validated_urls = validate_batch_urls(urls)
+    validated_urls = validate_batch_urls(urls, ignore_invalid_urls=ignore_invalid_urls is True)
     request_data: Dict[str, Any] = {"urls": validated_urls}
 
     # Flatten scrape options at the top level (v2 behavior)
