@@ -812,98 +812,52 @@ export async function tryLockURL(
   const logger = zeroDataRetention
     ? __logger.child({ zeroDataRetention: true })
     : __logger;
-  return await withZeroDataRetention(zeroDataRetention, async () => {
-    const normalizedUrl = normalizeURL(url, sc);
-    const redis = await crawlStateStore(id);
-    const limit = sc.crawlerOptions?.limit;
-    if (typeof limit === "number") {
-      if ((await redis.scard("crawl:" + id + ":visited_unique")) >= limit) {
-        return "limit_reached";
-      }
-    }
-
-    const lockTarget = !sc.crawlerOptions?.deduplicateSimilarURLs
-      ? normalizedUrl
-      : generateURLPermutations(normalizedUrl)[0].href;
-
-    // The commands are idempotent, so retry the pipeline on failure: the
-    // SADD may land before a failing command (e.g. a failed EXPIRE), and
-    // giving up then would leave the URL marked visited without being
-    // queued — a caller retry would read SADD=0 and skip it. Track whether
-    // any attempt reported the SADD as newly added, since a retry after a
-    // partial success reads 0.
-    let sawNewLock = false;
-    let locked = false;
-    let lastError: Error | null = null;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      let attemptError: Error | null;
-      try {
-        const pipeline = redis.pipeline();
-        pipeline.sadd("crawl:" + id + ":visited", lockTarget);
-        pipeline.expire("crawl:" + id + ":visited", 24 * 60 * 60);
-        const attemptResults = await pipeline.exec();
-        if (attemptResults?.[0]?.[1] === 1) {
-          sawNewLock = true;
+  return await withZeroDataRetention(
+    zeroDataRetention,
+    async (): Promise<URLLockResult> => {
+      const normalizedUrl = normalizeURL(url, sc);
+      const redis = await crawlStateStore(id);
+      const limit = sc.crawlerOptions?.limit;
+      if (typeof limit === "number") {
+        if ((await redis.scard("crawl:" + id + ":visited_unique")) >= limit) {
+          return "limit_reached";
         }
-        attemptError = firstPipelineError(attemptResults);
-      } catch (error: unknown) {
-        attemptError = toError(error);
       }
 
-      if (attemptError === null) {
-        locked = true;
-        lastError = null;
-        break;
-      }
-      lastError = attemptError;
+      const lockTarget = !sc.crawlerOptions?.deduplicateSimilarURLs
+        ? normalizedUrl
+        : generateURLPermutations(normalizedUrl)[0].href;
 
-      logger.error("Redis pipeline command failed", {
-        module: "crawl-redis",
-        method: "lockURL",
-        crawlId: id,
-        url: normalizedUrl,
-        attempt,
-        error: attemptError,
-      });
-
-      if (attempt < 3) {
-        await sleep(50 * 2 ** attempt);
-      }
-    }
-
-    if (!locked) {
-      throw new Error("URL lock pipeline failed after retries", {
-        cause: lastError,
-      });
-    }
-
-    const res = sawNewLock;
-
-    if (res) {
-      // The visited SADD has already landed, so a caller retry would skip
-      // this URL as already-visited and it would be lost from the crawl.
-      // The visited_unique bookkeeping is idempotent — retry it before
-      // exposing the failure.
-      let uniqueLastError: Error | null = null;
+      // The commands are idempotent, so retry the pipeline on failure: the
+      // SADD may land before a failing command (e.g. a failed EXPIRE), and
+      // giving up then would leave the URL marked visited without being
+      // queued — a caller retry would read SADD=0 and skip it. Track whether
+      // any attempt reported the SADD as newly added, since a retry after a
+      // partial success reads 0.
+      let sawNewLock = false;
+      let locked = false;
+      let lastError: Error | null = null;
       for (let attempt = 1; attempt <= 3; attempt++) {
         let attemptError: Error | null;
         try {
-          const uniquePipeline = redis.pipeline();
-          uniquePipeline.sadd("crawl:" + id + ":visited_unique", normalizedUrl);
-          uniquePipeline.expire(
-            "crawl:" + id + ":visited_unique",
-            24 * 60 * 60,
-          );
-          attemptError = firstPipelineError(await uniquePipeline.exec());
+          const pipeline = redis.pipeline();
+          pipeline.sadd("crawl:" + id + ":visited", lockTarget);
+          pipeline.expire("crawl:" + id + ":visited", 24 * 60 * 60);
+          const attemptResults = await pipeline.exec();
+          if (attemptResults?.[0]?.[1] === 1) {
+            sawNewLock = true;
+          }
+          attemptError = firstPipelineError(attemptResults);
         } catch (error: unknown) {
           attemptError = toError(error);
         }
 
         if (attemptError === null) {
-          uniqueLastError = null;
+          locked = true;
+          lastError = null;
           break;
         }
-        uniqueLastError = attemptError;
+        lastError = attemptError;
 
         logger.error("Redis pipeline command failed", {
           module: "crawl-redis",
@@ -919,29 +873,42 @@ export async function tryLockURL(
         }
       }
 
-      if (uniqueLastError !== null) {
-        // Roll back the locks we just acquired, so a caller retry can
-        // re-lock and queue this URL instead of skipping it as
-        // already-visited. visited_unique may have landed during a retried
-        // attempt whose EXPIRE failed, so remove it too — otherwise the
-        // stale member consumes crawl-limit budget for a URL that was
-        // never queued. The rollback itself is retried; if it still fails,
-        // Redis is having a sustained outage and the canonical logs are
-        // the signal.
+      if (!locked) {
+        throw new Error("URL lock pipeline failed after retries", {
+          cause: lastError,
+        });
+      }
+
+      const res = sawNewLock;
+
+      if (res) {
+        // The visited SADD has already landed, so a caller retry would skip
+        // this URL as already-visited and it would be lost from the crawl.
+        // The visited_unique bookkeeping is idempotent — retry it before
+        // exposing the failure.
+        let uniqueLastError: Error | null = null;
         for (let attempt = 1; attempt <= 3; attempt++) {
-          let rollbackError: Error | null;
+          let attemptError: Error | null;
           try {
-            const rollback = redis.pipeline();
-            rollback.srem("crawl:" + id + ":visited", lockTarget);
-            rollback.srem("crawl:" + id + ":visited_unique", normalizedUrl);
-            rollbackError = firstPipelineError(await rollback.exec());
+            const uniquePipeline = redis.pipeline();
+            uniquePipeline.sadd(
+              "crawl:" + id + ":visited_unique",
+              normalizedUrl,
+            );
+            uniquePipeline.expire(
+              "crawl:" + id + ":visited_unique",
+              24 * 60 * 60,
+            );
+            attemptError = firstPipelineError(await uniquePipeline.exec());
           } catch (error: unknown) {
-            rollbackError = toError(error);
+            attemptError = toError(error);
           }
 
-          if (rollbackError === null) {
+          if (attemptError === null) {
+            uniqueLastError = null;
             break;
           }
+          uniqueLastError = attemptError;
 
           logger.error("Redis pipeline command failed", {
             module: "crawl-redis",
@@ -949,21 +916,60 @@ export async function tryLockURL(
             crawlId: id,
             url: normalizedUrl,
             attempt,
-            error: rollbackError,
+            error: attemptError,
           });
 
           if (attempt < 3) {
             await sleep(50 * 2 ** attempt);
           }
         }
-        throw new Error("Unique URL lock pipeline failed after retries", {
-          cause: uniqueLastError,
-        });
-      }
-    }
 
-    return res ? "locked" : "already_visited";
-  });
+        if (uniqueLastError !== null) {
+          // Roll back the locks we just acquired, so a caller retry can
+          // re-lock and queue this URL instead of skipping it as
+          // already-visited. visited_unique may have landed during a retried
+          // attempt whose EXPIRE failed, so remove it too — otherwise the
+          // stale member consumes crawl-limit budget for a URL that was
+          // never queued. The rollback itself is retried; if it still fails,
+          // Redis is having a sustained outage and the canonical logs are
+          // the signal.
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            let rollbackError: Error | null;
+            try {
+              const rollback = redis.pipeline();
+              rollback.srem("crawl:" + id + ":visited", lockTarget);
+              rollback.srem("crawl:" + id + ":visited_unique", normalizedUrl);
+              rollbackError = firstPipelineError(await rollback.exec());
+            } catch (error: unknown) {
+              rollbackError = toError(error);
+            }
+
+            if (rollbackError === null) {
+              break;
+            }
+
+            logger.error("Redis pipeline command failed", {
+              module: "crawl-redis",
+              method: "lockURL",
+              crawlId: id,
+              url: normalizedUrl,
+              attempt,
+              error: rollbackError,
+            });
+
+            if (attempt < 3) {
+              await sleep(50 * 2 ** attempt);
+            }
+          }
+          throw new Error("Unique URL lock pipeline failed after retries", {
+            cause: uniqueLastError,
+          });
+        }
+      }
+
+      return res ? "locked" : "already_visited";
+    },
+  );
 }
 
 /// NOTE: does not check limit. only use if limit is checked beforehand e.g. with sitemap
