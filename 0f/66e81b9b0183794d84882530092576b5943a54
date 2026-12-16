@@ -1,0 +1,131 @@
+apps/api/src/exports/types.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 10,13-14,21,49,57
+apps/api/src/scraper/crawler/sitemap.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 26,41,50,91,93-95,100-101
+  s_6a7201d5c4fd9c::t_7b5ed7ac84f968 102
+apps/api/src/service/core-parts.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 320
+.github/workflows/publish-ruby-sdk.yml
+  s_6a7201d5c4fd9c::t_7968353adaed9b 71-72,78-79,94,100,115,117-151
+apps/test-site/package.json
+  s_6a7201d5c4fd9c::t_7968353adaed9b 20
+SELF_HOST.md
+  s_6a7201d5c4fd9c::t_7968353adaed9b 69-74
+apps/api/src/lib/privateTarget.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 1-71
+apps/api/src/__tests__/snips/v2/crawl-sitemap-headers.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 1-123
+apps/api/src/lib/error.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 51,144
+apps/api/src/scraper/scrapeURL/transformers/llmExtract.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 21-22,1278,1290,1295,1432,1475,1481,1583,1617,1623,1773,1780-1781
+apps/api/src/search/execute.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 18-19,299-440
+  s_6a7201d5c4fd9c::t_2951ca99b7ea7e 441
+apps/api/src/__tests__/lib/search-query-builder.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 154-163
+  s_6a7201d5c4fd9c::t_3508de280ebe21 153
+apps/api/src/lib/generic-ai.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 101-102,286-298
+  s_6a7201d5c4fd9c::t_33752e51cb6f9b 299-301
+apps/api/src/scraper/scrapeURL/transformers/generateCompletions.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 161-171
+apps/api/src/service/http.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 28,239-266,344-356
+  s_6a7201d5c4fd9c::t_50ce452c3572da 357-358
+apps/api/src/service/index.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 16-20
+apps/test-site/pnpm-workspace.yaml
+  s_6a7201d5c4fd9c::t_7968353adaed9b 36-38
+apps/api/src/lib/entities.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 172-184,190,202,207,224-225
+  s_6a7201d5c4fd9c::t_211af3f481ff3d 226
+apps/api/src/controllers/v2/agent-interop.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 62-78
+apps/api/src/service/http.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 216-301
+apps/api/src/services/worker/scrape-worker.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 1351-1363,1738-1740
+apps/test-site/audit-ci.jsonc
+  s_6a7201d5c4fd9c::t_7968353adaed9b 4
+apps/api/src/lib/error-serde.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 43,93
+apps/api/src/lib/validateUrl.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 57-58
+apps/api/src/scraper/scrapeURL/error.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 26-50
+apps/api/src/scraper/scrapeURL/transformers/llmExtract.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 1,134-144,457-460
+apps/api/src/lib/error-serde.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 32,362-365
+  s_6a7201d5c4fd9c::t_c92915c503ae42 366-367
+apps/api/src/lib/validation-error-handler.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 1-69
+apps/api/src/__tests__/snips/lib.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 27-29
+apps/api/src/search/v2/ddgsearch.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 1-68
+apps/api/src/__tests__/routes/validation-error-handler.routes.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 1-227
+apps/api/src/search/v2/ddgsearch.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 36-93,201-206
+apps/api/src/service/llm-providers.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 63-94
+apps/api/src/__tests__/snips/v2/search.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 78-104,109
+apps/api/src/controllers/v2/request-schemas.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 647-694
+apps/api/src/scraper/scrapeURL/transformers/query.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 11-12,36-41,43-49,214,341
+apps/api/src/controllers/__tests__/url-schema.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 1,3,72-150
+  s_6a7201d5c4fd9c::t_728fcac729b9a1 151
+apps/api/src/scraper/scrapeURL/lib/promptInjectionGuard.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 7-8,233-234
+apps/api/src/search/execute.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 22,48,60,147,604-612,621
+apps/api/src/scraper/scrapeURL/engines/utils/safeFetch.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 7-12,45-49,64
+apps/api/src/index.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 29-30,336
+apps/api/src/scraper/scrapeURL/lib/promptInjectionGuard.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 2-3,126-151,166,169,174
+apps/api/src/controllers/v2/search.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 42,343,355
+apps/api/src/__tests__/snips/v2/scrape-formats.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 2,28-71
+  s_6a7201d5c4fd9c::t_3a672852db8f82 72
+apps/api/src/controllers/v2/types.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 7,68-75,93,1904-1981,1986,1989-1996,2108-2111,2115-2159,2181,2187,2193,2207-2216,2786-2795
+apps/api/src/__tests__/snips/v2/types-validation.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 1716,1720-1732,1736
+apps/api/src/controllers/v2/search-schema.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 99-232
+apps/api/src/lib/validateUrl.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 4,272-293
+  s_6a7201d5c4fd9c::t_88c5711c25324f 294
+apps/api/src/scraper/scrapeURL/engines/utils/safeFetch.proxy.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 166-171
+apps/api/src/scraper/scrapeURL/transformers/query.test.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 49,624-639,646-649,655,657-659
+apps/api/src/lib/generic-ai.ts
+  s_6a7201d5c4fd9c::t_7968353adaed9b 8-11,128-135
+apps/test-site/pnpm-lock.yaml
+  s_6a7201d5c4fd9c::t_a58de60f967872 25,47-48,294-295,300-301,306-307,311-312,316-317,321-322,327-328,333-334,339-340,345-346,351-352,357-358,363-364,369-370,376-377,383-384,390-391,397-398,404-405,411-412,418-419,425-426,429-430,434-435,440-441,446-447,1569-1570,1574-1575,2165,2167,2170,2172,2175,2177,2180,2183,2186,2189,2192,2195,2198,2201,2204,2207,2210,2212,2215,2217,2220,2222,2225,2227,2230,2232,2235,2237,2240,2242,2245,2247,2250,2255,2257,2260,2263,2266,2620,3863,3865,3869,3871-3895
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0f66e81b9b0183794d84882530092576b5943a54",
+  "prompts": {},
+  "sessions": {
+    "s_6a7201d5c4fd9c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cc25e5bc-9ab3-420e-8413-1c98a5787305",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Abimael Martell <1450169+abimaelmartell@users.noreply.github.com>"
+    }
+  }
+}
