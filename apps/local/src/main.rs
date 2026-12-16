@@ -717,13 +717,15 @@ mod tests {
 
   #[test]
   fn crawl_requires_a_sitemap_value() {
-    assert!(Cli::try_parse_from([
+    let err = Cli::try_parse_from([
       "firecrawl-local",
       "crawl",
       "https://example.com",
       "--sitemap",
     ])
-    .is_err());
+    .err()
+    .expect("missing sitemap value should fail");
+    assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
   }
 
   #[tokio::test]
