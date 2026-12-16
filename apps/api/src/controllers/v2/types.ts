@@ -4,6 +4,7 @@ import { config } from "../../config";
 import { z } from "zod";
 import { protocolIncluded, checkUrl } from "../../lib/validateUrl";
 import { hasReachableHost } from "../../lib/url-utils";
+import { isPrivateTargetUrl } from "../../lib/privateTarget";
 import { countries } from "../../lib/validate-country";
 import { addPathRegexIssues, pathPatternsSchema } from "../../lib/crawl-regex";
 import { addStrictSchemaIssue } from "../../lib/openai-strict-schema";
@@ -64,14 +65,14 @@ export const URL = z
   .url()
   .regex(/^https?:\/\//i, "URL uses unsupported protocol")
   .refine(x => {
-    if (config.TEST_SUITE_SELF_HOSTED && config.ALLOW_LOCAL_WEBHOOKS) {
-      if (
-        /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?([/?#]|$)/i.test(
-          x,
-        )
-      ) {
-        return true;
-      }
+    if (config.ALLOW_LOCAL_WEBHOOKS === true) {
+      return true;
+    }
+    return !isPrivateTargetUrl(x);
+  }, "URL targets a private, loopback, or reserved address")
+  .refine(x => {
+    if (config.ALLOW_LOCAL_WEBHOOKS === true && isPrivateTargetUrl(x)) {
+      return true;
     }
     // Same TLD-shaped check as before, plus IP literals — which the old
     // inline regex accepted only when the last octet had 2+ digits, so
