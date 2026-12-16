@@ -87,6 +87,7 @@ describeIf(TEST_PRODUCTION || HAS_SEARCH || HAS_PROXY)("Search tests", () => {
     );
 
     expect(res.web).toBeDefined();
+    expect(res.web?.length).toBeGreaterThan(0);
     for (const result of res.web ?? []) {
       expect(result.url).toBeDefined();
       const hostname = new URL(result.url).hostname.toLowerCase();

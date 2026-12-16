@@ -35,6 +35,11 @@ const USER_AGENTS = [
 
 const DDG_MIN_OPEN_DATE = "1970-01-01";
 
+export type DdgDateFilter =
+  | { kind: "none" }
+  | { kind: "range"; value: string }
+  | { kind: "empty" };
+
 function parseDdgCdrDate(raw: string): string | undefined {
   const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(raw);
   if (!match) {
@@ -54,16 +59,16 @@ function parseDdgCdrDate(raw: string): string | undefined {
 export function formatDdgDateFilter(
   tbs: string | undefined,
   now: Date = new Date(),
-): string | undefined {
+): DdgDateFilter {
   if (!tbs) {
-    return undefined;
+    return { kind: "none" };
   }
   if (["d", "w", "m", "y"].includes(tbs) || tbs.includes("..")) {
-    return tbs;
+    return { kind: "range", value: tbs };
   }
   const parts = tbs.split(",");
   if (!parts.includes("cdr:1")) {
-    return undefined;
+    return { kind: "none" };
   }
   const field = (name: string): string | undefined =>
     parts.find(part => part.startsWith(`${name}:`))?.slice(name.length + 1);
@@ -72,16 +77,18 @@ export function formatDdgDateFilter(
   const hasMin = rawMin !== undefined && rawMin.length > 0;
   const hasMax = rawMax !== undefined && rawMax.length > 0;
   if (!hasMin && !hasMax) {
-    return undefined;
+    return { kind: "none" };
   }
   const parsedMin = hasMin ? parseDdgCdrDate(rawMin) : undefined;
   const parsedMax = hasMax ? parseDdgCdrDate(rawMax) : undefined;
   if ((hasMin && !parsedMin) || (hasMax && !parsedMax)) {
-    return undefined;
+    return { kind: "none" };
   }
   const from = parsedMin ?? DDG_MIN_OPEN_DATE;
   const to = parsedMax ?? now.toISOString().slice(0, 10);
-  return from <= to ? `${from}..${to}` : undefined;
+  return from <= to
+    ? { kind: "range", value: `${from}..${to}` }
+    : { kind: "empty" };
 }
 
 interface SearchOptions {
@@ -192,8 +199,11 @@ export async function ddgSearch(
     }
 
     const ddgDf = formatDdgDateFilter(tbs);
-    if (ddgDf) {
-      params.set("df", ddgDf);
+    if (ddgDf.kind === "empty") {
+      return {};
+    }
+    if (ddgDf.kind === "range") {
+      params.set("df", ddgDf.value);
     }
 
     const results: Array<WebSearchResult> = [];
