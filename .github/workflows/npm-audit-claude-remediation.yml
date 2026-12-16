@@ -60,9 +60,11 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      issues: write
       pull-requests: write
     env:
       NPM_AUDIT_CLAUDE_SLACK_WEBHOOK_URL: ${{ secrets.NPM_AUDIT_CLAUDE_SLACK_WEBHOOK_URL }}
+      NPM_AUDIT_FALLBACK_REVIEWERS: ${{ vars.NPM_AUDIT_FALLBACK_REVIEWERS }}
 
     steps:
       - name: Checkout default branch
@@ -87,6 +89,16 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .github/scripts/audit-ci-vuln-scan.mjs
 
+      - name: Snapshot open PRs before remediation
+        id: pre_claude
+        if: ${{ steps.scan.outputs.has_uncovered == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          OPEN_PRS="$(gh pr list --state open --limit 100 --json number,isCrossRepository | jq -c '[.[] | select(.isCrossRepository == false) | .number]')"
+          echo "open_prs=${OPEN_PRS}" >> "$GITHUB_OUTPUT"
+
       - name: Run Claude remediation
         id: claude
         if: ${{ steps.scan.outputs.has_uncovered == 'true' }}
@@ -104,17 +116,50 @@ jobs:
 
       - name: Ensure remediation PR marker
         id: remediation_pr
-        if: ${{ steps.scan.outputs.has_uncovered == 'true' && steps.claude.outputs.branch_name != '' }}
+        if: ${{ steps.scan.outputs.has_uncovered == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH_NAME: ${{ steps.claude.outputs.branch_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BEFORE_PRS: ${{ steps.pre_claude.outputs.open_prs }}
           MARKER: ${{ steps.scan.outputs.marker }}
         run: |
           set -euo pipefail
 
-          PR_NUMBER="$(gh pr list --head "$BRANCH_NAME" --state open --json number --jq '.[0].number // empty')"
+          PR_NUMBER=""
+          if [ -n "$BRANCH_NAME" ]; then
+            PR_NUMBER="$(gh pr list --head "$BRANCH_NAME" --state open --json number --jq '.[0].number // empty')"
+          fi
+
           if [ -z "$PR_NUMBER" ]; then
-            echo "::warning::Claude did not leave an open PR for branch ${BRANCH_NAME}; marker could not be enforced."
+            CURRENT_BRANCH="$(git branch --show-current 2>/dev/null || true)"
+            if [ -n "$CURRENT_BRANCH" ] && [ "$CURRENT_BRANCH" != "$DEFAULT_BRANCH" ]; then
+              PR_NUMBER="$(gh pr list --head "$CURRENT_BRANCH" --state open --json number --jq '.[0].number // empty')"
+            fi
+          fi
+
+          if [ -z "$PR_NUMBER" ]; then
+            PR_NUMBER="$(
+              gh pr list --state open --limit 50 --json number,createdAt,author,body,isCrossRepository \
+                | jq -r --argjson before "${BEFORE_PRS:-[]}" '
+                  [
+                    .[]
+                    | select(.isCrossRepository == false)
+                    | select((.number as $n | $before | index($n)) == null)
+                    | select(
+                        ((.body // "") | test("<!--\\s*audit-ci-vuln-keys:"))
+                        or (.author.login == "app/claude")
+                        or (.author.login == "claude[bot]")
+                      )
+                  ]
+                  | sort_by(if ((.body // "") | test("<!--\\s*audit-ci-vuln-keys:")) then 0 else 1 end, .createdAt)
+                  | .[0].number // empty
+                '
+            )"
+          fi
+
+          if [ -z "$PR_NUMBER" ]; then
+            echo "::warning::Claude did not leave an open remediation PR; skipping marker and auto-merge."
             exit 0
           fi
 
@@ -122,6 +167,7 @@ jobs:
           PR_TITLE="$(gh pr view "$PR_NUMBER" --json title --jq '.title')"
           PR_SUMMARY="$(node -e 'const title = process.argv[1] || ""; console.log(title.replace(/^[A-Za-z]+(?:\([^)]+\))?!?:\s*/, ""));' "$PR_TITLE")"
 
+          echo "pr_number=${PR_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "pr_url=${PR_URL}" >> "$GITHUB_OUTPUT"
           echo "summary=${PR_SUMMARY}" >> "$GITHUB_OUTPUT"
 
@@ -129,45 +175,119 @@ jobs:
             --description "Automated audit-ci vulnerability remediation" \
             --color "B60205" \
             2>/dev/null || true
-          gh pr edit "$PR_NUMBER" --add-label audit-ci-remediation
+          gh pr edit "$PR_NUMBER" --add-label audit-ci-remediation \
+            || echo "::warning::Failed to add audit-ci-remediation label to PR #${PR_NUMBER}."
 
           BODY_FILE="$(mktemp)"
           UPDATED_BODY_FILE="$(mktemp)"
+          trap 'rm -f "$BODY_FILE" "$UPDATED_BODY_FILE"' EXIT
           gh pr view "$PR_NUMBER" --json body --jq '.body // ""' > "$BODY_FILE"
 
-          node - "$BODY_FILE" "$UPDATED_BODY_FILE" "$MARKER" <<'NODE'
+          NEEDS_BODY_UPDATE="$(node - "$BODY_FILE" "$UPDATED_BODY_FILE" "$MARKER" <<'NODE'
           const { readFileSync, writeFileSync } = require("node:fs");
 
           const [, , inputPath, outputPath, marker] = process.argv;
           const markerRegex = /<!--\s*audit-ci-vuln-keys:\s*\[[\s\S]*?\]\s*-->/;
           let body = readFileSync(inputPath, "utf8");
 
-          if (!markerRegex.test(body)) {
-            if (/^## Summary\b.*$/m.test(body)) {
-              body = body.replace(/^## Summary\b.*$/m, (heading) => `${heading}\n\n${marker}`);
-            } else {
-              body = `## Summary\n\n${marker}\n\n${body.trim()}\n`;
-            }
+          if (markerRegex.test(body)) {
+            process.stdout.write("false");
+            process.exit(0);
+          }
+
+          if (/^## Summary\b.*$/m.test(body)) {
+            body = body.replace(/^## Summary\b.*$/m, (heading) => `${heading}\n\n${marker}`);
+          } else {
+            body = `## Summary\n\n${marker}\n\n${body.trim()}\n`;
           }
 
           writeFileSync(outputPath, body);
+          process.stdout.write("true");
           NODE
+          )"
 
-          gh pr edit "$PR_NUMBER" --body-file "$UPDATED_BODY_FILE"
+          if [ "$NEEDS_BODY_UPDATE" = "true" ]; then
+            gh pr edit "$PR_NUMBER" --body-file "$UPDATED_BODY_FILE"
+          fi
 
-      - name: Request code review
-        if: ${{ steps.scan.outputs.has_uncovered == 'true' && steps.claude.outputs.branch_name != '' }}
+      - name: Enable auto-merge or request fallback review
+        if: ${{ steps.remediation_pr.outputs.pr_number != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH_NAME: ${{ steps.claude.outputs.branch_name }}
+          PR_NUMBER: ${{ steps.remediation_pr.outputs.pr_number }}
         run: |
           set -euo pipefail
-          PR_NUMBER="$(gh pr list --head "$BRANCH_NAME" --state open --json number --jq '.[0].number // empty')"
-          if [ -z "$PR_NUMBER" ]; then
-            echo "::warning::No open PR for ${BRANCH_NAME}; cannot request reviewers."
+
+          request_fallback_reviewers() {
+            local reason="$1"
+            local reviewers
+            reviewers="$(printf '%s' "${NPM_AUDIT_FALLBACK_REVIEWERS:-abimaelmartell,mogery}" | tr -d '[:space:]')"
+            echo "::warning::PR #${PR_NUMBER} cannot auto-merge (${reason}); requesting human review."
+            if [ -n "$reviewers" ]; then
+              gh pr edit "$PR_NUMBER" --add-reviewer "$reviewers" \
+                || echo "::warning::Failed to request fallback reviewers (${reviewers}) on PR #${PR_NUMBER}."
+            fi
+          }
+
+          ALLOW_AUTO_MERGE="$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.allow_auto_merge // false' 2>/dev/null || echo false)"
+          PR_JSON="$(gh pr view "$PR_NUMBER" --json isDraft,mergeable,mergeStateStatus,reviewDecision,autoMergeRequest,statusCheckRollup)"
+
+          IS_DRAFT="$(printf '%s' "$PR_JSON" | jq -r '.isDraft')"
+          MERGEABLE="$(printf '%s' "$PR_JSON" | jq -r '.mergeable')"
+          MERGE_STATE="$(printf '%s' "$PR_JSON" | jq -r '.mergeStateStatus')"
+          REVIEW_DECISION="$(printf '%s' "$PR_JSON" | jq -r '.reviewDecision // ""')"
+          HAS_AUTO_MERGE="$(printf '%s' "$PR_JSON" | jq -r '.autoMergeRequest != null')"
+          HAS_FAILED_CHECKS="$(printf '%s' "$PR_JSON" | jq -r '
+            any((.statusCheckRollup // [])[];
+              ((.__typename == "CheckRun") and (.conclusion | IN("FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "CANCELLED", "STARTUP_FAILURE", "STALE")))
+              or ((.__typename == "StatusContext") and (.state | IN("FAILURE", "ERROR")))
+            )
+          ')"
+
+          if [ "$HAS_AUTO_MERGE" = "true" ]; then
+            echo "Auto-merge is already enabled on PR #${PR_NUMBER}."
             exit 0
           fi
-          gh pr edit "$PR_NUMBER" --add-reviewer abimaelmartell,mogery
+
+          if [ "$ALLOW_AUTO_MERGE" != "true" ]; then
+            request_fallback_reviewers "repository allow_auto_merge is disabled"
+            exit 0
+          fi
+
+          if [ "$IS_DRAFT" = "true" ]; then
+            request_fallback_reviewers "PR is a draft"
+            exit 0
+          fi
+
+          if [ "$MERGEABLE" = "CONFLICTING" ] || [ "$MERGE_STATE" = "DIRTY" ]; then
+            request_fallback_reviewers "PR has merge conflicts"
+            exit 0
+          fi
+
+          if [ "$REVIEW_DECISION" = "CHANGES_REQUESTED" ]; then
+            request_fallback_reviewers "changes were requested"
+            exit 0
+          fi
+
+          if [ "$HAS_FAILED_CHECKS" = "true" ]; then
+            request_fallback_reviewers "one or more checks failed"
+            exit 0
+          fi
+
+          if [ "$MERGE_STATE" = "CLEAN" ] && [ "$REVIEW_DECISION" = "APPROVED" ]; then
+            if gh pr merge "$PR_NUMBER" --squash --delete-branch; then
+              echo "Merged already-clean remediation PR #${PR_NUMBER}."
+              exit 0
+            fi
+            request_fallback_reviewers "direct squash merge of clean PR failed"
+            exit 0
+          fi
+
+          if MERGE_ERR="$(gh pr merge "$PR_NUMBER" --auto --squash --delete-branch 2>&1)"; then
+            echo "Enabled auto-merge (squash, delete branch) on PR #${PR_NUMBER}."
+          else
+            request_fallback_reviewers "gh pr merge --auto failed: ${MERGE_ERR}"
+          fi
 
       - name: Notify Slack about remediation PR
         if: ${{ steps.remediation_pr.outputs.pr_url != '' && env.NPM_AUDIT_CLAUDE_SLACK_WEBHOOK_URL != '' }}
@@ -187,3 +307,50 @@ jobs:
               --header "Content-Type: application/json" \
               --data @- \
               "$SLACK_WEBHOOK_URL"
+
+  escalate_failed:
+    if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FALLBACK_REVIEWERS: ${{ vars.NPM_AUDIT_FALLBACK_REVIEWERS }}
+    steps:
+      - name: Request human review on failed or conflicting remediation PRs
+        run: |
+          set -euo pipefail
+
+          REVIEWERS="$(printf '%s' "${FALLBACK_REVIEWERS:-abimaelmartell,mogery}" | tr -d '[:space:]')"
+          [ -n "$REVIEWERS" ] || exit 0
+
+          PRS_TO_ESCALATE="$(
+            gh pr list --label audit-ci-remediation --state open --limit 20 \
+              --json number,isCrossRepository,isDraft,mergeable,mergeStateStatus,reviewDecision,reviewRequests,reviews,statusCheckRollup \
+              | jq -r --arg reviewers "$REVIEWERS" '
+                ($reviewers | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $fallback
+                | .[]
+                | select(.isCrossRepository == false)
+                | select((.reviewRequests | length) == 0)
+                | select(any((.reviews // [])[]; .author.login as $l | ($fallback | index($l)) != null) | not)
+                | select(
+                    .isDraft == true
+                    or .mergeable == "CONFLICTING"
+                    or .mergeStateStatus == "DIRTY"
+                    or .reviewDecision == "CHANGES_REQUESTED"
+                    or any((.statusCheckRollup // [])[];
+                      ((.__typename == "CheckRun") and (.conclusion | IN("FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "CANCELLED", "STARTUP_FAILURE", "STALE")))
+                      or ((.__typename == "StatusContext") and (.state | IN("FAILURE", "ERROR")))
+                    )
+                  )
+                | .number
+              '
+          )"
+
+          while IFS= read -r pr_num; do
+            [ -n "$pr_num" ] || continue
+            echo "Escalating remediation PR #${pr_num} to fallback reviewers (${REVIEWERS})."
+            gh pr edit "$pr_num" --add-reviewer "$REVIEWERS" \
+              || echo "::warning::Failed to request fallback reviewers on PR #${pr_num}."
+          done <<< "$PRS_TO_ESCALATE"
