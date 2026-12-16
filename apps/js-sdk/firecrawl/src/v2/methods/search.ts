@@ -78,6 +78,10 @@ function transformArray<ResultType>(arr: any[]): Array<ResultType | Document> {
         "html" in item ||
         "rawHtml" in item ||
         "links" in item ||
+        "linksWithText" in item ||
+        "emails" in item ||
+        "phoneNumbers" in item ||
+        "parsed" in item ||
         "screenshot" in item ||
         "changeTracking" in item ||
         "summary" in item ||

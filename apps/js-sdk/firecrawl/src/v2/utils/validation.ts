@@ -2,7 +2,9 @@ import {
   type ChangeTrackingFormat,
   type FormatOption,
   type JsonFormat,
+  type LinksFormat,
   type NetworkFormat,
+  type ParseFormat,
   type ParseFormatOption,
   type ParseOptions,
   type QuestionFormat,
@@ -118,6 +120,180 @@ function isValidNetworkUrlGlob(val: string): boolean {
   return true;
 }
 
+const MAX_PARSE_DEPTH = 5;
+const MAX_PARSE_FIELDS = 100;
+const MAX_PARSE_SELECTOR_LENGTH = 1000;
+const PARSE_ATTR_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_.:-]*$/;
+const FORBIDDEN_PARSE_RULE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const ALLOWED_PARSE_RULE_OBJECT_KEYS = new Set(["selector", "type", "output"]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === null || Object.getPrototypeOf(proto) === null;
+}
+
+function findTopLevelAtIndex(raw: string): number {
+  let bracketDepth = 0;
+  let quote: '"' | "'" | null = null;
+  let lastAt = -1;
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "\\" && i + 1 < raw.length) {
+      i++;
+      continue;
+    }
+
+    if (quote !== null) {
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "[") {
+      bracketDepth++;
+    } else if (ch === "]" && bracketDepth > 0) {
+      bracketDepth--;
+    } else if (ch === "@" && bracketDepth === 0) {
+      lastAt = i;
+    }
+  }
+
+  return lastAt;
+}
+
+function validateParseSelector(selector: unknown): void {
+  if (typeof selector !== "string") {
+    throw new Error("parse rule selector must be a string");
+  }
+  const trimmed = selector.trim();
+  if (trimmed.length === 0) {
+    throw new Error("parse rule selector must not be empty");
+  }
+  if (trimmed.length > MAX_PARSE_SELECTOR_LENGTH) {
+    throw new Error(
+      `parse rule CSS selector must be at most ${MAX_PARSE_SELECTOR_LENGTH} characters`,
+    );
+  }
+  if (trimmed.startsWith("<")) {
+    throw new Error(`Invalid CSS selector: "${trimmed}"`);
+  }
+}
+
+function validateParseRulesTree(
+  rules: unknown,
+  depth: number,
+  state: { fieldCount: number },
+): void {
+  if (!isPlainObject(rules)) {
+    throw new Error("parse format 'rules' must be a non-empty plain object");
+  }
+
+  const entries = Object.entries(rules);
+  if (entries.length === 0) {
+    throw new Error("parse format 'rules' must contain at least one field");
+  }
+
+  for (const [key, rule] of entries) {
+    if (key.trim().length === 0 || FORBIDDEN_PARSE_RULE_KEYS.has(key)) {
+      throw new Error(`Invalid parse rule field name "${key}"`);
+    }
+
+    state.fieldCount++;
+    if (state.fieldCount > MAX_PARSE_FIELDS) {
+      throw new Error(
+        `parse rules cannot exceed ${MAX_PARSE_FIELDS} total fields`,
+      );
+    }
+
+    if (typeof rule === "string") {
+      const trimmed = rule.trim();
+      if (trimmed.length === 0) {
+        throw new Error("parse rule selector must not be empty");
+      }
+      const atIndex = findTopLevelAtIndex(trimmed);
+      if (atIndex !== -1) {
+        const selector = trimmed.slice(0, atIndex).trim();
+        const attrName = trimmed.slice(atIndex + 1).trim();
+        if (selector.length === 0) {
+          throw new Error(
+            "parse shorthand rule must include a CSS selector before '@'",
+          );
+        }
+        validateParseSelector(selector);
+        if (attrName.length === 0 || !PARSE_ATTR_NAME_RE.test(attrName)) {
+          throw new Error(`Invalid attribute name "${attrName}" after '@'`);
+        }
+      } else {
+        validateParseSelector(trimmed);
+      }
+      continue;
+    }
+
+    if (!isPlainObject(rule)) {
+      throw new Error(
+        "Each parse rule must be a CSS selector string or a rule object",
+      );
+    }
+
+    for (const propKey of Object.keys(rule)) {
+      if (!ALLOWED_PARSE_RULE_OBJECT_KEYS.has(propKey)) {
+        throw new Error(`Unrecognized key "${propKey}" in parse rule`);
+      }
+    }
+
+    validateParseSelector(rule.selector);
+
+    if (rule.type !== undefined && rule.type !== "item" && rule.type !== "list") {
+      throw new Error('parse rule type must be "item" or "list"');
+    }
+
+    if (rule.output !== undefined) {
+      if (typeof rule.output === "string") {
+        if (rule.output === "text" || rule.output === "html") {
+          // valid
+        } else if (rule.output.startsWith("@")) {
+          const attrName = rule.output.slice(1);
+          if (attrName.length === 0 || !PARSE_ATTR_NAME_RE.test(attrName)) {
+            throw new Error(`Invalid attribute name "${attrName}" in output`);
+          }
+        } else {
+          throw new Error(
+            'parse rule output string must be "text", "html", or "@<attribute>"',
+          );
+        }
+      } else if (isPlainObject(rule.output)) {
+        if (depth >= MAX_PARSE_DEPTH) {
+          throw new Error(
+            `parse rules cannot exceed maximum nesting depth of ${MAX_PARSE_DEPTH}`,
+          );
+        }
+        validateParseRulesTree(rule.output, depth + 1, state);
+      } else {
+        throw new Error(
+          'parse rule output must be "text", "html", "@<attribute>", or a nested rules object',
+        );
+      }
+    }
+  }
+}
+
+function validateParseFormat(fmt: ParseFormat): void {
+  validateParseRulesTree(fmt.rules, 1, { fieldCount: 0 });
+}
+
+function validateLinksFormat(fmt: LinksFormat): void {
+  if (fmt.includeText !== undefined && typeof fmt.includeText !== "boolean") {
+    throw new Error("links.includeText must be a boolean");
+  }
+}
+
 export function ensureValidFormats(formats?: FormatOption[]): void {
   if (!formats) return;
   const hasRawBase64 = formats.some(
@@ -138,6 +314,7 @@ export function ensureValidFormats(formats?: FormatOption[]): void {
     throw new Error("The network format cannot be combined with rawBase64");
   }
   let networkFormatCount = 0;
+  let parseFormatCount = 0;
   for (const fmt of formats) {
     if (typeof fmt === "string") {
       if (fmt === "json") {
@@ -146,6 +323,21 @@ export function ensureValidFormats(formats?: FormatOption[]): void {
       if ((fmt as string) === "network") {
         throw new Error("network format must be an object with { type: 'network', urls }");
       }
+      if ((fmt as string) === "parse") {
+        throw new Error("parse format must be an object with { type: 'parse', rules }");
+      }
+      continue;
+    }
+    if ((fmt as LinksFormat).type === "links") {
+      validateLinksFormat(fmt as LinksFormat);
+      continue;
+    }
+    if ((fmt as ParseFormat).type === "parse") {
+      parseFormatCount++;
+      if (parseFormatCount > 1) {
+        throw new Error("You may only specify one parse format");
+      }
+      validateParseFormat(fmt as ParseFormat);
       continue;
     }
     if ((fmt as JsonFormat).type === "json") {
@@ -335,10 +527,14 @@ export function ensureValidScrapeOptions(options?: ScrapeOptions): void {
 export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {
   if (!formats) return;
 
+  let parseFormatCount = 0;
   for (const fmt of formats) {
     if (typeof fmt === "string") {
       if (fmt === "json") {
         throw new Error("json format must be an object with { type: 'json', prompt, schema }");
+      }
+      if ((fmt as string) === "parse") {
+        throw new Error("parse format must be an object with { type: 'parse', rules }");
       }
       if (fmt === "screenshot") {
         throw new Error("parse does not support screenshot format");
@@ -373,6 +569,19 @@ export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {
     }
     if (type === "network") {
       throw new Error("parse does not support network format");
+    }
+
+    if (type === "links") {
+      validateLinksFormat(fmt as LinksFormat);
+      continue;
+    }
+    if (type === "parse") {
+      parseFormatCount++;
+      if (parseFormatCount > 1) {
+        throw new Error("You may only specify one parse format");
+      }
+      validateParseFormat(fmt as ParseFormat);
+      continue;
     }
 
     if ((fmt as JsonFormat).type === "json") {

@@ -1,4 +1,5 @@
 import { describe, test, expect } from "vitest";
+import vm from "node:vm";
 import {
   ensureNoV1Options,
   ensureValidFormats,
@@ -6,7 +7,22 @@ import {
   ensureValidParseOptions,
   ensureValidScrapeOptions,
 } from "../../../v2/utils/validation";
-import type { FormatOption } from "../../../v2/types";
+import type {
+  Document,
+  EmailsFormat,
+  FormatOption,
+  LinksFormat,
+  LinkWithText,
+  ParseFormat,
+  ParseFormatOption,
+  ParseRule,
+  ParseRuleObject,
+  ParseRules,
+  ParsedResult,
+  ParsedValue,
+  PhoneNumbersFormat,
+  SearchRequest,
+} from "../../../v2/types";
 import { z } from "zod";
 
 describe("v2 utils: validation", () => {
@@ -366,6 +382,248 @@ describe("v2 utils: validation", () => {
     expect(() => ensureValidParseFormats(["network" as any])).toThrow(
       /parse does not support network format/i,
     );
+  });
+
+  test("ensureValidFormats: accepts emails, phoneNumbers, and links with includeText", () => {
+    const linksFmt: LinksFormat = { type: "links", includeText: true };
+    const emailsFmt: EmailsFormat = { type: "emails" };
+    const phonesFmt: PhoneNumbersFormat = { type: "phoneNumbers" };
+
+    expect(() =>
+      ensureValidFormats([
+        "emails",
+        "phoneNumbers",
+        "links",
+        { type: "links" },
+        linksFmt,
+        { type: "links", includeText: false },
+        emailsFmt,
+        phonesFmt,
+      ]),
+    ).not.toThrow();
+
+    expect(() =>
+      ensureValidFormats([{ type: "links", includeText: "yes" } as any]),
+    ).toThrow(/links\.includeText must be a boolean/i);
+    expect(() =>
+      ensureValidFormats([{ type: "links", includeText: null } as any]),
+    ).toThrow(/links\.includeText must be a boolean/i);
+  });
+
+  test("ensureValidFormats: validates parse format rules and enforces single parse format", () => {
+    const itemRule: ParseRuleObject = {
+      selector: ".card",
+      type: "list",
+      output: {
+        id: ":scope@data-id",
+        name: "h2",
+        url: { selector: "a", output: "@href" },
+        bodyHtml: { selector: ".body", output: "html" },
+      },
+    };
+    const titleRule: ParseRule = "h1";
+    const rules: ParseRules = {
+      title: titleRule,
+      heroLink: "a.hero@href",
+      emailLinkText: 'a[href*="user@example.com"]',
+      emailLinkHref: 'a[href*="user@example.com"]@href',
+      description: { selector: "p.desc", type: "item", output: "text" },
+      items: itemRule,
+    };
+    const parseFmt: ParseFormat = { type: "parse", rules };
+
+    expect(() => ensureValidFormats(["markdown", parseFmt])).not.toThrow();
+
+    // Cross-realm plain objects (e.g. Jest VM sandboxes / iframes / node:vm)
+    const crossRealmRules = vm.runInNewContext(
+      '({ title: "h1", items: { selector: ".card", type: "list", output: { name: "h2" } } })',
+    );
+    expect(() =>
+      ensureValidFormats([{ type: "parse", rules: crossRealmRules }]),
+    ).not.toThrow();
+
+    // Depth 5 (allowed) vs depth 6 (rejected)
+    const depth5: ParseRules = {
+      l1: {
+        selector: ".l1",
+        output: {
+          l2: {
+            selector: ".l2",
+            output: {
+              l3: {
+                selector: ".l3",
+                output: {
+                  l4: {
+                    selector: ".l4",
+                    output: { l5: "span" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    expect(() => ensureValidFormats([{ type: "parse", rules: depth5 }])).not.toThrow();
+
+    const depth6: ParseRules = {
+      l1: {
+        selector: ".l1",
+        output: {
+          l2: {
+            selector: ".l2",
+            output: {
+              l3: {
+                selector: ".l3",
+                output: {
+                  l4: {
+                    selector: ".l4",
+                    output: {
+                      l5: {
+                        selector: ".l5",
+                        output: { l6: "span" },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    expect(() => ensureValidFormats([{ type: "parse", rules: depth6 }])).toThrow(
+      /maximum nesting depth of 5/i,
+    );
+
+    // 100 fields (allowed) vs 101 fields (rejected, flat and nested)
+    const rules100: ParseRules = {};
+    for (let i = 0; i < 100; i++) {
+      rules100[`f${i}`] = "span";
+    }
+    expect(() => ensureValidFormats([{ type: "parse", rules: rules100 }])).not.toThrow();
+    expect(() =>
+      ensureValidFormats([{ type: "parse", rules: { ...rules100, f100: "span" } }]),
+    ).toThrow(/cannot exceed 100 total fields/i);
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "parse",
+          rules: { parent: { selector: ".card", output: rules100 } },
+        },
+      ]),
+    ).toThrow(/cannot exceed 100 total fields/i);
+
+    // Bare string "parse" is rejected
+    expect(() => ensureValidFormats(["parse" as any])).toThrow(
+      /parse format must be an object with \{ type: 'parse', rules \}/i,
+    );
+
+    // Duplicate parse formats are rejected
+    expect(() =>
+      ensureValidFormats([
+        { type: "parse", rules: { a: "h1" } },
+        { type: "parse", rules: { b: "h2" } },
+      ]),
+    ).toThrow(/only specify one parse format/i);
+
+    // Invalid rules shapes, keys, selectors, types, and outputs
+    const invalidRuleObjects: unknown[] = [
+      undefined,
+      null,
+      [],
+      new Date(),
+      {},
+      { title: "" },
+      { title: "   " },
+      { link: "@href" },
+      { link: "a@" },
+      { link: "a@123invalid" },
+      { bad: "<div>hello</div>" },
+      { bad: { selector: "<span>injected</span>" } },
+      { bad: "a".repeat(1001) },
+      { bad: { selector: "" } },
+      { bad: { selector: "a".repeat(1001) } },
+      { bad: { selector: 123 } },
+      { bad: { selector: "h1", type: "array" } },
+      { bad: { selector: "h1", output: "markdown" } },
+      { bad: { selector: "h1", output: "@" } },
+      { bad: { selector: "h1", output: "@123" } },
+      { bad: { selector: "h1", output: "@ href" } },
+      { bad: { selector: "h1", output: {} } },
+      { bad: { selector: "h1", output: 42 } },
+      { bad: { selector: "h1", extra: true } },
+      { bad: 123 },
+      { "": "h1" },
+      { "   ": "h1" },
+      JSON.parse('{"__proto__": "h1"}'),
+      { constructor: "h1" },
+      { prototype: "h1" },
+    ];
+    for (const badRules of invalidRuleObjects) {
+      expect(() =>
+        ensureValidFormats([{ type: "parse", rules: badRules } as any]),
+      ).toThrow();
+    }
+  });
+
+  test("ensureValidParseFormats: supports emails, phoneNumbers, links includeText, and parse rules", () => {
+    const valid: ParseFormatOption[] = [
+      "markdown",
+      "emails",
+      "phoneNumbers",
+      { type: "emails" },
+      { type: "phoneNumbers" },
+      { type: "links", includeText: true },
+      { type: "parse", rules: { title: "h1", link: "a@href" } },
+    ];
+    expect(() => ensureValidParseFormats(valid)).not.toThrow();
+
+    expect(() => ensureValidParseFormats(["parse" as any])).toThrow(
+      /parse format must be an object with \{ type: 'parse', rules \}/i,
+    );
+    expect(() =>
+      ensureValidParseFormats([
+        { type: "parse", rules: { a: "h1" } },
+        { type: "parse", rules: { b: "h2" } },
+      ]),
+    ).toThrow(/only specify one parse format/i);
+    expect(() =>
+      ensureValidParseFormats([{ type: "parse", rules: {} }]),
+    ).toThrow(/at least one field/i);
+    expect(() =>
+      ensureValidParseFormats([{ type: "links", includeText: "true" } as any]),
+    ).toThrow(/links\.includeText must be a boolean/i);
+  });
+
+  test("types: Document and SearchRequest accept parse, linksWithText, emails, and phoneNumbers", () => {
+    const link: LinkWithText = { url: "https://example.com", text: "Example" };
+    const nestedVal: ParsedValue = [{ name: "Widget", price: "$10", note: null }];
+    const parsed: ParsedResult = { title: "Catalog", items: nestedVal };
+    const doc: Document = {
+      links: ["https://example.com"],
+      linksWithText: [link],
+      emails: ["support@example.com"],
+      phoneNumbers: ["+1-555-0100"],
+      parsed,
+    };
+    const searchReq: SearchRequest = {
+      query: "example",
+      scrapeOptions: {
+        formats: [
+          "emails",
+          "phoneNumbers",
+          { type: "links", includeText: true },
+          { type: "parse", rules: { title: "h1" } },
+        ],
+      },
+    };
+
+    expect(doc.linksWithText?.[0]?.text).toBe("Example");
+    expect(doc.emails).toEqual(["support@example.com"]);
+    expect(doc.phoneNumbers).toEqual(["+1-555-0100"]);
+    expect(doc.parsed?.title).toBe("Catalog");
+    expect(() => ensureValidScrapeOptions(searchReq.scrapeOptions)).not.toThrow();
   });
 });
 
