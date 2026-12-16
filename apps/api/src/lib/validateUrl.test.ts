@@ -275,6 +275,9 @@ describe("checkUrl", () => {
     expect(() => checkUrl("http://http://example.com")).toThrow(
       "Invalid URL. Invalid protocol.",
     );
+    expect(() => checkUrl("http:///http://example.com")).toThrow(
+      "Invalid URL. Invalid protocol.",
+    );
   });
 
   it("accepts single-label hosts with ports and IPv6 literals", () => {
