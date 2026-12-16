@@ -735,6 +735,15 @@ class ChangeTrackingFormat(Format):
     tag: Optional[str] = None
 
 
+class ScreenshotClip(BaseModel):
+    """Pixel region rectangle from the document origin for screenshot clipping."""
+
+    x: Union[int, float]
+    y: Union[int, float]
+    width: Union[int, float]
+    height: Union[int, float]
+
+
 class ScreenshotFormat(BaseModel):
     """Configuration for screenshot format."""
 
@@ -742,6 +751,10 @@ class ScreenshotFormat(BaseModel):
     full_page: Optional[bool] = None
     quality: Optional[int] = None
     viewport: Optional[Union[Dict[str, int], Viewport]] = None
+    selector: Optional[str] = None
+    clip: Optional[Union[Dict[str, Union[int, float]], ScreenshotClip]] = None
+    format: Optional[Literal["png", "jpeg", "webp"]] = None
+    settle_animations: Optional[bool] = None
 
 
 class AttributeSelector(BaseModel):
@@ -2447,6 +2460,10 @@ class ScreenshotAction(BaseModel):
     full_page: Optional[bool] = None
     quality: Optional[int] = None
     viewport: Optional[Union[Dict[str, int], Viewport]] = None
+    selector: Optional[str] = None
+    clip: Optional[Union[Dict[str, Union[int, float]], ScreenshotClip]] = None
+    format: Optional[Literal["png", "jpeg", "webp"]] = None
+    settle_animations: Optional[bool] = None
 
 
 class ClickAction(BaseModel):

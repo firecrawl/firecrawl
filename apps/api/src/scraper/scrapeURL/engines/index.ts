@@ -180,7 +180,12 @@ function shouldAllowCacheEngines(meta: Meta): boolean {
   const screenshotFormat = hasFormatOfType(meta.options.formats, "screenshot");
   const hasCustomScreenshotSettings =
     screenshotFormat?.viewport !== undefined ||
-    screenshotFormat?.quality !== undefined;
+    screenshotFormat?.quality !== undefined ||
+    screenshotFormat?.selector !== undefined ||
+    screenshotFormat?.clip !== undefined ||
+    (screenshotFormat?.format !== undefined &&
+      screenshotFormat.format !== "png") ||
+    screenshotFormat?.settleAnimations === false;
 
   const extOptions = meta.options as Meta["options"] & {
     maxAge?: number;

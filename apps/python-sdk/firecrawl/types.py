@@ -83,6 +83,8 @@ from .v2.types import (
     # Action types
     WaitAction,
     ScreenshotAction,
+    ScreenshotClip,
+    ScreenshotFormat,
     ClickAction,
     WriteAction,
     PressAction,
@@ -193,6 +195,8 @@ __all__ = [
     # Action types
     'WaitAction',
     'ScreenshotAction',
+    'ScreenshotClip',
+    'ScreenshotFormat',
     'ClickAction',
     'WriteAction',
     'PressAction',

@@ -351,6 +351,38 @@ describe("engine registry integration", () => {
     );
     expect(customScreenshot.map(e => e.engine)).toEqual(["fetch"]);
 
+    for (const screenshotFormat of [
+      { type: "screenshot" as const, selector: "#hero" },
+      {
+        type: "screenshot" as const,
+        clip: { x: 0, y: 0, width: 400, height: 300 },
+      },
+      { type: "screenshot" as const, format: "webp" as const },
+      { type: "screenshot" as const, format: "jpeg" as const },
+      { type: "screenshot" as const, settleAnimations: false },
+    ]) {
+      const gated = await buildFallbackList(
+        makeMeta({
+          maxAge: 60_000,
+          formats: [screenshotFormat],
+        }),
+      );
+      expect(gated.map(e => e.engine)).toEqual(["fetch"]);
+    }
+
+    const defaultPngScreenshot = await buildFallbackList(
+      makeMeta({
+        maxAge: 60_000,
+        formats: [
+          { type: "screenshot", format: "png", settleAnimations: true },
+        ],
+      }),
+    );
+    expect(defaultPngScreenshot.map(e => e.engine)).toEqual([
+      "custom;cache",
+      "fetch",
+    ]);
+
     const markdownDirectPreferred = await buildFallbackList(
       makeMeta({
         maxAge: 60_000,

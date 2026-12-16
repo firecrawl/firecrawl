@@ -148,6 +148,101 @@ describe("v2 utils: validation", () => {
     expect((formats[0] as any).viewport).toEqual({ width: 800, height: 600 });
   });
 
+  test("ensureValidFormats: accepts screenshot selector, clip, format, settleAnimations and rejects invalid combos", () => {
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "screenshot",
+          selector: "#hero",
+          format: "webp",
+          quality: 80,
+          settleAnimations: false,
+        },
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "screenshot",
+          clip: { x: 0, y: 0, width: 640, height: 480 },
+          format: "jpeg",
+          quality: 90,
+          settleAnimations: true,
+        },
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      ensureValidFormats([
+        { type: "screenshot", fullPage: true, selector: "#hero" },
+      ]),
+    ).toThrow(/selector cannot be combined with fullPage/i);
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "screenshot",
+          fullPage: true,
+          clip: { x: 0, y: 0, width: 100, height: 100 },
+        },
+      ]),
+    ).toThrow(/clip cannot be combined with fullPage/i);
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "screenshot",
+          selector: "#hero",
+          clip: { x: 0, y: 0, width: 100, height: 100 },
+        },
+      ]),
+    ).toThrow(/selector cannot be combined with clip/i);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", selector: "   " }]),
+    ).toThrow(/screenshot\.selector must be a non-empty string/i);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", selector: "a".repeat(2049) }]),
+    ).toThrow(/2048/);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", quality: 0 }]),
+    ).toThrow(/between 1 and 100/i);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", quality: 101 }]),
+    ).toThrow(/between 1 and 100/i);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", quality: Number.NaN }]),
+    ).toThrow(/between 1 and 100/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "screenshot", clip: { x: -1, y: 0, width: 100, height: 100 } },
+      ]),
+    ).toThrow(/invalid coordinates or dimensions/i);
+    expect(() =>
+      ensureValidFormats([
+        { type: "screenshot", clip: { x: 0, y: 0, width: 10_000, height: 4001 } },
+      ]),
+    ).toThrow(/40 megapixels/i);
+    expect(() =>
+      ensureValidFormats([
+        {
+          type: "screenshot",
+          format: "webp",
+          clip: { x: 0, y: 0, width: 16_384, height: 100 },
+        },
+      ]),
+    ).toThrow(/16383/);
+    expect(() =>
+      ensureValidFormats([{ type: "screenshot", format: "gif" } as any]),
+    ).toThrow(/screenshot\.format/i);
+    expect(() =>
+      ensureValidScrapeOptions({
+        actions: [{ type: "screenshot", fullPage: true, selector: "#hero" }],
+      }),
+    ).toThrow(/selector cannot be combined with fullPage/i);
+    expect(() =>
+      ensureValidScrapeOptions({
+        actions: [{ type: "screenshot", selector: "  " }],
+      }),
+    ).toThrow(/screenshot\.selector must be a non-empty string/i);
+  });
+
   test("ensureValidFormats: accepts question, highlights, and deprecated query formats", () => {
     const formats: FormatOption[] = [
       { type: "question", question: "What is Firecrawl?" },

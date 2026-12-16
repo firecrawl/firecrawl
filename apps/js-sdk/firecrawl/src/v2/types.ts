@@ -35,11 +35,24 @@ export interface JsonFormat extends Format {
   checkPromptInjection?: boolean;
 }
 
+export type ScreenshotImageFormat = "png" | "jpeg" | "webp";
+
+export interface ScreenshotClip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface ScreenshotFormat {
   type: "screenshot";
   fullPage?: boolean;
   quality?: number;
   viewport?: Viewport | { width: number; height: number };
+  selector?: string;
+  clip?: ScreenshotClip;
+  format?: ScreenshotImageFormat;
+  settleAnimations?: boolean;
 }
 
 export interface ChangeTrackingFormat extends Format {
@@ -157,6 +170,10 @@ export interface ScreenshotAction {
   fullPage?: boolean;
   quality?: number;
   viewport?: Viewport | { width: number; height: number };
+  selector?: string;
+  clip?: ScreenshotClip;
+  format?: ScreenshotImageFormat;
+  settleAnimations?: boolean;
 }
 
 export interface ClickAction {
