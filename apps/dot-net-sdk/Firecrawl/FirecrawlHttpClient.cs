@@ -165,29 +165,119 @@ internal class FirecrawlHttpClient
         return await ExecuteWithRetryAsync<T>(BuildRequest, cancellationToken);
     }
 
-    internal async Task<T> GetAbsoluteAsync<T>(string absoluteUrl, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// GETs a pagination <paramref name="nextUrl"/>, rewritten onto the configured API origin
+    /// so the Authorization header never leaves <c>apiUrl</c>.
+    /// </summary>
+    internal async Task<T> GetAbsoluteAsync<T>(string nextUrl, CancellationToken cancellationToken = default)
     {
-        // Validate that the pagination URL belongs to the same host to prevent API key exfiltration
-        var targetUri = new Uri(absoluteUrl);
-        var baseUri = new Uri(_baseUrl);
-        if (!string.Equals(targetUri.Scheme, baseUri.Scheme, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(targetUri.Host, baseUri.Host, StringComparison.OrdinalIgnoreCase) ||
-            targetUri.Port != baseUri.Port)
-        {
-            throw new FirecrawlException(
-                $"Pagination URL origin '{targetUri.Scheme}://{targetUri.Host}:{targetUri.Port}' does not match API base URL origin '{baseUri.Scheme}://{baseUri.Host}:{baseUri.Port}'. " +
-                "Refusing to send credentials to a different origin.");
-        }
+        var pinned = PinToApiOrigin(_baseUrl, nextUrl);
 
         HttpRequestMessage BuildRequest()
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, absoluteUrl);
+            var request = new HttpRequestMessage(HttpMethod.Get, pinned);
             ApplyStandardHeaders(request);
             return request;
         }
 
         return await ExecuteWithRetryAsync<T>(BuildRequest, cancellationToken);
     }
+
+    /// <summary>
+    /// Rewrites a pagination <paramref name="nextUrl"/> onto <paramref name="apiUrl"/>'s scheme, host,
+    /// and port so credentials never leave the configured API origin. The next URL's path and query
+    /// are preserved; its fragment and userinfo are dropped. Relative and protocol-relative URLs are
+    /// resolved against <paramref name="apiUrl"/>.
+    /// </summary>
+    /// <exception cref="FirecrawlException">
+    /// Thrown when <paramref name="apiUrl"/> is not an absolute http(s) URL, or when
+    /// <paramref name="nextUrl"/> is empty, malformed, or uses a scheme other than http or https.
+    /// </exception>
+    internal static Uri PinToApiOrigin(string apiUrl, string nextUrl)
+    {
+        if (string.IsNullOrWhiteSpace(apiUrl) ||
+            !Uri.TryCreate(apiUrl, UriKind.Absolute, out var baseUri) ||
+            !IsHttp(baseUri) ||
+            string.IsNullOrEmpty(baseUri.Host))
+        {
+            throw new FirecrawlException($"apiUrl must be an absolute http(s) URL, got '{apiUrl}'.");
+        }
+
+        if (string.IsNullOrWhiteSpace(nextUrl))
+            throw new FirecrawlException("Pagination URL must not be empty.");
+
+        nextUrl = nextUrl.Trim();
+        if (!Uri.TryCreate(nextUrl, UriKind.RelativeOrAbsolute, out var parsed))
+            throw new FirecrawlException($"Invalid pagination URL '{nextUrl}'.");
+
+        // Absolute non-http(s) URLs (file:, ftp:, javascript:, ...) are rejected rather than
+        // rewritten, so a cursor can never be followed outside HTTP.
+        if (parsed.IsAbsoluteUri && !IsHttp(parsed))
+        {
+            throw new FirecrawlException(
+                $"Pagination URL scheme '{parsed.Scheme}' is not supported. Only http and https URLs can be followed.");
+        }
+
+        Uri resolved;
+        if (parsed.IsAbsoluteUri)
+        {
+            resolved = parsed;
+        }
+        else if (!Uri.TryCreate(WithDirectoryPath(baseUri), nextUrl, out var relative))
+        {
+            throw new FirecrawlException($"Invalid pagination URL '{nextUrl}'.");
+        }
+        else
+        {
+            resolved = relative;
+        }
+
+        var pathAndQuery = resolved.GetComponents(UriComponents.PathAndQuery, UriFormat.UriEscaped);
+        if (string.IsNullOrEmpty(pathAndQuery))
+            pathAndQuery = "/";
+        else if (pathAndQuery[0] != '/')
+            pathAndQuery = "/" + pathAndQuery;
+
+        var origin = baseUri.GetComponents(
+            UriComponents.Scheme | UriComponents.Host | UriComponents.Port,
+            UriFormat.UriEscaped);
+
+        if (!Uri.TryCreate(origin + pathAndQuery, UriKind.Absolute, out var pinned) || !IsPinnedTo(baseUri, pinned))
+            throw new FirecrawlException($"Invalid pagination URL '{nextUrl}'.");
+
+        return pinned;
+    }
+
+    private static bool IsHttp(Uri uri) =>
+        uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+        uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// RFC 3986 resolves a non-slash relative reference against the last path segment.
+    /// Give the base a trailing slash first so <c>v2/crawl/id</c> is appended to an API
+    /// path prefix instead of replacing that prefix.
+    /// </summary>
+    private static Uri WithDirectoryPath(Uri apiUrl)
+    {
+        if (apiUrl.AbsolutePath.EndsWith('/'))
+            return apiUrl;
+
+        var prefix = apiUrl.GetComponents(
+            UriComponents.Scheme | UriComponents.Host | UriComponents.Port | UriComponents.Path,
+            UriFormat.UriEscaped);
+        if (!Uri.TryCreate(prefix + "/" + apiUrl.Query, UriKind.Absolute, out var directory))
+            throw new FirecrawlException($"apiUrl must be an absolute http(s) URL, got '{apiUrl}'.");
+
+        return directory;
+    }
+
+    private static bool IsPinnedTo(Uri apiUrl, Uri candidate) =>
+        IsHttp(candidate) &&
+        string.Equals(candidate.Scheme, apiUrl.Scheme, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(candidate.IdnHost, apiUrl.IdnHost, StringComparison.OrdinalIgnoreCase) &&
+        candidate.Port == apiUrl.Port &&
+        string.IsNullOrEmpty(candidate.UserInfo) &&
+        string.IsNullOrEmpty(candidate.Fragment);
 
     internal async Task<T> DeleteAsync<T>(string path, CancellationToken cancellationToken = default)
     {
