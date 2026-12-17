@@ -71,13 +71,10 @@ export function initializeEngineForcing() {
  * @returns true if the domain matches the pattern
  */
 function domainMatchesPattern(domain: string, pattern: string): boolean {
-  if (domain === pattern) {
-    return true;
-  }
-
   if (pattern.startsWith("*.")) {
     const basePattern = pattern.slice(2); // Remove "*."
-    return domain === basePattern || domain.endsWith(`.${basePattern}`);
+    // "*." matches subdomains only, never the bare base domain.
+    return domain.endsWith(`.${basePattern}`);
   }
 
   return domain === pattern || domain.endsWith(`.${pattern}`);
@@ -105,13 +102,16 @@ export function getEngineForUrl(
     return undefined;
   }
 
-  const domain = parsedUrl.domain;
-  if (!domain) {
+  // Match the full hostname. eTLD+1 (`parsedUrl.domain`) collapses
+  // `api.example.com` and `example.com` to the same value, so a "*."
+  // pattern cannot exclude the bare base domain.
+  const hostname = parsedUrl.hostname;
+  if (!hostname || !parsedUrl.domain) {
     return undefined;
   }
 
   for (const [pattern, engine] of engineMappings) {
-    if (domainMatchesPattern(domain, pattern.toLowerCase())) {
+    if (domainMatchesPattern(hostname, pattern.toLowerCase())) {
       return engine;
     }
   }
