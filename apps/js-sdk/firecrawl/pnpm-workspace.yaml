@@ -31,3 +31,5 @@ overrides:
   "follow-redirects@<1.16.2": ">=1.16.2 <2.0.0"
   "form-data@>=4.0.0 <4.0.6": "4.0.6"
   "esbuild@>=0.17.0 <0.28.1": "0.28.1"
+  # GHSA-p4f5-76q4-ffq7 (CVE-2026-140097): pin the 8.3 line to 8.3.8. Cannot resolve to 8.4+.
+  "vite@>=8.3.0 <8.3.7": "8.3.8"
