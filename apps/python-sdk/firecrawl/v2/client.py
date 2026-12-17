@@ -67,7 +67,7 @@ from .types import (
     MonitorTarget,
     MonitorUpdateRequest,
 )
-from .utils.http_client import HttpClient
+from .utils.http_client import HttpClient, resolve_api_url
 from .utils.error_handler import FirecrawlError
 from .utils.v1_compat import call_v1
 from .methods import scrape as scrape_module
@@ -126,7 +126,7 @@ class FirecrawlClient:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        api_url: str = "https://api.firecrawl.dev",
+        api_url: Optional[str] = None,
         timeout: Optional[float] = None,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
@@ -137,7 +137,10 @@ class FirecrawlClient:
 
         Args:
             api_key: Firecrawl API key (or set FIRECRAWL_API_KEY env var)
-            api_url: Base URL for the Firecrawl API
+            api_url: Base URL for the Firecrawl API. When omitted or ``None``,
+                ``FIRECRAWL_API_URL`` is used, falling back to
+                ``https://api.firecrawl.dev``. An explicit value always wins
+                over the environment variable.
             timeout: Request timeout in seconds
             max_retries: Maximum number of retries for failed requests
             backoff_factor: Exponential backoff factor for retries (e.g. 0.5 means wait 0.5s, then 1s, then 2s between retries)
@@ -149,6 +152,8 @@ class FirecrawlClient:
         """
         if api_key is None:
             api_key = os.getenv("FIRECRAWL_API_KEY")
+
+        api_url = resolve_api_url(api_url)
 
         # No API key is allowed: scrape, search, and interact fall back to the
         # keyless free tier (rate-limited per IP). The HTTP client only sends an
