@@ -1697,7 +1697,7 @@ export type TeamFlags = {
   searchZDR?: "disabled" | "allowed" | "forced" | "forced-zdr" | "forced-anon";
   /** Scrape only: credits added per page scraped under zero data retention. Does not apply to search. */
   scrapeZdrCost?: number;
-  /** @deprecated Read as a fallback for scrapeZdrCost until stored flags are migrated. */
+  /** @deprecated Legacy name of scrapeZdrCost, still read first until stored flags are migrated. */
   zdrCost?: number;
   /** How long an agent run's ZDR result is kept, in minutes. Unset is the default (24 hours). */
   agentZdrRetentionMinutes?: number;
