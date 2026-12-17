@@ -12,7 +12,7 @@
   "license": "MIT",
   "dependencies": {
     "axios": "^1.22.0",
-    "firecrawl": "^4.60.0",
+    "firecrawl": "^4.60.1",
     "uuid": "^14.0.3",
     "zod": "^4.6.7"
   },
