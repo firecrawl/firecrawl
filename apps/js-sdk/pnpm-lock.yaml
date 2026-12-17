@@ -20,8 +20,8 @@ importers:
         specifier: ^1.22.0
         version: 1.22.0
       firecrawl:
-        specifier: ^4.60.0
-        version: 4.60.0
+        specifier: ^4.60.1
+        version: 4.60.1
       uuid:
         specifier: ^14.0.3
         version: 14.0.3
@@ -304,8 +304,8 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  firecrawl@4.60.0:
-    resolution: {integrity: sha512-hb5nr4mCaB+yF++iS3DPlJv7RgQ8w/XpeoaXcebkMfVnJy8Fnql0CWSgHmNloTKDIkWyr7RA8I2ve/KSWXcosw==}
+  firecrawl@4.60.1:
+    resolution: {integrity: sha512-45g7NAYgKaC1NIBU2Z0cnN1rU6+1nUokNlOM0dxSJKLrdb4atEbJorJS64ecqFo1rbyIFfGWOuI+VkZUMreqEw==}
     engines: {node: '>=18.0.0'}
 
   follow-redirects@1.16.2:
@@ -620,7 +620,7 @@ snapshots:
       '@esbuild/win32-ia32': 0.28.1
       '@esbuild/win32-x64': 0.28.1
 
-  firecrawl@4.60.0:
+  firecrawl@4.60.1:
     dependencies:
       axios: 1.22.0
       zod: 4.6.7

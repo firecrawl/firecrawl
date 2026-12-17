@@ -16,7 +16,7 @@
     "@astrojs/mdx": "^7.0.8",
     "@astrojs/rss": "^4.0.20",
     "@astrojs/sitemap": "^3.7.8",
-    "astro": "7.5.1",
+    "astro": "7.5.2",
     "sharp": "^0.35.6"
   },
   "devDependencies": {

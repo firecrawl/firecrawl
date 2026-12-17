@@ -19,7 +19,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.20.7",
     "@e2b/code-interpreter": "^0.0.2",
-    "firecrawl": "^4.60.0",
+    "firecrawl": "^4.60.1",
     "buffer": "^6.0.3",
     "dotenv": "^16.6.1"
   },
