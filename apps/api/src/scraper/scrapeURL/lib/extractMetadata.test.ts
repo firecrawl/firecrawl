@@ -253,3 +253,24 @@ describe("extractMetadata (Rust and Cheerio fallback parity)", () => {
     });
   });
 });
+
+describe("extractMetadata cheerio fallback scrapeId", () => {
+  const mockedRust = vi.mocked(extractMetadataNative);
+
+  beforeEach(() => {
+    mockedRust.mockReset();
+    mockedRust.mockRejectedValue(new Error("native unavailable"));
+  });
+
+  it("keeps metadata.scrapeId as meta.id when the page sets meta name=scrapeId", async () => {
+    const meta = makeMeta();
+    const html = `
+      <html><head>
+        <meta name="scrapeId" content="attacker">
+      </head><body></body></html>
+    `;
+    const metadata = await extractMetadata(meta, html);
+
+    expect(metadata.scrapeId).toBe(meta.id);
+  });
+});
