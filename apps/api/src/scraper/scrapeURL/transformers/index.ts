@@ -1,41 +1,67 @@
+import { z } from "zod";
 import { parseMarkdown } from "../../../lib/html-to-markdown";
-import { Meta } from "..";
-import { Document } from "../../../controllers/v2/types";
+import type { Meta } from "..";
+import type { Document } from "../../../controllers/v2/types";
 import { htmlTransform } from "../lib/removeUnwantedElements";
-import { extractLinks } from "../lib/extractLinks";
+import { extractLinks, extractLinksWithText } from "../lib/extractLinks";
 import { isMarkdownContentType } from "../lib/extractLinksFromMarkdown";
 import { extractImages } from "../lib/extractImages";
+import {
+  enrichImages,
+  IMAGE_FILE_UNCONFIGURED_WARNING,
+  IMAGE_FILE_ZDR_WARNING,
+  isPlainImagesFormat,
+} from "../lib/enrichImages";
 import { extractMetadata } from "../lib/extractMetadata";
 import {
   performLLMExtract,
   performSummary,
   performCleanContent,
 } from "./llmExtract";
-import { performDeterministicJson } from "./deterministicJson";
 import { performQuery } from "./query";
 import { removeBase64Images } from "./removeBase64Images";
-import { performAgent } from "./agent";
 import { performAttributes } from "./performAttributes";
-
-import { deriveDiff } from "./diff";
-import { fetchAudio } from "./audio";
-import { fetchProduct } from "./product";
-import { fetchMenu } from "./menu";
-import { fetchVideo } from "./video";
-import { performRedactPII } from "./redactPII";
+import { performContacts } from "./performContacts";
+import { performParse } from "./performParse";
 import { performPromptInjectionGuard } from "./promptInjectionGuard";
-import { useIndex, useSearchIndex } from "../../../services/index";
-import { sendDocumentToIndex } from "../engines/index/index";
-import { sendDocumentToSearchIndex } from "./sendToSearchIndex";
 import { hasFormatOfType } from "../../../lib/format-utils";
-import { brandingTransformer } from "../../../lib/branding/transformer";
-import { indexerQueue } from "../../../services/indexing/indexer-queue";
-import { config } from "../../../config";
+import { ScrapeJobTimeoutError } from "../../../lib/error";
+import { AbortManagerThrownError } from "../lib/abortManager";
+import type { AbortManager } from "../lib/abortManager";
+import { scrapeHooks, toScrapeMeta } from "../hooks";
+import {
+  applyMarkdownFormatOptions,
+  isDirectMarkdownContentType,
+  isRawBase64Only,
+  requiresMarkdownDirectOnly,
+} from "../lib/markdownOptions";
+import { MarkdownNotAvailableError } from "../error";
 
 type Transformer = (
   meta: Meta,
   document: Document,
 ) => Document | Promise<Document>;
+
+function isExchangeDocument(meta: Meta, document: Document): boolean {
+  return (
+    String(meta.winnerEngine) === "exchange" ||
+    ("provider" in document.metadata &&
+      document.metadata.provider !== undefined)
+  );
+}
+
+const HTML_METADATA_MEDIA_TYPES = new Set([
+  "text/html",
+  "application/xhtml+xml",
+]);
+
+function isHtmlMetadataContentType(contentType?: string): boolean {
+  if (!contentType) {
+    return true;
+  }
+  const mediaType = contentType.split(";")[0]?.trim().toLowerCase();
+  return mediaType !== undefined && HTML_METADATA_MEDIA_TYPES.has(mediaType);
+}
 
 async function deriveMetadataFromRawHTML(
   meta: Meta,
@@ -47,8 +73,25 @@ async function deriveMetadataFromRawHTML(
     );
   }
 
+  if (
+    !isExchangeDocument(meta, document) &&
+    !isHtmlMetadataContentType(document.metadata.contentType)
+  ) {
+    document.metadata = {
+      scrapeId: meta.id,
+      ...document.metadata,
+    };
+    return document;
+  }
+
+  const baseUrl =
+    document.metadata.url ??
+    document.metadata.sourceURL ??
+    meta.rewrittenUrl ??
+    meta.url;
+
   document.metadata = {
-    ...(await extractMetadata(meta, document.rawHtml)),
+    ...(await extractMetadata(meta, document.rawHtml, baseUrl)),
     ...document.metadata,
   };
   return document;
@@ -64,12 +107,40 @@ async function deriveHTMLFromRawHTML(
     );
   }
 
+  const targetUrl =
+    document.metadata.url ??
+    document.metadata.sourceURL ??
+    meta.rewrittenUrl ??
+    meta.url;
+
+  const hooks = scrapeHooks();
+  if (hooks?.has("scrape.html.clean")) {
+    const cleaning = await hooks.transform(
+      "scrape.html.clean",
+      {
+        url: targetUrl,
+        includeTags: (meta.options.includeTags ?? [])
+          .map(x => x.trim())
+          .filter(x => x.length !== 0),
+        excludeTags: (meta.options.excludeTags ?? [])
+          .map(x => x.trim())
+          .filter(x => x.length !== 0),
+        onlyMainContent: meta.options.onlyMainContent,
+      },
+      toScrapeMeta(meta),
+    );
+    document.html = await htmlTransform(document.rawHtml, cleaning.url, {
+      ...meta.options,
+      includeTags: cleaning.includeTags,
+      excludeTags: cleaning.excludeTags,
+      onlyMainContent: cleaning.onlyMainContent,
+    });
+    return document;
+  }
+
   document.html = await htmlTransform(
     document.rawHtml,
-    document.metadata.url ??
-      document.metadata.sourceURL ??
-      meta.rewrittenUrl ??
-      meta.url,
+    targetUrl,
     meta.options,
   );
   return document;
@@ -94,45 +165,40 @@ async function deriveMarkdownFromHTML(
     );
   }
 
-  // Only derive markdown if markdown format is requested or if formats that require markdown are requested:
-  // - changeTracking requires markdown
-  // - json format requires markdown (for LLM extraction)
-  // - summary format requires markdown (for summarization)
-  // - question/highlights/query formats require markdown (for page-level answers)
-  // - redactPII needs markdown as its source text (spans are markdown char offsets)
-  // - checkPromptInjection scans markdown
   const hasMarkdown = hasFormatOfType(meta.options.formats, "markdown");
-  const hasChangeTracking = hasFormatOfType(
-    meta.options.formats,
-    "changeTracking",
-  );
-  // deterministicJson populates document.json just like json, so treat it the
-  // same here (derive markdown for it; keep the field it produced).
-  const hasJson =
-    hasFormatOfType(meta.options.formats, "json") ||
-    hasFormatOfType(meta.options.formats, "deterministicJson");
+  const hasJson = hasFormatOfType(meta.options.formats, "json");
   const hasSummary = hasFormatOfType(meta.options.formats, "summary");
   const hasQuestion = hasFormatOfType(meta.options.formats, "question");
-  const hasHighlights = hasFormatOfType(meta.options.formats, "highlights");
   const hasQuery = hasFormatOfType(meta.options.formats, "query");
-  const hasRedactPII = !!meta.options.redactPII;
   if (
+    !meta.needsMarkdown &&
     !hasMarkdown &&
-    !hasChangeTracking &&
     !hasJson &&
     !hasSummary &&
     !hasQuestion &&
-    !hasHighlights &&
     !hasQuery &&
-    !hasRedactPII &&
     !meta.options.checkPromptInjection &&
     !meta.options.onlyCleanContent
   ) {
     return document;
   }
 
+  // Media types are case-insensitive per RFC, so normalize before matching.
+  const contentType = document.metadata.contentType?.toLowerCase();
+  const isFromExchange = isExchangeDocument(meta, document);
+  const isDirectMarkdown =
+    !isFromExchange &&
+    isDirectMarkdownContentType(document.metadata.contentType);
+
+  if (requiresMarkdownDirectOnly(meta.options.formats) && !isDirectMarkdown) {
+    throw new MarkdownNotAvailableError(document.metadata.contentType);
+  }
+
   // Skip markdown derivation if the engine or a postprocessor already set it.
   if (document.markdown !== undefined) {
+    if (isDirectMarkdown) {
+      document.metadata.markdownSource = "markdown-direct";
+    }
     meta.logger.debug(
       "Skipping markdown derivation - document already has markdown",
       { postprocessorsUsed: document.metadata.postprocessorsUsed },
@@ -140,8 +206,11 @@ async function deriveMarkdownFromHTML(
     return document;
   }
 
-  // Media types are case-insensitive per RFC, so normalize before matching.
-  const contentType = document.metadata.contentType?.toLowerCase();
+  if (isDirectMarkdown) {
+    document.markdown = requireRawHtml(document);
+    document.metadata.markdownSource = "markdown-direct";
+    return document;
+  }
 
   if (contentType?.includes("application/json")) {
     document.markdown = "```json\n" + requireRawHtml(document) + "\n```";
@@ -193,6 +262,21 @@ async function deriveMarkdownFromHTML(
     });
   }
 
+  document.metadata.markdownSource = "html-conversion";
+  return document;
+}
+
+// NUL is never meaningful text, and storage such as PostgreSQL text columns rejects it.
+function stripNulCharacters(_meta: Meta, document: Document): Document {
+  if (document.markdown?.includes("\u0000")) {
+    document.markdown = document.markdown.replaceAll("\u0000", "");
+  }
+  if (document.html?.includes("\u0000")) {
+    document.html = document.html.replaceAll("\u0000", "");
+  }
+  if (document.rawHtml?.includes("\u0000")) {
+    document.rawHtml = document.rawHtml.replaceAll("\u0000", "");
+  }
   return document;
 }
 
@@ -201,143 +285,134 @@ async function deriveLinksFromHTML(
   document: Document,
 ): Promise<Document> {
   const isMarkdown = isMarkdownContentType(document.metadata.contentType);
+  let source: string;
 
-  if (document.html === undefined && !isMarkdown) {
+  if (isMarkdown) {
+    source = document.markdown ?? document.rawHtml ?? "";
+  } else if (document.html === undefined) {
     throw new Error(
       "html is undefined -- this transformer is being called out of order",
     );
+  } else {
+    source = document.html;
   }
-
-  const rate = config.INDEXER_TRAFFIC_SHARE
-    ? Math.max(0, Math.min(1, Number(config.INDEXER_TRAFFIC_SHARE)))
-    : 0;
-
-  const shouldForwardTraffic =
-    rate > 0 && Math.random() <= rate && !!config.INDEXER_RABBITMQ_URL;
-
-  const forwardToIndexer =
-    !meta.internalOptions.isParse &&
-    !!meta.internalOptions.teamId &&
-    !meta.internalOptions.teamId?.includes("robots-txt") &&
-    !meta.internalOptions.teamId?.includes("sitemap") &&
-    shouldForwardTraffic;
 
   const requiresLinks = !!hasFormatOfType(meta.options.formats, "links");
 
-  if (!forwardToIndexer && !requiresLinks) {
+  if (!requiresLinks) {
+    return document;
+  }
+
+  const includeLinkText = meta.options.formats.some(
+    format => format.type === "links" && format.includeText === true,
+  );
+  const baseUrl =
+    document.metadata.url ??
+    document.metadata.sourceURL ??
+    meta.rewrittenUrl ??
+    meta.url;
+
+  if (includeLinkText) {
+    const linksWithText = extractLinksWithText(
+      source,
+      baseUrl,
+      document.metadata.contentType,
+    );
+    document.links = linksWithText.map(link => link.url);
+    document.linksWithText = linksWithText;
     return document;
   }
 
   // Engines that carry markdown natively (exchange) put synthetic metadata in
   // rawHtml, so the markdown field is the only place their links live.
   document.links = await extractLinks(
-    isMarkdown ? (document.markdown ?? document.rawHtml ?? "") : document.html!,
-    document.metadata.url ??
-      document.metadata.sourceURL ??
-      meta.rewrittenUrl ??
-      meta.url,
+    source,
+    baseUrl,
     document.metadata.contentType,
   );
 
-  if (forwardToIndexer) {
-    try {
-      let linksDeduped: Set<string> = new Set();
-      if (!!document.links) {
-        linksDeduped = new Set([...document.links]);
-      }
-
-      indexerQueue
-        .sendToWorker({
-          id: meta.id,
-          type: "links",
-          discovery_url:
-            document.metadata.url ??
-            document.metadata.sourceURL ??
-            meta.rewrittenUrl ??
-            meta.url,
-          urls: [...linksDeduped],
-        })
-        .catch(error => {
-          meta.logger.error("Failed to queue links for indexing", {
-            error: (error as Error)?.message,
-            url: meta.url,
-          });
-        });
-    } catch (error) {
-      meta.logger.error("Failed to queue links for indexing", {
-        error: (error as Error)?.message,
-        url: meta.url,
-      });
-    }
-  }
-
-  if (!requiresLinks) {
-    delete document.links;
-  }
-
   return document;
+}
+
+const optionLockdownSchema = z.object({ lockdown: z.literal(true) });
+
+function isLockdownOrIndexOnly(meta: Meta): boolean {
+  return (
+    meta.ctx?.lockdown === true ||
+    meta.internalOptions.agentIndexOnly === true ||
+    optionLockdownSchema.safeParse(meta.options).success
+  );
+}
+
+function appendDocumentWarning(document: Document, message: string): void {
+  if (!document.warning) {
+    document.warning = message;
+  } else if (!document.warning.includes(message)) {
+    document.warning = `${document.warning} ${message}`;
+  }
 }
 
 async function deriveImagesFromHTML(
   meta: Meta,
   document: Document,
 ): Promise<Document> {
-  // Only derive if the formats has images
-  if (hasFormatOfType(meta.options.formats, "images")) {
-    if (document.html === undefined) {
-      throw new Error(
-        "html is undefined -- this transformer is being called out of order",
-      );
-    }
+  const imagesFormat = hasFormatOfType(meta.options.formats, "images");
+  if (!imagesFormat) {
+    return document;
+  }
 
-    document.images = await extractImages(
-      document.html,
-      document.metadata.url ??
-        document.metadata.sourceURL ??
-        meta.rewrittenUrl ??
-        meta.url,
+  if (document.html === undefined) {
+    throw new Error(
+      "html is undefined -- this transformer is being called out of order",
     );
   }
 
-  return document;
-}
+  const targetUrl =
+    document.metadata.url ??
+    document.metadata.sourceURL ??
+    meta.rewrittenUrl ??
+    meta.url;
 
-async function deriveBrandingFromActions(
-  meta: Meta,
-  document: Document,
-): Promise<Document> {
-  const hasBranding = hasFormatOfType(meta.options.formats, "branding");
-
-  if (!hasBranding) {
+  if (isPlainImagesFormat(imagesFormat)) {
+    document.images = await extractImages(document.html, targetUrl);
     return document;
   }
 
-  if (document.branding !== undefined) {
-    return document;
+  const lockdown = isLockdownOrIndexOnly(meta);
+  const zeroDataRetention =
+    lockdown ||
+    meta.internalOptions.zeroDataRetention === true ||
+    meta.ctx?.zeroDataRetention === true;
+
+  const hasFileHostHook = scrapeHooks()?.has("scrape.document.final") === true;
+
+  const enriched = await enrichImages({
+    html: document.html,
+    baseUrl: targetUrl,
+    format: imagesFormat,
+    zeroDataRetention,
+    allowNetworkFetch: !lockdown,
+    enableFileBuffering: hasFileHostHook,
+    skipTlsVerification: meta.options.skipTlsVerification,
+    signal: meta.abort.asSignal(),
+    logger: meta.logger,
+  });
+
+  document.images = enriched.images;
+  if (enriched.imageDetails !== undefined) {
+    document.imageDetails = enriched.imageDetails;
   }
-
-  /**
-   * Find the branding return in the actions javascript returns
-   * @see src/scraper/scrapeURL/engines/fire-engine/scripts/branding.js
-   */
-  const brandingReturnIndex = document.actions?.javascriptReturns?.findIndex(
-    x => x.type === "object" && "branding" in (x.value as any),
-  );
-
-  if (brandingReturnIndex === -1 || brandingReturnIndex === undefined) {
-    return document;
+  if (!lockdown) {
+    if (enriched.fetchedFiles) {
+      meta.state.enrichedImageFiles = enriched.fetchedFiles;
+    }
+    if (enriched.attemptedUrls) {
+      meta.state.enrichedImageAttemptedUrls = enriched.attemptedUrls;
+    }
   }
-
-  // cast as any since this is js return, we might need to validate this
-  const javascriptReturn = document.actions!.javascriptReturns![
-    brandingReturnIndex
-  ].value as any;
-
-  const rawBranding = javascriptReturn?.branding;
-
-  document.actions!.javascriptReturns!.splice(brandingReturnIndex, 1);
-
-  document.branding = await brandingTransformer(meta, document, rawBranding);
+  for (const warning of enriched.warnings) {
+    appendDocumentWarning(document, warning);
+  }
 
   return document;
 }
@@ -348,31 +423,26 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
   const hasRawBase64 = hasFormatOfType(meta.options.formats, "rawBase64");
   const hasHtml = hasFormatOfType(meta.options.formats, "html");
   const hasLinks = hasFormatOfType(meta.options.formats, "links");
-  const hasImages = hasFormatOfType(meta.options.formats, "images");
-  const hasChangeTracking = hasFormatOfType(
-    meta.options.formats,
-    "changeTracking",
+  const hasLinksWithText = meta.options.formats.some(
+    format => format.type === "links" && format.includeText === true,
   );
-  // deterministicJson populates document.json just like json, so treat it the
-  // same here (derive markdown for it; keep the field it produced).
-  const hasJson =
-    hasFormatOfType(meta.options.formats, "json") ||
-    hasFormatOfType(meta.options.formats, "deterministicJson");
+  const hasImages = hasFormatOfType(meta.options.formats, "images");
+  const hasEmails = hasFormatOfType(meta.options.formats, "emails");
+  const hasPhoneNumbers = hasFormatOfType(meta.options.formats, "phoneNumbers");
+  const hasParse = hasFormatOfType(meta.options.formats, "parse");
+  const hasJson = hasFormatOfType(meta.options.formats, "json");
   const hasScreenshot = hasFormatOfType(meta.options.formats, "screenshot");
   const hasSummary = hasFormatOfType(meta.options.formats, "summary");
-  const hasBranding = hasFormatOfType(meta.options.formats, "branding");
-  const hasProduct = hasFormatOfType(meta.options.formats, "product");
-  const hasMenu = hasFormatOfType(meta.options.formats, "menu");
   const hasQuestionFormat = hasFormatOfType(meta.options.formats, "question");
-  const hasHighlightsFormat = hasFormatOfType(
-    meta.options.formats,
-    "highlights",
-  );
   const hasLegacyQueryFormat = hasFormatOfType(meta.options.formats, "query");
   const hasAnswerFormat = hasQuestionFormat || hasLegacyQueryFormat;
+  const hasNetwork = hasFormatOfType(meta.options.formats, "network");
 
   if (!hasMarkdown && document.markdown !== undefined) {
     delete document.markdown;
+    delete document.metadata.markdownSource;
+  } else if (!hasMarkdown && document.metadata.markdownSource !== undefined) {
+    delete document.metadata.markdownSource;
   } else if (hasMarkdown && document.markdown === undefined) {
     meta.logger.warn(
       "Request had format: markdown, but there was no markdown field in the result.",
@@ -425,6 +495,17 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
     );
   }
 
+  if (!hasLinksWithText && document.linksWithText !== undefined) {
+    meta.logger.warn(
+      "Removed linksWithText from Document because links.includeText wasn't requested -- this is wasteful and indicates a bug.",
+    );
+    delete document.linksWithText;
+  } else if (hasLinksWithText && document.linksWithText === undefined) {
+    meta.logger.warn(
+      "Request had format: links with includeText, but there was no linksWithText field in the result.",
+    );
+  }
+
   if (!hasImages && document.images !== undefined) {
     meta.logger.warn(
       "Removed images from Document because it wasn't in formats -- this is wasteful and indicates a bug.",
@@ -435,6 +516,81 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
     meta.logger.warn(
       "Request had format: images, but there was no images field in the result.",
       { hasImages, hasImagesField: document.images !== undefined },
+    );
+  }
+
+  const wantsImageDetails =
+    hasImages !== undefined &&
+    !isPlainImagesFormat(hasImages) &&
+    !(
+      hasImages.detailed === false &&
+      (!hasImages.enrich || hasImages.enrich.length === 0)
+    );
+
+  if (!wantsImageDetails && document.imageDetails !== undefined) {
+    delete document.imageDetails;
+  } else if (hasImages && document.imageDetails !== undefined) {
+    const zeroDataRetention =
+      isLockdownOrIndexOnly(meta) ||
+      meta.internalOptions.zeroDataRetention === true ||
+      meta.ctx?.zeroDataRetention === true;
+    const wantsFile = hasImages.enrich?.includes("file") === true;
+    if (zeroDataRetention) {
+      for (const detail of document.imageDetails) {
+        if (detail.fileUrl !== undefined) {
+          delete detail.fileUrl;
+        }
+      }
+      if (wantsFile) {
+        appendDocumentWarning(document, IMAGE_FILE_ZDR_WARNING);
+      }
+    } else if (
+      wantsFile &&
+      document.imageDetails.length > 0 &&
+      !meta.state.imageFileHostHandled &&
+      !document.imageDetails.some(detail => detail.fileUrl !== undefined)
+    ) {
+      appendDocumentWarning(document, IMAGE_FILE_UNCONFIGURED_WARNING);
+    }
+  }
+
+  if (meta.state.enrichedImageFiles !== undefined) {
+    delete meta.state.enrichedImageFiles;
+  }
+  if (meta.state.enrichedImageAttemptedUrls !== undefined) {
+    delete meta.state.enrichedImageAttemptedUrls;
+  }
+
+  if (!hasEmails && document.emails !== undefined) {
+    meta.logger.warn(
+      "Removed emails from Document because it wasn't in formats -- this is wasteful and indicates a bug.",
+    );
+    delete document.emails;
+  } else if (hasEmails && document.emails === undefined) {
+    meta.logger.warn(
+      "Request had format: emails, but there was no emails field in the result.",
+    );
+  }
+
+  if (!hasPhoneNumbers && document.phoneNumbers !== undefined) {
+    meta.logger.warn(
+      "Removed phoneNumbers from Document because it wasn't in formats -- this is wasteful and indicates a bug.",
+    );
+    delete document.phoneNumbers;
+  } else if (hasPhoneNumbers && document.phoneNumbers === undefined) {
+    meta.logger.warn(
+      "Request had format: phoneNumbers, but there was no phoneNumbers field in the result.",
+    );
+  }
+
+  if (!hasParse && document.parsed !== undefined) {
+    meta.logger.warn(
+      "Removed parsed from Document because it wasn't in formats -- this is wasteful and indicates a bug.",
+    );
+    delete document.parsed;
+  } else if (hasParse && document.parsed === undefined) {
+    meta.logger.warn(
+      "Request had format: parse, but there was no parsed field in the result.",
     );
   }
 
@@ -454,8 +610,9 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
     });
   }
 
+  const keepJson = !!hasJson || meta.keepDocumentFields?.has("json") === true;
   if (
-    !hasJson &&
+    !keepJson &&
     (document.extract !== undefined || document.json !== undefined)
   ) {
     // For v1 API, keep the field specified by v1OriginalFormat
@@ -503,98 +660,15 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
     );
   }
 
-  if (!hasHighlightsFormat && document.highlights !== undefined) {
+  if (!hasNetwork && document.network !== undefined) {
     meta.logger.warn(
-      "Removed highlights from Document because highlights wasn't in formats -- this is wasteful and indicates a bug.",
+      "Removed network from Document because it wasn't in formats -- this is wasteful and indicates a bug.",
     );
-    delete document.highlights;
-  } else if (hasHighlightsFormat && document.highlights === undefined) {
+    delete document.network;
+  } else if (hasNetwork && document.network === undefined) {
     meta.logger.warn(
-      "Request had format highlights, but there was no highlights field in the result.",
+      "Request had format: network, but there was no network field in the result.",
     );
-  }
-
-  if (!hasBranding && document.branding !== undefined) {
-    meta.logger.warn(
-      "Removed branding from Document because it wasn't in formats -- this indicates the engine returned unexpected data.",
-    );
-    delete document.branding;
-  } else if (hasBranding && document.branding === undefined) {
-    meta.logger.warn(
-      "Request had format branding, but there was no branding field in the result.",
-    );
-  }
-
-  if (!hasProduct && document.product !== undefined) {
-    meta.logger.warn(
-      "Removed product from Document because it wasn't in formats -- this indicates the engine returned unexpected data.",
-    );
-    delete document.product;
-  }
-
-  if (!hasMenu && document.menu !== undefined) {
-    meta.logger.warn(
-      "Removed menu from Document because it wasn't in formats -- this indicates the engine returned unexpected data.",
-    );
-    delete document.menu;
-  }
-
-  const hasAudio = hasFormatOfType(meta.options.formats, "audio");
-  if (!hasAudio && document.audio !== undefined) {
-    delete document.audio;
-  } else if (hasAudio && document.audio === undefined) {
-    meta.logger.warn(
-      "Request had format: audio, but there was no audio field in the result.",
-    );
-  }
-
-  const hasVideo = hasFormatOfType(meta.options.formats, "video");
-  if (!hasVideo && document.video !== undefined) {
-    delete document.video;
-  }
-  if (!hasVideo && document.videos !== undefined) {
-    delete document.videos;
-  } else if (
-    hasVideo &&
-    document.video === undefined &&
-    document.videos === undefined
-  ) {
-    meta.logger.warn(
-      "Request had format: video, but there was no video field in the result.",
-    );
-  }
-
-  if (!hasChangeTracking && document.changeTracking !== undefined) {
-    meta.logger.warn(
-      "Removed changeTracking from Document because it wasn't in formats -- this is extremely wasteful and indicates a bug.",
-    );
-    delete document.changeTracking;
-  } else if (hasChangeTracking && document.changeTracking === undefined) {
-    meta.logger.warn(
-      "Request had format changeTracking, but there was no changeTracking field in the result.",
-    );
-  }
-
-  if (
-    document.changeTracking &&
-    !hasChangeTracking?.modes?.includes("git-diff") &&
-    document.changeTracking.diff !== undefined
-  ) {
-    meta.logger.warn(
-      "Removed diff from changeTracking because git-diff mode wasn't specified in changeTrackingOptions.modes.",
-    );
-    delete document.changeTracking.diff;
-  }
-
-  if (
-    document.changeTracking &&
-    !hasChangeTracking?.modes?.includes("json") &&
-    document.changeTracking.json !== undefined
-  ) {
-    meta.logger.warn(
-      "Removed structured from changeTracking because structured mode wasn't specified in changeTrackingOptions.modes.",
-    );
-    delete document.changeTracking.json;
   }
 
   if (meta.options.actions === undefined || meta.options.actions.length === 0) {
@@ -609,8 +683,16 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
       document.actions.javascriptReturns &&
       document.actions.javascriptReturns.length > 0;
     const hasPdfs = document.actions.pdfs && document.actions.pdfs.length > 0;
+    const hasOutcomes =
+      document.actions.outcomes && document.actions.outcomes.length > 0;
 
-    if (!hasScreenshots && !hasScrapes && !hasJsReturns && !hasPdfs) {
+    if (
+      !hasScreenshots &&
+      !hasScrapes &&
+      !hasJsReturns &&
+      !hasPdfs &&
+      !hasOutcomes
+    ) {
       delete document.actions;
     }
   }
@@ -618,32 +700,267 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
   return document;
 }
 
+function applyMarkdownOptions(meta: Meta, document: Document): Document {
+  if (document.markdown === undefined) {
+    return document;
+  }
+  const markdownFormat = hasFormatOfType(meta.options.formats, "markdown");
+  if (
+    !markdownFormat ||
+    (markdownFormat.includeLinks !== false &&
+      markdownFormat.includeImages !== false)
+  ) {
+    return document;
+  }
+
+  document.markdown = applyMarkdownFormatOptions(document.markdown, {
+    includeLinks: markdownFormat.includeLinks,
+    includeImages: markdownFormat.includeImages,
+  });
+  return document;
+}
+
+type DocumentHookName =
+  | "scrape.document.markdown"
+  | "scrape.document.derived"
+  | "scrape.document.extracted"
+  | "scrape.document.final";
+
+type TransformerStep =
+  | { kind: "fn"; name: string; fn: Transformer; secondary?: boolean }
+  | { kind: "hook"; hook: DocumentHookName; secondary?: boolean };
+
+function isRecognizedAbortError(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted && error === signal.reason) {
+    return true;
+  }
+  if (error instanceof Error) {
+    if (error.name === "AbortError" || error.name === "TimeoutError") {
+      return true;
+    }
+    if (error.cause !== undefined && error.cause !== error) {
+      return isRecognizedAbortError(error.cause, signal);
+    }
+  }
+  return false;
+}
+
+function isScrapeTimeoutError(error: unknown, abort: AbortManager): boolean {
+  if (abort.abortedTier() === "external") {
+    return false;
+  }
+  if (error instanceof AbortManagerThrownError) {
+    return error.tier === "scrape";
+  }
+  if (error instanceof ScrapeJobTimeoutError) {
+    return true;
+  }
+  return (
+    abort.abortedTier() === "scrape" &&
+    isRecognizedAbortError(error, abort.asSignal())
+  );
+}
+
+const extensionDocumentFieldsSchema = z.object({
+  branding: z.unknown().optional(),
+  product: z.unknown().optional(),
+  menu: z.unknown().optional(),
+  highlights: z.unknown().optional(),
+  changeTracking: z.unknown().optional(),
+  audio: z.unknown().optional(),
+  video: z.unknown().optional(),
+  videos: z.unknown().optional(),
+});
+
+type ExtensionDocumentField = keyof z.infer<
+  typeof extensionDocumentFieldsSchema
+>;
+
+function hasExtensionDocumentField(
+  document: Document,
+  field: ExtensionDocumentField,
+): boolean {
+  const parsed = extensionDocumentFieldsSchema.safeParse(document);
+  return parsed.success && parsed.data[field] !== undefined;
+}
+
+function hasSurvivingRequestedContent(meta: Meta, document: Document): boolean {
+  const hasType = (type: string) =>
+    meta.options.formats.some(format => format.type === type);
+
+  return (
+    (hasType("markdown") && document.markdown !== undefined) ||
+    (hasType("html") && document.html !== undefined) ||
+    (hasType("rawHtml") && document.rawHtml !== undefined) ||
+    (hasType("links") && document.links !== undefined) ||
+    (hasType("images") && document.images !== undefined) ||
+    (hasType("screenshot") && document.screenshot !== undefined) ||
+    (hasType("json") &&
+      (document.json !== undefined || document.extract !== undefined)) ||
+    (hasType("summary") && document.summary !== undefined) ||
+    ((hasType("question") || hasType("query")) &&
+      document.answer !== undefined) ||
+    (hasType("attributes") && document.attributes !== undefined) ||
+    (hasType("highlights") &&
+      hasExtensionDocumentField(document, "highlights")) ||
+    (hasType("branding") && hasExtensionDocumentField(document, "branding"))
+  );
+}
+
+function cloneDocumentForRace(document: Document): Document {
+  const metadata: Document["metadata"] = { ...document.metadata };
+  if (document.metadata.timedOutFormats) {
+    metadata.timedOutFormats = [...document.metadata.timedOutFormats];
+  }
+  return {
+    ...document,
+    metadata,
+  };
+}
+
+function requestedFormatsForSecondaryStep(
+  step: TransformerStep,
+  meta: Meta,
+  document: Document,
+): Array<string> {
+  const hasType = (type: string) =>
+    meta.options.formats.some(format => format.type === type);
+
+  if (step.kind === "fn") {
+    if (step.name === "performLLMExtract") {
+      return hasType("json") &&
+        document.json === undefined &&
+        document.extract === undefined
+        ? ["json"]
+        : [];
+    }
+    if (step.name === "performSummary") {
+      return hasType("summary") && document.summary === undefined
+        ? ["summary"]
+        : [];
+    }
+    if (step.name === "performQuery") {
+      const missing: Array<string> = [];
+      if (hasType("question") && document.answer === undefined) {
+        missing.push("question");
+      }
+      if (hasType("query") && document.answer === undefined) {
+        missing.push("query");
+      }
+      return missing;
+    }
+    if (step.name === "performAttributes") {
+      return hasType("attributes") && document.attributes === undefined
+        ? ["attributes"]
+        : [];
+    }
+    return [];
+  }
+
+  if (step.hook === "scrape.document.extracted") {
+    const missing: Array<string> = [];
+    if (
+      hasType("highlights") &&
+      !hasExtensionDocumentField(document, "highlights")
+    ) {
+      missing.push("highlights");
+    }
+    if (hasType("deterministicJson") && document.json === undefined) {
+      missing.push("deterministicJson");
+    }
+    return missing;
+  }
+  return [];
+}
+
+async function runWithAbortRace<T>(
+  fn: () => Promise<T> | T,
+  abort: AbortManager,
+): Promise<T> {
+  abort.throwIfAborted();
+  const signal = abort.asSignal();
+  let onAbort: (() => void) | undefined;
+  const abortPromise = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      reject(
+        signal.reason ??
+          new AbortManagerThrownError(
+            abort.abortedTier() ?? "scrape",
+            new ScrapeJobTimeoutError("Scrape timed out"),
+          ),
+      );
+    };
+    if (signal.aborted) {
+      onAbort();
+    } else {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+
+  let stepPromise: Promise<T>;
+  try {
+    stepPromise = Promise.resolve(fn());
+  } catch (error) {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+    throw error;
+  }
+  // Suppress unhandled rejection if abortPromise wins the race before fn settles.
+  stepPromise.catch(() => {});
+
+  try {
+    return await Promise.race([stepPromise, abortPromise]);
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
 // TODO: allow some of these to run in parallel
-const transformerStack: Transformer[] = [
-  deriveHTMLFromRawHTML,
-  deriveMarkdownFromHTML,
-  performCleanContent,
-  performRedactPII,
-  performPromptInjectionGuard,
-  deriveLinksFromHTML,
-  deriveImagesFromHTML,
-  deriveBrandingFromActions,
-  deriveMetadataFromRawHTML,
-  fetchProduct,
-  fetchMenu,
-  ...(useIndex ? [sendDocumentToIndex] : []),
-  ...(useSearchIndex ? [sendDocumentToSearchIndex] : []), // Add to search index for real-time search
-  performLLMExtract,
-  performDeterministicJson,
-  performSummary,
-  performQuery,
-  performAttributes,
-  performAgent,
-  removeBase64Images,
-  deriveDiff,
-  fetchAudio,
-  fetchVideo,
-  coerceFieldsToFormats,
+const transformerStack: Array<TransformerStep> = [
+  { kind: "fn", name: "deriveHTMLFromRawHTML", fn: deriveHTMLFromRawHTML },
+  { kind: "fn", name: "deriveMarkdownFromHTML", fn: deriveMarkdownFromHTML },
+  { kind: "fn", name: "stripNulCharacters", fn: stripNulCharacters },
+  { kind: "fn", name: "performCleanContent", fn: performCleanContent },
+  { kind: "hook", hook: "scrape.document.markdown" },
+  {
+    kind: "fn",
+    name: "performPromptInjectionGuard",
+    fn: performPromptInjectionGuard,
+  },
+  { kind: "fn", name: "deriveLinksFromHTML", fn: deriveLinksFromHTML },
+  { kind: "fn", name: "deriveImagesFromHTML", fn: deriveImagesFromHTML },
+  {
+    kind: "fn",
+    name: "deriveMetadataFromRawHTML",
+    fn: deriveMetadataFromRawHTML,
+  },
+  { kind: "hook", hook: "scrape.document.derived" },
+  {
+    kind: "fn",
+    name: "performLLMExtract",
+    fn: performLLMExtract,
+    secondary: true,
+  },
+  { kind: "fn", name: "performSummary", fn: performSummary, secondary: true },
+  { kind: "fn", name: "performQuery", fn: performQuery, secondary: true },
+  {
+    kind: "fn",
+    name: "performAttributes",
+    fn: performAttributes,
+    secondary: true,
+  },
+  { kind: "fn", name: "performParse", fn: performParse },
+  { kind: "fn", name: "performContacts", fn: performContacts },
+  { kind: "hook", hook: "scrape.document.extracted", secondary: true },
+  { kind: "fn", name: "applyMarkdownOptions", fn: applyMarkdownOptions },
+  { kind: "fn", name: "removeBase64Images", fn: removeBase64Images },
+  // Never mark scrape.document.final as secondary/skippable: privacy and safety
+  // hooks (such as PII redaction and final URL validation) must always run.
+  { kind: "hook", hook: "scrape.document.final" },
+  { kind: "fn", name: "coerceFieldsToFormats", fn: coerceFieldsToFormats },
 ];
 
 export async function executeTransformers(
@@ -652,26 +969,186 @@ export async function executeTransformers(
 ): Promise<Document> {
   if (meta.internalOptions.teamId === "sitemap") {
     document.metadata.scrapeId = meta.id;
-    if (useIndex) document = await sendDocumentToIndex(meta, document);
+    const hooks = scrapeHooks();
+    if (hooks?.has("scrape.document.derived")) {
+      const childLogger = meta.logger.child({
+        method: "executeTransformers/scrape.document.derived",
+      });
+      document = await hooks.transform(
+        "scrape.document.derived",
+        document,
+        toScrapeMeta(meta, childLogger),
+      );
+    }
     return coerceFieldsToFormats(meta, document);
   }
 
-  if (hasFormatOfType(meta.options.formats, "rawBase64")) {
+  if (isRawBase64Only(meta.options.formats)) {
+    const hooks = scrapeHooks();
+    if (hooks?.has("scrape.document.final")) {
+      const childLogger = meta.logger.child({
+        method: "executeTransformers/scrape.document.final",
+      });
+      document = await hooks.transform(
+        "scrape.document.final",
+        document,
+        toScrapeMeta(meta, childLogger),
+      );
+    }
     return coerceFieldsToFormats(meta, document);
   }
 
-  const executions: [string, number][] = [];
+  const executions: Array<[string, number]> = [];
+  const returnPartial = meta.options.timeoutBehavior === "return-partial";
+  const newlyTimedOutFormats = new Set<string>();
 
-  for (const transformer of transformerStack) {
-    const _meta = {
-      ...meta,
-      logger: meta.logger.child({
-        method: "executeTransformers/" + transformer.name,
-      }),
-    };
-    const start = Date.now();
-    document = await transformer(_meta, document);
-    executions.push([transformer.name, Date.now() - start]);
+  try {
+    for (const step of transformerStack) {
+      const isSecondary = step.secondary === true;
+      const canReturnPartial =
+        returnPartial &&
+        isSecondary &&
+        hasSurvivingRequestedContent(meta, document);
+
+      if (step.kind === "hook") {
+        const hooks = scrapeHooks();
+        if (!hooks?.has(step.hook)) {
+          continue;
+        }
+        if (canReturnPartial && meta.abort.abortedTier() === "scrape") {
+          const missing = requestedFormatsForSecondaryStep(
+            step,
+            meta,
+            document,
+          );
+          for (const fmt of missing) {
+            newlyTimedOutFormats.add(fmt);
+          }
+          if (missing.length > 0 || step.hook === "scrape.document.extracted") {
+            meta.logger.warn(
+              "Skipping secondary document hook after scrape timeout (timeoutBehavior=return-partial)",
+              { hook: step.hook, timedOutFormats: missing },
+            );
+            continue;
+          }
+        }
+        const childLogger = meta.logger.child({
+          method: "executeTransformers/" + step.hook,
+        });
+        const start = Date.now();
+        try {
+          if (canReturnPartial) {
+            const racedCopy = cloneDocumentForRace(document);
+            document = await runWithAbortRace(
+              () =>
+                hooks.transform(
+                  step.hook,
+                  racedCopy,
+                  toScrapeMeta(meta, childLogger),
+                ),
+              meta.abort,
+            );
+          } else {
+            document = await hooks.transform(
+              step.hook,
+              document,
+              toScrapeMeta(meta, childLogger),
+            );
+          }
+        } catch (error: unknown) {
+          if (canReturnPartial && isScrapeTimeoutError(error, meta.abort)) {
+            const missing = requestedFormatsForSecondaryStep(
+              step,
+              meta,
+              document,
+            );
+            for (const fmt of missing) {
+              newlyTimedOutFormats.add(fmt);
+            }
+            meta.logger.warn(
+              "Secondary document hook timed out; returning partial result",
+              { hook: step.hook, timedOutFormats: missing },
+            );
+          } else {
+            throw error;
+          }
+        }
+        executions.push([step.hook, Date.now() - start]);
+        continue;
+      }
+
+      if (canReturnPartial && meta.abort.abortedTier() === "scrape") {
+        const missing = requestedFormatsForSecondaryStep(step, meta, document);
+        for (const fmt of missing) {
+          newlyTimedOutFormats.add(fmt);
+        }
+        if (missing.length > 0) {
+          meta.logger.warn(
+            "Skipping secondary transformer after scrape timeout (timeoutBehavior=return-partial)",
+            { transformer: step.name, timedOutFormats: missing },
+          );
+        }
+        continue;
+      }
+
+      const _meta = {
+        ...meta,
+        logger: meta.logger.child({
+          method: "executeTransformers/" + step.name,
+        }),
+      };
+      const start = Date.now();
+      try {
+        if (canReturnPartial) {
+          const racedCopy = cloneDocumentForRace(document);
+          document = await runWithAbortRace(
+            () => step.fn(_meta, racedCopy),
+            meta.abort,
+          );
+        } else {
+          document = await step.fn(_meta, document);
+        }
+      } catch (error: unknown) {
+        if (canReturnPartial && isScrapeTimeoutError(error, meta.abort)) {
+          const missing = requestedFormatsForSecondaryStep(
+            step,
+            meta,
+            document,
+          );
+          for (const fmt of missing) {
+            newlyTimedOutFormats.add(fmt);
+          }
+          meta.logger.warn(
+            "Secondary transformer timed out; returning partial result",
+            { transformer: step.name, timedOutFormats: missing },
+          );
+        } else {
+          throw error;
+        }
+      }
+      executions.push([step.name, Date.now() - start]);
+    }
+  } finally {
+    if (meta.state.enrichedImageFiles !== undefined) {
+      delete meta.state.enrichedImageFiles;
+    }
+    if (meta.state.enrichedImageAttemptedUrls !== undefined) {
+      delete meta.state.enrichedImageAttemptedUrls;
+    }
+  }
+
+  if (newlyTimedOutFormats.size > 0) {
+    const priorTimedOut = new Set(document.metadata.timedOutFormats ?? []);
+    const allTimedOut = [
+      ...new Set([...priorTimedOut, ...newlyTimedOutFormats]),
+    ];
+    document.metadata.partial = true;
+    document.metadata.timedOutFormats = allTimedOut;
+    const formattedList = [...newlyTimedOutFormats].join(", ");
+    appendDocumentWarning(
+      document,
+      `Partial result returned: timed out while generating ${formattedList}.`,
+    );
   }
 
   meta.logger.debug("Executed transformers.", { executions });

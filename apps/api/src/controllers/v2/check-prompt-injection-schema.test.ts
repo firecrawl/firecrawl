@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   crawlRequestSchema,
-  fromV1ScrapeOptions,
   scrapeOptions,
   scrapeRequestSchema,
 } from "./types";
-import { scrapeOptions as v1ScrapeOptions } from "../v1/types";
 
 const url = "https://example.com";
 const jsonFormat = {
@@ -86,21 +84,21 @@ describe("checkPromptInjection", () => {
     ).toBe(false);
   });
 
-  it("maps v1 jsonOptions.checkPromptInjection to the top-level flag", () => {
-    const v1 = v1ScrapeOptions.parse({
-      formats: ["json"],
-      jsonOptions: { schema: jsonFormat.schema, checkPromptInjection: true },
-    });
+  it("allows checkPromptInjection when rawBase64 is combined with markdown or html", () => {
+    expect(
+      scrapeRequestSchema.safeParse({
+        url,
+        checkPromptInjection: true,
+        formats: ["rawBase64", "markdown"],
+      }).success,
+    ).toBe(true);
 
-    const { scrapeOptions: converted } = fromV1ScrapeOptions(
-      v1,
-      undefined,
-      "team-id",
-    );
-
-    expect(converted.checkPromptInjection).toBe(true);
-    expect(converted.formats.find(f => f.type === "json")).not.toHaveProperty(
-      "checkPromptInjection",
-    );
+    expect(
+      scrapeRequestSchema.safeParse({
+        url,
+        checkPromptInjection: true,
+        formats: ["rawBase64", "html"],
+      }).success,
+    ).toBe(true);
   });
 });
