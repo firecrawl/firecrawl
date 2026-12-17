@@ -114,7 +114,10 @@ async function fitToTokens(
           end -= 1;
         }
       }
-      const tokens = encoder.encode(text.slice(start, end));
+      // allowed_special = [], disallowed_special = []. The default
+      // disallowed set is "all", which throws on literal special-token
+      // text such as <|endoftext|> and forces a byte trim.
+      const tokens = encoder.encode(text.slice(start, end), [], []);
       if (used + tokens.length > maxTokens) {
         const kept = new TextDecoder().decode(
           encoder.decode(tokens.slice(0, maxTokens - used)),
