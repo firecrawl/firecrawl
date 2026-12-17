@@ -28,7 +28,11 @@ import { extractData } from "../lib/jsonExtract";
 import { encoding_for_model } from "@dqbd/tiktoken";
 import type { Tiktoken } from "@dqbd/tiktoken";
 import type { InternalOptions, Meta } from "..";
-import type { Document } from "../../../controllers/v2/types";
+import type {
+  Document,
+  JsonFormatWithOptions,
+} from "../../../controllers/v2/types";
+import type { JsonObject } from "../../../lib/json-types";
 import {
   applyScrapeOptionsDefaults,
   scrapeOptions,
@@ -97,6 +101,36 @@ function makeSummaryMeta(): Meta {
   return makeBaseMeta({
     options: { formats: [{ type: "summary" }] },
   });
+}
+
+function makeSchemaMeta(
+  schema: JsonObject,
+  overrides: {
+    prompt?: string;
+    internalOptions?: Partial<InternalOptions>;
+    logger?: Meta["logger"];
+    url?: string;
+  } = {},
+): Meta {
+  const format: JsonFormatWithOptions = { type: "json", schema };
+  if (overrides.prompt !== undefined) {
+    format.prompt = overrides.prompt;
+  }
+  const meta = makeBaseMeta({
+    url: overrides.url ?? "https://example.com/item/123",
+    options: {
+      formats: [format],
+    },
+    internalOptions: overrides.internalOptions,
+    logger: overrides.logger,
+  });
+  if (overrides.internalOptions?.zeroDataRetention !== undefined) {
+    meta.ctx = {
+      ...meta.ctx,
+      zeroDataRetention: overrides.internalOptions.zeroDataRetention,
+    };
+  }
+  return meta;
 }
 
 function makeJsonMeta(
@@ -505,5 +539,423 @@ describe("performLLMExtract empty-result handling", () => {
     expect(result.warning).toContain(
       "JSON extraction did not produce a result",
     );
+  });
+});
+
+describe("performLLMExtract optional-scalar abstention", () => {
+  const originalMode = process.env.JSON_OPTIONAL_ABSTENTION_MODE;
+  const originalSampleRatio =
+    process.env.JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO;
+
+  const productSchema = {
+    type: "object",
+    properties: {
+      name: { type: "string" },
+      price: { type: "number" },
+      subtitle: { type: "string" },
+      inStock: { type: "boolean" },
+      declaredNullable: { type: ["string", "null"] },
+      status: { type: "string", enum: ["active", "archived"] },
+      tags: { type: "array", items: { type: "string" } },
+    },
+    required: ["name"],
+  };
+
+  beforeEach(() => {
+    vi.mocked(extractData).mockReset();
+    delete process.env.JSON_OPTIONAL_ABSTENTION_MODE;
+    delete process.env.JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(extractData).mockImplementation(async () => ({
+      extractedDataArray: [],
+      warning: undefined,
+    }));
+    if (originalMode === undefined) {
+      delete process.env.JSON_OPTIONAL_ABSTENTION_MODE;
+    } else {
+      process.env.JSON_OPTIONAL_ABSTENTION_MODE = originalMode;
+    }
+    if (originalSampleRatio === undefined) {
+      delete process.env.JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO;
+    } else {
+      process.env.JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO =
+        originalSampleRatio;
+    }
+  });
+
+  it.each([undefined, "off"])(
+    "is a complete no-op when mode is %s",
+    async modeValue => {
+      if (modeValue === undefined) {
+        delete process.env.JSON_OPTIONAL_ABSTENTION_MODE;
+      } else {
+        process.env.JSON_OPTIONAL_ABSTENTION_MODE = modeValue;
+      }
+      const testLogger = createLogger({ silent: true });
+      const infoSpy = vi.spyOn(testLogger, "info");
+      vi.mocked(extractData).mockResolvedValueOnce({
+        extractedDataArray: [
+          {
+            name: "Widget",
+            price: null,
+            inStock: false,
+            declaredNullable: null,
+          },
+        ],
+        warning: undefined,
+      });
+
+      const result = await performLLMExtract(
+        makeSchemaMeta(productSchema, { logger: testLogger }),
+        makeDocument("# Widget"),
+      );
+
+      expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
+      const args = extractDataArgs();
+      expect(args.extractOptions.options.schema).toEqual(productSchema);
+      expect(args.extractOptions.options.systemPrompt).toBeUndefined();
+      expect(result.json).toEqual({
+        name: "Widget",
+        price: null,
+        inStock: false,
+        declaredNullable: null,
+      });
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        "json_optional_abstention_shadow",
+        expect.anything(),
+      );
+    },
+  );
+
+  it("widens eligible optional non-nullable scalars on the wire without adding a system prompt and strips only synthetic nulls in enforce mode", async () => {
+    process.env.JSON_OPTIONAL_ABSTENTION_MODE = "enforce";
+    vi.mocked(extractData).mockResolvedValueOnce({
+      extractedDataArray: [
+        {
+          name: "Widget",
+          price: null,
+          subtitle: "Edition 1",
+          inStock: false,
+          declaredNullable: null,
+          status: "archived",
+          tags: [],
+        },
+      ],
+      warning: undefined,
+    });
+
+    const result = await performLLMExtract(
+      makeSchemaMeta(productSchema, { prompt: "Extract main item" }),
+      makeDocument("# Widget (unavailable)"),
+    );
+
+    expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
+    const args = extractDataArgs();
+    expect(args.extractOptions.options.prompt).toBe("Extract main item");
+    expect(args.extractOptions.options.systemPrompt).toBeUndefined();
+    expect(args.extractOptions.options.schema).toEqual({
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        price: { type: ["number", "null"] },
+        subtitle: { type: ["string", "null"] },
+        inStock: { type: "boolean" },
+        declaredNullable: { type: ["string", "null"] },
+        status: { type: "string", enum: ["active", "archived"] },
+        tags: { type: "array", items: { type: "string" } },
+      },
+      required: ["name"],
+    });
+    expect(result.json).toEqual({
+      name: "Widget",
+      subtitle: "Edition 1",
+      inStock: false,
+      declaredNullable: null,
+      status: "archived",
+      tags: [],
+    });
+    expect(result.json).not.toHaveProperty("price");
+  });
+
+  it("leaves schemas with zero eligible optional scalars untouched in enforce mode", async () => {
+    process.env.JSON_OPTIONAL_ABSTENTION_MODE = "enforce";
+    const allRequiredSchema = {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        price: { type: ["number", "null"] },
+      },
+      required: ["name"],
+    };
+    vi.mocked(extractData).mockResolvedValueOnce({
+      extractedDataArray: [{ name: "Widget", price: null }],
+      warning: undefined,
+    });
+
+    const result = await performLLMExtract(
+      makeSchemaMeta(allRequiredSchema),
+      makeDocument("# Widget"),
+    );
+
+    const args = extractDataArgs();
+    expect(args.extractOptions.options.schema).toEqual(allRequiredSchema);
+    expect(args.extractOptions.options.systemPrompt).toBeUndefined();
+    expect(result.json).toEqual({ name: "Widget", price: null });
+  });
+
+  it("serves baseline, isolates billing, and logs shape-only shadow telemetry in shadow mode", async () => {
+    process.env.JSON_OPTIONAL_ABSTENTION_MODE = "shadow";
+    process.env.JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO = "1";
+
+    const testLogger = createLogger({ silent: true });
+    const infoSpy = vi.spyOn(testLogger, "info");
+    const meta = makeSchemaMeta(productSchema, {
+      url: "https://secret-shop.example/private-item",
+      prompt: "secret user prompt",
+      logger: testLogger,
+      internalOptions: {
+        llmTelemetry: {
+          functionId: "monitor/searchJudge",
+          metadata: { feature: "monitor_search_judge" },
+        },
+      },
+    });
+
+    vi.mocked(extractData)
+      .mockImplementationOnce(async ({ extractOptions }) => {
+        extractOptions.costTrackingOptions.costTracking.addCall({
+          type: "other",
+          metadata: { tag: "baseline" },
+          model: "gpt-4o-mini",
+          cost: 0.001,
+        });
+        return {
+          extractedDataArray: [
+            {
+              name: "Secret Widget",
+              price: 0,
+              subtitle: "Edition 1",
+              inStock: false,
+              declaredNullable: null,
+              status: "archived",
+              tags: [],
+            },
+          ],
+          warning: undefined,
+        };
+      })
+      .mockImplementationOnce(async ({ extractOptions }) => {
+        extractOptions.costTrackingOptions.costTracking.addCall({
+          type: "other",
+          metadata: { tag: "shadow" },
+          model: "gpt-4o-mini",
+          cost: 0.999,
+        });
+        return {
+          extractedDataArray: [
+            {
+              name: "Secret Widget",
+              price: null,
+              subtitle: "Edition 1",
+              inStock: false,
+              declaredNullable: null,
+              status: "archived",
+              tags: [],
+            },
+          ],
+          warning: undefined,
+        };
+      });
+
+    const result = await performLLMExtract(
+      meta,
+      makeDocument("Secret page body content"),
+    );
+
+    // Baseline response and billing must remain completely unchanged.
+    expect(result.json).toEqual({
+      name: "Secret Widget",
+      price: 0,
+      subtitle: "Edition 1",
+      inStock: false,
+      declaredNullable: null,
+      status: "archived",
+      tags: [],
+    });
+    expect(result.warning).toBeUndefined();
+    expect(meta.costTracking.calls).toHaveLength(1);
+    expect(meta.costTracking.toJSON().totalCost).toBeCloseTo(0.001);
+
+    await vi.waitFor(() => {
+      expect(infoSpy).toHaveBeenCalledWith("json_optional_abstention_shadow", {
+        canonicalLog: "json_optional_abstention_shadow",
+        mode: "shadow",
+        eligibleOptionalScalars: 2,
+        baselineFilled: 2,
+        candidateOmittedNulls: 1,
+        baselineZerosBecameNull: 1,
+        candidateError: false,
+        shadowMs: expect.any(Number),
+      });
+    });
+
+    // Shadow LLM telemetry must be isolated from customer team/job/feature attribution and content export.
+    const shadowCallArgs = vi.mocked(extractData).mock.calls[1]?.[0];
+    expect(shadowCallArgs).toBeDefined();
+    expect(shadowCallArgs?.scrapeId).toBeUndefined();
+    expect(shadowCallArgs?.metadata).toEqual({
+      teamId: "",
+      functionId: "optionalAbstentionShadow",
+    });
+    expect(shadowCallArgs?.extractOptions.metadata).toEqual({
+      teamId: "",
+      functionId: "optionalAbstentionShadow",
+      telemetry: { feature: "optional_abstention_shadow" },
+    });
+    expect(shadowCallArgs?.extractOptions.options.systemPrompt).toBeUndefined();
+    expect(shadowCallArgs?.extractOptions.telemetryRecordInputs).toBe(false);
+    expect(shadowCallArgs?.extractOptions.telemetryRecordOutputs).toBe(false);
+
+    // Telemetry must be shape-only with no URL, prompt, schema, page text, or values.
+    const serialized = JSON.stringify(infoSpy.mock.calls);
+    expect(serialized).not.toContain("secret-shop.example");
+    expect(serialized).not.toContain("secret user prompt");
+    expect(serialized).not.toContain("Secret page body content");
+    expect(serialized).not.toContain("Secret Widget");
+    expect(serialized).not.toContain("declaredNullable");
+  });
+
+  it("isolates candidate rejections in shadow mode without affecting baseline output or warnings", async () => {
+    process.env.JSON_OPTIONAL_ABSTENTION_MODE = "shadow";
+    process.env.JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO = "1";
+
+    const testLogger = createLogger({ silent: true });
+    const infoSpy = vi.spyOn(testLogger, "info");
+    vi.mocked(extractData)
+      .mockResolvedValueOnce({
+        extractedDataArray: [
+          { name: "Widget", price: 0, subtitle: "Edition 1", inStock: true },
+        ],
+        warning: undefined,
+      })
+      .mockRejectedValueOnce(new Error("candidate upstream timeout"));
+
+    const result = await performLLMExtract(
+      makeSchemaMeta(productSchema, { logger: testLogger }),
+      makeDocument("# Widget"),
+    );
+
+    expect(result.json).toEqual({
+      name: "Widget",
+      price: 0,
+      subtitle: "Edition 1",
+      inStock: true,
+    });
+    expect(result.warning).toBeUndefined();
+
+    await vi.waitFor(() => {
+      expect(infoSpy).toHaveBeenCalledWith("json_optional_abstention_shadow", {
+        canonicalLog: "json_optional_abstention_shadow",
+        mode: "shadow",
+        eligibleOptionalScalars: 2,
+        baselineFilled: 2,
+        candidateOmittedNulls: 0,
+        baselineZerosBecameNull: 0,
+        candidateError: true,
+        shadowMs: expect.any(Number),
+      });
+    });
+  });
+
+  it("skips shadow execution for zeroDataRetention requests, 0-eligible schemas, and 0 sample ratio", async () => {
+    process.env.JSON_OPTIONAL_ABSTENTION_MODE = "shadow";
+    process.env.JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO = "1";
+
+    // ZDR request
+    vi.mocked(extractData).mockResolvedValueOnce({
+      extractedDataArray: [{ name: "Widget", price: 0 }],
+      warning: undefined,
+    });
+    await performLLMExtract(
+      makeSchemaMeta(productSchema, {
+        internalOptions: { zeroDataRetention: true },
+      }),
+      makeDocument("# Widget"),
+    );
+    expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
+
+    // 0-eligible schema
+    vi.mocked(extractData).mockClear();
+    vi.mocked(extractData).mockResolvedValueOnce({
+      extractedDataArray: [{ name: "Widget" }],
+      warning: undefined,
+    });
+    await performLLMExtract(
+      makeSchemaMeta({
+        type: "object",
+        properties: { name: { type: "string" } },
+        required: ["name"],
+      }),
+      makeDocument("# Widget"),
+    );
+    expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
+
+    // Restricted teamFlags (forced ZDR, DPA/training restrictions) even when zeroDataRetention is false
+    for (const restrictedFlags of [
+      { scrapeZDR: "forced" as const },
+      { dpaRestricted: true },
+      { trainingRestricted: true },
+      { safeMode: true },
+    ]) {
+      vi.mocked(extractData).mockClear();
+      vi.mocked(extractData).mockResolvedValueOnce({
+        extractedDataArray: [{ name: "Widget", price: 0 }],
+        warning: undefined,
+      });
+      await performLLMExtract(
+        makeSchemaMeta(productSchema, {
+          internalOptions: {
+            zeroDataRetention: false,
+            orgId: "org-1",
+            teamFlags: restrictedFlags,
+          },
+        }),
+        makeDocument("# Widget"),
+      );
+      expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
+    }
+
+    // Fail closed when orgId is set without snapshotted teamFlags
+    vi.mocked(extractData).mockClear();
+    vi.mocked(extractData).mockResolvedValueOnce({
+      extractedDataArray: [{ name: "Widget", price: 0 }],
+      warning: undefined,
+    });
+    await performLLMExtract(
+      makeSchemaMeta(productSchema, {
+        internalOptions: {
+          zeroDataRetention: false,
+          orgId: "org-1",
+        },
+      }),
+      makeDocument("# Widget"),
+    );
+    expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
+
+    // Sample ratio 0
+    process.env.JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO = "0";
+    vi.mocked(extractData).mockClear();
+    vi.mocked(extractData).mockResolvedValueOnce({
+      extractedDataArray: [{ name: "Widget", price: 0 }],
+      warning: undefined,
+    });
+    await performLLMExtract(
+      makeSchemaMeta(productSchema),
+      makeDocument("# Widget"),
+    );
+    expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
   });
 });

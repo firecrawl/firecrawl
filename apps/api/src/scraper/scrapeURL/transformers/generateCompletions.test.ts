@@ -39,6 +39,7 @@ import {
   performCleanContent,
   performSummary,
 } from "./llmExtract";
+import { prepareOptionalScalarAbstentionSchema } from "./optionalScalarAbstention";
 import type { Meta } from "..";
 import {
   applyScrapeOptionsDefaults,
@@ -60,6 +61,9 @@ const wrappedJsonSchema = z.object({
 });
 
 const telemetrySchema = z.object({
+  isEnabled: z.boolean().optional(),
+  recordInputs: z.boolean().optional(),
+  recordOutputs: z.boolean().optional(),
   functionId: z.string().optional(),
   metadata: jsonRecordSchema.optional(),
 });
@@ -108,6 +112,9 @@ function lastCallTelemetry() {
     throw new Error("Expected telemetry object");
   }
   return {
+    isEnabled: parsed.data.isEnabled,
+    recordInputs: parsed.data.recordInputs,
+    recordOutputs: parsed.data.recordOutputs,
     functionId: parsed.data.functionId,
     metadata: parsed.data.metadata,
   };
@@ -292,6 +299,32 @@ describe("generateCompletions schema normalization", () => {
       additionalProperties: false,
     });
   });
+
+  it("preserves synthetically nullable optional scalar types through strict normalization", async () => {
+    const prepared = prepareOptionalScalarAbstentionSchema({
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        price: { type: "number" },
+        status: { type: "string", enum: ["open", "closed"] },
+      },
+      required: ["name"],
+    });
+    expect(prepared).not.toBeNull();
+
+    await run("page", "gpt-4o-mini", prepared?.wireSchema);
+
+    expect(lastCallJsonSchema()).toEqual({
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        price: { type: ["number", "null"] },
+        status: { type: "string", enum: ["open", "closed"] },
+      },
+      required: ["name", "price", "status"],
+      additionalProperties: false,
+    });
+  });
 });
 
 describe("generateCompletions telemetry metadata", () => {
@@ -366,6 +399,36 @@ describe("generateCompletions telemetry metadata", () => {
       jobId: "test-check",
       jobKind: "monitor",
       feature: "monitor_search_judge",
+    });
+  });
+
+  it("omits teamId and disables content capture for isolated shadow telemetry", async () => {
+    await generateCompletions({
+      logger: noopLogger,
+      options: {},
+      markdown: "page",
+      costTrackingOptions: { costTracking: new CostTracking(), metadata: {} },
+      metadata: {
+        teamId: "",
+        functionId: "optionalAbstentionShadow",
+        telemetry: {
+          teamId: "stale-team",
+          feature: "optional_abstention_shadow",
+        },
+      },
+      telemetryRecordInputs: false,
+      telemetryRecordOutputs: false,
+    });
+
+    const telemetry = lastCallTelemetry();
+    expect(telemetry).toEqual({
+      isEnabled: true,
+      recordInputs: false,
+      recordOutputs: false,
+      functionId: "optionalAbstentionShadow",
+      metadata: {
+        feature: "optional_abstention_shadow",
+      },
     });
   });
 });

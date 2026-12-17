@@ -6,6 +6,7 @@ import type {
   TeamFlags,
   TokenUsage,
 } from "../../../controllers/v2/types";
+import { createLogger } from "winston";
 import type { Logger } from "winston";
 import type { Meta } from "..";
 import { logger } from "../../../lib/logger";
@@ -27,8 +28,10 @@ import {
   toRootSchema,
   typeIncludes,
 } from "../../../lib/openai-strict-schema";
-import type { CostTracking } from "../../../lib/cost-tracking";
-import { CostLimitExceededError } from "../../../lib/cost-tracking";
+import {
+  CostLimitExceededError,
+  CostTracking,
+} from "../../../lib/cost-tracking";
 import { shouldPropagateFromExtraction } from "../../../lib/error";
 import { AbortManagerThrownError } from "../lib/abortManager";
 import type { RequestContext } from "../../../service/request-context";
@@ -36,8 +39,20 @@ import { isZeroDataRetentionActive } from "../../../lib/otel-tracer";
 import { hasFormatOfType } from "../../../lib/format-utils";
 import { aiTelemetry } from "../../../lib/ai-telemetry";
 import { jsonRecordSchema, jsonValueSchema } from "../../../lib/json-types";
-import type { JsonObject, JsonValue } from "../../../lib/json-types";
+import type {
+  JsonObject,
+  JsonValue,
+  StrictJsonValue,
+} from "../../../lib/json-types";
 import { safeParseLogged } from "../../../lib/zod-log";
+import {
+  buildOptionalScalarShadowTelemetry,
+  getJsonOptionalAbstentionMode,
+  getJsonOptionalAbstentionShadowSampleRatio,
+  isOptionalScalarAbstentionShadowEligible,
+  prepareOptionalScalarAbstentionSchema,
+  stripSyntheticOptionalScalarNulls,
+} from "./optionalScalarAbstention";
 
 export type ModelPriceEntry = {
   litellm_provider: string;
@@ -595,6 +610,10 @@ export type GenerateCompletionsOptions = {
    * cannot export prompts.
    */
   zeroDataRetention?: boolean;
+  /** Controls whether AI SDK telemetry spans record prompt inputs. */
+  telemetryRecordInputs?: boolean;
+  /** Controls whether AI SDK telemetry spans record model outputs. */
+  telemetryRecordOutputs?: boolean;
   /** Routes the default models of a US-only team to US endpoints. */
   teamFlags?: TeamFlags | null;
   /** Optional abort signal to cancel in-flight LLM calls on scrape timeout/cancel. */
@@ -621,7 +640,11 @@ function telemetryMetadata(
   const entries = new Map<string, string>(
     Object.entries(metadata.telemetry ?? {}),
   );
-  entries.set("teamId", metadata.teamId);
+  if (metadata.teamId) {
+    entries.set("teamId", metadata.teamId);
+  } else {
+    entries.delete("teamId");
+  }
   if (metadata.extractId) {
     entries.set("langfuseTraceId", "extract:" + metadata.extractId);
     entries.set("extractId", metadata.extractId);
@@ -667,6 +690,8 @@ export async function generateCompletions({
   }),
   costTrackingOptions,
   zeroDataRetention: zeroDataRetentionOption,
+  telemetryRecordInputs,
+  telemetryRecordOutputs,
   abortSignal,
 }: GenerateCompletionsOptions): Promise<{
   extract: unknown;
@@ -677,6 +702,19 @@ export async function generateCompletions({
 }> {
   const zeroDataRetention =
     zeroDataRetentionOption === true || isZeroDataRetentionActive();
+  const buildTelemetry = (functionId?: string) =>
+    aiTelemetry({
+      isEnabled: !zeroDataRetention,
+      ...(telemetryRecordInputs !== undefined && {
+        recordInputs: telemetryRecordInputs,
+      }),
+      ...(telemetryRecordOutputs !== undefined && {
+        recordOutputs: telemetryRecordOutputs,
+      }),
+      functionId,
+      metadata: telemetryMetadata(metadata),
+    });
+  const googleTeamIdLabel = metadata.teamId || "unspecified";
   let extract: unknown;
   let warning: string | undefined;
   let currentModel = model;
@@ -721,7 +759,7 @@ export async function generateCompletions({
             },
             google: {
               labels: {
-                teamId: metadata.teamId,
+                teamId: googleTeamIdLabel,
                 functionId: metadata.functionId ?? "unspecified",
                 extractId: metadata.extractId ?? "unspecified",
                 scrapeId: metadata.scrapeId ?? "unspecified",
@@ -733,13 +771,11 @@ export async function generateCompletions({
               strictJsonSchema: true,
             },
           },
-          telemetry: aiTelemetry({
-            isEnabled: !zeroDataRetention,
-            functionId: metadata.functionId
+          telemetry: buildTelemetry(
+            metadata.functionId
               ? metadata.functionId + "/generateText"
               : "generateText",
-            metadata: telemetryMetadata(metadata),
-          }),
+          ),
         };
         if (abortSignal) {
           generateTextConfig.abortSignal = abortSignal;
@@ -805,7 +841,7 @@ export async function generateCompletions({
                 },
                 google: {
                   labels: {
-                    teamId: metadata.teamId,
+                    teamId: googleTeamIdLabel,
                     functionId: metadata.functionId ?? "unspecified",
                     extractId: metadata.extractId ?? "unspecified",
                     scrapeId: metadata.scrapeId ?? "unspecified",
@@ -817,13 +853,11 @@ export async function generateCompletions({
                   strictJsonSchema: true,
                 },
               },
-              telemetry: aiTelemetry({
-                isEnabled: !zeroDataRetention,
-                functionId: metadata.functionId
+              telemetry: buildTelemetry(
+                metadata.functionId
                   ? metadata.functionId + "/generateText"
                   : "generateText",
-                metadata: telemetryMetadata(metadata),
-              }),
+              ),
             };
             if (abortSignal) {
               fallbackConfig.abortSignal = abortSignal;
@@ -962,7 +996,7 @@ export async function generateCompletions({
             },
             google: {
               labels: {
-                teamId: metadata.teamId,
+                teamId: googleTeamIdLabel,
                 functionId: metadata.functionId ?? "unspecified",
                 extractId: metadata.extractId ?? "unspecified",
                 scrapeId: metadata.scrapeId ?? "unspecified",
@@ -974,13 +1008,11 @@ export async function generateCompletions({
               strictJsonSchema: true,
             },
           },
-          telemetry: aiTelemetry({
-            isEnabled: !zeroDataRetention,
-            functionId: metadata.functionId
+          telemetry: buildTelemetry(
+            metadata.functionId
               ? metadata.functionId + "/repairText"
               : "repairText",
-            metadata: telemetryMetadata(metadata),
-          }),
+          ),
         };
         if (abortSignal) {
           repairConfig.abortSignal = abortSignal;
@@ -1021,7 +1053,7 @@ export async function generateCompletions({
           ...providerOptions?.vertex,
           labels: {
             ...providerOptions?.vertex?.labels,
-            teamId: metadata.teamId,
+            teamId: googleTeamIdLabel,
             functionId: metadata.functionId ?? "unspecified",
             extractId: metadata.extractId ?? "unspecified",
             scrapeId: metadata.scrapeId ?? "unspecified",
@@ -1040,11 +1072,7 @@ export async function generateCompletions({
       providerOptions: resolvedProviderOptions,
       system: options.systemPrompt,
       experimental_repairText: repairText,
-      telemetry: aiTelemetry({
-        isEnabled: !zeroDataRetention,
-        functionId: metadata.functionId,
-        metadata: telemetryMetadata(metadata),
-      }),
+      telemetry: buildTelemetry(metadata.functionId),
     };
     if (abortSignal) {
       baseConfig.abortSignal = abortSignal;
@@ -1248,6 +1276,59 @@ export async function generateCompletions({
   }
 }
 
+const SHADOW_ABSTENTION_TIMEOUT_MS = 30_000;
+const SHADOW_ABSTENTION_FUNCTION_ID = "optionalAbstentionShadow";
+const SHADOW_ABSTENTION_FEATURE = "optional_abstention_shadow";
+const shadowSilentLogger = createLogger({ silent: true });
+
+function buildAbstentionJsonOptions(
+  jsonFormat: JsonFormatWithOptions,
+  wireSchema: JsonObject,
+): GenerateCompletionsOptions["options"] {
+  return {
+    ...jsonFormat,
+    schema: wireSchema,
+  };
+}
+
+async function runOptionalScalarAbstentionShadow(params: {
+  extractOptions: GenerateCompletionsOptions;
+  metadata: { teamId: string; functionId: string };
+  eligibleFields: ReadonlyArray<string>;
+  baseline: StrictJsonValue;
+  logger: Logger;
+}): Promise<void> {
+  const startedAt = performance.now();
+  let candidate: StrictJsonValue | undefined;
+  let candidateError = false;
+
+  try {
+    const result = await extractData({
+      extractOptions: params.extractOptions,
+      metadata: params.metadata,
+    });
+    candidate = result.extractedDataArray.at(-1) ?? undefined;
+    if (
+      candidate === undefined ||
+      result.warning?.startsWith("JSON extraction failed:")
+    ) {
+      candidateError = true;
+    }
+  } catch {
+    candidateError = true;
+  }
+
+  const shadowMs = Math.round((performance.now() - startedAt) * 100) / 100;
+  const telemetry = buildOptionalScalarShadowTelemetry({
+    eligibleFields: params.eligibleFields,
+    baseline: params.baseline,
+    candidate,
+    candidateError,
+    shadowMs,
+  });
+  params.logger.info("json_optional_abstention_shadow", telemetry);
+}
+
 export async function performLLMExtract(
   meta: Meta,
   document: Document,
@@ -1267,33 +1348,43 @@ export async function performLLMExtract(
 
   if (jsonFormat) {
     const teamFlags = meta.internalOptions.teamFlags;
-
-    // const originalOptions = meta.options.extract!;
-
-    // let generationOptions = { ...originalOptions }; // Start with original options
+    const abstentionMode = getJsonOptionalAbstentionMode();
+    const preparedAbstention =
+      abstentionMode !== "off"
+        ? prepareOptionalScalarAbstentionSchema(jsonFormat.schema)
+        : null;
+    const enforceAbstention =
+      abstentionMode === "enforce" && preparedAbstention !== null;
 
     const provider = extractionProvider(service.llmProviders);
     const modelSelection = selectModelForSchema(jsonFormat.schema);
     const llmFunctionId =
       meta.internalOptions.llmTelemetry?.functionId ?? "performLLMExtract";
+    const primaryModel = getModel(modelSelection.modelName, provider, {
+      ctx: meta.ctx,
+      teamFlags,
+      feature: "JSON format",
+    });
+    const retryModel = getModel("gpt-4.1-mini", provider, {
+      ctx: meta.ctx,
+      teamFlags,
+      feature: "JSON format",
+    });
+
+    const effectiveOptions: GenerateCompletionsOptions["options"] =
+      enforceAbstention
+        ? buildAbstentionJsonOptions(jsonFormat, preparedAbstention.wireSchema)
+        : jsonFormat;
 
     const generationOptions: GenerateCompletionsOptions = {
       logger: meta.logger.child({
         method: "performLLMExtract/generateCompletions",
       }),
-      options: jsonFormat,
+      options: effectiveOptions,
       markdown: document.markdown,
       previousWarning: document.warning,
-      model: getModel(modelSelection.modelName, provider, {
-        ctx: meta.ctx,
-        teamFlags,
-        feature: "JSON format",
-      }),
-      retryModel: getModel("gpt-4.1-mini", provider, {
-        ctx: meta.ctx,
-        teamFlags,
-        feature: "JSON format",
-      }),
+      model: primaryModel,
+      retryModel,
       costTrackingOptions: {
         costTracking: meta.costTracking,
         metadata: {
@@ -1331,7 +1422,76 @@ export async function performLLMExtract(
     }
 
     // IMPORTANT: here it only get's the last page!!!
-    const extractedData = extractResult.extractedDataArray.at(-1) ?? undefined;
+    const rawExtractedData =
+      extractResult.extractedDataArray.at(-1) ?? undefined;
+    const extractedData = enforceAbstention
+      ? stripSyntheticOptionalScalarNulls(
+          rawExtractedData,
+          preparedAbstention.eligibleFields,
+        )
+      : rawExtractedData;
+
+    const shadowEligible =
+      abstentionMode === "shadow" &&
+      preparedAbstention !== null &&
+      rawExtractedData !== undefined &&
+      typeof rawExtractedData === "object" &&
+      rawExtractedData !== null &&
+      !Array.isArray(rawExtractedData) &&
+      isOptionalScalarAbstentionShadowEligible({
+        options: meta.options,
+        internalOptions: meta.internalOptions,
+        ctx: meta.ctx,
+        isZeroDataRetentionActive: isZeroDataRetentionActive(),
+      });
+
+    if (shadowEligible) {
+      const sampleRatio = getJsonOptionalAbstentionShadowSampleRatio();
+      if (sampleRatio > 0 && Math.random() < sampleRatio) {
+        const shadowGenerationOptions: GenerateCompletionsOptions = {
+          logger: shadowSilentLogger,
+          options: buildAbstentionJsonOptions(
+            jsonFormat,
+            preparedAbstention.wireSchema,
+          ),
+          markdown: document.markdown,
+          previousWarning: undefined,
+          model: primaryModel,
+          retryModel,
+          costTrackingOptions: {
+            costTracking: new CostTracking(),
+            metadata: {
+              module: "scrapeURL",
+              method: "performLLMExtract/optionalAbstentionShadow",
+            },
+          },
+          metadata: {
+            teamId: "",
+            functionId: SHADOW_ABSTENTION_FUNCTION_ID,
+            telemetry: {
+              feature: SHADOW_ABSTENTION_FEATURE,
+            },
+          },
+          zeroDataRetention: false,
+          telemetryRecordInputs: false,
+          telemetryRecordOutputs: false,
+          teamFlags,
+          ctx: meta.ctx,
+          abortSignal: AbortSignal.timeout(SHADOW_ABSTENTION_TIMEOUT_MS),
+        };
+        // Run detached so shadow comparison adds no latency or errors to the response.
+        void runOptionalScalarAbstentionShadow({
+          extractOptions: shadowGenerationOptions,
+          metadata: {
+            teamId: "",
+            functionId: SHADOW_ABSTENTION_FUNCTION_ID,
+          },
+          eligibleFields: preparedAbstention.eligibleFields,
+          baseline: rawExtractedData,
+          logger: meta.logger,
+        }).catch(() => {});
+      }
+    }
 
     // A requested format must never vanish silently: when extraction
     // produced nothing, keep the key (null) and say why in `warning` —
