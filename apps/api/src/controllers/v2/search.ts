@@ -6,7 +6,7 @@ import type {
   RequestWithAuth,
   SearchResponse,
 } from "./types";
-import { getV2RequestSchemas } from "./types";
+import { getV2RequestSchemas, searchRequestSchema } from "./types";
 import type { SearchRequest } from "../../service/request";
 import { v7 as uuidv7 } from "uuid";
 import { contextUsOnly, requestContext } from "../../lib/request-context";
@@ -80,17 +80,37 @@ function readTeamPlanClass(caller: unknown): TeamPlanClass | undefined {
   return parsed.success ? parsed.data.planClass : undefined;
 }
 
-function parseSearchRequestBody(body: unknown): SearchRequest {
+const alexandriaSourceSchema = z.union([
+  z.literal("alexandria"),
+  z.strictObject({ type: z.literal("alexandria") }),
+]);
+
+export function parseSearchRequestBody(body: unknown): SearchRequest {
+  const { search: schema } = getV2RequestSchemas();
   const parsed = jsonRecordSchema.safeParse(body);
   if (!parsed.success) {
-    return getV2RequestSchemas().search.parse(body);
+    return schema.parse(body);
   }
   const {
     objective: _objective,
     clientModel: _clientModel,
     ...rest
   } = parsed.data;
-  return getV2RequestSchemas().search.parse(rest);
+  if (schema === searchRequestSchema) {
+    // Compatibility with CLI and MCP clients that send hosted search options.
+    delete rest.domainTools;
+    delete rest.toolDetail;
+    if (Array.isArray(rest.sources)) {
+      const sources = rest.sources.filter(
+        source => !alexandriaSourceSchema.safeParse(source).success,
+      );
+      // An Alexandria-only request should still fail validation.
+      if (sources.length > 0) {
+        rest.sources = sources;
+      }
+    }
+  }
+  return schema.parse(rest);
 }
 
 export async function searchController(
