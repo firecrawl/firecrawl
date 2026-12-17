@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ddgSearch, formatDdgDateFilter } from "./ddgsearch";
+import { cleanUrl, ddgSearch, formatDdgDateFilter } from "./ddgsearch";
 
 describe("formatDdgDateFilter", () => {
   const fixedNow = new Date("2026-12-16T12:00:00.000Z");
@@ -64,5 +64,92 @@ describe("formatDdgDateFilter", () => {
       tbs: "cdr:1,cd_min:01/01/2999",
     });
     expect(result).toEqual({});
+  });
+});
+
+describe("cleanUrl", () => {
+  it("unwraps a DuckDuckGo redirect whose target contains a literal percent", () => {
+    expect(
+      cleanUrl(
+        "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F100%25off",
+      ),
+    ).toBe("https://example.com/100%off");
+  });
+
+  it("unwraps a DuckDuckGo redirect whose target contains an invalid percent sequence", () => {
+    expect(
+      cleanUrl(
+        "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa%25ZZb",
+      ),
+    ).toBe("https://example.com/a%ZZb");
+  });
+
+  it("percent-decodes uddg once and keeps escapes that belong to the target", () => {
+    expect(
+      cleanUrl(
+        "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fpath%3Fq%3Dhello%2520world",
+      ),
+    ).toBe("https://example.com/path?q=hello%20world");
+    expect(
+      cleanUrl(
+        "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F%3Fnext%3D%252Fhome",
+      ),
+    ).toBe("https://example.com/?next=%2Fhome");
+    expect(
+      cleanUrl(
+        "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fmy%2520file.pdf",
+      ),
+    ).toBe("https://example.com/my%20file.pdf");
+  });
+
+  it("returns a direct href and an empty uddg value unchanged", () => {
+    const direct = "https://example.com/path";
+    expect(cleanUrl(direct)).toBe(direct);
+
+    const directWithPercent = "https://example.com/100%off";
+    expect(cleanUrl(directWithPercent)).toBe(directWithPercent);
+
+    const directWithInvalidEscape = "https://example.com/a%ZZb";
+    expect(cleanUrl(directWithInvalidEscape)).toBe(directWithInvalidEscape);
+
+    const empty = "https://duckduckgo.com/l/?uddg=";
+    expect(cleanUrl(empty)).toBe(empty);
+
+    const emptyWithTracking = "https://duckduckgo.com/l/?uddg=&rut=abc";
+    expect(cleanUrl(emptyWithTracking)).toBe(emptyWithTracking);
+  });
+
+  it("unwraps a protocol-relative DuckDuckGo redirect", () => {
+    expect(
+      cleanUrl(
+        "//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F100%25off",
+      ),
+    ).toBe("https://example.com/100%off");
+    expect(
+      cleanUrl(
+        "//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fpath%3Fq%3Dhello%2520world",
+      ),
+    ).toBe("https://example.com/path?q=hello%20world");
+    expect(
+      cleanUrl("//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa%25ZZb"),
+    ).toBe("https://example.com/a%ZZb");
+  });
+
+  it("cleans a mixed result list without throwing", () => {
+    const hrefs = [
+      "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fok.example%2F",
+      "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F100%25off",
+      "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa%25ZZb",
+      "https://direct.example/page",
+      "//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fpath%3Fq%3Dhello%2520world",
+    ];
+
+    expect(hrefs.map(cleanUrl)).toEqual([
+      "https://ok.example/",
+      "https://example.com/100%off",
+      "https://example.com/a%ZZb",
+      "https://direct.example/page",
+      "https://example.com/path?q=hello%20world",
+    ]);
   });
 });
