@@ -495,6 +495,11 @@ describe("isOptionalScalarAbstentionShadowEligible", () => {
       { safeModeConfig: { lockdown: true } },
       { signedContract: true },
       { enterprisePilot: { startDate: "2026-01-01" } },
+      {
+        organizationDataSourceAccess: {
+          sourceA: { status: "enabled", termsKey: "v1" },
+        },
+      },
       { dataRetentionDays: 7 },
       { allowedSubprocessors: ["openai"] },
       { processingRestricted: true },
@@ -579,6 +584,49 @@ describe("isOptionalScalarAbstentionShadowEligible", () => {
         isZeroDataRetentionActive: false,
       }),
     ).toBe(true);
+
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        internalOptions: {
+          zeroDataRetention: false,
+          orgId: "org-1",
+          teamFlags: { organizationDataSourceAccess: {} },
+        },
+        ctx: { teamId: "team-1", zeroDataRetention: false },
+        isZeroDataRetentionActive: false,
+      }),
+    ).toBe(true);
+
+    const ctxWithSnakePlanClass = {
+      teamId: "team-1",
+      zeroDataRetention: false,
+      plan_class: "contract",
+    };
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        internalOptions: {
+          zeroDataRetention: false,
+          orgId: "org-1",
+          teamFlags: null,
+        },
+        ctx: ctxWithSnakePlanClass,
+        isZeroDataRetentionActive: false,
+      }),
+    ).toBe(false);
+
+    const internalOptionsWithSnakePlanClass = {
+      zeroDataRetention: false,
+      orgId: "org-1",
+      teamFlags: null,
+      plan_class: "contract",
+    };
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        internalOptions: internalOptionsWithSnakePlanClass,
+        ctx: { teamId: "team-1", zeroDataRetention: false },
+        isZeroDataRetentionActive: false,
+      }),
+    ).toBe(false);
   });
 
   it("fails closed when teamFlags is unsnapshotted for an org or DB-authenticated request", () => {

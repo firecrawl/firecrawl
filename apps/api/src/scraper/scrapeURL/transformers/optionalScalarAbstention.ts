@@ -90,6 +90,7 @@ const runtimeTeamFlagsSchema = z.object({
     .optional(),
   signedContract: z.boolean().optional(),
   enterprisePilot: z.unknown().optional(),
+  organizationDataSourceAccess: z.unknown().optional(),
   dataRetentionDays: z.unknown().optional(),
   allowedSubprocessors: z.unknown().optional(),
 });
@@ -99,12 +100,18 @@ const runtimeOptionsSchema = z.object({
   safeMode: z.unknown().optional(),
 });
 
+const runtimePlanClassContainerSchema = z.object({
+  plan_class: z.unknown().optional(),
+});
+
+// Reads runtime fields added by declaration-merged RequestContext extensions (see service/request-context.ts).
 const runtimeCtxSchema = z.object({
   zeroDataRetention: z.boolean().optional(),
   lockdown: z.boolean().optional(),
   usOnly: z.boolean().optional(),
   dataPolicy: z.unknown().optional(),
   flags: z.unknown().optional(),
+  plan_class: z.unknown().optional(),
   policy: z
     .object({
       safeMode: z.unknown().optional(),
@@ -117,6 +124,20 @@ const runtimeCtxSchema = z.object({
 
 function hasNonNullValue(value: unknown): boolean {
   return value !== undefined && value !== null;
+}
+
+function isDisallowedPlanClass(value: unknown): boolean {
+  return hasNonNullValue(value) && value !== "free" && value !== "self_serve";
+}
+
+function hasDataSourceAccessTerms(value: unknown): boolean {
+  if (value === undefined || value === null) {
+    return false;
+  }
+  if (typeof value === "object" && !Array.isArray(value)) {
+    return Object.keys(value).length > 0;
+  }
+  return true;
 }
 
 function isRestrictedDataPolicy(dataPolicy: unknown): boolean {
@@ -180,6 +201,7 @@ function isRestrictedTeamFlags(flags: unknown): boolean {
     f.safeModeConfig?.lockdown === true ||
     f.signedContract === true ||
     hasNonNullValue(f.enterprisePilot) ||
+    hasDataSourceAccessTerms(f.organizationDataSourceAccess) ||
     hasNonNullValue(f.dataRetentionDays) ||
     hasNonNullValue(f.allowedSubprocessors)
   );
@@ -223,6 +245,15 @@ export function isOptionalScalarAbstentionShadowEligible(
     }
   }
 
+  const parsedInternalPlanClass =
+    runtimePlanClassContainerSchema.safeParse(internalOptions);
+  if (
+    parsedInternalPlanClass.success &&
+    isDisallowedPlanClass(parsedInternalPlanClass.data.plan_class)
+  ) {
+    return false;
+  }
+
   let runtimeCtxFlags: unknown = undefined;
   let runtimePolicyFlags: unknown = undefined;
   if (hasNonNullValue(ctx)) {
@@ -235,19 +266,15 @@ export function isOptionalScalarAbstentionShadowEligible(
       parsed.zeroDataRetention === true ||
       parsed.lockdown === true ||
       parsed.usOnly === true ||
+      isDisallowedPlanClass(parsed.plan_class) ||
       isRestrictedDataPolicy(parsed.dataPolicy)
     ) {
       return false;
     }
     if (parsed.policy !== undefined && parsed.policy !== null) {
-      if (hasNonNullValue(parsed.policy.safeMode)) {
-        return false;
-      }
-      const planClass = parsed.policy.planClass;
       if (
-        hasNonNullValue(planClass) &&
-        planClass !== "free" &&
-        planClass !== "self_serve"
+        hasNonNullValue(parsed.policy.safeMode) ||
+        isDisallowedPlanClass(parsed.policy.planClass)
       ) {
         return false;
       }
