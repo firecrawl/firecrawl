@@ -26,6 +26,17 @@ describe("performCosineSimilarity", () => {
       "https://x.com/日本語",
     );
   });
+
+  it("matches accented words in either Unicode form", () => {
+    const urls = ["https://x.com/a", "https://x.com/caf\u00e9"];
+    expect(performCosineSimilarity(urls, "cafe\u0301")[0]).toBe(urls[1]);
+  });
+
+  it("keeps combining marks when lowercasing", () => {
+    // "\u0130" lowercases to "i" plus a combining dot, which must not match a bare "i"
+    const urls = ["https://x.com/iiii", "https://x.com/i\u0307"];
+    expect(performCosineSimilarity(urls, "\u0130")[0]).toBe(urls[1]);
+  });
 });
 
 describe("performCosineSimilarityV2", () => {
