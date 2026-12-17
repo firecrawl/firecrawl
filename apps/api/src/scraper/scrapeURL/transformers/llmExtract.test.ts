@@ -38,7 +38,6 @@ import {
   scrapeOptions,
 } from "../../../controllers/v2/types";
 import { CostTracking } from "../../../lib/cost-tracking";
-import { OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION } from "./optionalScalarAbstention";
 import { AbortManager } from "../lib/abortManager";
 import { createService, replaceService } from "../../../service/service";
 
@@ -553,6 +552,7 @@ describe("performLLMExtract optional-scalar abstention", () => {
     properties: {
       name: { type: "string" },
       price: { type: "number" },
+      subtitle: { type: "string" },
       inStock: { type: "boolean" },
       declaredNullable: { type: ["string", "null"] },
       status: { type: "string", enum: ["active", "archived"] },
@@ -630,13 +630,14 @@ describe("performLLMExtract optional-scalar abstention", () => {
     },
   );
 
-  it("widens optional non-nullable scalars on the wire, adds abstention instruction, and strips only synthetic nulls in enforce mode", async () => {
+  it("widens eligible optional non-nullable scalars on the wire without adding a system prompt and strips only synthetic nulls in enforce mode", async () => {
     process.env.JSON_OPTIONAL_ABSTENTION_MODE = "enforce";
     vi.mocked(extractData).mockResolvedValueOnce({
       extractedDataArray: [
         {
           name: "Widget",
           price: null,
+          subtitle: "Edition 1",
           inStock: false,
           declaredNullable: null,
           status: "archived",
@@ -654,15 +655,14 @@ describe("performLLMExtract optional-scalar abstention", () => {
     expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
     const args = extractDataArgs();
     expect(args.extractOptions.options.prompt).toBe("Extract main item");
-    expect(args.extractOptions.options.systemPrompt).toBe(
-      OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION,
-    );
+    expect(args.extractOptions.options.systemPrompt).toBeUndefined();
     expect(args.extractOptions.options.schema).toEqual({
       type: "object",
       properties: {
         name: { type: "string" },
         price: { type: ["number", "null"] },
-        inStock: { type: ["boolean", "null"] },
+        subtitle: { type: ["string", "null"] },
+        inStock: { type: "boolean" },
         declaredNullable: { type: ["string", "null"] },
         status: { type: "string", enum: ["active", "archived"] },
         tags: { type: "array", items: { type: "string" } },
@@ -671,6 +671,7 @@ describe("performLLMExtract optional-scalar abstention", () => {
     });
     expect(result.json).toEqual({
       name: "Widget",
+      subtitle: "Edition 1",
       inStock: false,
       declaredNullable: null,
       status: "archived",
@@ -736,6 +737,7 @@ describe("performLLMExtract optional-scalar abstention", () => {
             {
               name: "Secret Widget",
               price: 0,
+              subtitle: "Edition 1",
               inStock: false,
               declaredNullable: null,
               status: "archived",
@@ -757,6 +759,7 @@ describe("performLLMExtract optional-scalar abstention", () => {
             {
               name: "Secret Widget",
               price: null,
+              subtitle: "Edition 1",
               inStock: false,
               declaredNullable: null,
               status: "archived",
@@ -776,6 +779,7 @@ describe("performLLMExtract optional-scalar abstention", () => {
     expect(result.json).toEqual({
       name: "Secret Widget",
       price: 0,
+      subtitle: "Edition 1",
       inStock: false,
       declaredNullable: null,
       status: "archived",
@@ -811,6 +815,7 @@ describe("performLLMExtract optional-scalar abstention", () => {
       functionId: "optionalAbstentionShadow",
       telemetry: { feature: "optional_abstention_shadow" },
     });
+    expect(shadowCallArgs?.extractOptions.options.systemPrompt).toBeUndefined();
     expect(shadowCallArgs?.extractOptions.telemetryRecordInputs).toBe(false);
     expect(shadowCallArgs?.extractOptions.telemetryRecordOutputs).toBe(false);
 
@@ -831,7 +836,9 @@ describe("performLLMExtract optional-scalar abstention", () => {
     const infoSpy = vi.spyOn(testLogger, "info");
     vi.mocked(extractData)
       .mockResolvedValueOnce({
-        extractedDataArray: [{ name: "Widget", price: 0, inStock: true }],
+        extractedDataArray: [
+          { name: "Widget", price: 0, subtitle: "Edition 1", inStock: true },
+        ],
         warning: undefined,
       })
       .mockRejectedValueOnce(new Error("candidate upstream timeout"));
@@ -841,7 +848,12 @@ describe("performLLMExtract optional-scalar abstention", () => {
       makeDocument("# Widget"),
     );
 
-    expect(result.json).toEqual({ name: "Widget", price: 0, inStock: true });
+    expect(result.json).toEqual({
+      name: "Widget",
+      price: 0,
+      subtitle: "Edition 1",
+      inStock: true,
+    });
     expect(result.warning).toBeUndefined();
 
     await vi.waitFor(() => {

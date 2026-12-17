@@ -52,7 +52,6 @@ import {
   isOptionalScalarAbstentionShadowEligible,
   prepareOptionalScalarAbstentionSchema,
   stripSyntheticOptionalScalarNulls,
-  withAbstentionSystemPrompt,
 } from "./optionalScalarAbstention";
 
 export type ModelPriceEntry = {
@@ -1286,14 +1285,10 @@ function buildAbstentionJsonOptions(
   jsonFormat: JsonFormatWithOptions,
   wireSchema: JsonObject,
 ): GenerateCompletionsOptions["options"] {
-  const options: GenerateCompletionsOptions["options"] = {
+  return {
+    ...jsonFormat,
     schema: wireSchema,
-    systemPrompt: withAbstentionSystemPrompt(undefined),
   };
-  if (jsonFormat.prompt !== undefined) {
-    options.prompt = jsonFormat.prompt;
-  }
-  return options;
 }
 
 async function runOptionalScalarAbstentionShadow(params: {

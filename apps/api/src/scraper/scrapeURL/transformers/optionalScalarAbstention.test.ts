@@ -6,10 +6,8 @@ import {
   getJsonOptionalAbstentionMode,
   getJsonOptionalAbstentionShadowSampleRatio,
   isOptionalScalarAbstentionShadowEligible,
-  OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION,
   prepareOptionalScalarAbstentionSchema,
   stripSyntheticOptionalScalarNulls,
-  withAbstentionSystemPrompt,
 } from "./optionalScalarAbstention";
 
 describe("getJsonOptionalAbstentionMode", () => {
@@ -115,7 +113,6 @@ describe("prepareOptionalScalarAbstentionSchema", () => {
     expect(prepared?.eligibleFields).toEqual([
       "price",
       "quantity",
-      "inStock",
       "subtitle",
       "mixedScalar",
     ]);
@@ -125,7 +122,7 @@ describe("prepareOptionalScalarAbstentionSchema", () => {
         name: { type: "string" },
         price: { type: ["number", "null"], description: "Current offer price" },
         quantity: { type: ["integer", "null"] },
-        inStock: { type: ["boolean", "null"] },
+        inStock: { type: "boolean" },
         subtitle: { type: ["string", "null"] },
         mixedScalar: { type: ["string", "number", "null"] },
         declaredNullable: { type: ["number", "null"] },
@@ -258,16 +255,19 @@ describe("prepareOptionalScalarAbstentionSchema", () => {
 
     expect(prepared?.eligibleFields).toEqual(["pronunciation"]);
   });
-});
 
-describe("withAbstentionSystemPrompt", () => {
-  it("returns the abstention instruction or appends it to an existing system prompt", () => {
-    expect(withAbstentionSystemPrompt(undefined)).toBe(
-      OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION,
-    );
-    expect(withAbstentionSystemPrompt("Base rule.")).toBe(
-      `Base rule.\n\n${OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION}`,
-    );
+  it("returns null when the only optional scalars are booleans or mixed types containing boolean", () => {
+    expect(
+      prepareOptionalScalarAbstentionSchema({
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          inStock: { type: "boolean" },
+          flagOrText: { type: ["boolean", "string"] },
+        },
+        required: ["name"],
+      }),
+    ).toBeNull();
   });
 });
 
@@ -289,7 +289,6 @@ describe("stripSyntheticOptionalScalarNulls", () => {
     const stripped = stripSyntheticOptionalScalarNulls(raw, [
       "price",
       "discount",
-      "inStock",
       "subtitle",
     ]);
 
@@ -330,7 +329,7 @@ describe("stripSyntheticOptionalScalarNulls", () => {
 describe("buildOptionalScalarShadowTelemetry", () => {
   it("computes shape-only counts including baseline zeros that became null", () => {
     const telemetry = buildOptionalScalarShadowTelemetry({
-      eligibleFields: ["price", "shipping", "subtitle", "inStock"],
+      eligibleFields: ["price", "shipping", "subtitle"],
       baseline: {
         name: "Widget",
         price: 0,
@@ -352,8 +351,8 @@ describe("buildOptionalScalarShadowTelemetry", () => {
     expect(telemetry).toEqual({
       canonicalLog: "json_optional_abstention_shadow",
       mode: "shadow",
-      eligibleOptionalScalars: 4,
-      baselineFilled: 4,
+      eligibleOptionalScalars: 3,
+      baselineFilled: 3,
       candidateOmittedNulls: 2,
       baselineZerosBecameNull: 1,
       candidateError: false,

@@ -12,15 +12,7 @@ export type JsonOptionalAbstentionMode = "off" | "shadow" | "enforce";
 
 export const DEFAULT_JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO = 0.01;
 
-export const OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION =
-  "For nullable optional fields, if the requested fact is not stated in the source content or the page is an access-denied or error page, return null rather than guessing 0, an empty string, or a value from a different item. Preserve genuine 0, false, and explicitly stated values.";
-
-const ELIGIBLE_SCALAR_TYPES = new Set([
-  "string",
-  "number",
-  "integer",
-  "boolean",
-]);
+const ELIGIBLE_SCALAR_TYPES = new Set(["string", "number", "integer"]);
 
 export interface PreparedOptionalScalarSchema {
   wireSchema: JsonObject;
@@ -567,15 +559,6 @@ export function prepareOptionalScalarAbstentionSchema(
     },
     eligibleFields,
   };
-}
-
-export function withAbstentionSystemPrompt(
-  existingSystemPrompt: string | undefined,
-): string {
-  if (existingSystemPrompt && existingSystemPrompt.trim().length > 0) {
-    return `${existingSystemPrompt}\n\n${OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION}`;
-  }
-  return OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION;
 }
 
 /**
