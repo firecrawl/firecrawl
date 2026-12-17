@@ -715,6 +715,12 @@ describe("performLLMExtract optional-scalar abstention", () => {
       url: "https://secret-shop.example/private-item",
       prompt: "secret user prompt",
       logger: testLogger,
+      internalOptions: {
+        llmTelemetry: {
+          functionId: "monitor/searchJudge",
+          metadata: { feature: "monitor_search_judge" },
+        },
+      },
     });
 
     vi.mocked(extractData)
@@ -792,6 +798,22 @@ describe("performLLMExtract optional-scalar abstention", () => {
       });
     });
 
+    // Shadow LLM telemetry must be isolated from customer team/job/feature attribution and content export.
+    const shadowCallArgs = vi.mocked(extractData).mock.calls[1]?.[0];
+    expect(shadowCallArgs).toBeDefined();
+    expect(shadowCallArgs?.scrapeId).toBeUndefined();
+    expect(shadowCallArgs?.metadata).toEqual({
+      teamId: "",
+      functionId: "optionalAbstentionShadow",
+    });
+    expect(shadowCallArgs?.extractOptions.metadata).toEqual({
+      teamId: "",
+      functionId: "optionalAbstentionShadow",
+      telemetry: { feature: "optional_abstention_shadow" },
+    });
+    expect(shadowCallArgs?.extractOptions.telemetryRecordInputs).toBe(false);
+    expect(shadowCallArgs?.extractOptions.telemetryRecordOutputs).toBe(false);
+
     // Telemetry must be shape-only with no URL, prompt, schema, page text, or values.
     const serialized = JSON.stringify(infoSpy.mock.calls);
     expect(serialized).not.toContain("secret-shop.example");
@@ -864,6 +886,48 @@ describe("performLLMExtract optional-scalar abstention", () => {
         type: "object",
         properties: { name: { type: "string" } },
         required: ["name"],
+      }),
+      makeDocument("# Widget"),
+    );
+    expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
+
+    // Restricted teamFlags (forced ZDR, DPA/training restrictions) even when zeroDataRetention is false
+    for (const restrictedFlags of [
+      { scrapeZDR: "forced" as const },
+      { dpaRestricted: true },
+      { trainingRestricted: true },
+      { safeMode: true },
+    ]) {
+      vi.mocked(extractData).mockClear();
+      vi.mocked(extractData).mockResolvedValueOnce({
+        extractedDataArray: [{ name: "Widget", price: 0 }],
+        warning: undefined,
+      });
+      await performLLMExtract(
+        makeSchemaMeta(productSchema, {
+          internalOptions: {
+            zeroDataRetention: false,
+            orgId: "org-1",
+            teamFlags: restrictedFlags,
+          },
+        }),
+        makeDocument("# Widget"),
+      );
+      expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
+    }
+
+    // Fail closed when orgId is set without snapshotted teamFlags
+    vi.mocked(extractData).mockClear();
+    vi.mocked(extractData).mockResolvedValueOnce({
+      extractedDataArray: [{ name: "Widget", price: 0 }],
+      warning: undefined,
+    });
+    await performLLMExtract(
+      makeSchemaMeta(productSchema, {
+        internalOptions: {
+          zeroDataRetention: false,
+          orgId: "org-1",
+        },
       }),
       makeDocument("# Widget"),
     );

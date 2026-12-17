@@ -49,6 +49,7 @@ import {
   buildOptionalScalarShadowTelemetry,
   getJsonOptionalAbstentionMode,
   getJsonOptionalAbstentionShadowSampleRatio,
+  isOptionalScalarAbstentionShadowEligible,
   prepareOptionalScalarAbstentionSchema,
   stripSyntheticOptionalScalarNulls,
   withAbstentionSystemPrompt,
@@ -610,6 +611,10 @@ export type GenerateCompletionsOptions = {
    * cannot export prompts.
    */
   zeroDataRetention?: boolean;
+  /** Controls whether AI SDK telemetry spans record prompt inputs. */
+  telemetryRecordInputs?: boolean;
+  /** Controls whether AI SDK telemetry spans record model outputs. */
+  telemetryRecordOutputs?: boolean;
   /** Routes the default models of a US-only team to US endpoints. */
   teamFlags?: TeamFlags | null;
   /** Optional abort signal to cancel in-flight LLM calls on scrape timeout/cancel. */
@@ -636,7 +641,11 @@ function telemetryMetadata(
   const entries = new Map<string, string>(
     Object.entries(metadata.telemetry ?? {}),
   );
-  entries.set("teamId", metadata.teamId);
+  if (metadata.teamId) {
+    entries.set("teamId", metadata.teamId);
+  } else {
+    entries.delete("teamId");
+  }
   if (metadata.extractId) {
     entries.set("langfuseTraceId", "extract:" + metadata.extractId);
     entries.set("extractId", metadata.extractId);
@@ -682,6 +691,8 @@ export async function generateCompletions({
   }),
   costTrackingOptions,
   zeroDataRetention: zeroDataRetentionOption,
+  telemetryRecordInputs,
+  telemetryRecordOutputs,
   abortSignal,
 }: GenerateCompletionsOptions): Promise<{
   extract: unknown;
@@ -692,6 +703,19 @@ export async function generateCompletions({
 }> {
   const zeroDataRetention =
     zeroDataRetentionOption === true || isZeroDataRetentionActive();
+  const buildTelemetry = (functionId?: string) =>
+    aiTelemetry({
+      isEnabled: !zeroDataRetention,
+      ...(telemetryRecordInputs !== undefined && {
+        recordInputs: telemetryRecordInputs,
+      }),
+      ...(telemetryRecordOutputs !== undefined && {
+        recordOutputs: telemetryRecordOutputs,
+      }),
+      functionId,
+      metadata: telemetryMetadata(metadata),
+    });
+  const googleTeamIdLabel = metadata.teamId || "unspecified";
   let extract: unknown;
   let warning: string | undefined;
   let currentModel = model;
@@ -736,7 +760,7 @@ export async function generateCompletions({
             },
             google: {
               labels: {
-                teamId: metadata.teamId,
+                teamId: googleTeamIdLabel,
                 functionId: metadata.functionId ?? "unspecified",
                 extractId: metadata.extractId ?? "unspecified",
                 scrapeId: metadata.scrapeId ?? "unspecified",
@@ -748,13 +772,11 @@ export async function generateCompletions({
               strictJsonSchema: true,
             },
           },
-          telemetry: aiTelemetry({
-            isEnabled: !zeroDataRetention,
-            functionId: metadata.functionId
+          telemetry: buildTelemetry(
+            metadata.functionId
               ? metadata.functionId + "/generateText"
               : "generateText",
-            metadata: telemetryMetadata(metadata),
-          }),
+          ),
         };
         if (abortSignal) {
           generateTextConfig.abortSignal = abortSignal;
@@ -820,7 +842,7 @@ export async function generateCompletions({
                 },
                 google: {
                   labels: {
-                    teamId: metadata.teamId,
+                    teamId: googleTeamIdLabel,
                     functionId: metadata.functionId ?? "unspecified",
                     extractId: metadata.extractId ?? "unspecified",
                     scrapeId: metadata.scrapeId ?? "unspecified",
@@ -832,13 +854,11 @@ export async function generateCompletions({
                   strictJsonSchema: true,
                 },
               },
-              telemetry: aiTelemetry({
-                isEnabled: !zeroDataRetention,
-                functionId: metadata.functionId
+              telemetry: buildTelemetry(
+                metadata.functionId
                   ? metadata.functionId + "/generateText"
                   : "generateText",
-                metadata: telemetryMetadata(metadata),
-              }),
+              ),
             };
             if (abortSignal) {
               fallbackConfig.abortSignal = abortSignal;
@@ -977,7 +997,7 @@ export async function generateCompletions({
             },
             google: {
               labels: {
-                teamId: metadata.teamId,
+                teamId: googleTeamIdLabel,
                 functionId: metadata.functionId ?? "unspecified",
                 extractId: metadata.extractId ?? "unspecified",
                 scrapeId: metadata.scrapeId ?? "unspecified",
@@ -989,13 +1009,11 @@ export async function generateCompletions({
               strictJsonSchema: true,
             },
           },
-          telemetry: aiTelemetry({
-            isEnabled: !zeroDataRetention,
-            functionId: metadata.functionId
+          telemetry: buildTelemetry(
+            metadata.functionId
               ? metadata.functionId + "/repairText"
               : "repairText",
-            metadata: telemetryMetadata(metadata),
-          }),
+          ),
         };
         if (abortSignal) {
           repairConfig.abortSignal = abortSignal;
@@ -1036,7 +1054,7 @@ export async function generateCompletions({
           ...providerOptions?.vertex,
           labels: {
             ...providerOptions?.vertex?.labels,
-            teamId: metadata.teamId,
+            teamId: googleTeamIdLabel,
             functionId: metadata.functionId ?? "unspecified",
             extractId: metadata.extractId ?? "unspecified",
             scrapeId: metadata.scrapeId ?? "unspecified",
@@ -1055,11 +1073,7 @@ export async function generateCompletions({
       providerOptions: resolvedProviderOptions,
       system: options.systemPrompt,
       experimental_repairText: repairText,
-      telemetry: aiTelemetry({
-        isEnabled: !zeroDataRetention,
-        functionId: metadata.functionId,
-        metadata: telemetryMetadata(metadata),
-      }),
+      telemetry: buildTelemetry(metadata.functionId),
     };
     if (abortSignal) {
       baseConfig.abortSignal = abortSignal;
@@ -1264,6 +1278,8 @@ export async function generateCompletions({
 }
 
 const SHADOW_ABSTENTION_TIMEOUT_MS = 30_000;
+const SHADOW_ABSTENTION_FUNCTION_ID = "optionalAbstentionShadow";
+const SHADOW_ABSTENTION_FEATURE = "optional_abstention_shadow";
 const shadowSilentLogger = createLogger({ silent: true });
 
 function buildAbstentionJsonOptions(
@@ -1282,7 +1298,6 @@ function buildAbstentionJsonOptions(
 
 async function runOptionalScalarAbstentionShadow(params: {
   extractOptions: GenerateCompletionsOptions;
-  scrapeId: string;
   metadata: { teamId: string; functionId: string };
   eligibleFields: ReadonlyArray<string>;
   baseline: StrictJsonValue;
@@ -1295,7 +1310,6 @@ async function runOptionalScalarAbstentionShadow(params: {
   try {
     const result = await extractData({
       extractOptions: params.extractOptions,
-      scrapeId: params.scrapeId,
       metadata: params.metadata,
     });
     candidate = result.extractedDataArray.at(-1) ?? undefined;
@@ -1422,23 +1436,23 @@ export async function performLLMExtract(
         )
       : rawExtractedData;
 
-    const isZdr =
-      meta.internalOptions.zeroDataRetention === true ||
-      meta.ctx?.zeroDataRetention === true ||
-      isZeroDataRetentionActive();
-
-    if (
+    const shadowEligible =
       abstentionMode === "shadow" &&
-      !isZdr &&
       preparedAbstention !== null &&
       rawExtractedData !== undefined &&
       typeof rawExtractedData === "object" &&
       rawExtractedData !== null &&
-      !Array.isArray(rawExtractedData)
-    ) {
+      !Array.isArray(rawExtractedData) &&
+      isOptionalScalarAbstentionShadowEligible({
+        options: meta.options,
+        internalOptions: meta.internalOptions,
+        ctx: meta.ctx,
+        isZeroDataRetentionActive: isZeroDataRetentionActive(),
+      });
+
+    if (shadowEligible) {
       const sampleRatio = getJsonOptionalAbstentionShadowSampleRatio();
       if (sampleRatio > 0 && Math.random() < sampleRatio) {
-        const shadowFunctionId = `${llmFunctionId}/optionalAbstentionShadow`;
         const shadowGenerationOptions: GenerateCompletionsOptions = {
           logger: shadowSilentLogger,
           options: buildAbstentionJsonOptions(
@@ -1457,12 +1471,15 @@ export async function performLLMExtract(
             },
           },
           metadata: {
-            teamId: meta.internalOptions.teamId,
-            functionId: shadowFunctionId,
-            scrapeId: meta.id,
-            telemetry: meta.internalOptions.llmTelemetry?.metadata,
+            teamId: "",
+            functionId: SHADOW_ABSTENTION_FUNCTION_ID,
+            telemetry: {
+              feature: SHADOW_ABSTENTION_FEATURE,
+            },
           },
           zeroDataRetention: false,
+          telemetryRecordInputs: false,
+          telemetryRecordOutputs: false,
           teamFlags,
           ctx: meta.ctx,
           abortSignal: AbortSignal.timeout(SHADOW_ABSTENTION_TIMEOUT_MS),
@@ -1470,10 +1487,9 @@ export async function performLLMExtract(
         // Run detached so shadow comparison adds no latency or errors to the response.
         void runOptionalScalarAbstentionShadow({
           extractOptions: shadowGenerationOptions,
-          scrapeId: meta.id,
           metadata: {
-            teamId: meta.internalOptions.teamId,
-            functionId: shadowFunctionId,
+            teamId: "",
+            functionId: SHADOW_ABSTENTION_FUNCTION_ID,
           },
           eligibleFields: preparedAbstention.eligibleFields,
           baseline: rawExtractedData,

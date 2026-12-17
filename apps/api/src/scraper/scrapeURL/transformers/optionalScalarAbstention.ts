@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { TeamFlags } from "../../../controllers/v2/types";
+import type { RequestContext } from "../../../service/request-context";
 import { jsonRecordSchema } from "../../../lib/json-types";
 import type {
   JsonObject,
@@ -34,6 +36,245 @@ export interface OptionalScalarShadowTelemetry {
   baselineZerosBecameNull: number;
   candidateError: boolean;
   shadowMs: number;
+}
+
+export interface OptionalScalarShadowEligibilityInput {
+  options?: unknown;
+  internalOptions: {
+    zeroDataRetention?: boolean;
+    safeMode?: unknown;
+    teamFlags?: TeamFlags | null;
+    orgId: string | null;
+  };
+  ctx?: RequestContext;
+  isZeroDataRetentionActive: boolean;
+}
+
+const runtimeRetentionSchema = z.object({
+  lockdown: z.boolean().optional(),
+  scrape: z.string().optional(),
+  search: z.string().optional(),
+  alexandria: z.string().optional(),
+});
+
+const runtimeDataPolicySchema = z.object({
+  region: z.string().optional(),
+  allowedVendors: z.unknown().optional(),
+  allowedSubprocessors: z.unknown().optional(),
+  dpaRestricted: z.boolean().optional(),
+  trainingRestricted: z.boolean().optional(),
+  processingRestricted: z.boolean().optional(),
+  reservedCapacity: z.boolean().optional(),
+  safeMode: z.boolean().optional(),
+  dataRetentionDays: z.unknown().optional(),
+  retention: runtimeRetentionSchema.nullable().optional(),
+});
+
+const runtimeTeamFlagsSchema = z.object({
+  forceZDR: z.boolean().optional(),
+  allowZDR: z.boolean().optional(),
+  scrapeZDR: z.string().optional(),
+  searchZDR: z.string().optional(),
+  alexandriaZDR: z.string().optional(),
+  dpaRestricted: z.boolean().optional(),
+  trainingRestricted: z.boolean().optional(),
+  processingRestricted: z.boolean().optional(),
+  usOnly: z.boolean().optional(),
+  reservedCapacity: z.boolean().optional(),
+  safeMode: z.boolean().optional(),
+  safeModeConfig: z
+    .object({
+      lockdown: z.boolean().optional(),
+    })
+    .nullable()
+    .optional(),
+  signedContract: z.boolean().optional(),
+  enterprisePilot: z.unknown().optional(),
+  dataRetentionDays: z.unknown().optional(),
+  allowedSubprocessors: z.unknown().optional(),
+});
+
+const runtimeOptionsSchema = z.object({
+  lockdown: z.boolean().optional(),
+  safeMode: z.unknown().optional(),
+});
+
+const runtimeCtxSchema = z.object({
+  zeroDataRetention: z.boolean().optional(),
+  lockdown: z.boolean().optional(),
+  usOnly: z.boolean().optional(),
+  dataPolicy: z.unknown().optional(),
+  flags: z.unknown().optional(),
+  policy: z
+    .object({
+      safeMode: z.unknown().optional(),
+      flags: z.unknown().optional(),
+      planClass: z.unknown().optional(),
+    })
+    .nullable()
+    .optional(),
+});
+
+function hasNonNullValue(value: unknown): boolean {
+  return value !== undefined && value !== null;
+}
+
+function isRestrictedDataPolicy(dataPolicy: unknown): boolean {
+  if (!hasNonNullValue(dataPolicy)) {
+    return false;
+  }
+  const parsed = runtimeDataPolicySchema.safeParse(dataPolicy);
+  if (!parsed.success) {
+    return true;
+  }
+  const policy = parsed.data;
+  if (
+    policy.dpaRestricted === true ||
+    policy.trainingRestricted === true ||
+    policy.processingRestricted === true ||
+    policy.reservedCapacity === true ||
+    policy.safeMode === true ||
+    hasNonNullValue(policy.dataRetentionDays) ||
+    hasNonNullValue(policy.allowedVendors) ||
+    hasNonNullValue(policy.allowedSubprocessors) ||
+    (policy.region !== undefined && policy.region !== "any")
+  ) {
+    return true;
+  }
+  const retention = policy.retention;
+  if (retention !== undefined && retention !== null) {
+    if (
+      retention.lockdown === true ||
+      (retention.scrape !== undefined && retention.scrape !== "disabled") ||
+      (retention.search !== undefined && retention.search !== "disabled") ||
+      (retention.alexandria !== undefined &&
+        retention.alexandria !== "disabled")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isRestrictedTeamFlags(flags: unknown): boolean {
+  if (!hasNonNullValue(flags)) {
+    return false;
+  }
+  const parsed = runtimeTeamFlagsSchema.safeParse(flags);
+  if (!parsed.success) {
+    return true;
+  }
+  const f = parsed.data;
+  return (
+    f.forceZDR === true ||
+    f.allowZDR === true ||
+    (f.scrapeZDR !== undefined && f.scrapeZDR !== "disabled") ||
+    (f.searchZDR !== undefined && f.searchZDR !== "disabled") ||
+    (f.alexandriaZDR !== undefined && f.alexandriaZDR !== "disabled") ||
+    f.dpaRestricted === true ||
+    f.trainingRestricted === true ||
+    f.processingRestricted === true ||
+    f.usOnly === true ||
+    f.reservedCapacity === true ||
+    f.safeMode === true ||
+    f.safeModeConfig?.lockdown === true ||
+    f.signedContract === true ||
+    hasNonNullValue(f.enterprisePilot) ||
+    hasNonNullValue(f.dataRetentionDays) ||
+    hasNonNullValue(f.allowedSubprocessors)
+  );
+}
+
+/**
+ * Fail-closed eligibility gate for detached optional-scalar shadow calls.
+ * Blocks ZDR, Safe Mode/lockdown, restricted data policies, negotiated terms,
+ * and unresolved org/DB-authenticated requests where team flags were omitted.
+ */
+export function isOptionalScalarAbstentionShadowEligible(
+  input: OptionalScalarShadowEligibilityInput,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const { options, internalOptions, ctx, isZeroDataRetentionActive } = input;
+  if (
+    isZeroDataRetentionActive ||
+    internalOptions.zeroDataRetention === true ||
+    ctx?.zeroDataRetention === true ||
+    ctx?.lockdown === true ||
+    ctx?.usOnly === true ||
+    (internalOptions.safeMode !== undefined &&
+      internalOptions.safeMode !== null &&
+      internalOptions.safeMode !== false)
+  ) {
+    return false;
+  }
+
+  if (hasNonNullValue(options)) {
+    const parsedOptions = runtimeOptionsSchema.safeParse(options);
+    if (!parsedOptions.success) {
+      return false;
+    }
+    if (
+      parsedOptions.data.lockdown === true ||
+      (parsedOptions.data.safeMode !== undefined &&
+        parsedOptions.data.safeMode !== null &&
+        parsedOptions.data.safeMode !== false)
+    ) {
+      return false;
+    }
+  }
+
+  let runtimeCtxFlags: unknown = undefined;
+  let runtimePolicyFlags: unknown = undefined;
+  if (hasNonNullValue(ctx)) {
+    const parsedCtx = runtimeCtxSchema.safeParse(ctx);
+    if (!parsedCtx.success) {
+      return false;
+    }
+    const parsed = parsedCtx.data;
+    if (
+      parsed.zeroDataRetention === true ||
+      parsed.lockdown === true ||
+      parsed.usOnly === true ||
+      isRestrictedDataPolicy(parsed.dataPolicy)
+    ) {
+      return false;
+    }
+    if (parsed.policy !== undefined && parsed.policy !== null) {
+      if (hasNonNullValue(parsed.policy.safeMode)) {
+        return false;
+      }
+      const planClass = parsed.policy.planClass;
+      if (
+        hasNonNullValue(planClass) &&
+        planClass !== "free" &&
+        planClass !== "self_serve"
+      ) {
+        return false;
+      }
+      runtimePolicyFlags = parsed.policy.flags;
+    }
+    runtimeCtxFlags = parsed.flags;
+  }
+
+  const flagSources = [
+    internalOptions.teamFlags,
+    runtimeCtxFlags,
+    runtimePolicyFlags,
+  ];
+  if (
+    flagSources.every(source => source === undefined) &&
+    (internalOptions.orgId !== null || env.USE_DB_AUTHENTICATION === "true")
+  ) {
+    return false;
+  }
+
+  for (const flags of flagSources) {
+    if (isRestrictedTeamFlags(flags)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 export function getJsonOptionalAbstentionMode(

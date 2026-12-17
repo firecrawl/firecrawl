@@ -5,6 +5,7 @@ import {
   DEFAULT_JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO,
   getJsonOptionalAbstentionMode,
   getJsonOptionalAbstentionShadowSampleRatio,
+  isOptionalScalarAbstentionShadowEligible,
   OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION,
   prepareOptionalScalarAbstentionSchema,
   stripSyntheticOptionalScalarNulls,
@@ -379,5 +380,234 @@ describe("buildOptionalScalarShadowTelemetry", () => {
       candidateError: true,
       shadowMs: 12.3,
     });
+  });
+});
+
+describe("isOptionalScalarAbstentionShadowEligible", () => {
+  it("allows unrestricted self-hosted and resolved DB-auth requests", () => {
+    expect(
+      isOptionalScalarAbstentionShadowEligible(
+        {
+          internalOptions: {
+            zeroDataRetention: false,
+            orgId: null,
+          },
+          ctx: { teamId: "team-1", zeroDataRetention: false },
+          isZeroDataRetentionActive: false,
+        },
+        {},
+      ),
+    ).toBe(true);
+
+    expect(
+      isOptionalScalarAbstentionShadowEligible(
+        {
+          internalOptions: {
+            zeroDataRetention: false,
+            orgId: "org-1",
+            teamFlags: null,
+          },
+          ctx: { teamId: "team-1", zeroDataRetention: false },
+          isZeroDataRetentionActive: false,
+        },
+        { USE_DB_AUTHENTICATION: "true" },
+      ),
+    ).toBe(true);
+  });
+
+  it("blocks direct ZDR, active ZDR context, lockdown, and safeMode signals", () => {
+    const base = {
+      internalOptions: {
+        zeroDataRetention: false,
+        orgId: null,
+        teamFlags: null,
+      },
+      ctx: { teamId: "team-1", zeroDataRetention: false },
+      isZeroDataRetentionActive: false,
+    };
+
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        ...base,
+        internalOptions: { ...base.internalOptions, zeroDataRetention: true },
+      }),
+    ).toBe(false);
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        ...base,
+        ctx: { teamId: "team-1", zeroDataRetention: true },
+      }),
+    ).toBe(false);
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        ...base,
+        isZeroDataRetentionActive: true,
+      }),
+    ).toBe(false);
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        ...base,
+        ctx: { teamId: "team-1", zeroDataRetention: false, lockdown: true },
+      }),
+    ).toBe(false);
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        ...base,
+        ctx: { teamId: "team-1", zeroDataRetention: false, usOnly: true },
+      }),
+    ).toBe(false);
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        ...base,
+        internalOptions: {
+          ...base.internalOptions,
+          safeMode: { lockdown: true },
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        ...base,
+        options: { lockdown: true },
+      }),
+    ).toBe(false);
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        ...base,
+        options: { safeMode: true },
+      }),
+    ).toBe(false);
+  });
+
+  it("blocks restricted teamFlags and runtime dataPolicy or contract planClass", () => {
+    const restrictedFlagCases = [
+      { forceZDR: true },
+      { allowZDR: true },
+      { scrapeZDR: "forced" as const },
+      { scrapeZDR: "allowed" as const },
+      { searchZDR: "forced" as const },
+      { alexandriaZDR: "forced" as const },
+      { dpaRestricted: true },
+      { trainingRestricted: true },
+      { usOnly: true },
+      { reservedCapacity: true },
+      { safeMode: true },
+      { safeModeConfig: { lockdown: true } },
+      { signedContract: true },
+      { enterprisePilot: { startDate: "2026-01-01" } },
+      { dataRetentionDays: 7 },
+      { allowedSubprocessors: ["openai"] },
+      { processingRestricted: true },
+    ];
+
+    for (const flags of restrictedFlagCases) {
+      expect(
+        isOptionalScalarAbstentionShadowEligible({
+          internalOptions: {
+            zeroDataRetention: false,
+            orgId: "org-1",
+            teamFlags: flags,
+          },
+          ctx: { teamId: "team-1", zeroDataRetention: false },
+          isZeroDataRetentionActive: false,
+        }),
+      ).toBe(false);
+    }
+
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        internalOptions: {
+          zeroDataRetention: false,
+          orgId: "org-1",
+          teamFlags: null,
+        },
+        ctx: {
+          teamId: "team-1",
+          zeroDataRetention: false,
+          dataPolicy: { region: "us" },
+        },
+        isZeroDataRetentionActive: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        internalOptions: {
+          zeroDataRetention: false,
+          orgId: "org-1",
+          teamFlags: null,
+        },
+        ctx: {
+          teamId: "team-1",
+          zeroDataRetention: false,
+          dataPolicy: { allowedVendors: ["openai"] },
+        },
+        isZeroDataRetentionActive: false,
+      }),
+    ).toBe(false);
+
+    const ctxWithContractPlan = {
+      teamId: "team-1",
+      zeroDataRetention: false,
+      policy: { planClass: "contract", safeMode: null },
+    };
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        internalOptions: {
+          zeroDataRetention: false,
+          orgId: "org-1",
+          teamFlags: null,
+        },
+        ctx: ctxWithContractPlan,
+        isZeroDataRetentionActive: false,
+      }),
+    ).toBe(false);
+
+    const ctxWithSelfServePlan = {
+      teamId: "team-1",
+      zeroDataRetention: false,
+      policy: { planClass: "self_serve", safeMode: null },
+    };
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        internalOptions: {
+          zeroDataRetention: false,
+          orgId: "org-1",
+          teamFlags: null,
+        },
+        ctx: ctxWithSelfServePlan,
+        isZeroDataRetentionActive: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("fails closed when teamFlags is unsnapshotted for an org or DB-authenticated request", () => {
+    expect(
+      isOptionalScalarAbstentionShadowEligible(
+        {
+          internalOptions: {
+            zeroDataRetention: false,
+            orgId: "org-1",
+          },
+          ctx: { teamId: "team-1", zeroDataRetention: false },
+          isZeroDataRetentionActive: false,
+        },
+        {},
+      ),
+    ).toBe(false);
+
+    expect(
+      isOptionalScalarAbstentionShadowEligible(
+        {
+          internalOptions: {
+            zeroDataRetention: false,
+            orgId: null,
+          },
+          ctx: { teamId: "team-1", zeroDataRetention: false },
+          isZeroDataRetentionActive: false,
+        },
+        { USE_DB_AUTHENTICATION: "true" },
+      ),
+    ).toBe(false);
   });
 });
