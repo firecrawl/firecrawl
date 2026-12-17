@@ -280,6 +280,10 @@ class BrandingProfile(BaseModel):
     typography: Optional[Dict[str, Any]] = None
     spacing: Optional[Dict[str, Any]] = None
     components: Optional[Dict[str, Any]] = None
+    shadows: Optional[Dict[str, str]] = None
+    logos: Optional[List[Dict[str, Any]]] = None
+    socials: Optional[Dict[str, str]] = None
+    links: Optional[Dict[str, str]] = None
     icons: Optional[Dict[str, str]] = None
     images: Optional[Dict[str, Optional[str]]] = None
     animations: Optional[Dict[str, str]] = None
