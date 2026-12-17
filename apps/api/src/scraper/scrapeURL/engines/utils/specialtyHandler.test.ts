@@ -345,3 +345,45 @@ describe("specialtyScrapeCheck: the bytes decide when the header does not", () =
     ).resolves.toBeUndefined();
   });
 });
+
+describe("specialtyScrapeCheck: media types ignore case and parameter whitespace", () => {
+  // No PDF, image, or archive signature, so magic-byte sniffing cannot hide a
+  // content-type comparison that missed the header.
+  it.each(["Application/PDF", "application/pdf ; charset=binary"])(
+    "routes %j to the pdf engine",
+    async contentType => {
+      const bytes = Buffer.from("not-a-pdf-signature");
+      const handoff = await expectHandoff(
+        specialtyScrapeCheck(
+          logger,
+          { "Content-Type": contentType },
+          download(bytes),
+        ),
+      );
+
+      expect(handoff.featureFlags).toEqual(["pdf"]);
+      expect(handoff.pdfPrefetch).toMatchObject({
+        status: 200,
+        url: DOWNLOAD_URL,
+        proxyUsed: "basic",
+      });
+      expect(await readFile(handoff.pdfPrefetch!.filePath)).toEqual(bytes);
+      expect(handoff.documentPrefetch).toBeUndefined();
+      expect(handoff.imagePrefetch).toBeUndefined();
+    },
+  );
+
+  it.each(["Image/PNG", "Audio/MPEG"])(
+    "rejects uppercase unsupported binary type %j",
+    async contentType => {
+      const message = await expectUnsupported(
+        specialtyScrapeCheck(
+          logger,
+          { "Content-Type": contentType },
+          download(Buffer.from("not-a-recognized-binary")),
+        ),
+      );
+      expect(message).toContain(contentType);
+    },
+  );
+});
