@@ -41,7 +41,13 @@ function normalizeSite(value: string): string {
     .replace(/^\.+(?=.)/, "")
     .replace(/\/+$/, "");
   const slash = site.indexOf("/");
-  const host = slash === -1 ? site : site.slice(0, slash);
+  const host = (slash === -1 ? site : site.slice(0, slash)).replace(
+    /[.,;:!?]+$/,
+    "",
+  );
+  if (slash === -1 && !host) {
+    return "";
+  }
   return (
     (domainToASCII(host) || host) + (slash === -1 ? "" : site.slice(slash))
   );
