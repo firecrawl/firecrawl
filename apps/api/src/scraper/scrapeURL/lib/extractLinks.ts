@@ -15,13 +15,13 @@ import type { LinkWithText } from "./extractLinksFromMarkdown";
 
 function normalizeMalformedScheme(href: string): string {
   // Match firecrawl-rs `extract_links_from_document` repair for single-slash schemes.
-  if (href.startsWith("http:/") && !href.startsWith("http://")) {
-    return `http://${href.slice(6)}`;
-  }
-  if (href.startsWith("https:/") && !href.startsWith("https://")) {
-    return `https://${href.slice(7)}`;
-  }
-  return href;
+  // Schemes are matched case-insensitively (`HTTP:/`, `Https:/`) and rewritten
+  // to lowercase `http://` / `https://`. Valid `http://` / `https://` (any case)
+  // are left unchanged, including the rest of the href.
+  return href.replace(
+    /^(https?):\/(?!\/)/i,
+    (_, scheme: string) => `${scheme.toLowerCase()}://`,
+  );
 }
 
 function resolveUrlWithBaseHref(

@@ -63,6 +63,57 @@ describe("extractLinks integration", () => {
   });
 });
 
+describe("malformed single-slash schemes", () => {
+  const baseUrl = "https://example.org/foo/bar";
+
+  function urlsFromHrefs(hrefs: Array<string>): Array<string> {
+    const html = `<html><body>${hrefs
+      .map(href => `<a href="${href}">Label</a>`)
+      .join("")}</body></html>`;
+    return extractLinksWithText(html, baseUrl).map(link => link.url);
+  }
+
+  it("normalizes lowercase, uppercase, and mixed-case single-slash http and https schemes", () => {
+    expect(
+      urlsFromHrefs([
+        "http:/example.com/a",
+        "HTTP:/example.com/b",
+        "Http:/Example.COM/c",
+        "https:/example.com/d",
+        "HTTPS:/example.com/e",
+        "Https:/Example.COM/Path?q=A#Frag",
+      ]),
+    ).toEqual([
+      "http://example.com/a",
+      "http://example.com/b",
+      "http://Example.COM/c",
+      "https://example.com/d",
+      "https://example.com/e",
+      "https://Example.COM/Path?q=A#Frag",
+    ]);
+  });
+
+  it("leaves valid double-slash schemes and relative paths unaffected", () => {
+    expect(
+      urlsFromHrefs([
+        "HTTP://example.com/a",
+        "HTTPS://example.com/b",
+        "http://example.com/c",
+        "https://Example.COM/d",
+        "/absolute-path",
+        "relative/path",
+      ]),
+    ).toEqual([
+      "http://example.com/a",
+      "https://example.com/b",
+      "http://example.com/c",
+      "https://Example.COM/d",
+      "https://example.org/absolute-path",
+      "https://example.org/foo/relative/path",
+    ]);
+  });
+});
+
 describe("extractLinksWithText", () => {
   it("resolves URLs, normalizes anchor text, and upgrades empty duplicates", () => {
     const html = `
