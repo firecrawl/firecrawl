@@ -4,7 +4,7 @@ ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 ENV CI=true
 
-RUN NODE_USE_ENV_PROXY=1 corepack enable && corepack prepare pnpm@11.4.0 --activate
+RUN corepack enable && NODE_USE_ENV_PROXY=1 corepack prepare pnpm@11.4.0 --activate
 
 WORKDIR /usr/src/app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
