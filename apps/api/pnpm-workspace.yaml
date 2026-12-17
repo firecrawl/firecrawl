@@ -28,8 +28,8 @@ overrides:
   "body-parser@<1.20.9": "1.20.9"
   "body-parser@>=2.0.0 <2.4.0": "2.4.0"
   "@types/express": "^5.0.6"
-  # GHSA-698v-4r3x-3vcv: pin the 8.0 and 8.1 lines to 8.1.6. Cannot resolve to 8.2+.
-  "vite@>=8.0.0 <8.1.6": "8.1.6"
+  # GHSA-698v-4r3x-3vcv / GHSA-p4f5-76q4-ffq7 (CVE-2026-140097): pin the 8.0 and 8.1 lines to 8.1.7. Cannot resolve to 8.2+.
+  "vite@>=8.0.0 <8.1.7": "8.1.7"
   bigint-buffer: "npm:four-flap-bigint-buffer@1.1.6"
   diff: "^8.0.3"
   ajv: "^8.18.0"
