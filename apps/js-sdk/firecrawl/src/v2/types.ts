@@ -582,6 +582,7 @@ export interface BrandingProfile {
       h1?: string;
       h2?: string;
       h3?: string;
+      h4?: string;
       body?: string;
       small?: string;
       [key: string]: string | undefined;
@@ -628,7 +629,52 @@ export interface BrandingProfile {
       borderRadius?: string;
       [key: string]: string | undefined;
     };
+    card?: {
+      background?: string;
+      textColor?: string;
+      borderColor?: string;
+      borderWidth?: string;
+      borderRadius?: string;
+      borderRadiusCorners?: {
+        topLeft?: string;
+        topRight?: string;
+        bottomRight?: string;
+        bottomLeft?: string;
+      };
+      padding?: string;
+      shadow?: string;
+      [key: string]: unknown;
+    };
     [key: string]: unknown;
+  };
+  shadows?: {
+    sm?: string;
+    md?: string;
+    lg?: string;
+    xl?: string;
+    inner?: string;
+    [key: string]: string | undefined;
+  };
+  logos?: Array<{
+    url: string;
+    type: "logo" | "icon";
+    theme?: "light" | "dark" | "unknown";
+    width?: number;
+    height?: number;
+    alt?: string;
+    href?: string;
+  }>;
+  socials?: Record<string, string>;
+  links?: {
+    pricing?: string;
+    careers?: string;
+    blog?: string;
+    contact?: string;
+    privacy?: string;
+    terms?: string;
+    docs?: string;
+    about?: string;
+    [key: string]: string | undefined;
   };
   icons?: {
     style?: string;
