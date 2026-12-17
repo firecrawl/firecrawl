@@ -132,7 +132,10 @@ export class AbortManager {
     if (timeouts.length === 0) {
       return undefined;
     }
-    return Math.min(...timeouts.map(x => x.getTime())) - Date.now();
+    return Math.max(
+      0,
+      Math.min(...timeouts.map(x => x.getTime())) - Date.now(),
+    );
   }
 
   engineNearestTimeout(): number | undefined {
@@ -143,7 +146,10 @@ export class AbortManager {
     if (timeouts.length === 0) {
       return undefined;
     }
-    return Math.min(...timeouts.map(x => x.getTime())) - Date.now();
+    return Math.max(
+      0,
+      Math.min(...timeouts.map(x => x.getTime())) - Date.now(),
+    );
   }
 }
 
