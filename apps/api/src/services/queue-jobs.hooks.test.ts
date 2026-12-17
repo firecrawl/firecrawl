@@ -41,7 +41,9 @@ const mocks = vi.hoisted(() => {
       data,
     })),
     getBackloggedJobIDsOfOwner: vi.fn(async (): Promise<Array<string>> => []),
-    getJobsFromBacklog: vi.fn(async (): Promise<Array<any>> => []),
+    getJobsFromBacklog: vi.fn(
+      async (_ids: Array<string>): Promise<Array<any>> => [],
+    ),
     getJobs: vi.fn(async (): Promise<Array<any>> => []),
     getACUCTeam: vi.fn(async () => ({ concurrency_limit: 2 })),
     getCrawl: vi.fn(async (): Promise<any> => null),
@@ -435,5 +437,27 @@ describe("queue and concurrency hooks", () => {
       "enqueued:drift-job:scrape",
       "enqueued:drain-job:batchScrape",
     ]);
+  });
+
+  it("carries the team concurrency budget across drift recovery chunks", async () => {
+    installHooks();
+    mocks.getACUCTeam.mockResolvedValue({ concurrency_limit: 1001 });
+    const ids = Array.from({ length: 1500 }, (_, i) => `drift-${i}`);
+    mocks.getBackloggedJobIDsOfOwner.mockResolvedValueOnce(ids);
+    mocks.getJobsFromBacklog.mockImplementation(async (chunk: Array<string>) =>
+      chunk.map(id => ({ id, data: makeScrapeJob(), priority: 0 })),
+    );
+
+    const summary = await reconcileConcurrencyQueue({ teamId: "team-1" });
+
+    expect(
+      mocks.getJobsFromBacklog.mock.calls.map(([chunk]) => chunk.length),
+    ).toEqual([1000, 500]);
+    expect(mocks.promoteJobFromBacklogOrAdd).toHaveBeenCalledTimes(1001);
+    expect(summary).toMatchObject({
+      teamsWithDrift: 1,
+      jobsStarted: 1001,
+      jobsRequeued: 499,
+    });
   });
 });

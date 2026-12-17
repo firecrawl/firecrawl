@@ -1,3 +1,4 @@
+import { MockLanguageModelV3 } from "ai/test";
 import { vi } from "vitest";
 import type { extractData as extractDataFn } from "../lib/jsonExtract";
 import type { encoding_for_model as encodingForModelFn } from "@dqbd/tiktoken";
@@ -33,7 +34,6 @@ import {
   scrapeOptions,
 } from "../../../controllers/v2/types";
 import { CostTracking } from "../../../lib/cost-tracking";
-import { coreLlmProviders } from "../../../lib/generic-ai";
 import { AbortManager } from "../lib/abortManager";
 import { createService, replaceService } from "../../../service/service";
 
@@ -131,7 +131,17 @@ beforeAll(() => {
     createService(
       { modules: {} },
       {
-        core: { name: "core", llmProviders: coreLlmProviders },
+        core: {
+          name: "core",
+          llmProviders: [
+            {
+              name: "ollama",
+              enabled: () => true,
+              model: modelId =>
+                new MockLanguageModelV3({ modelId, provider: "ollama" }),
+            },
+          ],
+        },
         logger: { error: vi.fn() },
       },
     ),
@@ -444,6 +454,10 @@ describe("performLLMExtract telemetry attribution", () => {
     await performLLMExtract(makeJsonMeta(), makeDocument("# page"));
 
     const args = extractDataArgs();
+    expect(args.extractOptions.model).toMatchObject({ provider: "ollama" });
+    expect(args.extractOptions.retryModel).toMatchObject({
+      provider: "ollama",
+    });
     expect(args.extractOptions.metadata).toEqual({
       teamId: "test-team",
       functionId: "performLLMExtract",

@@ -185,6 +185,7 @@ async function count(teamId: string): Promise<number> {
 function startHeartbeat(
   teamId: string,
   holderId: string,
+  limit: number,
   intervalMs: number,
   mirrorState: MirrorState,
   ctx: RequestContext,
@@ -222,7 +223,17 @@ function startHeartbeat(
 
         const ok = await heartbeat(teamId, holderId);
         if (!ok) {
-          throw new TransportableError("SCRAPE_TIMEOUT", "heartbeat_failed");
+          // The lease lapsed, which happens when this process stalls for
+          // longer than the TTL. The work is still running, so take the slot
+          // back if the team has room instead of failing it.
+          const { granted } = await acquire(teamId, holderId, limit);
+          if (!granted) {
+            throw new TransportableError("SCRAPE_TIMEOUT", "heartbeat_failed");
+          }
+          _logger.warn("Semaphore lease lapsed and was re-acquired", {
+            teamId,
+            jobId: holderId,
+          });
         }
         if (stopped) {
           break;
@@ -349,7 +360,14 @@ async function withSemaphore<T>(
   activeSemaphores.inc();
   try {
     await mirrorSlotAcquire(teamId, holderId, mirrorState, ctx);
-    hb = startHeartbeat(teamId, holderId, SEMAPHORE_TTL / 2, mirrorState, ctx);
+    hb = startHeartbeat(
+      teamId,
+      holderId,
+      limit,
+      SEMAPHORE_TTL / 2,
+      mirrorState,
+      ctx,
+    );
 
     const result = await Promise.race([func(limited), hb.promise]);
     return result;

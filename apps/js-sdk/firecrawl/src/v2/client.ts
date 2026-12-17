@@ -112,7 +112,7 @@ import { getVersion } from "./utils/getVersion";
 import { Watcher } from "./watcher";
 import { callV1, toV2CrawlOptions, type V1CrawlOptions, type V1Result } from "./utils/v1Compat";
 import type { WatcherOptions } from "./watcher";
-import * as zt from "zod";
+import type { AnyZodSchema, InferZodSchema } from "../utils/zodSchemaToJson";
 
 // Helper types to infer the `json` field from a Zod schema included in `formats`
 type ExtractJsonSchemaFromFormats<Formats> = Formats extends readonly any[]
@@ -120,8 +120,8 @@ type ExtractJsonSchemaFromFormats<Formats> = Formats extends readonly any[]
   : never;
 
 type InferredJsonFromOptions<Opts> = Opts extends { formats?: infer Fmts }
-  ? ExtractJsonSchemaFromFormats<Fmts> extends zt.ZodTypeAny
-    ? zt.infer<ExtractJsonSchemaFromFormats<Fmts>>
+  ? ExtractJsonSchemaFromFormats<Fmts> extends AnyZodSchema
+    ? InferZodSchema<ExtractJsonSchemaFromFormats<Fmts>>
     : unknown
   : unknown;
 

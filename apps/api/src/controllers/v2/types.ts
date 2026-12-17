@@ -4,6 +4,7 @@ import { config } from "../../config";
 import { z } from "zod";
 import { protocolIncluded, checkUrl } from "../../lib/validateUrl";
 import { hasReachableHost } from "../../lib/url-utils";
+import { isPrivateTargetUrl } from "../../lib/privateTarget";
 import { countries } from "../../lib/validate-country";
 import { addPathRegexIssues, pathPatternsSchema } from "../../lib/crawl-regex";
 import { addStrictSchemaIssue } from "../../lib/openai-strict-schema";
@@ -20,6 +21,12 @@ import type { JobCrawlerOptions, RateLimiterMode } from "../../types";
 import type { ErrorCode } from "../../lib/error";
 import { integrationSchema } from "../../utils/integration";
 import { webhookSchema } from "../../services/webhook/schema";
+import { parseFormatWithOptions } from "../../scraper/scrapeURL/lib/parseRules";
+import type {
+  ParseFormatWithOptions,
+  ParsedResult,
+} from "../../scraper/scrapeURL/lib/parseRules";
+import type { LinkWithText } from "../../scraper/scrapeURL/lib/extractLinks";
 import { installedService } from "../../service/service";
 import { registerDefaultRequestSchemaBuilder } from "../../service/request";
 import type {
@@ -58,14 +65,14 @@ export const URL = z
   .url()
   .regex(/^https?:\/\//i, "URL uses unsupported protocol")
   .refine(x => {
-    if (config.TEST_SUITE_SELF_HOSTED && config.ALLOW_LOCAL_WEBHOOKS) {
-      if (
-        /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?([/?#]|$)/i.test(
-          x,
-        )
-      ) {
-        return true;
-      }
+    if (config.ALLOW_LOCAL_WEBHOOKS === true) {
+      return true;
+    }
+    return !isPrivateTargetUrl(x);
+  }, "URL targets a private, loopback, or reserved address")
+  .refine(x => {
+    if (config.ALLOW_LOCAL_WEBHOOKS === true && isPrivateTargetUrl(x)) {
+      return true;
     }
     // Same TLD-shaped check as before, plus IP literals — which the old
     // inline regex accepted only when the last octet had 2+ digits, so
@@ -83,7 +90,7 @@ export const URL = z
 // .refine((x) => !isUrlBlocked(x as string), UNSUPPORTED_SITE_MESSAGE)
 
 // In zod v4, .strict() returns a strict ZodObject without arguments; the custom
-// error message for unrecognized keys is produced by the error handler in src/index.ts.
+// error message for unrecognized keys is produced by src/lib/validation-error-handler.ts.
 function strictWithMessage<S extends z.ZodRawShape>(
   schema: z.ZodObject<S>,
 ): z.ZodObject<S, z.core.$strict> {
@@ -310,7 +317,7 @@ interface WaitActionLike {
 
 function calculateTotalWaitTime(
   actions: ReadonlyArray<WaitActionLike> = [],
-  waitFor: number = 0,
+  waitFor: number | string = 0,
 ): number {
   const actionWaitTime = actions.reduce((acc, action) => {
     if (action.type === "wait") {
@@ -325,8 +332,84 @@ function calculateTotalWaitTime(
     return acc;
   }, 0);
 
-  return waitFor + actionWaitTime;
+  const waitForMs = typeof waitFor === "string" ? 10_000 : waitFor;
+  return waitForMs + actionWaitTime;
 }
+
+const MAX_SCREENSHOT_CLIP_DIMENSION_PX = 65_000;
+const MAX_SCREENSHOT_WEBP_DIMENSION_PX = 16_383;
+const MAX_SCREENSHOT_CLIP_PIXELS = 40_000_000;
+const MAX_SCREENSHOT_SELECTOR_LENGTH = 2048;
+
+const screenshotClipSchema = z
+  .strictObject({
+    x: z.number().finite().min(0).max(MAX_SCREENSHOT_CLIP_DIMENSION_PX),
+    y: z.number().finite().min(0).max(MAX_SCREENSHOT_CLIP_DIMENSION_PX),
+    width: z.number().finite().min(1).max(MAX_SCREENSHOT_CLIP_DIMENSION_PX),
+    height: z.number().finite().min(1).max(MAX_SCREENSHOT_CLIP_DIMENSION_PX),
+  })
+  .refine(clip => clip.width * clip.height <= MAX_SCREENSHOT_CLIP_PIXELS, {
+    message: `Screenshot clip area cannot exceed ${MAX_SCREENSHOT_CLIP_PIXELS} pixels (40 megapixels)`,
+  });
+
+const screenshotFormatWithOptions = z
+  .object({
+    type: z.literal("screenshot"),
+    fullPage: z.boolean().prefault(false),
+    quality: z.number().min(1).max(100).optional(),
+    viewport: z
+      .object({
+        width: z.int().positive().finite().max(7680), // 8K resolution width
+        height: z.int().positive().finite().max(4320), // 8K resolution height
+      })
+      .optional(),
+    selector: z
+      .string()
+      .trim()
+      .min(1, "Screenshot selector must be a non-empty string")
+      .max(MAX_SCREENSHOT_SELECTOR_LENGTH)
+      .optional(),
+    clip: screenshotClipSchema.optional(),
+    format: z.enum(["png", "jpeg", "webp"]).optional(),
+    settleAnimations: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.selector !== undefined && data.fullPage === true) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["selector"],
+        message: "Cannot combine 'selector' with 'fullPage: true'",
+      });
+    }
+    if (data.clip !== undefined && data.fullPage === true) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["clip"],
+        message: "Cannot combine 'clip' with 'fullPage: true'",
+      });
+    }
+    if (data.selector !== undefined && data.clip !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["clip"],
+        message: "Cannot combine 'selector' with 'clip'",
+      });
+    }
+    if (
+      data.format === "webp" &&
+      data.clip !== undefined &&
+      (data.clip.width > MAX_SCREENSHOT_WEBP_DIMENSION_PX ||
+        data.clip.height > MAX_SCREENSHOT_WEBP_DIMENSION_PX)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["clip"],
+        message: `WebP screenshots support a maximum clip width and height of ${MAX_SCREENSHOT_WEBP_DIMENSION_PX} pixels`,
+      });
+    }
+  });
+
+type ScreenshotFormatWithOptions = z.output<typeof screenshotFormatWithOptions>;
 
 const actionSchema = z.union([
   z
@@ -349,17 +432,7 @@ const actionSchema = z.union([
     selector: z.string(),
     all: z.boolean().prefault(false),
   }),
-  z.object({
-    type: z.literal("screenshot"),
-    fullPage: z.boolean().prefault(false),
-    quality: z.number().min(1).max(100).optional(),
-    viewport: z
-      .object({
-        width: z.int().positive().finite().max(7680), // 8K resolution width
-        height: z.int().positive().finite().max(4320), // 8K resolution height
-      })
-      .optional(),
-  }),
+  screenshotFormatWithOptions,
   z.object({
     type: z.literal("write"),
     text: z.string(),
@@ -370,8 +443,12 @@ const actionSchema = z.union([
   }),
   z.object({
     type: z.literal("scroll"),
-    direction: z.enum(["up", "down"]).prefault("down"),
+    direction: z.enum(["up", "down", "left", "right"]).prefault("down"),
     selector: z.string().optional(),
+    amount: z
+      .union([z.int().min(1).max(100_000), z.enum(["viewport", "max"])])
+      .optional(),
+    maxScrolls: z.int().min(1).max(50).optional(),
   }),
   z.object({
     type: z.literal("scrape"),
@@ -442,20 +519,12 @@ export type JsonFormatWithOptions = Omit<
   "checkPromptInjection"
 >;
 
-const screenshotFormatWithOptions = z.object({
-  type: z.literal("screenshot"),
-  fullPage: z.boolean().prefault(false),
-  quality: z.number().min(1).max(100).optional(),
-  viewport: z
-    .object({
-      width: z.int().positive().finite().max(7680), // 8K resolution width
-      height: z.int().positive().finite().max(4320), // 8K resolution height
-    })
-    .optional(),
+const linksFormatWithOptions = z.strictObject({
+  type: z.literal("links"),
+  includeText: z.boolean().optional(),
 });
 
-type ScreenshotFormatWithOptions = z.output<typeof screenshotFormatWithOptions>;
-
+type LinksFormatWithOptions = z.output<typeof linksFormatWithOptions>;
 const attributesFormatWithOptions = z.strictObject({
   type: z.literal("attributes"),
   selectors: z
@@ -490,19 +559,161 @@ const queryFormatWithOptions = z.strictObject({
 
 type QueryFormatWithOptions = z.output<typeof queryFormatWithOptions>;
 
+const NETWORK_URL_PATTERN_MAX_LENGTH = 2048;
+const NETWORK_URLS_MAX_COUNT = 10;
+const NETWORK_URL_GLOB_SCHEME_REGEX = /^(?:https?|\*):\/\/\S+$/;
+
+function isValidNetworkUrlGlob(val: string): boolean {
+  if (!NETWORK_URL_GLOB_SCHEME_REGEX.test(val)) {
+    return false;
+  }
+  for (let i = 0; i < val.length; i++) {
+    const code = val.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const networkUrlPatternSchema = z
+  .string()
+  .min(1, "Network URL patterns must not be empty")
+  .max(
+    NETWORK_URL_PATTERN_MAX_LENGTH,
+    `Network URL patterns must be at most ${NETWORK_URL_PATTERN_MAX_LENGTH} characters`,
+  )
+  .refine(
+    isValidNetworkUrlGlob,
+    "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// with no whitespace or control characters",
+  );
+
+const networkFormatWithOptions = z.strictObject({
+  type: z.literal("network"),
+  urls: z
+    .array(networkUrlPatternSchema)
+    .min(1, "network format requires at least 1 URL pattern")
+    .max(
+      NETWORK_URLS_MAX_COUNT,
+      `network format allows at most ${NETWORK_URLS_MAX_COUNT} URL patterns`,
+    ),
+});
+
+export type NetworkFormatWithOptions = z.output<
+  typeof networkFormatWithOptions
+>;
+
+export interface NetworkResponse {
+  url: string;
+  status: number;
+  contentType?: string;
+  body: string;
+  encoding: "utf8" | "base64";
+}
+
+const imageEnrichOptionSchema = z.enum([
+  "dimensions",
+  "classification",
+  "file",
+]);
+
+export type ImageEnrichOption = z.infer<typeof imageEnrichOptionSchema>;
+
+const imageDedupeOptionSchema = z.enum(["none", "visual"]);
+
+export type ImageDedupeOption = z.infer<typeof imageDedupeOptionSchema>;
+
+export type ImageClassification =
+  | "photography"
+  | "illustration"
+  | "logo"
+  | "wordmark"
+  | "icon"
+  | "pattern"
+  | "graphic"
+  | "other";
+
+export interface DetailedImage {
+  url: string;
+  alt: string | null;
+  width?: number;
+  height?: number;
+  classification?: ImageClassification;
+  fileUrl?: string;
+}
+
+const imagesFormatWithOptions = z
+  .strictObject({
+    type: z.literal("images"),
+    detailed: z.boolean().optional(),
+    enrich: z
+      .array(imageEnrichOptionSchema)
+      .transform(values => Array.from(new Set(values)))
+      .optional(),
+    dedupe: imageDedupeOptionSchema.optional(),
+  })
+  .refine(
+    data => !(data.detailed === false && data.enrich && data.enrich.length > 0),
+    {
+      message:
+        "enrich requires detailed image output and cannot be combined with detailed: false",
+      path: ["enrich"],
+    },
+  );
+
+export type ImagesFormatWithOptions = z.output<typeof imagesFormatWithOptions>;
+
+const imageFileFormatCheckSchema = z.object({
+  type: z.literal("images"),
+  enrich: z.array(z.string()).optional(),
+});
+
+function hasImageFileEnrichment(formats: ReadonlyArray<unknown>): boolean {
+  return formats.some(format => {
+    const parsed = imageFileFormatCheckSchema.safeParse(format);
+    return parsed.success && parsed.data.enrich?.includes("file") === true;
+  });
+}
+
+const IMAGE_FILE_ZDR_ERROR_MESSAGE =
+  "Image file hosting (enrich: 'file') cannot be used with zeroDataRetention";
+
+const markdownSourceSchema = z.enum(["html-conversion", "markdown-direct"]);
+
+export type MarkdownSource = z.infer<typeof markdownSourceSchema>;
+
+const markdownFormatWithOptions = z.strictObject({
+  type: z.literal("markdown"),
+  includeLinks: z.boolean().optional(),
+  includeImages: z.boolean().optional(),
+  sourcePreference: z
+    .array(markdownSourceSchema)
+    .min(1)
+    .refine(arr => new Set(arr).size === arr.length, {
+      message: "sourcePreference entries must be unique",
+    })
+    .optional(),
+});
+
+type MarkdownFormatWithOptions = z.output<typeof markdownFormatWithOptions>;
+
 export type FormatObject =
-  | { type: "markdown" }
+  | MarkdownFormatWithOptions
   | { type: "html" }
   | { type: "rawHtml" }
   | { type: "rawBase64" }
-  | { type: "links" }
-  | { type: "images" }
+  | LinksFormatWithOptions
+  | ImagesFormatWithOptions
+  | { type: "emails" }
+  | { type: "phoneNumbers" }
   | { type: "summary" }
   | JsonFormatWithOptions
   | ScreenshotFormatWithOptions
   | AttributesFormatWithOptions
+  | ParseFormatWithOptions
   | QuestionFormatWithOptions
-  | QueryFormatWithOptions;
+  | QueryFormatWithOptions
+  | NetworkFormatWithOptions;
 
 const pdfModeSchema = z.enum(["fast", "auto"]);
 
@@ -605,6 +816,33 @@ export const countryLocationSchema = z.strictObject({
     .transform(value => value.toLowerCase()),
 });
 
+const viewportSchema = z.strictObject({
+  width: z.int().min(240).max(7680),
+  height: z.int().min(240).max(4320),
+});
+
+const colorSchemeSchema = z.enum(["light", "dark"]);
+
+const waitForSelectorSchema = z
+  .string()
+  .transform(val => val.trim())
+  .refine(val => val.length >= 1, {
+    message: "waitFor selector must not be empty",
+  })
+  .refine(val => val.length <= 2048, {
+    message: "waitFor selector must be at most 2048 characters",
+  })
+  .refine(val => !/^\d/.test(val), {
+    message:
+      "waitFor selector must be a valid CSS selector, not a numeric string",
+  });
+
+const waitForSchema = z
+  .union([z.int().nonnegative().max(60_000), waitForSelectorSchema])
+  .prefault(0);
+
+const includeFramesSchema = z.union([z.literal("auto"), z.boolean()]);
+
 const scrapeOptionFields = z.strictObject({
   formats: z
     .preprocess(
@@ -621,18 +859,22 @@ const scrapeOptionFields = z.strictObject({
       },
       z
         .union([
-          z.strictObject({ type: z.literal("markdown") }),
+          markdownFormatWithOptions,
           z.strictObject({ type: z.literal("html") }),
           z.strictObject({ type: z.literal("rawHtml") }),
           z.strictObject({ type: z.literal("rawBase64") }),
-          z.strictObject({ type: z.literal("links") }),
-          z.strictObject({ type: z.literal("images") }),
+          linksFormatWithOptions,
+          imagesFormatWithOptions,
+          z.strictObject({ type: z.literal("emails") }),
+          z.strictObject({ type: z.literal("phoneNumbers") }),
           z.strictObject({ type: z.literal("summary") }),
           jsonFormatWithOptions,
           screenshotFormatWithOptions,
           attributesFormatWithOptions,
+          parseFormatWithOptions,
           questionFormatWithOptions,
           queryFormatWithOptions,
+          networkFormatWithOptions,
         ])
         .array()
         .prefault([{ type: "markdown" }]),
@@ -640,9 +882,26 @@ const scrapeOptionFields = z.strictObject({
     .refine(x => {
       return x.filter(f => f.type === "screenshot").length <= 1;
     }, "You may only specify one screenshot format")
+    .refine(x => {
+      return x.filter(f => f.type === "images").length <= 1;
+    }, "You may only specify one images format")
+    .refine(x => {
+      return x.filter(f => f.type === "markdown").length <= 1;
+    }, "You may only specify one markdown format")
+    .refine(x => {
+      return x.filter(f => f.type === "parse").length <= 1;
+    }, "You may only specify one parse format")
     .refine(
-      x => !x.some(f => f.type === "rawBase64") || x.length === 1,
-      "The rawBase64 format cannot be combined with other formats",
+      x => x.filter(f => f.type === "network").length <= 1,
+      "You may only specify one network format",
+    )
+    .refine(
+      x =>
+        !(
+          x.some(f => f.type === "network") &&
+          x.some(f => f.type === "rawBase64")
+        ),
+      "The network format cannot be combined with rawBase64",
     ),
   headers: z.record(z.string(), z.string()).optional(),
   includeTags: z
@@ -658,8 +917,14 @@ const scrapeOptionFields = z.strictObject({
   onlyMainContent: z.boolean().prefault(true),
   onlyCleanContent: z.boolean().prefault(false),
   timeout: z.int().positive().min(1000).optional(),
-  waitFor: z.int().nonnegative().max(60_000).prefault(0),
+  timeoutBehavior: z.enum(["fail", "return-partial"]).optional(),
+  waitFor: waitForSchema,
   mobile: z.boolean().prefault(false),
+  viewport: viewportSchema.optional(),
+  colorScheme: colorSchemeSchema.optional(),
+  dismissCookies: z.boolean().optional(),
+  dismissPopups: z.boolean().optional(),
+  includeFrames: includeFramesSchema.optional(),
   parsers: parsersSchema.optional(),
   actions: actionsSchema.optional(),
 
@@ -678,11 +943,12 @@ export const baseScrapeOptions = scrapeOptionFields.refine(
   options =>
     !(
       options.checkPromptInjection &&
-      options.formats.some(f => f.type === "rawBase64")
+      options.formats.length > 0 &&
+      options.formats.every(f => f.type === "rawBase64")
     ),
   {
     message:
-      "checkPromptInjection scans page markdown and cannot be used with the rawBase64 format.",
+      "checkPromptInjection scans page markdown and cannot be used when rawBase64 is the only format.",
     path: ["checkPromptInjection"],
   },
 );
@@ -690,7 +956,12 @@ export const baseScrapeOptions = scrapeOptionFields.refine(
 type ScrapeOptionsBase = z.infer<typeof baseScrapeOptions>;
 
 export const waitForRefine = (obj?: ScrapeOptionsBase): boolean => {
-  if (obj && obj.waitFor && obj.timeout) {
+  if (
+    obj &&
+    typeof obj.waitFor === "number" &&
+    obj.waitFor > 0 &&
+    obj.timeout
+  ) {
     if (typeof obj.timeout !== "number" || obj.timeout <= 0) {
       return false;
     }
@@ -703,10 +974,16 @@ export const waitForRefineOpts = {
   path: ["waitFor"],
 };
 
+// Static-IP egress exists only on the basic tier; "auto" would retry blocked
+// pages through stealth exits outside the range the customer allowlisted.
 export const applyScrapeOptionsDefaults = <T extends ScrapeOptionsBase>(
   obj: T,
 ): T & { skipTlsVerification: boolean } => ({
   ...obj,
+  proxy:
+    obj.location?.country === "us-whitelist" && obj.proxy === "auto"
+      ? "basic"
+      : obj.proxy,
   skipTlsVerification: obj.skipTlsVerification ?? false,
 });
 
@@ -747,7 +1024,7 @@ const extractTransformRequired = <T extends ScrapeOptionsBase>(obj: T): T => {
     result = { ...result, timeout: 60_000 };
   }
 
-  if (obj.proxy === "auto" && obj.timeout === 30_000) {
+  if (result.proxy === "auto" && obj.timeout === 30_000) {
     result = { ...result, timeout: 120_000 };
   }
 
@@ -802,6 +1079,13 @@ const scrapeRequestSchemaBase = baseScrapeOptions.safeExtend({
 });
 
 export const scrapeRequestSchema = strictWithMessage(scrapeRequestSchemaBase)
+  .refine(
+    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
+    {
+      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+      path: ["formats"],
+    },
+  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(extractTransformRequired);
 
@@ -847,6 +1131,17 @@ export const parseRequestSchema = strictWithMessage(parseRequestSchemaBase)
     x => !x.formats.some(format => format.type === "rawBase64"),
     "The rawBase64 format is not supported for parse uploads",
   )
+  .refine(
+    x => !x.formats.some(format => format.type === "network"),
+    "The network format is not supported for parse uploads",
+  )
+  .refine(
+    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
+    {
+      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+      path: ["formats"],
+    },
+  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(x => {
     const { file, ...scrapeLike } = x;
@@ -873,6 +1168,13 @@ const batchScrapeRequestSchemaBase = baseScrapeOptions.safeExtend({
 export const batchScrapeRequestSchema = strictWithMessage(
   batchScrapeRequestSchemaBase,
 )
+  .refine(
+    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
+    {
+      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+      path: ["formats"],
+    },
+  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(extractTransformRequired);
 
@@ -891,6 +1193,13 @@ const batchScrapeRequestSchemaNoURLValidationBase =
 export const batchScrapeRequestSchemaNoURLValidation = strictWithMessage(
   batchScrapeRequestSchemaNoURLValidationBase,
 )
+  .refine(
+    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
+    {
+      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+      path: ["formats"],
+    },
+  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(extractTransformRequired);
 
@@ -965,6 +1274,17 @@ export const crawlRequestSchema = strictWithMessage(crawlRequestSchemaBase)
   .superRefine((x, ctx) => {
     addPathRegexIssues(x, ctx);
   })
+  .refine(
+    x =>
+      !(
+        x.zeroDataRetention === true &&
+        hasImageFileEnrichment(x.scrapeOptions.formats)
+      ),
+    {
+      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+      path: ["scrapeOptions", "formats"],
+    },
+  )
   .refine(x => waitForRefine(x.scrapeOptions), waitForRefineOpts)
   .transform(x => {
     const scrapeOptionsValue = x.scrapeOptions ?? baseScrapeOptions.parse({});
@@ -1024,12 +1344,30 @@ export const mapRequestSchema = strictWithMessage(
 export type MapRequest = z.infer<typeof mapRequestSchema>;
 export type MapRequestInput = z.input<typeof mapRequestSchema>;
 
+export interface DocumentAlternateLink {
+  href: string;
+  hreflang?: string;
+  type?: string;
+  title?: string;
+}
+
+export interface DocumentHeading {
+  level: 1 | 2 | 3 | 4 | 5 | 6;
+  text: string;
+}
+
 export interface DocumentMetadata {
   title?: string;
   description?: string;
   language?: string;
   keywords?: string;
   robots?: string;
+  canonicalUrl?: string;
+  author?: string;
+  alternates?: Array<DocumentAlternateLink>;
+  headings?: Array<DocumentHeading>;
+  jsonLd?: Array<JsonObject>;
+  markdownSource?: MarkdownSource;
   ogTitle?: string;
   ogDescription?: string;
   ogUrl?: string;
@@ -1063,6 +1401,7 @@ export interface DocumentMetadata {
   numPages?: number;
   totalPages?: number;
   contentType?: string;
+  etag?: string;
   timezone?: string;
   proxyUsed: "basic" | "stealth";
   cacheState?: "hit" | "miss";
@@ -1072,6 +1411,16 @@ export interface DocumentMetadata {
   indexId?: string; // ID used to store the document in the index (GCS)
   concurrencyLimited?: boolean;
   concurrencyQueueDurationMs?: number;
+  partial?: boolean;
+  timedOutFormats?: Array<string>;
+}
+
+export interface ActionOutcome {
+  index: number;
+  type: Action["type"] | (string & {});
+  status: "applied" | "failed" | "skipped";
+  durationMs: number;
+  error?: string;
 }
 
 export interface Document {
@@ -1083,10 +1432,15 @@ export interface Document {
   rawHtml?: string;
   rawBase64?: string;
   links?: Array<string>;
+  linksWithText?: Array<LinkWithText>;
   images?: Array<string>;
+  imageDetails?: Array<DetailedImage>;
+  emails?: Array<string>;
+  phoneNumbers?: Array<string>;
   screenshot?: string;
   extract?: StrictJsonValue;
   json?: StrictJsonValue;
+  parsed?: ParsedResult;
   summary?: string;
   answer?: string;
   warning?: string;
@@ -1103,7 +1457,9 @@ export interface Document {
       value: unknown;
     }>;
     pdfs?: Array<string>;
+    outcomes?: Array<ActionOutcome>;
   };
+  network?: Array<NetworkResponse>;
   metadata: DocumentMetadata;
   serpResults?: {
     title: string;
@@ -1267,7 +1623,7 @@ type Account = {
 };
 
 export type AuthCreditUsageChunk = {
-  api_key: string;
+  api_key?: string;
   api_key_id: number;
   api_key_id_text?: string;
   team_id: string;
@@ -1350,18 +1706,13 @@ export type TeamFlags = {
   // gates the per-key scope/format lockdown (key_restriction_config table)
   keyRestriction?: boolean;
   skipCountryCheck?: boolean;
-  browserBeta?: boolean;
   bypassCreditChecks?: boolean;
   debugBranding?: boolean;
-  maxBrowserSessions?: number;
   // grants the privileged large-PDF size cap
   largePdfs?: boolean;
   // POST /v2/search/:jobId/feedback returns 403 TEAM_OPTED_OUT when true.
   searchFeedbackOptOut?: boolean;
-  researchBeta?: boolean;
   menuBeta?: boolean;
-  enrichBeta?: boolean;
-  labsSearch?: boolean;
   freshFeed?: boolean;
   freshFeedCreditsPerRecord?: number;
   freshFeedUpstream?: string;
@@ -1451,10 +1802,8 @@ export function toV0CrawlerOptions(x: CrawlerOptions) {
   return {
     includes: x.includePaths,
     excludes: x.excludePaths,
-    maxCrawledLinks: x.limit,
     maxDepth: 9999,
     limit: x.limit,
-    generateImgAltText: false,
     allowBackwardCrawling: x.crawlEntireDomain,
     allowExternalContentLinks: x.allowExternalLinks,
     allowSubdomains: x.allowSubdomains,
@@ -1552,22 +1901,99 @@ const searchDomainSchema = z
     "Domain must be a valid hostname without protocol or path",
   );
 
+export function isValidIsoCalendarDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1000 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
+export const isoDateStringSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be in YYYY-MM-DD format")
+  .refine(isValidIsoCalendarDate, "Date must be a valid calendar date");
+
+export const searchDateSchema = z
+  .strictObject({
+    from: isoDateStringSchema.optional(),
+    to: isoDateStringSchema.optional(),
+  })
+  .refine(
+    d => d.from !== undefined || d.to !== undefined,
+    "date must specify at least one of from or to",
+  )
+  .refine(
+    d => d.from === undefined || d.to === undefined || d.from <= d.to,
+    "date.from must be on or before date.to",
+  );
+
+export type SearchDateRange = z.infer<typeof searchDateSchema>;
+
+function isoDateToCdrDate(isoDate: string): string {
+  const [year, month, day] = isoDate.split("-");
+  return `${month}/${day}/${year}`;
+}
+
+export function formatDateRangeToTbs(date: SearchDateRange): string {
+  const parts = ["cdr:1"];
+  if (date.from !== undefined) {
+    parts.push(`cd_min:${isoDateToCdrDate(date.from)}`);
+  }
+  if (date.to !== undefined) {
+    parts.push(`cd_max:${isoDateToCdrDate(date.to)}`);
+  }
+  return parts.join(",");
+}
+
+function hasSourceTbs(
+  sources: ReadonlyArray<string | { type: string; tbs?: string }> | undefined,
+): boolean {
+  if (!sources) {
+    return false;
+  }
+  return sources.some(
+    source => typeof source !== "string" && source.tbs !== undefined,
+  );
+}
+
+function hasOverlappingDomains(
+  includeDomains: ReadonlyArray<string> | undefined,
+  excludeDomains: ReadonlyArray<string> | undefined,
+): boolean {
+  if (!includeDomains?.length || !excludeDomains?.length) {
+    return false;
+  }
+  const excluded = new Set(excludeDomains);
+  return includeDomains.some(domain => excluded.has(domain));
+}
+
 const searchRequestSchemaBase = z.strictObject({
   query: z.string(),
   limit: z.int().positive().finite().max(100).prefault(10),
   tbs: z.string().optional(),
+  date: searchDateSchema.optional(),
   filter: z.string().optional(),
   sources: z
-    .union([
-      z.array(z.enum(["web", "images", "news"])),
-      z.array(
-        z.union([
-          webSearchSourceOptions,
-          imagesSearchSourceOptions,
-          newsSearchSourceOptions,
-        ]),
-      ),
-    ])
+    .array(
+      z.union([
+        z.enum(["web", "images", "news"]),
+        webSearchSourceOptions,
+        imagesSearchSourceOptions,
+        newsSearchSourceOptions,
+      ]),
+    )
     .prefault(["web"]),
   categories: z
     .union([z.array(z.enum(["pdf"])), z.array(pdfCategoryOptions)])
@@ -1600,13 +2026,16 @@ const searchRequestSchemaBase = z.strictObject({
           },
           z
             .union([
-              z.strictObject({ type: z.literal("markdown") }),
+              markdownFormatWithOptions,
               z.strictObject({ type: z.literal("html") }),
               z.strictObject({ type: z.literal("rawHtml") }),
-              z.strictObject({ type: z.literal("links") }),
-              z.strictObject({ type: z.literal("images") }),
+              linksFormatWithOptions,
+              imagesFormatWithOptions,
+              z.strictObject({ type: z.literal("emails") }),
+              z.strictObject({ type: z.literal("phoneNumbers") }),
               z.strictObject({ type: z.literal("summary") }),
               jsonFormatWithOptions,
+              parseFormatWithOptions,
               questionFormatWithOptions,
               queryFormatWithOptions,
               screenshotFormatWithOptions,
@@ -1616,7 +2045,16 @@ const searchRequestSchemaBase = z.strictObject({
         )
         .refine(x => {
           return x.filter(f => f.type === "screenshot").length <= 1;
-        }, "You may only specify one screenshot format"),
+        }, "You may only specify one screenshot format")
+        .refine(x => {
+          return x.filter(f => f.type === "images").length <= 1;
+        }, "You may only specify one images format")
+        .refine(x => {
+          return x.filter(f => f.type === "markdown").length <= 1;
+        }, "You may only specify one markdown format")
+        .refine(x => {
+          return x.filter(f => f.type === "parse").length <= 1;
+        }, "You may only specify one parse format"),
     })
     .optional(),
 });
@@ -1667,46 +2105,58 @@ const transformSearchRequest = <
       ([code]) => code === x.country?.toUpperCase(),
     )?.[1].name;
 
-  // Transform string array sources to object format
+  const effectiveTbs =
+    x.tbs ?? (x.date !== undefined ? formatDateRangeToTbs(x.date) : undefined);
+
+  // Transform string sources to object format and propagate effectiveTbs
   let sources: Array<SearchSourceEntry> | undefined;
   const rawSources: ReadonlyArray<string | SearchSourceEntry> | undefined =
     x.sources;
-  if (rawSources && Array.isArray(rawSources)) {
-    if (rawSources.length > 0 && typeof rawSources[0] === "string") {
-      sources = rawSources
-        .filter((s): s is string => typeof s === "string")
-        .map((s): SearchSourceEntry => {
-          switch (s) {
-            case "web":
-              return {
-                type: "web" as const,
-                tbs: x.tbs,
-                filter: x.filter,
-                lang: x.lang,
-                country,
-                location,
-              };
-            case "images":
-              return {
-                type: "images" as const,
-              };
-            case "news":
-              return {
-                type: "news" as const,
-                tbs: x.tbs,
-                lang: x.lang,
-                country,
-                location,
-              };
-            default:
-              return { type: s };
-          }
-        });
-    } else {
-      sources = rawSources.filter(
-        (entry): entry is SearchSourceEntry => typeof entry !== "string",
-      );
-    }
+  if (rawSources) {
+    sources = rawSources.map((entry): SearchSourceEntry => {
+      if (typeof entry === "string") {
+        switch (entry) {
+          case "web":
+            return {
+              type: "web" as const,
+              tbs: effectiveTbs,
+              filter: x.filter,
+              lang: x.lang,
+              country,
+              location,
+            };
+          case "images":
+            return {
+              type: "images" as const,
+            };
+          case "news":
+            return {
+              type: "news" as const,
+              tbs: effectiveTbs,
+              lang: x.lang,
+              country,
+              location,
+            };
+          default:
+            return { type: entry };
+        }
+      }
+      if (
+        effectiveTbs !== undefined &&
+        entry.type === "web" &&
+        !("tbs" in entry && entry.tbs !== undefined)
+      ) {
+        return { ...entry, type: "web" as const, tbs: effectiveTbs };
+      }
+      if (
+        effectiveTbs !== undefined &&
+        entry.type === "news" &&
+        !("tbs" in entry && entry.tbs !== undefined)
+      ) {
+        return { ...entry, type: "news" as const, tbs: effectiveTbs };
+      }
+      return entry;
+    });
   }
 
   // Transform string array categories to object format
@@ -1728,17 +2178,19 @@ const transformSearchRequest = <
     country: _country,
     location: _location,
     scrapeOptions: _scrapeOptions,
+    tbs: _tbs,
     ...rest
   } = x;
 
   return {
     ...rest,
+    tbs: effectiveTbs,
     country,
     location,
     sources: sources ?? [
       {
         type: "web" as const,
-        tbs: x.tbs,
+        tbs: effectiveTbs,
         filter: x.filter,
         lang: x.lang,
         country,
@@ -1752,8 +2204,16 @@ const transformSearchRequest = <
 
 export const searchRequestSchema = searchRequestSchemaBase
   .refine(
-    x => !(x.includeDomains?.length && x.excludeDomains?.length),
-    "includeDomains and excludeDomains cannot both be specified",
+    x => !hasOverlappingDomains(x.includeDomains, x.excludeDomains),
+    "includeDomains and excludeDomains cannot contain the same domain",
+  )
+  .refine(
+    x =>
+      !(
+        x.date !== undefined &&
+        (x.tbs !== undefined || hasSourceTbs(x.sources))
+      ),
+    "Cannot specify both date and tbs",
   )
   .refine(x => waitForRefine(x.scrapeOptions), waitForRefineOpts)
   .transform(transformSearchRequest);
@@ -1799,18 +2259,22 @@ export type TokenUsage = {
 };
 
 const coreScrapeFormatSchemas = {
-  markdown: z.strictObject({ type: z.literal("markdown") }),
+  markdown: markdownFormatWithOptions,
   html: z.strictObject({ type: z.literal("html") }),
   rawHtml: z.strictObject({ type: z.literal("rawHtml") }),
   rawBase64: z.strictObject({ type: z.literal("rawBase64") }),
-  links: z.strictObject({ type: z.literal("links") }),
-  images: z.strictObject({ type: z.literal("images") }),
+  links: linksFormatWithOptions,
+  images: imagesFormatWithOptions,
+  emails: z.strictObject({ type: z.literal("emails") }),
+  phoneNumbers: z.strictObject({ type: z.literal("phoneNumbers") }),
   summary: z.strictObject({ type: z.literal("summary") }),
   json: jsonFormatWithOptions,
   screenshot: screenshotFormatWithOptions,
   attributes: attributesFormatWithOptions,
+  parse: parseFormatWithOptions,
   question: questionFormatWithOptions,
   query: queryFormatWithOptions,
+  network: networkFormatWithOptions,
 } satisfies Record<string, z.ZodType>;
 
 const coreSearchFormatSchemas = {
@@ -1819,8 +2283,11 @@ const coreSearchFormatSchemas = {
   rawHtml: coreScrapeFormatSchemas.rawHtml,
   links: coreScrapeFormatSchemas.links,
   images: coreScrapeFormatSchemas.images,
+  emails: coreScrapeFormatSchemas.emails,
+  phoneNumbers: coreScrapeFormatSchemas.phoneNumbers,
   summary: coreScrapeFormatSchemas.summary,
   json: jsonFormatWithOptions,
+  parse: parseFormatWithOptions,
   question: questionFormatWithOptions,
   query: queryFormatWithOptions,
   screenshot: screenshotFormatWithOptions,
@@ -1871,9 +2338,26 @@ function createScrapeFormatsSchema(
     .refine(x => {
       return x.filter(f => hasFormatType(f, "screenshot")).length <= 1;
     }, "You may only specify one screenshot format")
+    .refine(x => {
+      return x.filter(f => hasFormatType(f, "images")).length <= 1;
+    }, "You may only specify one images format")
+    .refine(x => {
+      return x.filter(f => hasFormatType(f, "markdown")).length <= 1;
+    }, "You may only specify one markdown format")
+    .refine(x => {
+      return x.filter(f => hasFormatType(f, "parse")).length <= 1;
+    }, "You may only specify one parse format")
     .refine(
-      x => !x.some(f => hasFormatType(f, "rawBase64")) || x.length === 1,
-      "The rawBase64 format cannot be combined with other formats",
+      x => x.filter(f => hasFormatType(f, "network")).length <= 1,
+      "You may only specify one network format",
+    )
+    .refine(
+      x =>
+        !(
+          x.some(f => hasFormatType(f, "network")) &&
+          x.some(f => hasFormatType(f, "rawBase64"))
+        ),
+      "The network format cannot be combined with rawBase64",
     );
 }
 
@@ -1894,7 +2378,16 @@ function createSearchFormatsSchema(
     }, createFormatsUnion(coreSearchFormatSchemas, extraFormats).array().prefault([]))
     .refine(x => {
       return x.filter(f => hasFormatType(f, "screenshot")).length <= 1;
-    }, "You may only specify one screenshot format");
+    }, "You may only specify one screenshot format")
+    .refine(x => {
+      return x.filter(f => hasFormatType(f, "images")).length <= 1;
+    }, "You may only specify one images format")
+    .refine(x => {
+      return x.filter(f => hasFormatType(f, "markdown")).length <= 1;
+    }, "You may only specify one markdown format")
+    .refine(x => {
+      return x.filter(f => hasFormatType(f, "parse")).length <= 1;
+    }, "You may only specify one parse format");
 }
 
 interface CheckPromptInjectionCandidate {
@@ -1909,11 +2402,12 @@ function applyBaseScrapeOptionsRefines<T extends CheckPromptInjectionCandidate>(
     options =>
       !(
         options.checkPromptInjection &&
-        options.formats.some(f => hasFormatType(f, "rawBase64"))
+        options.formats.length > 0 &&
+        options.formats.every(f => hasFormatType(f, "rawBase64"))
       ),
     {
       message:
-        "checkPromptInjection scans page markdown and cannot be used with the rawBase64 format.",
+        "checkPromptInjection scans page markdown and cannot be used when rawBase64 is the only format.",
       path: ["checkPromptInjection"],
     },
   );
@@ -2149,6 +2643,17 @@ export function buildV2RequestSchemas(
             ...Object.entries(contributions.scrape),
           ]),
         )
+          .refine(
+            x =>
+              !(
+                x.zeroDataRetention === true &&
+                hasImageFileEnrichment(x.formats)
+              ),
+            {
+              message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+              path: ["formats"],
+            },
+          )
           .refine(x => waitForRefine(x), waitForRefineOpts)
           .transform((x, ctx) =>
             applyExtractTransformAndRules(
@@ -2171,6 +2676,21 @@ export function buildV2RequestSchemas(
           .refine(
             x => !x.formats.some(format => hasFormatType(format, "rawBase64")),
             "The rawBase64 format is not supported for parse uploads",
+          )
+          .refine(
+            x => !x.formats.some(format => hasFormatType(format, "network")),
+            "The network format is not supported for parse uploads",
+          )
+          .refine(
+            x =>
+              !(
+                x.zeroDataRetention === true &&
+                hasImageFileEnrichment(x.formats)
+              ),
+            {
+              message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+              path: ["formats"],
+            },
           )
           .refine(x => waitForRefine(x), waitForRefineOpts)
           .transform((x, ctx) => {
@@ -2200,6 +2720,17 @@ export function buildV2RequestSchemas(
           .superRefine((x, ctx) => {
             addPathRegexIssues(x, ctx);
           })
+          .refine(
+            x =>
+              !(
+                x.zeroDataRetention === true &&
+                hasImageFileEnrichment(x.scrapeOptions.formats)
+              ),
+            {
+              message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+              path: ["scrapeOptions", "formats"],
+            },
+          )
           .refine(x => waitForRefine(x.scrapeOptions), waitForRefineOpts)
           .transform((x, ctx) => {
             const scrapeOptionsValue =
@@ -2252,8 +2783,16 @@ export function buildV2RequestSchemas(
     hasFormats || hasScrapeOptionsFields || hasSearchFields || hasRules
       ? extendStrictObject(searchRequestSchemaBase, extraSearchEntries)
           .refine(
-            x => !(x.includeDomains?.length && x.excludeDomains?.length),
-            "includeDomains and excludeDomains cannot both be specified",
+            x => !hasOverlappingDomains(x.includeDomains, x.excludeDomains),
+            "includeDomains and excludeDomains cannot contain the same domain",
+          )
+          .refine(
+            x =>
+              !(
+                x.date !== undefined &&
+                (x.tbs !== undefined || hasSourceTbs(x.sources))
+              ),
+            "Cannot specify both date and tbs",
           )
           .refine(x => waitForRefine(x.scrapeOptions), waitForRefineOpts)
           .transform((x, ctx) => {
@@ -2293,6 +2832,14 @@ export function buildV2RequestSchemas(
         ...Object.entries(contributions.batchScrape),
       ]),
     )
+      .refine(
+        x =>
+          !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
+        {
+          message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
+          path: ["formats"],
+        },
+      )
       .refine(x => waitForRefine(x), waitForRefineOpts)
       .transform((x, ctx) =>
         applyExtractTransformAndRules(
@@ -2383,12 +2930,12 @@ export function getV2RequestSchemas(): RequestSchemas {
 }
 
 const ignoreInvalidURLsSchema = z.object({
-  ignoreInvalidURLs: z.literal(true),
+  ignoreInvalidURLs: z.literal(true).optional(),
 });
 
 /**
  * Parses a v2 batch scrape request body through the active service schemas,
- * skipping upfront URL validation when `ignoreInvalidURLs` is explicitly true.
+ * skipping upfront URL validation unless `ignoreInvalidURLs` is false.
  */
 export function parseBatchScrapeRequest(body: unknown): BatchScrapeRequest {
   const schemas = getV2RequestSchemas();

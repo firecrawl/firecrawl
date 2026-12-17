@@ -91,9 +91,6 @@ content-type: application/json
       }
     }
   },
-  "agent": {
-    "model": "fire-1"
-  },
   "origin": "api-sdk"
 }
 

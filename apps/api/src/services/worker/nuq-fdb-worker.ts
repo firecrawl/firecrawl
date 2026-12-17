@@ -2,6 +2,7 @@ import "dotenv/config";
 import "../../otel";
 import { config } from "../../config";
 import { logger as _logger } from "../../lib/logger";
+import { recordError } from "../../lib/otel-errors";
 import { finishCrawlSuper } from "./crawl-logic";
 import { getCrawl } from "../../lib/crawl-redis";
 import { recordCrawlStateMissing } from "../../lib/crawl-state-metrics";
@@ -110,6 +111,14 @@ function startCrawlFinishedLoop() {
           logger.warn("Could not update crawl finished job status");
         }
       } catch (error: unknown) {
+        // FDB crawl-finished jobs store an empty payload, so redact unconditionally.
+        recordError(error, {
+          source: "worker",
+          worker: "nuq-fdb-worker",
+          jobId: job.id,
+          crawlId: job.groupId ?? undefined,
+          zdr: true,
+        });
         logger.error("Crawl finished job failed", { error });
         if (
           !(await crawlFinishedQueueFdb.jobFail(
@@ -128,6 +137,11 @@ function startCrawlFinishedLoop() {
   })();
 
   const done = loop.catch((error: unknown) => {
+    recordError(error, {
+      source: "worker",
+      worker: "nuq-fdb-worker",
+      zdr: true,
+    });
     _logger.error("Crawl finished loop stopped unexpectedly", {
       module: "nuq-fdb-worker",
       error,

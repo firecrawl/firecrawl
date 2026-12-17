@@ -104,6 +104,12 @@ jobs:
         env:
           npm_config_ignore_scripts: 'true' # keeps pnpm from rebuilding the cached native lib
 
+      - name: Check reviewed vendors
+        run: pnpm run check-vendors
+        working-directory: apps/api
+        env:
+          npm_config_ignore_scripts: 'true' # keeps pnpm from rebuilding the cached native lib
+
       - name: Format check
         run: pnpm run format:check
         working-directory: apps/api

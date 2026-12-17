@@ -19,6 +19,7 @@ import {
   contextThreatProtection,
   requestContext,
 } from "../lib/request-context";
+import type { ScrapeUrlAdmitInput } from "../service/modules";
 import type { RequestContext } from "../service/request-context";
 
 export interface DocumentWithCostTracking {
@@ -64,6 +65,7 @@ interface ScrapeSearchOptions {
 
 type SearchScrapeOptions = ScrapeOptions & {
   maxAge?: number;
+  lockdown?: boolean;
 };
 
 async function scrapeSearchResultDirect(
@@ -108,6 +110,9 @@ async function scrapeSearchResultDirect(
       ...options.scrapeOptions,
       maxAge: 3 * 24 * 60 * 60 * 1000, // 3 days
     };
+    if (ctx.lockdown === true) {
+      scrapeOptions.lockdown = true;
+    }
 
     const job: NuQJob<ScrapeJobData> = {
       id: jobId,
@@ -192,7 +197,7 @@ function hasForcedScrapeZdr(flags: TeamFlags | null | undefined): boolean {
   return forcedScrapeZdrFlagsSchema.safeParse(flags).success;
 }
 
-export function getItemsToScrape(
+export async function getItemsToScrape(
   searchResponse: SearchV2Response,
   flags: TeamFlags,
   context?: {
@@ -202,12 +207,66 @@ export function getItemsToScrape(
     zeroDataRetention?: boolean;
     safeMode?: boolean;
     ctx?: RequestContext;
+    scrapeOptions?: ScrapeOptions;
   },
-): Array<ScrapeItem> {
-  const items: Array<ScrapeItem> = [];
-  const forcedScrapeZdr = hasForcedScrapeZdr(context?.ctx?.flags ?? flags);
+): Promise<Array<ScrapeItem>> {
+  const candidates: Array<ScrapeItem> = [];
+
+  if (searchResponse.web) {
+    for (const item of searchResponse.web) {
+      candidates.push({
+        item,
+        type: "web",
+        scrapeInput: {
+          url: item.url,
+          title: item.title,
+          description: item.description,
+        },
+      });
+    }
+  }
+
+  if (searchResponse.news) {
+    for (const item of searchResponse.news) {
+      if (item.url) {
+        candidates.push({
+          item,
+          type: "news",
+          scrapeInput: {
+            url: item.url,
+            title: item.title || "",
+            description: item.snippet || "",
+          },
+        });
+      }
+    }
+  }
+
+  if (searchResponse.images) {
+    for (const item of searchResponse.images) {
+      if (item.url) {
+        candidates.push({
+          item,
+          type: "image",
+          scrapeInput: {
+            url: item.url,
+            title: item.title || "",
+            description: "",
+          },
+        });
+      }
+    }
+  }
+
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  const forcedScrapeZdr =
+    hasForcedScrapeZdr(context?.ctx?.flags) || hasForcedScrapeZdr(flags);
   const blockZeroDataRetention =
     (context?.ctx?.zeroDataRetention ?? false) ||
+    context?.ctx?.lockdown === true ||
     context?.zeroDataRetention === true ||
     forcedScrapeZdr;
   const blockCtx = context?.ctx
@@ -225,63 +284,36 @@ export function getItemsToScrape(
       ? { record: false }
       : { origin: context.origin ?? null };
 
-  if (searchResponse.web) {
-    for (const item of searchResponse.web) {
-      if (
-        !service.modules.blocklist.isBlocked(item.url, blockCtx, blockOptions)
-      ) {
-        items.push({
-          item,
-          type: "web",
-          scrapeInput: {
-            url: item.url,
-            title: item.title,
-            description: item.description,
-          },
-        });
-      }
-    }
+  const policy = service.modules.policy;
+  if (typeof policy.admitScrapeUrl === "function") {
+    const allowed = await Promise.all(
+      candidates.map(async candidate => {
+        const input: ScrapeUrlAdmitInput = {
+          url: candidate.scrapeInput.url,
+          ctx: blockCtx,
+          ...blockOptions,
+        };
+        if (context?.scrapeOptions !== undefined) {
+          input.scrapeOptions = context.scrapeOptions;
+        }
+        try {
+          return (await policy.admitScrapeUrl?.(input)) === true;
+        } catch {
+          return false;
+        }
+      }),
+    );
+    return candidates.filter((_, index) => allowed[index]);
   }
 
-  if (searchResponse.news) {
-    for (const item of searchResponse.news) {
-      if (
-        item.url &&
-        !service.modules.blocklist.isBlocked(item.url, blockCtx, blockOptions)
-      ) {
-        items.push({
-          item,
-          type: "news",
-          scrapeInput: {
-            url: item.url,
-            title: item.title || "",
-            description: item.snippet || "",
-          },
-        });
-      }
-    }
-  }
-
-  if (searchResponse.images) {
-    for (const item of searchResponse.images) {
-      if (
-        item.url &&
-        !service.modules.blocklist.isBlocked(item.url, blockCtx, blockOptions)
-      ) {
-        items.push({
-          item,
-          type: "image",
-          scrapeInput: {
-            url: item.url,
-            title: item.title || "",
-            description: "",
-          },
-        });
-      }
-    }
-  }
-
-  return items;
+  return candidates.filter(
+    candidate =>
+      !service.modules.blocklist.isBlocked(
+        candidate.scrapeInput.url,
+        blockCtx,
+        blockOptions,
+      ),
+  );
 }
 
 export async function scrapeSearchResults(
@@ -308,8 +340,10 @@ export async function scrapeSearchResults(
     });
   const childZeroDataRetention =
     parentCtx.zeroDataRetention ||
+    parentCtx.lockdown === true ||
     Boolean(options.zeroDataRetention) ||
-    hasForcedScrapeZdr(parentCtx.flags ?? flags);
+    hasForcedScrapeZdr(parentCtx.flags) ||
+    hasForcedScrapeZdr(flags);
   const childCtx: RequestContext =
     childZeroDataRetention === parentCtx.zeroDataRetention
       ? parentCtx

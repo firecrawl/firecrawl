@@ -21,6 +21,8 @@ import { recordCrawlStateMissing } from "./crawl-state-metrics";
 import { logger as _logger } from "./logger";
 import { currentLimits } from "./limits";
 
+const RECOVERY_BATCH_SIZE = 1000;
+
 interface ReconcileOptions {
   teamId?: string;
   logger?: Logger;
@@ -105,14 +107,6 @@ async function reconcileTeam(
     return null;
   }
 
-  const jobsToRecover = await scrapeQueue.getJobsFromBacklog(
-    missingJobIDs,
-    teamLogger,
-  );
-  if (jobsToRecover.length === 0) {
-    return null;
-  }
-
   // Crawl and extract share the same per-team concurrency limit; null means unlimited.
   let teamConcurrency: number | null;
   try {
@@ -140,91 +134,106 @@ async function reconcileTeam(
     }
   }
 
-  const jobsToStart: typeof jobsToRecover = [];
-  const jobsToQueue: typeof jobsToRecover = [];
-
-  const crawls = new Map<string, StoredCrawl | null>();
-  for (const job of jobsToRecover) {
-    const crawlId = job.data.crawl_id;
-    if (crawlId && !crawls.has(crawlId)) {
-      const sc = await getCrawl(crawlId);
-      crawls.set(crawlId, sc);
-      if (!sc) {
-        recordCrawlStateMissing("gate", crawlId, teamLogger, {
-          teamId: ownerId,
-        });
-      }
-    }
-    if (crawlId && crawls.get(crawlId) === null) {
-      // Back to the queue, where the gate caps a missing crawl at one job.
-      jobsToQueue.push(job);
-      continue;
-    }
-
-    const isExtract = isExtractJob(job.data);
-    const teamLimit = isExtract ? maxExtractConcurrency : maxCrawlConcurrency;
-    const activeCount = isExtract ? activeExtractCount : activeCrawlCount;
-
-    if (activeCount < teamLimit) {
-      jobsToStart.push(job);
-      if (isExtract) {
-        activeExtractCount++;
-      } else {
-        activeCrawlCount++;
-      }
-    } else {
-      jobsToQueue.push(job);
-    }
-  }
-
+  let recoveredJobs = 0;
   let jobsStarted = 0;
   let jobsRequeued = 0;
+  const crawls = new Map<string, StoredCrawl | null>();
 
-  for (const job of jobsToQueue) {
-    await requeueJob(ownerId, job);
-    jobsRequeued++;
-  }
-
-  for (const job of jobsToStart) {
-    const promoted = await scrapeQueue.promoteJobFromBacklogOrAdd(
-      job.id,
-      job.data,
-      {
-        priority: job.priority,
-        listenable: job.listenChannelId !== undefined,
-        ownerId: job.data.team_id ?? undefined,
-        groupId: job.data.crawl_id ?? undefined,
-      },
+  // Full backlog rows carry the job payload, so load them a chunk at a time
+  // to keep a team with a large drift from exhausting the heap.
+  for (let i = 0; i < missingJobIDs.length; i += RECOVERY_BATCH_SIZE) {
+    const jobsToRecover = await scrapeQueue.getJobsFromBacklog(
+      missingJobIDs.slice(i, i + RECOVERY_BATCH_SIZE),
+      teamLogger,
     );
+    recoveredJobs += jobsToRecover.length;
 
-    if (promoted !== null) {
-      await pushConcurrencyLimitActiveJob(ownerId, job.id, 60 * 1000);
+    const jobsToStart: typeof jobsToRecover = [];
+    const jobsToQueue: typeof jobsToRecover = [];
 
-      if (job.data.crawl_id) {
-        const sc = crawls.get(job.data.crawl_id);
-        if (sc?.crawlerOptions?.delay || sc?.maxConcurrency) {
-          await pushCrawlConcurrencyLimitActiveJob(
-            job.data.crawl_id,
-            job.id,
-            60 * 1000,
-          );
+    for (const job of jobsToRecover) {
+      const crawlId = job.data.crawl_id;
+      if (crawlId && !crawls.has(crawlId)) {
+        const sc = await getCrawl(crawlId);
+        crawls.set(crawlId, sc);
+        if (!sc) {
+          recordCrawlStateMissing("gate", crawlId, teamLogger, {
+            teamId: ownerId,
+          });
         }
       }
+      if (crawlId && crawls.get(crawlId) === null) {
+        // Back to the queue, where the gate caps a missing crawl at one job.
+        jobsToQueue.push(job);
+        continue;
+      }
 
-      observeJobEnqueued(job.id, job.data);
-      jobsStarted++;
-    } else {
-      teamLogger.warn("Job promotion failed, re-queuing job", {
-        jobId: job.id,
-      });
+      const isExtract = isExtractJob(job.data);
+      const teamLimit = isExtract ? maxExtractConcurrency : maxCrawlConcurrency;
+      const activeCount = isExtract ? activeExtractCount : activeCrawlCount;
+
+      if (activeCount < teamLimit) {
+        jobsToStart.push(job);
+        if (isExtract) {
+          activeExtractCount++;
+        } else {
+          activeCrawlCount++;
+        }
+      } else {
+        jobsToQueue.push(job);
+      }
+    }
+
+    for (const job of jobsToQueue) {
       await requeueJob(ownerId, job);
       jobsRequeued++;
     }
+
+    for (const job of jobsToStart) {
+      const promoted = await scrapeQueue.promoteJobFromBacklogOrAdd(
+        job.id,
+        job.data,
+        {
+          priority: job.priority,
+          listenable: job.listenChannelId !== undefined,
+          ownerId: job.data.team_id ?? undefined,
+          groupId: job.data.crawl_id ?? undefined,
+        },
+      );
+
+      if (promoted !== null) {
+        await pushConcurrencyLimitActiveJob(ownerId, job.id, 60 * 1000);
+
+        if (job.data.crawl_id) {
+          const sc = crawls.get(job.data.crawl_id);
+          if (sc?.crawlerOptions?.delay || sc?.maxConcurrency) {
+            await pushCrawlConcurrencyLimitActiveJob(
+              job.data.crawl_id,
+              job.id,
+              60 * 1000,
+            );
+          }
+        }
+
+        observeJobEnqueued(job.id, job.data);
+        jobsStarted++;
+      } else {
+        teamLogger.warn("Job promotion failed, re-queuing job", {
+          jobId: job.id,
+        });
+        await requeueJob(ownerId, job);
+        jobsRequeued++;
+      }
+    }
+  }
+
+  if (recoveredJobs === 0) {
+    return null;
   }
 
   teamLogger.info("Recovered drift in concurrency queue", {
     missingJobs: missingJobIDs.length,
-    recoveredJobs: jobsToRecover.length,
+    recoveredJobs,
     requeuedJobs: jobsRequeued,
     startedJobs: jobsStarted,
   });

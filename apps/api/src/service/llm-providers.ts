@@ -35,6 +35,8 @@ export interface LlmModelOptions {
   ctx?: RequestContext;
   /** Requesting team's flags, for callers not yet passing `ctx`. */
   teamFlags?: TeamFlags | null;
+  /** Requesting team's id, for callers not yet passing `ctx`. */
+  teamId?: string;
   /** Feature name used in errors when a model is unavailable for the caller. */
   feature?: string;
 }
@@ -56,6 +58,38 @@ export interface LlmProviderRegistry {
   enabled(): ReadonlyArray<LlmProvider>;
   /** The registered provider for `name`, whether currently enabled or not. */
   get(name: LlmProviderName | (string & {})): LlmProvider | undefined;
+}
+
+// Structured output, including the injection guard, prefers OpenAI-compatible endpoints.
+export function extractionProvider(providers: LlmProviderRegistry) {
+  if (providers.get("openai")?.enabled()) {
+    return "openai";
+  }
+  if (providers.get("ollama")?.enabled()) {
+    return "ollama";
+  }
+  return undefined;
+}
+
+// Keep the query fallback order (including the final Vertex retry) shared
+// between request admission and both query modes.
+export function queryProviders(providers: LlmProviderRegistry): Array<string> {
+  const chain: Array<string> = [];
+  const vertex = providers.get("vertex")?.enabled();
+  if (vertex) {
+    chain.push("vertex");
+  } else if (providers.get("google")?.enabled()) {
+    chain.push("google");
+  }
+  if (providers.get("ollama")?.enabled()) {
+    chain.push("ollama");
+  } else if (providers.get("openai")?.enabled()) {
+    chain.push("openai");
+  }
+  if (vertex) {
+    chain.push("vertex");
+  }
+  return chain;
 }
 
 /** @internal */
