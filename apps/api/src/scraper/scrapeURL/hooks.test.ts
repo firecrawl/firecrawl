@@ -32,7 +32,12 @@ vi.mock("./lib/removeUnwantedElements", async importOriginal => {
 import { scrapeURL } from ".";
 import { coreEngineFeatures } from "./engines";
 import type { EngineScrapeResult } from "./engines";
-import { EngineError, NoEnginesLeftError, SiteError } from "./error";
+import {
+  EngineError,
+  NoEnginesLeftError,
+  SiteBlockNoRetryError,
+  SiteError,
+} from "./error";
 import { createScrapeFinishedEmitter } from "./hooks";
 import { AbortManager, AbortManagerThrownError } from "./lib/abortManager";
 import { htmlTransform } from "./lib/removeUnwantedElements";
@@ -957,6 +962,116 @@ describe("scrape pipeline hook points", () => {
     expect(result.document.markdown).toContain("Recovered");
     expect(primaryScrape).toHaveBeenCalledTimes(1);
     expect(fallbackScrape).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs only the engines a fallback hook adds after an instant site block", async () => {
+    const blockedScrape = vi.fn(async (): Promise<EngineScrapeResult> => {
+      throw new SiteBlockNoRetryError("instant-block: sign-in wall");
+    });
+    const waterfallScrape = vi.fn(async (): Promise<EngineScrapeResult> => ({
+      url: "https://example.com/walled",
+      html: "<html><body><p>Same wall</p></body></html>",
+      statusCode: 200,
+      proxyUsed: "basic",
+    }));
+    const fallbackScrape = vi.fn(async (): Promise<EngineScrapeResult> => ({
+      url: "https://example.com/walled",
+      html: "<html><body><p>Served by the fallback</p></body></html>",
+      statusCode: 200,
+      proxyUsed: "basic",
+    }));
+
+    installTestService(
+      [
+        makeEngine("playwright", blockedScrape, { quality: 20 }),
+        makeEngine("fetch", waterfallScrape, { quality: 10 }),
+        makeEngine("wikipedia", fallbackScrape, { quality: 5 }),
+      ],
+      [
+        {
+          name: "fallback-after-block",
+          hooks: {
+            "scrape.engines.select": () => ({
+              candidates: ["playwright", "fetch"],
+            }),
+            "scrape.engine.fallback": (plan, info) =>
+              info.error instanceof SiteBlockNoRetryError &&
+              plan.candidates.length === 0
+                ? { candidates: ["wikipedia"] }
+                : plan,
+          },
+        },
+      ],
+    );
+
+    const result = await scrapeURL(
+      "scrape-fallback-after-block",
+      "https://example.com/walled",
+      scrapeOptions.parse({ formats: ["markdown"] }),
+      { teamId: "team-block", orgId: null },
+      new CostTracking(),
+    );
+
+    expect(result.success).toBe(true);
+    if (!result.success) {
+      return;
+    }
+    expect(result.document.markdown).toContain("Served by the fallback");
+    expect(blockedScrape).toHaveBeenCalledTimes(1);
+    expect(waterfallScrape).not.toHaveBeenCalled();
+    expect(fallbackScrape).toHaveBeenCalledTimes(1);
+  });
+
+  it("still ends the scrape on an instant site block when no fallback hook adds an engine", async () => {
+    const blockedScrape = vi.fn(async (): Promise<EngineScrapeResult> => {
+      throw new SiteBlockNoRetryError("instant-block: sign-in wall");
+    });
+    const waterfallScrape = vi.fn(async (): Promise<EngineScrapeResult> => ({
+      url: "https://example.com/walled",
+      html: "<html><body><p>Same wall</p></body></html>",
+      statusCode: 200,
+      proxyUsed: "basic",
+    }));
+    const fallbackHook = vi.fn(
+      (plan: { candidates: Array<EngineName> }) => plan,
+    );
+
+    installTestService(
+      [
+        makeEngine("playwright", blockedScrape, { quality: 20 }),
+        makeEngine("fetch", waterfallScrape, { quality: 10 }),
+      ],
+      [
+        {
+          name: "no-fallback-after-block",
+          hooks: {
+            "scrape.engines.select": () => ({
+              candidates: ["playwright", "fetch"],
+            }),
+            "scrape.engine.fallback": fallbackHook,
+          },
+        },
+      ],
+    );
+
+    const result = await scrapeURL(
+      "scrape-block-no-fallback",
+      "https://example.com/walled",
+      scrapeOptions.parse({ formats: ["markdown"] }),
+      { teamId: "team-block", orgId: null },
+      new CostTracking(),
+    );
+
+    expect(result.success).toBe(false);
+    if (result.success) {
+      return;
+    }
+    expect(result.error).toBeInstanceOf(NoEnginesLeftError);
+    expect(fallbackHook).toHaveBeenCalledWith(
+      { candidates: [] },
+      expect.objectContaining({ failed: "playwright" }),
+    );
+    expect(waterfallScrape).not.toHaveBeenCalled();
   });
 
   it("honors cache, allowEmptyContent, suppressUnsupportedWarnings, and exchange metadata", async () => {
