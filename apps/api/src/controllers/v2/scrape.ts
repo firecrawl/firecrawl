@@ -94,7 +94,7 @@ export async function scrapeController(
           });
         });
       }
-      const agentInterop = readAgentInterop(req.body);
+      const agentInterop = readAgentInterop(req);
 
       const zeroDataRetention =
         req.ctx?.zeroDataRetention ??
