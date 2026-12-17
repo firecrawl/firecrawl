@@ -113,11 +113,20 @@ function normalizeRefLabel(label: string): string {
 }
 
 /**
+ * `split("\n")` leaves a trailing CR on CRLF lines. Drop it for classification
+ * only; callers that re-emit the line must keep the original text.
+ */
+function stripTrailingCR(line: string): string {
+  return line.endsWith("\r") ? line.slice(0, -1) : line;
+}
+
+/**
  * Parses a single-line CommonMark link reference definition:
  * `[label]: destination ("optional title")?` with no trailing junk.
  * Returns the normalized reference label or null if invalid.
  */
-function parseRefDefLine(line: string): string | null {
+function parseRefDefLine(rawLine: string): string | null {
+  const line = stripTrailingCR(rawLine);
   const len = line.length;
   let i = 0;
   while (i < len && i < 3 && line[i] === " ") {
@@ -310,7 +319,8 @@ function stripBlockquotes(line: string, maxDepth: number) {
   return { rest: line.slice(i), stripped };
 }
 
-function parseFenceOpen(line: string): FenceState | null {
+function parseFenceOpen(rawLine: string): FenceState | null {
+  const line = stripTrailingCR(rawLine);
   const { rest, bqDepth } = stripContainerPrefix(line);
   let i = 0;
   while (i < rest.length && i < 3 && rest[i] === " ") {
@@ -334,7 +344,8 @@ function parseFenceOpen(line: string): FenceState | null {
   return { char: ch, len, bqDepth };
 }
 
-function isFenceClose(line: string, fence: FenceState): boolean {
+function isFenceClose(rawLine: string, fence: FenceState): boolean {
+  const line = stripTrailingCR(rawLine);
   const { rest } =
     fence.bqDepth > 0 ? stripBlockquotes(line, fence.bqDepth) : { rest: line };
   // Allow optional list-continuation indentation before closing fence
