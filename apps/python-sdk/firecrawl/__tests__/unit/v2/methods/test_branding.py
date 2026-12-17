@@ -291,6 +291,9 @@ class TestBrandingFormat:
         result = scrape(mock_client, "https://example.com", ScrapeOptions(formats=["branding"]))
 
         assert result.branding is not None
+        assert {"shadows", "logos", "socials", "links"}.issubset(
+            type(result.branding).model_fields.keys()
+        )
         assert result.branding.typography["fontSizes"]["h3"] == "24px"
         assert result.branding.typography["fontSizes"]["h4"] == "18px"
         assert result.branding.shadows["sm"] == "0px 1px 2px rgba(0, 0, 0, 0.05)"
