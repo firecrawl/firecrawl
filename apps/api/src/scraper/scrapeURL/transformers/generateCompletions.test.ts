@@ -39,6 +39,7 @@ import {
   performCleanContent,
   performSummary,
 } from "./llmExtract";
+import { prepareOptionalScalarAbstentionSchema } from "./optionalScalarAbstention";
 import type { Meta } from "..";
 import {
   applyScrapeOptionsDefaults,
@@ -289,6 +290,32 @@ describe("generateCompletions schema normalization", () => {
       type: ["object", "null"],
       properties: { city: { type: "string" } },
       required: ["city"],
+      additionalProperties: false,
+    });
+  });
+
+  it("preserves synthetically nullable optional scalar types through strict normalization", async () => {
+    const prepared = prepareOptionalScalarAbstentionSchema({
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        price: { type: "number" },
+        status: { type: "string", enum: ["open", "closed"] },
+      },
+      required: ["name"],
+    });
+    expect(prepared).not.toBeNull();
+
+    await run("page", "gpt-4o-mini", prepared?.wireSchema);
+
+    expect(lastCallJsonSchema()).toEqual({
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        price: { type: ["number", "null"] },
+        status: { type: "string", enum: ["open", "closed"] },
+      },
+      required: ["name", "price", "status"],
       additionalProperties: false,
     });
   });

@@ -1,0 +1,383 @@
+import { z } from "zod";
+import { findStrictSchemaViolation } from "../../../lib/openai-strict-schema";
+import {
+  buildOptionalScalarShadowTelemetry,
+  DEFAULT_JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO,
+  getJsonOptionalAbstentionMode,
+  getJsonOptionalAbstentionShadowSampleRatio,
+  OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION,
+  prepareOptionalScalarAbstentionSchema,
+  stripSyntheticOptionalScalarNulls,
+  withAbstentionSystemPrompt,
+} from "./optionalScalarAbstention";
+
+describe("getJsonOptionalAbstentionMode", () => {
+  it("defaults to off and parses valid values case-insensitively", () => {
+    expect(getJsonOptionalAbstentionMode({})).toBe("off");
+    expect(
+      getJsonOptionalAbstentionMode({
+        JSON_OPTIONAL_ABSTENTION_MODE: "invalid",
+      }),
+    ).toBe("off");
+    expect(
+      getJsonOptionalAbstentionMode({
+        JSON_OPTIONAL_ABSTENTION_MODE: "  SHADOW  ",
+      }),
+    ).toBe("shadow");
+    expect(
+      getJsonOptionalAbstentionMode({
+        JSON_OPTIONAL_ABSTENTION_MODE: " Enforce ",
+      }),
+    ).toBe("enforce");
+    expect(
+      getJsonOptionalAbstentionMode({
+        JSON_OPTIONAL_ABSTENTION_MODE: "off",
+      }),
+    ).toBe("off");
+  });
+});
+
+describe("getJsonOptionalAbstentionShadowSampleRatio", () => {
+  it("defaults to 0.01, clamps to [0, 1], and rejects non-finite values", () => {
+    expect(getJsonOptionalAbstentionShadowSampleRatio({})).toBe(
+      DEFAULT_JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO,
+    );
+    expect(
+      getJsonOptionalAbstentionShadowSampleRatio({
+        JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO: "",
+      }),
+    ).toBe(0.01);
+    expect(
+      getJsonOptionalAbstentionShadowSampleRatio({
+        JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO: "not-a-number",
+      }),
+    ).toBe(0.01);
+    expect(
+      getJsonOptionalAbstentionShadowSampleRatio({
+        JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO: "Infinity",
+      }),
+    ).toBe(0.01);
+    expect(
+      getJsonOptionalAbstentionShadowSampleRatio({
+        JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO: "-0.5",
+      }),
+    ).toBe(0);
+    expect(
+      getJsonOptionalAbstentionShadowSampleRatio({
+        JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO: "0",
+      }),
+    ).toBe(0);
+    expect(
+      getJsonOptionalAbstentionShadowSampleRatio({
+        JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO: "0.25",
+      }),
+    ).toBe(0.25);
+    expect(
+      getJsonOptionalAbstentionShadowSampleRatio({
+        JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO: "2",
+      }),
+    ).toBe(1);
+  });
+});
+
+describe("prepareOptionalScalarAbstentionSchema", () => {
+  it("records only top-level optional non-nullable scalar fields and widens them on the wire", () => {
+    const input = {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        price: { type: "number", description: "Current offer price" },
+        quantity: { type: "integer" },
+        inStock: { type: "boolean" },
+        subtitle: { type: "String" },
+        mixedScalar: { type: ["string", "number"] },
+        declaredNullable: { type: ["number", "null"] },
+        anyOfNullable: { anyOf: [{ type: "string" }, { type: "null" }] },
+        openApiNullable: { type: "string", nullable: true },
+        status: { type: "string", enum: ["open", "closed"] },
+        fixedTag: { type: "string", const: "v1" },
+        tags: { type: "array", items: { type: "string" } },
+        nested: {
+          type: "object",
+          properties: {
+            optionalChild: { type: "number" },
+          },
+        },
+      },
+      required: ["name"],
+    };
+
+    const snapshot = structuredClone(input);
+    const prepared = prepareOptionalScalarAbstentionSchema(input);
+
+    expect(prepared).not.toBeNull();
+    expect(prepared?.eligibleFields).toEqual([
+      "price",
+      "quantity",
+      "inStock",
+      "subtitle",
+      "mixedScalar",
+    ]);
+    expect(prepared?.wireSchema).toEqual({
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        price: { type: ["number", "null"], description: "Current offer price" },
+        quantity: { type: ["integer", "null"] },
+        inStock: { type: ["boolean", "null"] },
+        subtitle: { type: ["string", "null"] },
+        mixedScalar: { type: ["string", "number", "null"] },
+        declaredNullable: { type: ["number", "null"] },
+        anyOfNullable: { anyOf: [{ type: "string" }, { type: "null" }] },
+        openApiNullable: { type: "string", nullable: true },
+        status: { type: "string", enum: ["open", "closed"] },
+        fixedTag: { type: "string", const: "v1" },
+        tags: { type: "array", items: { type: "string" } },
+        nested: {
+          type: "object",
+          properties: {
+            optionalChild: { type: "number" },
+          },
+        },
+      },
+      required: ["name"],
+    });
+    // Caller schema must not be mutated.
+    expect(input).toEqual(snapshot);
+    // Wire schema must remain valid for OpenAI strict structured outputs.
+    expect(findStrictSchemaViolation(prepared?.wireSchema)).toBeNull();
+  });
+
+  it("handles explicit object schemas without a required array and typeless root object schemas", () => {
+    const noRequired = prepareOptionalScalarAbstentionSchema({
+      type: "object",
+      properties: {
+        price: { type: "number" },
+      },
+    });
+    expect(noRequired?.eligibleFields).toEqual(["price"]);
+
+    const typelessRoot = prepareOptionalScalarAbstentionSchema({
+      title: "Product",
+      properties: {
+        name: { type: "string" },
+        price: { type: "number" },
+      },
+      required: ["name"],
+    });
+    expect(typelessRoot?.eligibleFields).toEqual(["price"]);
+    expect(findStrictSchemaViolation(typelessRoot?.wireSchema)).toBeNull();
+  });
+
+  it("excludes recursive/$ref schemas, implicit maps, root arrays, Zod schemas, and 0-eligible schemas", () => {
+    // $defs / $ref schema
+    expect(
+      prepareOptionalScalarAbstentionSchema({
+        type: "object",
+        properties: {
+          price: { type: "number" },
+          node: { $ref: "#/$defs/node" },
+        },
+        $defs: {
+          node: { type: "object", properties: { label: { type: "string" } } },
+        },
+      }),
+    ).toBeNull();
+
+    // definitions keyword schema
+    expect(
+      prepareOptionalScalarAbstentionSchema({
+        type: "object",
+        properties: {
+          price: { type: "number" },
+        },
+        definitions: {
+          item: { type: "string" },
+        },
+      }),
+    ).toBeNull();
+
+    // Implicit bare property map
+    expect(
+      prepareOptionalScalarAbstentionSchema({
+        name: { type: "string" },
+        price: { type: "number" },
+      }),
+    ).toBeNull();
+
+    // Bare map with a field literally named "properties"
+    expect(
+      prepareOptionalScalarAbstentionSchema({
+        title: { type: "string" },
+        properties: { type: "array", items: { type: "string" } },
+      }),
+    ).toBeNull();
+
+    // Root array schema
+    expect(
+      prepareOptionalScalarAbstentionSchema({
+        type: "array",
+        items: { type: "object", properties: { price: { type: "number" } } },
+      }),
+    ).toBeNull();
+
+    // All fields required or non-eligible
+    expect(
+      prepareOptionalScalarAbstentionSchema({
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          notes: { type: ["string", "null"] },
+          tags: { type: "array", items: { type: "string" } },
+        },
+        required: ["name"],
+      }),
+    ).toBeNull();
+
+    // Zod schema and empty inputs
+    expect(
+      prepareOptionalScalarAbstentionSchema(
+        z.object({ price: z.number().optional() }),
+      ),
+    ).toBeNull();
+    expect(prepareOptionalScalarAbstentionSchema(undefined)).toBeNull();
+    expect(prepareOptionalScalarAbstentionSchema(null)).toBeNull();
+  });
+
+  it("does not misclassify a user property named 'definitions' as a schema keyword", () => {
+    const prepared = prepareOptionalScalarAbstentionSchema({
+      type: "object",
+      properties: {
+        word: { type: "string" },
+        pronunciation: { type: "string" },
+        definitions: { type: "array", items: { type: "string" } },
+      },
+      required: ["word"],
+    });
+
+    expect(prepared?.eligibleFields).toEqual(["pronunciation"]);
+  });
+});
+
+describe("withAbstentionSystemPrompt", () => {
+  it("returns the abstention instruction or appends it to an existing system prompt", () => {
+    expect(withAbstentionSystemPrompt(undefined)).toBe(
+      OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION,
+    );
+    expect(withAbstentionSystemPrompt("Base rule.")).toBe(
+      `Base rule.\n\n${OPTIONAL_SCALAR_ABSTENTION_INSTRUCTION}`,
+    );
+  });
+});
+
+describe("stripSyntheticOptionalScalarNulls", () => {
+  it("strips only synthetic nulls while preserving declared nulls, 0, false, empty strings, and required fields", () => {
+    const raw = {
+      name: "Widget",
+      price: null,
+      discount: 0,
+      inStock: false,
+      subtitle: "",
+      declaredNullable: null,
+      status: "open",
+      tags: ["sale"],
+      nested: { child: null },
+    };
+    const snapshot = structuredClone(raw);
+
+    const stripped = stripSyntheticOptionalScalarNulls(raw, [
+      "price",
+      "discount",
+      "inStock",
+      "subtitle",
+    ]);
+
+    expect(stripped).toEqual({
+      name: "Widget",
+      discount: 0,
+      inStock: false,
+      subtitle: "",
+      declaredNullable: null,
+      status: "open",
+      tags: ["sale"],
+      nested: { child: null },
+    });
+    expect(stripped).not.toHaveProperty("price");
+    expect(raw).toEqual(snapshot);
+  });
+
+  it("returns an empty object when all optional scalar fields are synthetic nulls", () => {
+    expect(
+      stripSyntheticOptionalScalarNulls({ price: null, subtitle: null }, [
+        "price",
+        "subtitle",
+      ]),
+    ).toEqual({});
+  });
+
+  it("returns non-object values unchanged", () => {
+    expect(
+      stripSyntheticOptionalScalarNulls(undefined, ["price"]),
+    ).toBeUndefined();
+    expect(stripSyntheticOptionalScalarNulls(null, ["price"])).toBeNull();
+    expect(stripSyntheticOptionalScalarNulls([1, 2], ["price"])).toEqual([
+      1, 2,
+    ]);
+  });
+});
+
+describe("buildOptionalScalarShadowTelemetry", () => {
+  it("computes shape-only counts including baseline zeros that became null", () => {
+    const telemetry = buildOptionalScalarShadowTelemetry({
+      eligibleFields: ["price", "shipping", "subtitle", "inStock"],
+      baseline: {
+        name: "Widget",
+        price: 0,
+        shipping: 0,
+        subtitle: "guessed",
+        inStock: false,
+      },
+      candidate: {
+        name: "Widget",
+        price: null,
+        shipping: 0,
+        subtitle: null,
+        inStock: false,
+      },
+      candidateError: false,
+      shadowMs: 42.5,
+    });
+
+    expect(telemetry).toEqual({
+      canonicalLog: "json_optional_abstention_shadow",
+      mode: "shadow",
+      eligibleOptionalScalars: 4,
+      baselineFilled: 4,
+      candidateOmittedNulls: 2,
+      baselineZerosBecameNull: 1,
+      candidateError: false,
+      shadowMs: 42.5,
+    });
+  });
+
+  it("zeros candidate delta counts and marks candidateError on failure", () => {
+    const telemetry = buildOptionalScalarShadowTelemetry({
+      eligibleFields: ["price", "subtitle"],
+      baseline: { price: 0, subtitle: "placeholder" },
+      candidate: undefined,
+      candidateError: true,
+      shadowMs: 12.3,
+    });
+
+    expect(telemetry).toEqual({
+      canonicalLog: "json_optional_abstention_shadow",
+      mode: "shadow",
+      eligibleOptionalScalars: 2,
+      baselineFilled: 2,
+      candidateOmittedNulls: 0,
+      baselineZerosBecameNull: 0,
+      candidateError: true,
+      shadowMs: 12.3,
+    });
+  });
+});
