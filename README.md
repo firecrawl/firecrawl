@@ -378,7 +378,7 @@ Any MCP client can connect with this config.
   "mcpServers": {
     "firecrawl-mcp": {
       "command": "npx",
-      "args": ["-y", "firecrawl-mcp"],
+      "args": ["-y", "firecrawl-mcp@latest"],
       "env": {
         "FIRECRAWL_API_KEY": "fc-YOUR_API_KEY"
       }
