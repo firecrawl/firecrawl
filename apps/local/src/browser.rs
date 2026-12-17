@@ -421,7 +421,7 @@ impl BrowserPool {
           eprintln!(
             "[render] still open after {:?}: {}",
             started.elapsed(),
-            &url[..url.len().min(120)]
+            truncate_utf8(url, 120)
           );
         }
       }
@@ -591,6 +591,19 @@ async fn scroll_through(page: &chromiumoxide::Page) -> bool {
   }
   let _ = page.evaluate("window.scrollTo(0, 0)").await;
   true
+}
+
+/// Shorten `s` to at most `max_bytes` without splitting a UTF-8 code point.
+///
+/// `&s[..max_bytes]` panics when that index falls inside a multi-byte
+/// character. Index 0 is always a boundary, so an empty `s` or `max_bytes`
+/// of 0 returns `""`.
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+  let mut end = s.len().min(max_bytes);
+  while !s.is_char_boundary(end) {
+    end -= 1;
+  }
+  &s[..end]
 }
 
 /// True when a fetched page is a JavaScript shell that needs a browser.
@@ -830,6 +843,71 @@ mod tests {
     let slow = "<meta http-equiv=\"refresh\" content=\"300; url=/reload\">";
     assert!(meta_refresh_target(slow, &base).is_none());
     assert!(meta_refresh_target("<html><body>plain</body></html>", &base).is_none());
+  }
+
+  #[test]
+  fn truncate_utf8_cjk_url_lands_on_a_char_boundary() {
+    let url = format!("https://example.com/{}", "中".repeat(34));
+    // 20-byte prefix plus 34 × 3-byte ideographs. Byte 120 sits inside a
+    // code point, which is the slice that used to panic.
+    assert!(url.len() > 120, "{}", url.len());
+    assert!(!url.is_char_boundary(120), "{}", url.len());
+    let cut = truncate_utf8(&url, 120);
+    assert!(cut.len() <= 120, "{}", cut.len());
+    assert!(url.is_char_boundary(cut.len()));
+    assert!(cut.starts_with("https://example.com/"));
+    assert_eq!(cut, &url[..cut.len()]);
+    assert_eq!(cut.len(), 119);
+  }
+
+  #[test]
+  fn truncate_utf8_emoji_lands_on_a_char_boundary() {
+    let emoji = "😀";
+    assert_eq!(emoji.len(), 4);
+    assert!(!emoji.is_char_boundary(1));
+    assert!(!emoji.is_char_boundary(2));
+    assert!(!emoji.is_char_boundary(3));
+    assert_eq!(truncate_utf8(emoji, 1), "");
+    assert_eq!(truncate_utf8(emoji, 2), "");
+    assert_eq!(truncate_utf8(emoji, 3), "");
+    assert_eq!(truncate_utf8(emoji, 4), emoji);
+
+    let url = format!("https://example.com/{}", "😀".repeat(30));
+    // 20-byte prefix; byte 23 falls inside the first 4-byte emoji.
+    assert!(!url.is_char_boundary(23));
+    let cut = truncate_utf8(&url, 23);
+    assert_eq!(cut, "https://example.com/");
+    assert!(cut.len() <= 23);
+    assert!(url.is_char_boundary(cut.len()));
+    let one = truncate_utf8(&url, 24);
+    assert_eq!(one.len(), 24);
+    assert!(one.ends_with(emoji));
+    assert!(url.is_char_boundary(one.len()));
+  }
+
+  #[test]
+  fn truncate_utf8_ascii_urls_shorter_equal_and_longer() {
+    let short = "https://example.com/docs";
+    assert!(short.len() < 120);
+    assert_eq!(truncate_utf8(short, 120), short);
+
+    let exact = format!("https://example.com/{}", "a".repeat(100));
+    assert_eq!(exact.len(), 120);
+    assert_eq!(truncate_utf8(&exact, 120), exact.as_str());
+
+    let long = format!("https://example.com/{}", "a".repeat(200));
+    assert!(long.len() > 120);
+    let cut = truncate_utf8(&long, 120);
+    assert_eq!(cut.len(), 120);
+    assert_eq!(cut, &long[..120]);
+  }
+
+  #[test]
+  fn truncate_utf8_empty_and_zero_max_bytes() {
+    assert_eq!(truncate_utf8("", 120), "");
+    assert_eq!(truncate_utf8("", 0), "");
+    assert_eq!(truncate_utf8("https://example.com/", 0), "");
+    assert_eq!(truncate_utf8("中😀", 0), "");
   }
 
   #[test]
