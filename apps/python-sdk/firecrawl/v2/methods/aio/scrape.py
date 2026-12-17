@@ -16,7 +16,7 @@ from ..scrape import (
 )
 from ...utils.agent_hints import agent_hint_metadata
 from ...utils.normalize import normalize_document_input
-from ...utils.error_handler import FirecrawlError, handle_response_error
+from ...utils.error_handler import FirecrawlError, handle_response_error, parse_json_object
 from ...utils.validation import prepare_scrape_options, validate_scrape_options
 from ...utils.http_client_async import AsyncHttpClient
 from ...utils.auto_resume import ResumeTracker
@@ -56,7 +56,7 @@ async def scrape(
                 await asyncio.sleep(delay_s)
                 continue
             handle_response_error(response, "scrape")
-        body = response.json()
+        body = parse_json_object(response, "scrape")
         if not body.get("success"):
             handle_response_error(response, "scrape")
         document_data = body.get("data", {})
@@ -72,9 +72,12 @@ async def scrape_alexandria(client: AsyncHttpClient, calls, *, timeout: Optional
     try:
         response = await client.post("/v2/scrape", payload, headers=headers,
                                     timeout=_alexandria_transport_timeout(timeout))
-        if response.status_code != 200 or not response.json().get("success"):
+        if response.status_code != 200:
             handle_response_error(response, "scrape alexandria")
-        return _parse_scrape_alexandria_response(response.json(), request_id)
+        body = parse_json_object(response, "scrape alexandria")
+        if not body.get("success"):
+            handle_response_error(response, "scrape alexandria")
+        return _parse_scrape_alexandria_response(body, request_id)
     except FirecrawlError as error:
         error.request_id = request_id
         raise
@@ -115,7 +118,7 @@ async def interact(
     if response.status_code >= 400:
         handle_response_error(response, "interact with scrape browser")
 
-    body = response.json()
+    body = parse_json_object(response, "interact with scrape browser")
     if not body.get("success"):
         raise FirecrawlError(body.get("error", "Unknown error occurred"))
 
@@ -142,7 +145,7 @@ async def stop_interaction(
     if response.status_code >= 400:
         handle_response_error(response, "stop interaction")
 
-    body = response.json()
+    body = parse_json_object(response, "stop interaction")
     normalized = dict(body)
     if "sessionDurationMs" in normalized and "session_duration_ms" not in normalized:
         normalized["session_duration_ms"] = normalized["sessionDurationMs"]
