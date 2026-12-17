@@ -130,7 +130,7 @@
   "dependencies": {
     "@ai-sdk/openai": "4.0.134",
     "@ai-sdk/otel": "^1.0.196",
-    "@ai-sdk/xai": "^5.0.65",
+    "@ai-sdk/xai": "^5.0.62",
     "@bull-board/api": "^6.21.3",
     "@bull-board/express": "^6.21.3",
     "@dqbd/tiktoken": "^1.0.22",
