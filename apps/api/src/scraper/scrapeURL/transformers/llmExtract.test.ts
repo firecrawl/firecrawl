@@ -586,41 +586,49 @@ describe("performLLMExtract optional-scalar abstention", () => {
     }
   });
 
-  it("is a complete no-op when mode is unset or off", async () => {
-    const testLogger = createLogger({ silent: true });
-    const infoSpy = vi.spyOn(testLogger, "info");
-    vi.mocked(extractData).mockResolvedValueOnce({
-      extractedDataArray: [
-        {
-          name: "Widget",
-          price: null,
-          inStock: false,
-          declaredNullable: null,
-        },
-      ],
-      warning: undefined,
-    });
+  it.each([undefined, "off"])(
+    "is a complete no-op when mode is %s",
+    async modeValue => {
+      if (modeValue === undefined) {
+        delete process.env.JSON_OPTIONAL_ABSTENTION_MODE;
+      } else {
+        process.env.JSON_OPTIONAL_ABSTENTION_MODE = modeValue;
+      }
+      const testLogger = createLogger({ silent: true });
+      const infoSpy = vi.spyOn(testLogger, "info");
+      vi.mocked(extractData).mockResolvedValueOnce({
+        extractedDataArray: [
+          {
+            name: "Widget",
+            price: null,
+            inStock: false,
+            declaredNullable: null,
+          },
+        ],
+        warning: undefined,
+      });
 
-    const result = await performLLMExtract(
-      makeSchemaMeta(productSchema, { logger: testLogger }),
-      makeDocument("# Widget"),
-    );
+      const result = await performLLMExtract(
+        makeSchemaMeta(productSchema, { logger: testLogger }),
+        makeDocument("# Widget"),
+      );
 
-    expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
-    const args = extractDataArgs();
-    expect(args.extractOptions.options.schema).toEqual(productSchema);
-    expect(args.extractOptions.options.systemPrompt).toBeUndefined();
-    expect(result.json).toEqual({
-      name: "Widget",
-      price: null,
-      inStock: false,
-      declaredNullable: null,
-    });
-    expect(infoSpy).not.toHaveBeenCalledWith(
-      "json_optional_abstention_shadow",
-      expect.anything(),
-    );
-  });
+      expect(vi.mocked(extractData)).toHaveBeenCalledTimes(1);
+      const args = extractDataArgs();
+      expect(args.extractOptions.options.schema).toEqual(productSchema);
+      expect(args.extractOptions.options.systemPrompt).toBeUndefined();
+      expect(result.json).toEqual({
+        name: "Widget",
+        price: null,
+        inStock: false,
+        declaredNullable: null,
+      });
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        "json_optional_abstention_shadow",
+        expect.anything(),
+      );
+    },
+  );
 
   it("widens optional non-nullable scalars on the wire, adds abstention instruction, and strips only synthetic nulls in enforce mode", async () => {
     process.env.JSON_OPTIONAL_ABSTENTION_MODE = "enforce";

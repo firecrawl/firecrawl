@@ -144,7 +144,7 @@ describe("prepareOptionalScalarAbstentionSchema", () => {
     });
     // Caller schema must not be mutated.
     expect(input).toEqual(snapshot);
-    // Wire schema must remain valid for OpenAI strict structured outputs.
+    // Keyword/type rules only; required-coverage is enforced by strict normalization.
     expect(findStrictSchemaViolation(prepared?.wireSchema)).toBeNull();
   });
 
