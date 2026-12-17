@@ -85,6 +85,7 @@ function recordGuardCall(
   modelId: string,
   inputTokens: number,
   outputTokens: number,
+  cachedInputTokens: number,
   verdict: GuardVerdict,
 ) {
   costTracking.addCall({
@@ -96,7 +97,7 @@ function recordGuardCall(
     },
     tokens: { input: inputTokens, output: outputTokens },
     model: modelId,
-    cost: calculateCost(modelId, inputTokens, outputTokens),
+    cost: calculateCost(modelId, inputTokens, outputTokens, cachedInputTokens),
   });
 }
 
@@ -150,6 +151,7 @@ async function classifyChunk(
       modelId,
       result.usage?.inputTokens ?? 0,
       result.usage?.outputTokens ?? 0,
+      result.usage?.inputTokenDetails?.cacheReadTokens ?? 0,
       result.object.isInjection ? "injection" : "clean",
     );
 
@@ -179,6 +181,7 @@ async function classifyChunk(
       modelId,
       usage?.inputTokens ?? 0,
       usage?.outputTokens ?? 0,
+      usage?.inputTokenDetails?.cacheReadTokens ?? 0,
       "none",
     );
 

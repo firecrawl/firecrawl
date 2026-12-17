@@ -46,6 +46,10 @@ export type ModelPriceEntry = {
   max_output_tokens?: number;
   input_cost_per_token?: number;
   output_cost_per_token?: number;
+  cache_read_input_token_cost?: number;
+  input_cost_per_token_above_200k_tokens?: number;
+  output_cost_per_token_above_200k_tokens?: number;
+  cache_read_input_token_cost_above_200k_tokens?: number;
 };
 
 export const modelPriceByName: ReadonlyMap<string, ModelPriceEntry> = new Map(
@@ -463,7 +467,11 @@ export function trimToTokenLimit(
   }
 }
 
-type ModelCost = { input_cost: number; output_cost: number };
+type ModelCost = {
+  input_cost: number;
+  output_cost: number;
+  cache_read_cost?: number;
+};
 
 // USD per million tokens. Takes precedence over modelPrices, which covers
 // everything else.
@@ -492,7 +500,25 @@ const modelCosts: ReadonlyMap<string, ModelCost> = new Map<string, ModelCost>([
 
 const warnedUnpricedModels = new Set<string>();
 
-function lookupModelCost(model: string): ModelCost | undefined {
+function buildModelCost(
+  inputCost: number,
+  outputCost: number,
+  cacheReadCost: number | undefined,
+): ModelCost {
+  const cost: ModelCost = {
+    input_cost: inputCost,
+    output_cost: outputCost,
+  };
+  if (cacheReadCost !== undefined) {
+    cost.cache_read_cost = cacheReadCost;
+  }
+  return cost;
+}
+
+function lookupModelCost(
+  model: string,
+  inputTokens: number,
+): ModelCost | undefined {
   // Callers pass both bare ids ("gpt-4o") and provider-prefixed ones
   // ("openai/gpt-4o", "google/gemini-2.5-flash-lite").
   const candidates = [model];
@@ -504,19 +530,51 @@ function lookupModelCost(model: string): ModelCost | undefined {
   for (const id of candidates) {
     const cost = modelCosts.get(id);
     if (cost) {
-      return cost;
+      const price = modelPriceByName.get(id);
+      const cacheReadCost =
+        typeof price?.cache_read_input_token_cost === "number"
+          ? price.cache_read_input_token_cost * 1_000_000
+          : undefined;
+      return buildModelCost(
+        cost.input_cost,
+        cost.output_cost,
+        cacheReadCost ?? cost.cache_read_cost,
+      );
     }
   }
   for (const id of candidates) {
     const price = modelPriceByName.get(id);
+    if (!price) {
+      continue;
+    }
     if (
-      typeof price?.input_cost_per_token === "number" &&
-      typeof price?.output_cost_per_token === "number"
+      inputTokens > 200_000 &&
+      typeof price.input_cost_per_token_above_200k_tokens === "number" &&
+      typeof price.output_cost_per_token_above_200k_tokens === "number"
     ) {
-      return {
-        input_cost: price.input_cost_per_token * 1_000_000,
-        output_cost: price.output_cost_per_token * 1_000_000,
-      };
+      const cacheReadCost =
+        typeof price.cache_read_input_token_cost_above_200k_tokens === "number"
+          ? price.cache_read_input_token_cost_above_200k_tokens * 1_000_000
+          : undefined;
+      return buildModelCost(
+        price.input_cost_per_token_above_200k_tokens * 1_000_000,
+        price.output_cost_per_token_above_200k_tokens * 1_000_000,
+        cacheReadCost,
+      );
+    }
+    if (
+      typeof price.input_cost_per_token === "number" &&
+      typeof price.output_cost_per_token === "number"
+    ) {
+      const cacheReadCost =
+        typeof price.cache_read_input_token_cost === "number"
+          ? price.cache_read_input_token_cost * 1_000_000
+          : undefined;
+      return buildModelCost(
+        price.input_cost_per_token * 1_000_000,
+        price.output_cost_per_token * 1_000_000,
+        cacheReadCost,
+      );
     }
   }
   return undefined;
@@ -526,14 +584,16 @@ export function calculateCost(
   model: string,
   inputTokens: number,
   outputTokens: number,
+  cachedInputTokens: number = 0,
 ) {
-  let modelCost = lookupModelCost(model);
+  let modelCost = lookupModelCost(model, inputTokens);
   //gemini-2.5-pro-exp-03-25 pricing
   if (model.includes("gemini-2.5-pro")) {
-    modelCost =
-      inputTokens <= 200_000
-        ? { input_cost: 1.25, output_cost: 10.0 }
-        : { input_cost: 2.5, output_cost: 15.0 };
+    modelCost = buildModelCost(
+      inputTokens <= 200_000 ? 1.25 : 2.5,
+      inputTokens <= 200_000 ? 10.0 : 15.0,
+      modelCost?.cache_read_cost ?? (inputTokens <= 200_000 ? 0.3125 : 0.625),
+    );
   }
 
   if (!modelCost) {
@@ -550,8 +610,14 @@ export function calculateCost(
     return 0;
   }
 
+  const cached =
+    modelCost.cache_read_cost !== undefined
+      ? Math.min(Math.max(0, cachedInputTokens), Math.max(0, inputTokens))
+      : 0;
+  const uncachedInput = inputTokens - cached;
   const totalCost =
-    (inputTokens * modelCost.input_cost +
+    (uncachedInput * modelCost.input_cost +
+      cached * (modelCost.cache_read_cost ?? modelCost.input_cost) +
       outputTokens * modelCost.output_cost) /
     1_000_000;
 
@@ -757,6 +823,7 @@ export async function generateCompletions({
             modelId,
             result.usage?.inputTokens ?? 0,
             result.usage?.outputTokens ?? 0,
+            result.usage?.inputTokenDetails?.cacheReadTokens ?? 0,
           ),
           tokens: {
             input: result.usage?.inputTokens ?? 0,
@@ -843,6 +910,7 @@ export async function generateCompletions({
                 modelId,
                 result.usage?.inputTokens ?? 0,
                 result.usage?.outputTokens ?? 0,
+                result.usage?.inputTokenDetails?.cacheReadTokens ?? 0,
               ),
               tokens: {
                 input: result.usage?.inputTokens ?? 0,
@@ -998,6 +1066,7 @@ export async function generateCompletions({
             modelId,
             repairUsage?.inputTokens ?? 0,
             repairUsage?.outputTokens ?? 0,
+            repairUsage?.inputTokenDetails?.cacheReadTokens ?? 0,
           ),
           model: modelId,
           tokens: {
@@ -1091,6 +1160,9 @@ export async function generateCompletions({
             inputTokens?: number;
             outputTokens?: number;
             totalTokens?: number;
+            inputTokenDetails?: {
+              cacheReadTokens?: number;
+            };
           };
         }
       | undefined;
@@ -1112,6 +1184,7 @@ export async function generateCompletions({
           modelId,
           result.usage?.inputTokens ?? 0,
           result.usage?.outputTokens ?? 0,
+          result.usage?.inputTokenDetails?.cacheReadTokens ?? 0,
         ),
       });
     } catch (error: unknown) {
@@ -1147,6 +1220,7 @@ export async function generateCompletions({
               modelId,
               result.usage?.inputTokens ?? 0,
               result.usage?.outputTokens ?? 0,
+              result.usage?.inputTokenDetails?.cacheReadTokens ?? 0,
             ),
           });
         } catch (retryError: unknown) {
