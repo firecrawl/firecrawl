@@ -3,20 +3,19 @@ FROM node:22.23.5-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 ENV CI=true
-ENV NODE_USE_ENV_PROXY=1
 
-RUN corepack enable && corepack prepare pnpm@11.4.0 --activate
+RUN NODE_USE_ENV_PROXY=1 corepack enable && corepack prepare pnpm@11.4.0 --activate
 
 WORKDIR /usr/src/app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN NODE_USE_ENV_PROXY=1 pnpm install --frozen-lockfile
 
 COPY . .
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/share/playwright
 
 # Install Playwright dependencies
-RUN pnpm exec playwright install chromium --with-deps
+RUN NODE_USE_ENV_PROXY=1 pnpm exec playwright install chromium --with-deps
 
 RUN pnpm run build
 
