@@ -28,6 +28,7 @@ import {
   typeIncludes,
 } from "../../../lib/openai-strict-schema";
 import type { CostTracking } from "../../../lib/cost-tracking";
+import { EXPECTED_ERROR } from "../../../lib/expected-error";
 import { CostLimitExceededError } from "../../../lib/cost-tracking";
 import { shouldPropagateFromExtraction } from "../../../lib/error";
 import { AbortManagerThrownError } from "../lib/abortManager";
@@ -161,6 +162,8 @@ const getModelLimits = (model: string) => {
 
 export class LLMRefusalError extends Error {
   public refusal: string;
+  // The model declined; surfaced to the caller, nothing for us to fix.
+  [EXPECTED_ERROR] = true;
 
   constructor(refusal: string) {
     super("LLM refused to extract the website's content");
