@@ -457,6 +457,47 @@ describe("performQuery freeform", () => {
     );
   });
 
+  it("does not byte-trim or warn when a literal special token fits the token budget", async () => {
+    useCoreProvidersOnly();
+    respond("the answer");
+    const budget = Math.floor(
+      modelPrices["gpt-4o-mini"].max_input_tokens * 0.8,
+    );
+    // " the" is one o200k token and four bytes, so the page is longer in
+    // bytes than the budget (tiktoken runs) and shorter in tokens.
+    const filler = " the".repeat(Math.ceil((budget + 1) / 4));
+    const midpoint = Math.floor(filler.length / 2);
+    const markdown =
+      filler.slice(0, midpoint) +
+      "<|endoftext|>" +
+      filler.slice(midpoint) +
+      " END_OF_PAGE";
+    expect(Buffer.byteLength(markdown, "utf8")).toBeGreaterThan(budget);
+    const encoder = encoding_for_model("gpt-4o");
+    try {
+      expect(encoder.encode(markdown, [], []).length).toBeLessThan(budget);
+    } finally {
+      encoder.free();
+    }
+
+    const document = makeDocument(markdown);
+    const meta = makeMeta([{ type: "query", prompt: "what is this?" }]);
+    const warn = vi.spyOn(meta.logger, "warn");
+
+    await performQuery(meta, document);
+
+    const prompt = stringPrompt(calls()[0].prompt);
+    expect(document.answer).toBe("the answer");
+    expect(document.warning).toBeUndefined();
+    expect(warn).not.toHaveBeenCalledWith(
+      "Tokenizer failed, trimming by bytes",
+      expect.anything(),
+    );
+    expect(prompt).toContain("<|endoftext|>");
+    expect(prompt).toContain(" END_OF_PAGE");
+    expect(prompt).toContain(markdown);
+  });
+
   it("picks vertex when the registered vertex provider is enabled, otherwise google", async () => {
     respond("from google");
     const docGoogle = makeDocument("hello");
