@@ -41,6 +41,53 @@ describe("parseQueryOperators", () => {
       matchesQueryOperators({ url: "https://www.shop.com.mx/a" }, plan),
     ).toBe(false);
   });
+
+  it("strips trailing punctuation from bare site: hosts", () => {
+    const plan = planOperatorQuery("foo site:example.com,");
+    expect(plan.operators.sites).toEqual(["example.com"]);
+    expect(siteHostnames(plan.operators.sites)).toEqual(["example.com"]);
+    expect(
+      matchesQueryOperators({ url: "https://example.com/foo" }, plan),
+    ).toBe(true);
+    expect(
+      matchesQueryOperators({ url: "https://www.example.com/foo" }, plan),
+    ).toBe(true);
+
+    expect(parseQueryOperators("site:example.com.").sites).toEqual([
+      "example.com",
+    ]);
+    expect(parseQueryOperators("site:example.com;").sites).toEqual([
+      "example.com",
+    ]);
+    expect(parseQueryOperators("site:example.com?").sites).toEqual([
+      "example.com",
+    ]);
+    expect(parseQueryOperators("site:example.com!").sites).toEqual([
+      "example.com",
+    ]);
+
+    const excluded = planOperatorQuery("docs -site:spam.org,");
+    expect(excluded.operators.excludedSites).toEqual(["spam.org"]);
+    expect(
+      matchesQueryOperators({ url: "https://spam.org/page" }, excluded),
+    ).toBe(false);
+    expect(
+      matchesQueryOperators({ url: "https://example.com/page" }, excluded),
+    ).toBe(true);
+
+    expect(
+      parseQueryOperators("site:example.com/docs/page.html").sites,
+    ).toEqual(["example.com/docs/page.html"]);
+    expect(parseQueryOperators("site:example.com/docs/v1.0").sites).toEqual([
+      "example.com/docs/v1.0",
+    ]);
+    expect(parseQueryOperators("site:example.com./docs").sites).toEqual([
+      "example.com/docs",
+    ]);
+
+    expect(parseQueryOperators("site:,").sites).toEqual([]);
+    expect(parseQueryOperators("site:.").sites).toEqual([]);
+  });
 });
 
 describe("planOperatorQuery", () => {
