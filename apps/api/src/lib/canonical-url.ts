@@ -9,7 +9,8 @@ export function normalizeUrl(url: string) {
 export function normalizeUrlOnlyHostname(url: string) {
   try {
     // A bare host followed by a port would otherwise be parsed as a scheme.
-    const bareHost = /^[^/:?#]+(?::\d+)?(?:[/?#]|$)/.test(url);
+    const bareHost =
+      url.startsWith("[") || /^[^/:?#]+(?::\d+)?(?:[/?#]|$)/.test(url);
     const prefix = bareHost ? "https://" : url.startsWith("//") ? "https:" : "";
     const urlObj = new URL(prefix + url);
     return urlObj.hostname.replace(/^www\./, "");

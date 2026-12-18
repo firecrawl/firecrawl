@@ -34,6 +34,13 @@ describe("normalizeUrlOnlyHostname", () => {
     expect(normalizeUrlOnlyHostname(url)).toBe("example.com");
   });
 
+  it.each([
+    ["[::1]:8080/path", "[::1]"],
+    ["[2001:db8::1]?q=hello", "[2001:db8::1]"],
+  ])("extracts the bracketed IPv6 hostname from %s", (url, expected) => {
+    expect(normalizeUrlOnlyHostname(url)).toBe(expected);
+  });
+
   it("should handle URLs with paths", () => {
     const url = "https://www.example.com/path/to/resource";
     const expected = "example.com";
