@@ -16,7 +16,12 @@ import type {
   RequestInit as UndiciRequestInit,
   Response as UndiciResponse,
 } from "undici";
-import { getSecureDispatcher, TLS_CERT_ERROR_CODES } from "./safeFetch";
+import {
+  getSecureDispatcher,
+  InsecureConnectionError,
+  TLS_CERT_ERROR_CODES,
+} from "./safeFetch";
+import type { SecureDispatcherOptions } from "./safeFetch";
 import { logger } from "../../../../lib/logger";
 
 /**
@@ -144,6 +149,15 @@ function mapUndiciError(
     return null;
   }
 
+  if (
+    typeof e === "object" &&
+    e !== null &&
+    "cause" in e &&
+    e.cause instanceof InsecureConnectionError
+  ) {
+    return e.cause;
+  }
+
   const code = extractErrorCode(e);
   if (code !== undefined && TLS_CERT_ERROR_CODES.has(code)) {
     return new SSLError(skipTlsVerification);
@@ -224,6 +238,7 @@ export async function fetchFileToBuffer(
   skipTlsVerification: boolean = false,
   init?: UndiciRequestInit,
   maxSize?: number,
+  dispatcherOptions?: SecureDispatcherOptions,
 ): Promise<{
   response: UndiciResponse;
   buffer: Buffer;
@@ -232,7 +247,7 @@ export async function fetchFileToBuffer(
     const response = await undiciFetch(url, {
       ...init,
       redirect: "follow",
-      dispatcher: getSecureDispatcher(skipTlsVerification),
+      dispatcher: getSecureDispatcher(skipTlsVerification, dispatcherOptions),
     });
     if (maxSize !== undefined) {
       checkContentLength(response, maxSize);
@@ -284,6 +299,7 @@ export async function downloadFile(
   skipTlsVerification: boolean = false,
   init?: UndiciRequestInit,
   maxSize?: number,
+  dispatcherOptions?: SecureDispatcherOptions,
 ): Promise<{
   response: UndiciResponse;
   tempFilePath: string;
@@ -297,7 +313,7 @@ export async function downloadFile(
     const response = await undiciFetch(url, {
       ...init,
       redirect: "follow",
-      dispatcher: getSecureDispatcher(skipTlsVerification),
+      dispatcher: getSecureDispatcher(skipTlsVerification, dispatcherOptions),
     });
 
     if (maxSize !== undefined) {

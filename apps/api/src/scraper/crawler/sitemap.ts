@@ -49,6 +49,7 @@ async function _getSitemapXMLGZ(
     false,
     options.headers ? { headers: options.headers } : undefined,
     MAX_GUNZIPPED_FILE_SIZE,
+    { zeroDataRetention: options.zeroDataRetention },
   );
   let decompressed: Buffer;
   try {

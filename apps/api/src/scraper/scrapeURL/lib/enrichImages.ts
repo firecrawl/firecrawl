@@ -240,6 +240,7 @@ export async function enrichImages(
           fetchImpl,
           lookupImpl,
           allowLocal,
+          zeroDataRetention,
         });
         if (!fetched) {
           return;

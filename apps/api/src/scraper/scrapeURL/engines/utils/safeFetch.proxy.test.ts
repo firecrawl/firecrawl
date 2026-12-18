@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
-import { Agent, fetch, interceptors, request } from "undici";
+import { Agent, fetch, interceptors, MockAgent, request } from "undici";
 import type { Dispatcher } from "undici";
 import {
   afterAll,
@@ -25,14 +25,22 @@ const config = vi.hoisted(() => ({
 vi.mock("../../../../config", () => ({ config }));
 
 import {
+  getSecureDispatcher as getSecureDispatcherWithoutProxy,
   InsecureConnectionError,
+  PlainHttpThroughProxyError,
+  rejectPlainHttpTargets,
   rejectPrivateIPLiteralTargets,
 } from "./safeFetch";
-import type { getSecureDispatcher } from "./safeFetch";
+import type {
+  getSecureDispatcher,
+  getSecureDispatcherNoCookies,
+} from "./safeFetch";
 
 interface SafeFetchModule {
   getSecureDispatcher: typeof getSecureDispatcher;
+  getSecureDispatcherNoCookies: typeof getSecureDispatcherNoCookies;
   InsecureConnectionError: typeof InsecureConnectionError;
+  PlainHttpThroughProxyError: typeof PlainHttpThroughProxyError;
 }
 
 const previousAllowLocalWebhooks = config.ALLOW_LOCAL_WEBHOOKS;
@@ -41,10 +49,13 @@ afterEach(() => {
   config.ALLOW_LOCAL_WEBHOOKS = previousAllowLocalWebhooks;
 });
 
-function invoke(origin: string) {
+function invoke(
+  origin: string,
+  interceptor: Dispatcher.DispatcherComposeInterceptor = rejectPrivateIPLiteralTargets,
+) {
   const inner = vi.fn<Dispatcher.Dispatch>(() => true);
   const onError = vi.fn();
-  const dispatch = rejectPrivateIPLiteralTargets(inner);
+  const dispatch = interceptor(inner);
 
   const accepted = dispatch(
     {
@@ -235,6 +246,86 @@ describe("proxy destination IP-literal guard", () => {
   });
 });
 
+describe("zero data retention plain-http guard", () => {
+  it.each([
+    "http://example.com",
+    "http://93.184.216.34:8080",
+    "HTTP://EXAMPLE.COM",
+  ])("rejects the plain-http target %s before dispatch", origin => {
+    const { accepted, inner, onError } = invoke(origin, rejectPlainHttpTargets);
+
+    expect(accepted).toBe(true);
+    expect(inner).not.toHaveBeenCalled();
+    expect(onError.mock.calls[0][0]).toBeInstanceOf(PlainHttpThroughProxyError);
+  });
+
+  it("passes an https target to the underlying dispatcher", () => {
+    const { inner, onError } = invoke(
+      "https://example.com",
+      rejectPlainHttpTargets,
+    );
+
+    expect(inner).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("fails closed on a malformed origin", () => {
+    const { inner, onError } = invoke("not a url", rejectPlainHttpTargets);
+
+    expect(inner).not.toHaveBeenCalled();
+    expect(onError.mock.calls[0][0]).toBeInstanceOf(PlainHttpThroughProxyError);
+  });
+
+  it("re-applies the guard when a redirect downgrades to http", async () => {
+    const mockAgent = new MockAgent();
+    mockAgent.disableNetConnect();
+    mockAgent
+      .get("https://secure.test")
+      .intercept({ path: "/start", method: "GET" })
+      .reply(302, "", { headers: { location: "http://plain.test/secret" } });
+    mockAgent
+      .get("http://plain.test")
+      .intercept({ path: "/secret", method: "GET" })
+      .reply(200, "plain target reached");
+
+    const dispatcher = mockAgent.compose(
+      rejectPlainHttpTargets,
+      interceptors.redirect({ maxRedirections: 5 }),
+    );
+
+    try {
+      await expect(
+        request("https://secure.test/start", { dispatcher }),
+      ).rejects.toBeInstanceOf(PlainHttpThroughProxyError);
+      expect(mockAgent.pendingInterceptors()).toHaveLength(1);
+      expect(mockAgent.pendingInterceptors()[0].origin).toBe(
+        "http://plain.test",
+      );
+    } finally {
+      await mockAgent.close();
+    }
+  });
+
+  it("leaves zero data retention http requests alone without a proxy", async () => {
+    config.ALLOW_LOCAL_WEBHOOKS = true;
+    const target = createTarget();
+    const port = await listen(target.server, "127.0.0.1");
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/secret`, {
+        dispatcher: getSecureDispatcherWithoutProxy(false, {
+          zeroDataRetention: true,
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(target.hits).toBe(1);
+    } finally {
+      await close(target.server);
+    }
+  });
+});
+
 describe("getSecureDispatcher with PROXY_SERVER configured", () => {
   const target = createTarget();
   const proxy = createConnectProxy();
@@ -283,5 +374,46 @@ describe("getSecureDispatcher with PROXY_SERVER configured", () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("private target reached");
     expect(proxy.connections).toBeGreaterThan(proxyConnections);
+  });
+
+  it("never sends a zero data retention http request to the proxy", async () => {
+    config.ALLOW_LOCAL_WEBHOOKS = true;
+    const proxyConnections = proxy.connections;
+    const targetHits = target.hits;
+
+    const error = await fetch(targetUrl, {
+      dispatcher: safeFetch.getSecureDispatcher(false, {
+        zeroDataRetention: true,
+      }),
+    }).catch((error_: unknown) => error_);
+
+    expect(error).toBeInstanceOf(TypeError);
+    if (!(error instanceof TypeError)) {
+      throw new Error("Expected TypeError");
+    }
+    expect(error.cause).toBeInstanceOf(safeFetch.PlainHttpThroughProxyError);
+    expect(error.cause).toBeInstanceOf(safeFetch.InsecureConnectionError);
+    expect(proxy.connections).toBe(proxyConnections);
+    expect(target.hits).toBe(targetHits);
+  });
+
+  it("never sends a zero data retention http webhook to the proxy", async () => {
+    config.ALLOW_LOCAL_WEBHOOKS = true;
+    const proxyConnections = proxy.connections;
+
+    const error = await fetch(targetUrl, {
+      method: "POST",
+      body: "{}",
+      dispatcher: safeFetch.getSecureDispatcherNoCookies(false, {
+        zeroDataRetention: true,
+      }),
+    }).catch((error_: unknown) => error_);
+
+    expect(error).toBeInstanceOf(TypeError);
+    if (!(error instanceof TypeError)) {
+      throw new Error("Expected TypeError");
+    }
+    expect(error.cause).toBeInstanceOf(safeFetch.PlainHttpThroughProxyError);
+    expect(proxy.connections).toBe(proxyConnections);
   });
 });

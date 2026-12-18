@@ -137,6 +137,7 @@ export async function getLinksFromSitemap(
           false,
           { headers, signal: abort },
           MAX_GUNZIPPED_FILE_SIZE,
+          { zeroDataRetention },
         );
         const decompressed = await gunzipBounded(buffer);
         content = decompressed.toString("utf8");

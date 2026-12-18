@@ -165,6 +165,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
           signal: meta.abort.asSignal(),
         },
         PDF_DOWNLOAD_MAX_FILE_SIZE,
+        { zeroDataRetention: meta.internalOptions.zeroDataRetention === true },
       ),
     );
 
@@ -203,6 +204,10 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
               signal: meta.abort.asSignal(),
             },
             PDF_DOWNLOAD_MAX_FILE_SIZE,
+            {
+              zeroDataRetention:
+                meta.internalOptions.zeroDataRetention === true,
+            },
           ),
         );
 

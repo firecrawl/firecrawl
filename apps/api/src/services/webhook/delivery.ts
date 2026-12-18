@@ -184,7 +184,9 @@ export class WebhookSender {
           method: "POST",
           headers,
           body: payloadString,
-          dispatcher: getSecureDispatcherNoCookies(),
+          dispatcher: getSecureDispatcherNoCookies(false, {
+            zeroDataRetention: ctx.zeroDataRetention,
+          }),
           signal: abortController.signal,
         });
 

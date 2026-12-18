@@ -41,6 +41,38 @@ export class InsecureConnectionError extends Error {
   }
 }
 
+export class PlainHttpThroughProxyError extends InsecureConnectionError {
+  constructor() {
+    super();
+    this.message =
+      "Zero data retention requests can only fetch https:// URLs when an outbound proxy is configured.";
+  }
+}
+
+export interface SecureDispatcherOptions {
+  /** Refuses plain http:// targets and redirect hops while PROXY_SERVER is set. */
+  zeroDataRetention?: boolean;
+}
+
+function failDispatch(
+  handler: Dispatcher.DispatchHandler,
+  error: Error,
+): boolean {
+  const compatibleHandler = handler as typeof handler & {
+    onResponseError?: (controller: unknown, error: Error) => void;
+  };
+
+  if (typeof compatibleHandler.onError === "function") {
+    compatibleHandler.onError(error);
+  } else if (typeof compatibleHandler.onResponseError === "function") {
+    compatibleHandler.onResponseError(null, error);
+  } else {
+    throw error;
+  }
+
+  return true;
+}
+
 /**
  * Reject private IP literals, localhost, and cloud metadata hostnames before
  * dispatch, on the initial request and every redirect hop. With PROXY_SERVER
@@ -67,26 +99,39 @@ export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeIntercep
     }
 
     if (privateTarget) {
-      const error = new InsecureConnectionError();
-      const compatibleHandler = handler as typeof handler & {
-        onResponseError?: (controller: unknown, error: Error) => void;
-      };
-
-      if (typeof compatibleHandler.onError === "function") {
-        compatibleHandler.onError(error);
-      } else if (typeof compatibleHandler.onResponseError === "function") {
-        compatibleHandler.onResponseError(null, error);
-      } else {
-        throw error;
-      }
-
-      return true;
+      return failDispatch(handler, new InsecureConnectionError());
     }
 
     return dispatch(options, handler);
   };
 
-function createBaseAgent(skipTlsVerification: boolean) {
+function isHttpsOrigin(origin: Dispatcher.DispatchOptions["origin"]) {
+  try {
+    const parsed = origin instanceof URL ? origin : new URL(String(origin));
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reject plain http:// targets before dispatch, on the initial request and
+ * every redirect hop, so they never reach the proxy unencrypted. Malformed
+ * origins fail closed.
+ */
+export const rejectPlainHttpTargets: Dispatcher.DispatcherComposeInterceptor =
+  dispatch => (options, handler) => {
+    if (!isHttpsOrigin(options.origin)) {
+      return failDispatch(handler, new PlainHttpThroughProxyError());
+    }
+
+    return dispatch(options, handler);
+  };
+
+function createBaseAgent(
+  skipTlsVerification: boolean,
+  zeroDataRetention: boolean,
+) {
   const baseAgent = config.PROXY_SERVER
     ? new ProxyAgent({
         uri: config.PROXY_SERVER.includes("://")
@@ -105,9 +150,12 @@ function createBaseAgent(skipTlsVerification: boolean) {
         },
       });
 
-  // Add redirect interceptor for handling redirects
+  // The redirect interceptor is outermost so every hop re-enters the guards.
   return baseAgent.compose(
     rejectPrivateIPLiteralTargets,
+    ...(zeroDataRetention && config.PROXY_SERVER
+      ? [rejectPlainHttpTargets]
+      : []),
     interceptors.redirect({ maxRedirections: 5000 }),
   );
 }
@@ -139,37 +187,46 @@ function attachSecurityCheck(agent: Dispatcher) {
   });
 }
 
-function makeSecureDispatcher(skipTlsVerification: boolean) {
-  const agent = createBaseAgent(skipTlsVerification);
+function makeSecureDispatcher(
+  skipTlsVerification: boolean,
+  zeroDataRetention: boolean,
+) {
+  const agent = createBaseAgent(skipTlsVerification, zeroDataRetention);
   attachSecurityCheck(agent);
   return agent;
 }
 
-// Dispatcher WITHOUT cookie handling (for webhooks - avoids empty cookie header bug)
-function makeSecureDispatcherNoCookies(skipTlsVerification: boolean) {
-  const agent = createBaseAgent(skipTlsVerification);
-  attachSecurityCheck(agent);
-  return agent;
-}
-
-const secureDispatcher = makeSecureDispatcher(false);
-const secureDispatcherSkipTlsVerification = makeSecureDispatcher(true);
-const secureDispatcherNoCookies = makeSecureDispatcherNoCookies(false);
-const secureDispatcherNoCookiesSkipTlsVerification =
-  makeSecureDispatcherNoCookies(true);
-
-export const getSecureDispatcher = (skipTlsVerification: boolean = false) => {
-  const dispatcher = skipTlsVerification
-    ? secureDispatcherSkipTlsVerification
-    : secureDispatcher;
-
-  return dispatcher.compose(cookie({ jar: new CookieJar() }));
+const secureDispatchers = {
+  standard: makeSecureDispatcher(false, false),
+  standardSkipTlsVerification: makeSecureDispatcher(true, false),
+  zeroDataRetention: makeSecureDispatcher(false, true),
+  zeroDataRetentionSkipTlsVerification: makeSecureDispatcher(true, true),
 };
+
+function baseSecureDispatcher(
+  skipTlsVerification: boolean,
+  options: SecureDispatcherOptions,
+) {
+  if (options.zeroDataRetention === true) {
+    return skipTlsVerification
+      ? secureDispatchers.zeroDataRetentionSkipTlsVerification
+      : secureDispatchers.zeroDataRetention;
+  }
+  return skipTlsVerification
+    ? secureDispatchers.standardSkipTlsVerification
+    : secureDispatchers.standard;
+}
+
+export const getSecureDispatcher = (
+  skipTlsVerification: boolean = false,
+  options: SecureDispatcherOptions = {},
+) =>
+  baseSecureDispatcher(skipTlsVerification, options).compose(
+    cookie({ jar: new CookieJar() }),
+  );
 
 // Use this for webhook delivery to avoid sending empty cookie headers
 export const getSecureDispatcherNoCookies = (
   skipTlsVerification: boolean = false,
-) =>
-  skipTlsVerification
-    ? secureDispatcherNoCookiesSkipTlsVerification
-    : secureDispatcherNoCookies;
+  options: SecureDispatcherOptions = {},
+) => baseSecureDispatcher(skipTlsVerification, options);

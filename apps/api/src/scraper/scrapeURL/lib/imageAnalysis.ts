@@ -90,6 +90,8 @@ export interface FetchImageOptions extends ImageFetchDeps {
   rangeProbe?: boolean;
   skipTlsVerification?: boolean;
   signal?: AbortSignal;
+  /** Refuses plain http:// hops while PROXY_SERVER is set. */
+  zeroDataRetention?: boolean;
 }
 
 export interface BrandingImageSignals {
@@ -434,6 +436,13 @@ export async function fetchImageBytes(
       }
 
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return null;
+      }
+      if (
+        options.zeroDataRetention === true &&
+        config.PROXY_SERVER &&
+        parsed.protocol !== "https:"
+      ) {
         return null;
       }
       if (!parsed.hostname || parsed.username || parsed.password) {

@@ -206,6 +206,7 @@ export async function resolveRedirects(
   url: string,
   abort?: AbortSignal,
   mock?: string,
+  zeroDataRetention: boolean = false,
 ): Promise<string> {
   const targetUrl = protocolIncluded(url) ? url : `http://${url}`;
 
@@ -219,7 +220,7 @@ export async function resolveRedirects(
   }
 
   const methods = ["HEAD", "GET"] as const;
-  const dispatcher = getSecureDispatcher(false);
+  const dispatcher = getSecureDispatcher(false, { zeroDataRetention });
 
   for (const method of methods) {
     const signal = abort

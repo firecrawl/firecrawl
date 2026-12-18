@@ -366,7 +366,9 @@ export async function scrapeURLWithFetch(
         meta.options.formats,
       );
       const x = await undiciFetch(meta.rewrittenUrl ?? meta.url, {
-        dispatcher: getSecureDispatcher(meta.options.skipTlsVerification),
+        dispatcher: getSecureDispatcher(meta.options.skipTlsVerification, {
+          zeroDataRetention: meta.internalOptions.zeroDataRetention === true,
+        }),
         redirect: "follow",
         headers: requestHeaders,
         signal: meta.abort.asSignal(),

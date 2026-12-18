@@ -506,7 +506,7 @@ export async function getMapResults({
   const originalUrl = url;
   const resolvedUrl = indexOnly
     ? url
-    : await resolveRedirects(url, abort, mock);
+    : await resolveRedirects(url, abort, mock, zeroDataRetention);
 
   const blocklist = installedService()?.modules.blocklist;
   if (
