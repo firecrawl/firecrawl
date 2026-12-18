@@ -60,6 +60,9 @@ def _validate_parse_options_payload(options_payload: Dict[str, Any]) -> None:
     if options_payload.get("includeFrames") is not None:
         raise ValueError("Parse uploads do not support includeFrames.")
 
+    if options_payload.get("webBotAuth") is not None:
+        raise ValueError("Parse uploads do not support webBotAuth.")
+
     proxy = options_payload.get("proxy")
     if proxy not in (None, "auto", "basic"):
         raise ValueError("Parse uploads only support proxy values of auto or basic.")
@@ -94,7 +97,6 @@ def _prepare_parse_options_payload(
             opts.pop("minAge", None)
             opts.pop("storeInCache", None)
             opts.pop("lockdown", None)
-            opts.pop("webBotAuth", None)
             request_data.update(opts)
 
     request_data["origin"] = request_data.get("origin") or origin or f"python-sdk@{version}"
