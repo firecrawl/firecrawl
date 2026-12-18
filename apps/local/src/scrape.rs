@@ -467,7 +467,7 @@ impl Engine {
         // or challenge markup in the raw HTML means the plain fetch was a
         // challenge even when the status and wording look ordinary (#5963).
         // That holds whether or not a browser is available to clear it.
-        let challenged = matches!(fetched.status, 403 | 503)
+        let mut challenged = matches!(fetched.status, 403 | 503)
           || crate::cloud::looks_like_bot_check(&markdown)
           || crate::cloud::is_challenge_response(&fetched.headers, &raw_html);
         let nav_only = looks_like_nav_only_shell(&raw_html, &markdown);
@@ -508,6 +508,13 @@ impl Engine {
                   || visible_chars(&rendered_md) * 10 >= visible_chars(&markdown) * 8) =>
             {
               Some(doc)
+            }
+            Ok((_, rendered_md, rendered_challenge))
+              if render_is_challenge(&rendered_md, rendered_challenge) =>
+            {
+              challenged = true;
+              render = Render::Rejected;
+              None
             }
             Ok(_) => {
               render = Render::Rejected;
@@ -653,7 +660,8 @@ impl Engine {
     let final_url = Url::parse(&rendered.final_url).unwrap_or_else(|_| requested.clone());
     // Check the markers before the HTML is consumed: markdown conversion
     // strips the challenge scripts.
-    let rendered_challenge = crate::cloud::looks_like_challenge_html(&rendered.html);
+    let rendered_challenge =
+      rendered.challenged || crate::cloud::looks_like_challenge_html(&rendered.html);
     let (mut data, mut metadata, markdown) = self
       .html_parts(rendered.html, &final_url, opts, formats)
       .await?;

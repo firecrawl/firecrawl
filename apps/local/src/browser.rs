@@ -205,6 +205,7 @@ pub struct Rendered {
   pub final_url: String,
   pub status: Option<u16>,
   pub screenshot_png: Option<Vec<u8>>,
+  pub challenged: bool,
 }
 
 struct Launched {
@@ -411,6 +412,12 @@ impl BrowserPool {
       .and_then(|r| r.response.as_ref())
       .map(|resp| resp.status as u16);
 
+    let challenged = response
+      .as_ref()
+      .and_then(|r| r.response.as_ref())
+      .map(|resp| browser_cf_mitigated_challenge(&resp.headers))
+      .unwrap_or(false);
+
     let trace = std::env::var_os("FIRECRAWL_LOCAL_TRACE").is_some();
     let t0 = Instant::now();
     settle(page, watch, Duration::from_secs(10), true).await;
@@ -483,6 +490,7 @@ impl BrowserPool {
       final_url,
       status,
       screenshot_png,
+      challenged,
     })
   }
 
@@ -775,6 +783,26 @@ fn chrome_start_error(chrome: &std::path::Path, detail: &str) -> String {
   format!("could not start Chrome at {}: {short}", chrome.display())
 }
 
+/// Detects Cloudflare challenge responses from Chromium's response headers.
+/// Header names and values are compared case-insensitively.
+fn browser_cf_mitigated_challenge(
+  headers: &chromiumoxide::cdp::browser_protocol::network::Headers,
+) -> bool {
+  headers
+    .inner()
+    .as_object()
+    .map(|headers| {
+      headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("cf-mitigated")
+          && value
+            .as_str()
+            .map(|value| value.trim().eq_ignore_ascii_case("challenge"))
+            .unwrap_or(false)
+      })
+    })
+    .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -862,5 +890,35 @@ mod tests {
       "word ".repeat(30)
     );
     assert!(!needs_browser(&small, &"word ".repeat(30)));
+  }
+
+  #[test]
+  fn cf_mitigated_browser_header_is_a_challenge() {
+    use chromiumoxide::cdp::browser_protocol::network::Headers;
+
+    let challenge = Headers::new(serde_json::json!({
+      "cf-mitigated": "challenge"
+    }));
+    assert!(browser_cf_mitigated_challenge(&challenge));
+
+    let mixed_case = Headers::new(serde_json::json!({
+      "CF-Mitigated": "ChAlLeNgE"
+    }));
+    assert!(browser_cf_mitigated_challenge(&mixed_case));
+
+    let whitespace = Headers::new(serde_json::json!({
+      "cf-mitigated": "  challenge  "
+    }));
+    assert!(browser_cf_mitigated_challenge(&whitespace));
+
+    let no_challenge = Headers::new(serde_json::json!({
+      "cf-mitigated": "none"
+    }));
+    assert!(!browser_cf_mitigated_challenge(&no_challenge));
+
+    let missing_header = Headers::new(serde_json::json!({
+      "content-type": "text/html"
+    }));
+    assert!(!browser_cf_mitigated_challenge(&missing_header));
   }
 }
