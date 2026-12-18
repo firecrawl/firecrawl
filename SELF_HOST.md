@@ -60,6 +60,21 @@ security, availability, capacity, upgrades, data retention, and compliance.
 - **If you change the PostgreSQL settings,** keep the API and database values
   consistent. At this revision, the bundled `pg_cron` configuration targets
   the default `postgres` database.
+- **If you run NuQ PostgreSQL yourself** instead of the `apps/nuq-postgres`
+  image, do what that image does: add `pg_cron` to `shared_preload_libraries`,
+  set `cron.database_name` to the database that holds the NuQ schema, and load
+  `apps/nuq-postgres/nuq.sql` into it. By default `pg_cron` runs each job over
+  a new connection to `localhost`. If that connection needs a password, every
+  job fails and Firecrawl logs no error: crawls and batch scrapes never finish
+  (`nuq_group_crawl_finished`), stalled jobs are never requeued, and old jobs
+  are never cleaned up. Set `cron.use_background_workers = on` (jobs then share
+  `max_worker_processes`, which you may need to raise) or allow that
+  connection; see [pg_cron's README](https://github.com/citusdata/pg_cron#ensuring-pg_cron-can-start-jobs).
+  Failed runs are listed in `cron.job_run_details`.
+- **If NuQ PostgreSQL runs on a small or shared server,** review the
+  server-wide `ALTER SYSTEM` settings at the top of `nuq.sql`, which are sized
+  for a large server (`max_wal_size = '16GB'`, `min_wal_size = '4GB'`), and
+  override or `ALTER SYSTEM RESET` the ones that don't fit.
 - **If you publish dependency ports,** secure them explicitly. PostgreSQL,
   Redis, RabbitMQ, and worker ports should remain private by default.
 - **If you have availability or scale targets,** define monitoring, resource
