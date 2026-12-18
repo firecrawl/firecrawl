@@ -49,6 +49,7 @@ import {
   EngineSnipedError,
   WaterfallNextEngineSignal,
   EngineUnsuccessfulError,
+  EngineTransientStatusError,
   ProxySelectionError,
   ScrapeRetryLimitError,
 } from "./error";
@@ -727,6 +728,8 @@ type EngineScrapeResultWithContext = {
 
 const MAX_HTML_SIZE_FOR_MARKDOWN_CHECK = 300 * 1024; // 300KB
 
+const TRANSIENT_STATUS_CODES = new Set([500, 502, 503, 504]);
+
 function isCacheEngine(engine: Engine): boolean {
   return service.engines.get(engine)?.cache === true;
 }
@@ -781,6 +784,7 @@ async function scrapeURLLoopIter(
         const result = await scrapeURLLoopIterInner(
           meta,
           engine,
+          attempt,
           snipeAbort,
           statusCode =>
             setSpanAttributes(span, { "engine.status_code": statusCode }),
@@ -811,6 +815,7 @@ async function scrapeURLLoopIter(
 async function scrapeURLLoopIterInner(
   meta: Meta,
   engine: Engine,
+  attempt: number,
   snipeAbort: AbortInstance,
   onStatusCode: (statusCode: number) => void,
 ): Promise<EngineScrapeResult> {
@@ -937,6 +942,18 @@ async function scrapeURLLoopIterInner(
       throw new AddFeatureError(["stealthProxy"]);
     }
 
+    if (
+      attempt === 1 &&
+      TRANSIENT_STATUS_CODES.has(engineResult.statusCode) &&
+      !isCacheEngine(engine)
+    ) {
+      meta.logger.info(
+        "Scrape got a transient server error. Trying the next engine.",
+        { engine, statusCode: engineResult.statusCode },
+      );
+      throw new EngineTransientStatusError(engine, engineResult);
+    }
+
     // NOTE: TODO: what to do when status code is bad is tough...
     // we cannot just rely on text because error messages can be brief and not hit the limit
     // should we just use all the fallbacks and pick the one with the longest text? - mogery
@@ -1038,6 +1055,7 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
     const remainingEngines = [...fallbackList];
     let enginePromises: Array<EngineBundlePromise> = [];
     const enginesAttempted: Array<Engine> = [];
+    let transientResult: EngineScrapeResultWithContext | null = null;
 
     meta.abort.throwIfAborted();
 
@@ -1136,6 +1154,16 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
             break;
           } catch (error: unknown) {
             if (error instanceof WrappedEngineError) {
+              if (error.error instanceof EngineTransientStatusError) {
+                const bundle = enginePromises.find(
+                  x => x.engine === error.engine,
+                );
+                transientResult = {
+                  engine: error.engine,
+                  unsupportedFeatures: bundle?.unsupportedFeatures ?? new Set(),
+                  result: error.error.result,
+                };
+              }
               if (abortsEngineRace(error.error)) {
                 // Another engine or exit doesn't get past it either (the engine
                 // has logged the block); end the scrape the usual way instead of
@@ -1314,6 +1342,17 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
           break;
         }
       }
+    } catch (error: unknown) {
+      if (
+        transientResult === null ||
+        error instanceof AddFeatureError ||
+        error instanceof RemoveFeatureError ||
+        error instanceof ScrapeJobTimeoutError ||
+        error instanceof AbortManagerThrownError
+      ) {
+        throw error;
+      }
+      result = transientResult;
     } finally {
       if (enginesAttempted.some(isCacheEngine)) {
         setSpanAttributes(span, {
@@ -1322,6 +1361,10 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
       }
     }
     snipeAbortController.abort();
+
+    if (result === null && transientResult !== null) {
+      result = transientResult;
+    }
 
     if (result === null) {
       setSpanAttributes(span, {
