@@ -154,7 +154,8 @@ def test_v2_methods_are_unchanged(client):
         doc["markdown"]
 
 
-def test_api_url_none_uses_default():
+def test_api_url_none_uses_default(monkeypatch):
+    monkeypatch.delenv("FIRECRAWL_API_URL", raising=False)
     assert Firecrawl(api_key="fc-test", api_url=None).api_url == "https://api.firecrawl.dev"
     assert AsyncFirecrawl(api_key="fc-test", api_url=None).api_url == "https://api.firecrawl.dev"
 
