@@ -153,7 +153,7 @@ Run `firecrawl-local <command> --help` for every option. The ones you will reach
 - **crawl.** `--limit` caps the page count (default 100), `--max-depth` caps link depth, `--include` and `--exclude` take path regexes, `--entire-domain` follows links outside the start path, and `--out` writes markdown files instead of JSON.
 - **map.** `--search` keeps only URLs containing some text, and `--limit` caps the count.
 - **serve.** `--port` (default 3002), `--host`, `--token` and `--allow-private`, covered in [Security](#security).
-- **Any command.** `--browser auto|never|always` decides when to use Chrome.
+- **Any command.** `--browser auto|never|always` decides when to use Chrome, and `--read-only` keeps pages Chrome renders from writing anywhere, covered in [Security](#security).
 
 ## What runs where
 
@@ -197,6 +197,14 @@ An AI agent that reads a page with hidden instructions could be steered into ope
 
 The same rules cover the browser. Chrome runs headless and sandboxed with a throwaway profile, behind a loopback proxy inside Firecrawl Local that checks every connection it opens, including redirects, subresources, script requests and WebSockets.
 
+The proxy decides where a page may connect, not what it sends. A page's own scripts can still post a form, send a beacon or open a socket to any address the policy allows. Where that matters, for example on a machine whose network adds credentials to requests for some hosts, pass `--read-only` or set `FIRECRAWL_LOCAL_READ_ONLY=true`. Rendered pages then only read.
+
+- Requests other than `GET`, `HEAD` and a body-less `OPTIONS` fail, including form posts, beacons and the requests a page sends as it unloads.
+- Every document gets a Content-Security-Policy that refuses WebSockets, workers and frames, so nothing runs outside the requests Firecrawl Local can check.
+- Popups are blocked, service workers are bypassed, and WebRTC stays on the proxy.
+
+A page that loads its content with a `POST`, such as some search pages and GraphQL clients, renders without that content in read-only mode.
+
 Firecrawl Local identifies itself in its User-Agent and reads `robots.txt` when crawling, where site owners can address it as `FirecrawlLocal`.
 
 ### Running in Docker
@@ -221,12 +229,13 @@ Do not use `seccomp=unconfined` for this. It removes the whole filter from a con
 | `FIRECRAWL_CHROME_PATH` | Path to the Chrome or Chromium to use |
 | `FIRECRAWL_LOCAL_TOKEN` | Bearer token for `serve`, same as `--token` |
 | `FIRECRAWL_LOCAL_ALLOW_PRIVATE` | Let `serve` callers reach private addresses, same as `--allow-private` |
+| `FIRECRAWL_LOCAL_READ_ONLY` | `true` or `1` keeps rendered pages from writing, same as `--read-only` |
 | `FIRECRAWL_LOCAL_USER_AGENT` | Override the User-Agent |
 | `FIRECRAWL_LOCAL_SCROLL` | Scroll rendered pages before reading them |
 | `FIRECRAWL_LOCAL_HOME` | Folder for Firecrawl Local's own files, such as its install ID |
 | `FIRECRAWL_CLI_CREDENTIALS` | Path of the saved login, which defaults to the Firecrawl CLI's |
 | `FIRECRAWL_MCP_PACKAGE` | npm package `mcp` runs, default `firecrawl-mcp` |
-| `FIRECRAWL_LOCAL_TRACE` | Print browser timing to stderr, for debugging |
+| `FIRECRAWL_LOCAL_TRACE` | Print browser timing, and what read-only mode let through or refused, to stderr, for debugging |
 | `FIRECRAWL_WEB_URL` | Site `login` opens, for testing against another deployment |
 
 ## Limits

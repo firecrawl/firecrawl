@@ -34,6 +34,16 @@ struct Cli {
     default_value = "auto"
   )]
   browser: String,
+  /// Let pages rendered in Chrome only read: requests other than GET, HEAD
+  /// and OPTIONS fail, and WebSockets, workers, frames, popups and WebRTC are
+  /// refused. For pages you do not trust, where the network adds credentials.
+  #[arg(
+    long,
+    global = true,
+    env = "FIRECRAWL_LOCAL_READ_ONLY",
+    value_parser = clap::builder::BoolishValueParser::new()
+  )]
+  read_only: bool,
   #[command(subcommand)]
   command: Command,
 }
@@ -262,7 +272,7 @@ fn main() -> ExitCode {
 
 /// Engine for a person or agent on their own machine: private targets are
 /// reachable unless they ask otherwise.
-fn local_engine(public_only: bool, browser: BrowserMode) -> Option<Arc<Engine>> {
+fn local_engine(public_only: bool, browser: BrowserMode, read_only: bool) -> Option<Arc<Engine>> {
   let policy = if public_only {
     NetworkPolicy::PublicOnly
   } else {
@@ -272,6 +282,7 @@ fn local_engine(public_only: bool, browser: BrowserMode) -> Option<Arc<Engine>> 
     policy,
     user_agent: std::env::var("FIRECRAWL_LOCAL_USER_AGENT").ok(),
     browser,
+    read_only,
   }) {
     Ok(e) => Some(Arc::new(e)),
     Err(e) => {
@@ -291,6 +302,7 @@ async fn run(cli: Cli) -> ExitCode {
       return ExitCode::FAILURE;
     }
   };
+  let read_only = cli.read_only;
   match cli.command {
     Command::Scrape {
       urls,
@@ -312,6 +324,7 @@ async fn run(cli: Cli) -> ExitCode {
         policy,
         user_agent,
         browser,
+        read_only,
       }) {
         Ok(e) => Arc::new(e),
         Err(e) => {
@@ -389,7 +402,7 @@ async fn run(cli: Cli) -> ExitCode {
       ignore_robots,
       public_only,
     } => {
-      let Some(engine) = local_engine(public_only, browser) else {
+      let Some(engine) = local_engine(public_only, browser, read_only) else {
         return ExitCode::FAILURE;
       };
       let opts = CrawlOptions {
@@ -454,7 +467,7 @@ async fn run(cli: Cli) -> ExitCode {
       }
     }
     Command::Map { url, search, limit } => {
-      let Some(engine) = local_engine(false, browser) else {
+      let Some(engine) = local_engine(false, browser, read_only) else {
         return ExitCode::FAILURE;
       };
       let opts = MapOptions {
@@ -560,7 +573,7 @@ async fn run(cli: Cli) -> ExitCode {
       }
     }
     Command::Mcp { public_only } => {
-      let Some(engine) = local_engine(public_only, browser) else {
+      let Some(engine) = local_engine(public_only, browser, read_only) else {
         return ExitCode::FAILURE;
       };
       tokio::spawn(engine.clone().trim_memory_when_idle());
@@ -661,6 +674,7 @@ async fn run(cli: Cli) -> ExitCode {
         policy,
         user_agent,
         browser,
+        read_only,
       }) {
         Ok(e) => Arc::new(e),
         Err(e) => {

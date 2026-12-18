@@ -12,8 +12,16 @@ use std::{
 
 use chromiumoxide::{
   browser::{Browser, BrowserConfig},
-  cdp::browser_protocol::network::{
-    EventLoadingFailed, EventLoadingFinished, EventRequestWillBeSent, ResourceType,
+  cdp::browser_protocol::{
+    fetch::{
+      ContinueRequestParams, EnableParams as FetchEnableParams, EventRequestPaused,
+      FailRequestParams, FulfillRequestParams, GetResponseBodyParams, HeaderEntry, RequestPattern,
+      RequestStage,
+    },
+    network::{
+      ErrorReason, EventLoadingFailed, EventLoadingFinished, EventRequestWillBeSent, ResourceType,
+      SetBypassServiceWorkerParams,
+    },
   },
   page::ScreenshotParams,
 };
@@ -92,6 +100,201 @@ const FLATTEN_SHADOW_DOM: &str = r#"(() => {
   };
   return '<!doctype html>' + ser(document.documentElement);
 })()"#;
+
+/// Added to every document a read-only render loads. WebSockets, workers
+/// and cross-origin frames make requests the DevTools interception of the
+/// page does not pause, and a form would navigate away with a body, so the
+/// document may start none of them.
+const READ_ONLY_CSP: &str = "connect-src http: https: data: blob:; worker-src 'none'; \
+                                frame-src 'none'; child-src 'none'; form-action 'none'";
+
+/// chromiumoxide's default switches without `disable-popup-blocking`, since a
+/// popup is a new page the interception does not cover.
+const READ_ONLY_CHROME_ARGS: [&str; 23] = [
+  "disable-background-networking",
+  "enable-features=NetworkService,NetworkServiceInProcess",
+  "disable-background-timer-throttling",
+  "disable-backgrounding-occluded-windows",
+  "disable-breakpad",
+  "disable-client-side-phishing-detection",
+  "disable-component-extensions-with-background-pages",
+  "disable-default-apps",
+  "disable-dev-shm-usage",
+  "disable-features=TranslateUI",
+  "disable-hang-monitor",
+  "disable-ipc-flooding-protection",
+  "disable-prompt-on-repost",
+  "disable-renderer-backgrounding",
+  "disable-sync",
+  "force-color-profile=srgb",
+  "metrics-recording-only",
+  "no-first-run",
+  "enable-automation",
+  "password-store=basic",
+  "use-mock-keychain",
+  "enable-blink-features=IdleDetection",
+  "lang=en_US",
+];
+
+/// Profile preferences for a read-only render. Chrome sends WebRTC's UDP
+/// itself, past the guard proxy, and ignores the command-line switch for
+/// this policy; with it set here, WebRTC may only connect through the proxy.
+const READ_ONLY_PREFERENCES: &str = r#"{"webrtc":{"ip_handling_policy":"disable_non_proxied_udp","multiple_routes_enabled":false,"nonproxied_udp_enabled":false}}"#;
+
+/// Requests a read-only render lets a page send: a read with no body, which
+/// covers a CORS preflight but not an `OPTIONS` a script gave a body.
+fn is_read_request(method: &str, has_body: bool) -> bool {
+  !has_body
+    && matches!(
+      method.to_ascii_uppercase().as_str(),
+      "GET" | "HEAD" | "OPTIONS"
+    )
+}
+
+/// The paused document served again with [`READ_ONLY_CSP`] added. Chrome
+/// applied a policy added by overriding only the headers on some loads and
+/// not others, and applies it every time to a response it is given in full.
+async fn with_read_only_csp(
+  page: &chromiumoxide::Page,
+  e: &EventRequestPaused,
+  status: i64,
+) -> Result<FulfillRequestParams, String> {
+  use base64::Engine as _;
+  let body = page
+    .execute(GetResponseBodyParams::new(e.request_id.clone()))
+    .await
+    .map_err(|err| err.to_string())?
+    .result;
+  let body = if body.base64_encoded {
+    body.body
+  } else {
+    base64::engine::general_purpose::STANDARD.encode(body.body)
+  };
+  let mut headers: Vec<HeaderEntry> = e
+    .response_headers
+    .clone()
+    .unwrap_or_default()
+    .into_iter()
+    .filter(|h| !h.name.eq_ignore_ascii_case("content-length"))
+    .collect();
+  headers.push(HeaderEntry::new("Content-Security-Policy", READ_ONLY_CSP));
+  let mut params = FulfillRequestParams::new(e.request_id.clone(), status);
+  params.response_headers = Some(headers);
+  params.body = Some(body.into());
+  params.response_phrase = e.response_status_text.clone().filter(|t| !t.is_empty());
+  Ok(params)
+}
+
+/// Keeps a page from writing anywhere while it renders: a request that is not
+/// a read fails, every document is served with [`READ_ONLY_CSP`], and
+/// service workers are bypassed. For pages nobody vouches for, rendered where
+/// the network adds credentials or reaches services that trust their callers.
+struct ReadOnly {
+  task: tokio::task::JoinHandle<()>,
+}
+
+impl ReadOnly {
+  async fn start(page: &chromiumoxide::Page) -> Result<Self, String> {
+    let fail =
+      |e: chromiumoxide::error::CdpError| format!("could not make the page read-only: {e}");
+    page
+      .execute(SetBypassServiceWorkerParams::new(true))
+      .await
+      .map_err(fail)?;
+    let mut events = page
+      .event_listener::<EventRequestPaused>()
+      .await
+      .map_err(fail)?;
+    page
+      .execute(
+        FetchEnableParams::builder()
+          .pattern(
+            RequestPattern::builder()
+              .url_pattern("*")
+              .request_stage(RequestStage::Request)
+              .build(),
+          )
+          .pattern(
+            RequestPattern::builder()
+              .url_pattern("*")
+              .resource_type(ResourceType::Document)
+              .request_stage(RequestStage::Response)
+              .build(),
+          )
+          .build(),
+      )
+      .await
+      .map_err(fail)?;
+    let page = page.clone();
+    let trace = std::env::var_os("FIRECRAWL_LOCAL_TRACE").is_some();
+    let task = tokio::spawn(async move {
+      while let Some(e) = events.next().await {
+        if trace {
+          eprintln!(
+            "[read-only] {:?} {} {} at the {}",
+            e.resource_type,
+            e.request.method,
+            e.request.url,
+            if e.response_status_code.is_some() {
+              "response"
+            } else {
+              "request"
+            }
+          );
+        }
+        let action = match e.response_status_code {
+          Some(status) if !(300..400).contains(&status) => {
+            match with_read_only_csp(&page, &e, status).await {
+              Ok(params) => page
+                .execute(params)
+                .await
+                .map(|_| ())
+                .map_err(|err| err.to_string()),
+              Err(err) => Err(err),
+            }
+          }
+          Some(_) => page
+            .execute(ContinueRequestParams::new(e.request_id.clone()))
+            .await
+            .map(|_| ())
+            .map_err(|err| err.to_string()),
+          None
+            if e.response_error_reason.is_some()
+              || is_read_request(&e.request.method, e.request.has_post_data == Some(true)) =>
+          {
+            page
+              .execute(ContinueRequestParams::new(e.request_id.clone()))
+              .await
+              .map(|_| ())
+              .map_err(|err| err.to_string())
+          }
+          None => Err(format!("{} is not a read", e.request.method)),
+        };
+        if let Err(err) = action {
+          if trace {
+            eprintln!("[read-only] refused {}: {err}", e.request.url);
+          }
+          let _ = page
+            .execute(FailRequestParams::new(
+              e.request_id.clone(),
+              ErrorReason::BlockedByClient,
+            ))
+            .await;
+        }
+      }
+    });
+    Ok(Self { task })
+  }
+
+  /// Unloads the page while its requests are still checked, then stops. A
+  /// page can send a beacon, a keepalive fetch or a `fetchLater` as it
+  /// unloads, and closing the tab first would let those out unchecked.
+  async fn leave(self, page: &chromiumoxide::Page) {
+    let _ = tokio::time::timeout(Duration::from_secs(5), page.goto("about:blank")).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    self.task.abort();
+  }
+}
 
 /// Watches the page's network requests through the DevTools protocol, so the
 /// engine can tell "still loading scripts and data" from "done".
@@ -218,6 +421,7 @@ struct Launched {
 pub struct BrowserPool {
   chrome: PathBuf,
   policy: NetworkPolicy,
+  read_only: bool,
   user_agent: String,
   launched: Mutex<Option<Launched>>,
   pages: Semaphore,
@@ -266,11 +470,17 @@ pub fn find_chrome() -> Option<PathBuf> {
 }
 
 impl BrowserPool {
-  pub fn new(policy: NetworkPolicy, user_agent: &str, max_pages: usize) -> Option<Arc<Self>> {
+  pub fn new(
+    policy: NetworkPolicy,
+    read_only: bool,
+    user_agent: &str,
+    max_pages: usize,
+  ) -> Option<Arc<Self>> {
     let chrome = find_chrome()?;
     Some(Arc::new(Self {
       chrome,
       policy,
+      read_only,
       user_agent: user_agent.to_string(),
       launched: Mutex::new(None),
       pages: Semaphore::new(max_pages.max(1)),
@@ -289,13 +499,23 @@ impl BrowserPool {
     ));
     std::fs::create_dir_all(&profile)
       .map_err(|e| format!("could not create a browser profile: {e}"))?;
+    if self.read_only {
+      let defaults = profile.join("Default");
+      std::fs::create_dir_all(&defaults)
+        .and_then(|()| std::fs::write(defaults.join("Preferences"), READ_ONLY_PREFERENCES))
+        .map_err(|e| format!("could not create a browser profile: {e}"))?;
+    }
     // Chrome does its own networking, so it is sent through a loopback proxy
     // that applies the network policy to every connection it opens: the
     // page, its redirects, subresources, scripts' requests and WebSockets.
     let proxy = crate::netguard::GuardProxy::start(self.policy)
       .await
       .map_err(|e| format!("could not start the browser's network guard: {e}"))?;
-    let config = BrowserConfig::builder()
+    let mut config = BrowserConfig::builder();
+    if self.read_only {
+      config = config.disable_default_args().args(READ_ONLY_CHROME_ARGS);
+    }
+    let config = config
       .chrome_executable(&self.chrome)
       .user_data_dir(&profile)
       .new_headless_mode()
@@ -355,7 +575,21 @@ impl BrowserPool {
         .map_err(|e| format!("could not open a tab: {e}"))?
     };
 
+    let read_only = if self.read_only {
+      match ReadOnly::start(&page).await {
+        Ok(r) => Some(r),
+        Err(e) => {
+          let _ = page.close().await;
+          return Err(e);
+        }
+      }
+    } else {
+      None
+    };
     let result = tokio::time::timeout(timeout, self.drive(&page, url, wait_for, screenshot)).await;
+    if let Some(r) = read_only {
+      r.leave(&page).await;
+    }
     let _ = page.close().await;
     match result {
       Ok(r) => r,
@@ -778,6 +1012,120 @@ fn chrome_start_error(chrome: &std::path::Path, detail: &str) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Every way a page can send data, aimed at `VICTIM`.
+  const WRITES: &str = r#"<title>writes</title><p>rendered</p><script>
+const v = 'http://VICTIM';
+fetch(v + '/fetch', {method: 'POST', mode: 'no-cors', body: 'x'}).catch(() => {});
+fetch(v + '/options', {method: 'OPTIONS', mode: 'no-cors', body: 'x'}).catch(() => {});
+navigator.sendBeacon(v + '/beacon', 'x');
+try { new WebSocket('ws://VICTIM/socket'); } catch (e) {}
+try { new Worker(URL.createObjectURL(new Blob(["fetch('" + v + "/worker', {method: 'POST', mode: 'no-cors', body: 'x'})"]))); } catch (e) {}
+const frame = document.createElement('iframe');
+frame.src = v + '/frame';
+document.body.appendChild(frame);
+window.open(v + '/popup');
+addEventListener('pagehide', () => navigator.sendBeacon(v + '/unload', 'x'));
+if (typeof fetchLater === 'function') fetchLater(v + '/later', {method: 'POST', body: 'x', activateAfter: 3600000});
+const form = document.createElement('form');
+form.method = 'POST';
+form.action = v + '/form';
+document.body.appendChild(form);
+setTimeout(() => form.submit(), 200);
+</script>"#;
+
+  /// Answers every connection with `body` and records its request line,
+  /// with ` upgrade` added when it asked for a WebSocket.
+  async fn record(body: String) -> (std::net::SocketAddr, Arc<StdMutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener.accept().await {
+        let (log, body) = (log.clone(), body.clone());
+        tokio::spawn(async move {
+          let mut buf = vec![0u8; 16 * 1024];
+          let n = stream.read(&mut buf).await.unwrap_or(0);
+          let head = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+          if let Some(line) = head.lines().next() {
+            let upgrade = if head.contains("upgrade: websocket") {
+              " upgrade"
+            } else {
+              ""
+            };
+            log.lock().unwrap().push(format!("{line}{upgrade}"));
+          }
+          let reply = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+          );
+          let _ = stream.write_all(reply.as_bytes()).await;
+        });
+      }
+    });
+    (addr, seen)
+  }
+
+  /// Renders the write page once and returns what reached the victim other
+  /// than a plain read.
+  async fn writes_that_arrive(read_only: bool) -> Option<Vec<String>> {
+    let pool = BrowserPool::new(NetworkPolicy::AllowPrivate, read_only, "test", 1)?;
+    let (victim, seen) = record("ok".to_string()).await;
+    let (site, _) = record(WRITES.replace("VICTIM", &victim.to_string())).await;
+    let url = Url::parse(&format!("http://{site}/")).unwrap();
+    let rendered = pool
+      .render(&url, Duration::ZERO, Duration::from_secs(30), false)
+      .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    pool.shutdown().await;
+    if read_only {
+      assert!(rendered.unwrap().html.contains("rendered"));
+    }
+    let seen = seen.lock().unwrap().clone();
+    Some(
+      seen
+        .into_iter()
+        .filter(|line| !line.starts_with("get ") || line.ends_with(" upgrade"))
+        .collect(),
+    )
+  }
+
+  #[tokio::test(flavor = "multi_thread")]
+  async fn read_only_render_sends_no_writes() {
+    let Some(open) = writes_that_arrive(false).await else {
+      eprintln!("skipped: no Chrome or Chromium found");
+      return;
+    };
+    assert!(
+      open.iter().any(|line| line.starts_with("post ")),
+      "the page's writes should arrive without read-only mode: {open:?}"
+    );
+    let read_only = writes_that_arrive(true).await.unwrap();
+    assert!(
+      read_only
+        .iter()
+        .all(|line| line.starts_with("options ") && !line.contains("/options")),
+      "only body-less preflights may arrive in read-only mode: {read_only:?}"
+    );
+  }
+
+  #[test]
+  fn read_only_lets_only_reads_through() {
+    for method in ["GET", "get", "HEAD", "OPTIONS"] {
+      assert!(is_read_request(method, false), "{method}");
+      assert!(!is_read_request(method, true), "{method} with a body");
+    }
+    for method in ["POST", "PUT", "PATCH", "DELETE", "post"] {
+      assert!(!is_read_request(method, false), "{method}");
+    }
+  }
+
+  #[test]
+  fn read_only_keeps_the_popup_blocker() {
+    assert!(!READ_ONLY_CHROME_ARGS.contains(&"disable-popup-blocking"));
+  }
 
   #[test]
   fn a_sandbox_failure_is_explained() {
