@@ -696,7 +696,7 @@ describeIf(TEST_PRODUCTION)("Billing tests", () => {
       credits: 100,
       flags: {
         scrapeZDR: "allowed",
-        zdrCost: 0,
+        scrapeZdrCost: 0,
       },
     });
 
