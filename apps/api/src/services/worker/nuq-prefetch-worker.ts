@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { config } from "../../config";
-import { shutdownTracing } from "../../otel";
+import { shutdownLogs, shutdownTracing } from "../../otel";
+import { recordError } from "../../lib/otel-errors";
 import {
   scrapeQueue,
   nuqGetLocalMetrics,
@@ -49,7 +50,7 @@ export async function start() {
     } finally {
       await runProcessStop("nuq-prefetch-worker");
     }
-    await shutdownTracing();
+    await Promise.all([shutdownTracing(), shutdownLogs()]);
     process.exit(0);
   }
 
@@ -83,7 +84,14 @@ export async function start() {
       })(),
     ]);
   } catch (error: unknown) {
+    recordError(error, {
+      source: "worker",
+      worker: "nuq-prefetch-worker",
+      zdr: true,
+      severity: "fatal",
+    });
     logger.error("Error in prefetch worker", { error });
+    await Promise.all([shutdownTracing(2000), shutdownLogs(2000)]);
     process.exit(1);
   }
 

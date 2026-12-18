@@ -39,11 +39,21 @@
 
 # **🔥 Firecrawl**
 
-**Knowledge infrastructure to make your agents smarter. 🔥** You can use Firecrawl three ways. This repo holds the code for Firecrawl Local and the self-hosted server, along with SDKs that work with all three.
+**Knowledge infrastructure to make your agents smarter.**
 
-- **[Firecrawl Local](#firecrawl-local).** Run Firecrawl on your own machine as one binary that turns websites into clean markdown, plugs into your AI agent as an MCP server and serves the Firecrawl API on localhost.
-- **[Firecrawl Cloud](#firecrawl-cloud).** Use the hosted service at [firecrawl.dev](https://firecrawl.dev/?ref=github) for everything Local does at scale with nothing to run, plus search and the 550+ data providers in [Firecrawl Alexandria](https://alexandria.firecrawl.dev) for far more knowledge than scraping alone.
-- **[Self-hosting](#self-hosting).** Deploy the full Firecrawl server from `apps/api` with its own queues, workers and databases on your own infrastructure.
+Firecrawl connects your agents to the web, and to [Alexandria](#alexandria), our library of everything else. On the web, your agent can search, read any page and act on it. In Alexandria, it calls data providers for company filings, court records, research papers and more, and gets the answer from the source. It's one key, and it works in the tools your agents already use.
+
+You can use Firecrawl three ways. This repo holds the code for Firecrawl Local and the self-hosted server, along with SDKs that work with all three.
+
+- **[Firecrawl Local](#firecrawl-local).** One binary on your own machine. Clean Markdown, an MCP server for your agent, and the Firecrawl API on localhost.
+- **[Firecrawl Cloud](#firecrawl-cloud).** Everything Local does, at scale, with nothing to run. Cloud adds search and [Alexandria](https://alexandria.firecrawl.dev).
+- **[Self-hosting](#self-hosting).** Deploy the full Firecrawl server from `apps/api` on your own infrastructure.
+
+Try it now, with no signup or API key:
+
+```bash
+npx -y firecrawl-cli@latest scrape https://firecrawl.dev
+```
 
 _Pst. Hey, you, join our stargazers :)_
 
@@ -53,93 +63,14 @@ _Pst. Hey, you, join our stargazers :)_
 
 ---
 
-## Firecrawl Local
-
-[Firecrawl Local](apps/local) scrapes, crawls and maps from your own machine without a database, queue or container, and it reaches Firecrawl Cloud when your AI agents need search or Alexandria. It installs from crates.io. You need Rust and a C compiler, which on macOS means `xcode-select --install` and on Debian or Ubuntu means `build-essential`.
-
-```bash
-cargo install firecrawl-local
-```
-
-If you don't have Rust, [Firecrawl Cloud](#firecrawl-cloud) runs the same scrape with nothing to build and no signup.
-
-```bash
-npx -y firecrawl-cli@latest scrape https://firecrawl.dev
-```
-
-Scrape a page and print its markdown.
-
-```bash
-firecrawl-local scrape https://firecrawl.dev --markdown
-```
-
-Crawl a site and save one markdown file per page.
-
-```bash
-firecrawl-local crawl https://docs.firecrawl.dev --limit 50 --out ./pages
-```
-
-List every URL on a site.
-
-```bash
-firecrawl-local map https://firecrawl.dev
-```
-
-Pages that need JavaScript render in the Chrome or Chromium already on your machine, and PDFs and Office documents are parsed locally too. Without a browser, static pages still work and a page that needed one comes back with a warning.
-
-### Add it to your AI agent
-
-`init` finds Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI and Codex on your machine and adds Firecrawl Local to each one as an MCP server. It backs up every config file first, and the MCP server itself needs Node.js 22 or newer.
-
-```bash
-firecrawl-local init
-```
-
-Restart your AI tool afterwards. Its scrape, crawl, map and batch scrape tools run on your machine, and the other Firecrawl tools go to Firecrawl Cloud.
-
-### Run the Firecrawl API on localhost
-
-`serve` answers the Firecrawl v2 API on port 3002, so code written for Firecrawl runs against it unchanged and local routes need no API key.
-
-```bash
-firecrawl-local serve
-```
-
-Point any Firecrawl SDK at it by setting the API URL.
-
-```python
-from firecrawl import Firecrawl
-
-app = Firecrawl(api_url="http://localhost:3002")
-print(app.scrape("https://firecrawl.dev").markdown)
-```
-
-The [Firecrawl Local README](apps/local) covers every command and option, the security defaults for `serve` and running it in Docker. Move to [Firecrawl Cloud](#firecrawl-cloud) when you need structured JSON, Interact, the Agent or scale beyond one machine.
-
----
-
-## What runs where
-
-| Feature | Firecrawl Local | Firecrawl Cloud |
-|---------|-----------------|-----------------|
-| [Scrape](#scrape) | Markdown, HTML, raw HTML and links | Adds structured JSON, summaries, screenshots and browser actions |
-| [Crawl](#crawl), [Map](#map) and [Batch Scrape](#batch-scrape) | ✅ | ✅ |
-| PDFs and Office documents | ✅ | ✅, plus [Parse](https://docs.firecrawl.dev/features/parse) for uploaded files |
-| [Search](#search) | Through Firecrawl Cloud, no account needed | ✅ |
-| [Alexandria](#alexandria) | Through Firecrawl Cloud after `firecrawl-local login` | ✅ |
-| [Interact](#interact), [Agent](#agent) and [Monitor](https://docs.firecrawl.dev/features/monitoring) | | ✅ |
-
-Scraping, crawling and mapping run on your machine. By default a single-page scrape that won't load there is fetched by Firecrawl Cloud instead and marked `"source": "firecrawl-cloud"` in the result. Those Cloud calls work without an account at a limited rate, and `firecrawl-local login` puts them on your Firecrawl account. Set `FIRECRAWL_CLOUD=off` to keep everything on your machine.
-
----
-
 ## Firecrawl Cloud
 
-Firecrawl Cloud runs everything Firecrawl Local does at scale, with no browser or machine of your own to look after. It also gives your AI agents access to far more knowledge than scraping alone, with search, Alexandria, Interact and Agent all through a single API.
+Firecrawl Cloud runs everything Firecrawl Local does at scale, with no browser or machine of your own to look after. It also adds search, [Alexandria](#alexandria), Interact and Agent, all through a single API.
 
-- **Works on the real web.** Covers 96% of the web, including JS-heavy pages and dynamic apps ([see benchmarks](https://www.firecrawl.dev/blog/the-worlds-best-web-data-api-v25)).
-- **Fast.** P95 latency of 3.4s across millions of pages, built for real-time AI agents and dynamic apps.
-- **LLM-ready output.** Clean markdown, structured JSON, screenshots and more, so your AI agents spend fewer tokens.
+- **Works on the real web.** Handles JavaScript-heavy pages and dynamic apps.
+- **Fast.** Built for real-time AI agents.
+- **From the source.** With [Alexandria](#alexandria), your agent calls data providers for company filings, court records, research papers and more.
+- **Clean Markdown or structured data.** Plus screenshots and more, so your AI agents spend fewer tokens.
 
 [Firecrawl Keyless](https://www.firecrawl.dev/blog/firecrawl-keyless-launch) gives you 1,000 free credits a month with no API key or signup across MCP, the CLI and the API. For an API key, sign up at [firecrawl.dev](https://firecrawl.dev) and try it in the [playground](https://firecrawl.dev/playground).
 
@@ -201,7 +132,7 @@ firecrawl search "firecrawl" --limit 5
 
 ### Scrape
 
-Get LLM-ready context from any website as markdown, JSON, screenshots and more.
+Get clean Markdown, structured JSON, screenshots and more from any page.
 
 ```python
 from firecrawl import Firecrawl
@@ -428,9 +359,9 @@ for doc in job.data:
 
 ### Alexandria
 
-[Firecrawl Alexandria](https://alexandria.firecrawl.dev) gives your AI agents 550+ data providers in one library (250M+ people, 75M+ companies, 41M+ research papers), plus specialized indexes and the live web, through one API, MCP or CLI. AI agents discover a tool alongside their web results, inspect its inputs and pricing, then run it to get structured data. Discovery is free, and running a tool uses the credits listed on it.
+[Firecrawl Alexandria](https://alexandria.firecrawl.dev) is a library of data providers your agents can call. Available on Firecrawl Cloud. The best answer usually lives at the source, like a company's filings, a court's opinion, a research paper or a flight's live status. So your agent goes to the source instead of a page about it, and every answer shows where it came from. Data providers get paid when agents use their data. It all runs on the Firecrawl account, key and credits you already have. Already using the Firecrawl plugin or MCP? You already have Alexandria.
 
-Install it in your AI agent from [alexandria.firecrawl.dev](https://alexandria.firecrawl.dev), or see the [Alexandria documentation](https://docs.firecrawl.dev/features/alexandria) for CLI, MCP, SDK and API usage. Alexandria runs on Firecrawl Cloud, and Firecrawl Local can use it once you sign in with `firecrawl-local login`.
+Your agent discovers a data tool, checks its inputs and price, then runs it. Discovery is free, and running a tool uses the credits listed on it. Install it in your AI agent from [alexandria.firecrawl.dev](https://alexandria.firecrawl.dev), or see the [Alexandria documentation](https://docs.firecrawl.dev/features/alexandria) for CLI, MCP, SDK and API usage. Firecrawl Local can use it once you sign in with `firecrawl-local login`.
 
 ### Connect your AI agent
 
@@ -568,6 +499,86 @@ The build skills for integrating Firecrawl into product code live in this repo u
 
 ---
 
+## Firecrawl Local
+
+[Firecrawl Local](apps/local) scrapes, crawls and maps from your own machine without a database, queue or container, and it reaches Firecrawl Cloud when your AI agents need search or Alexandria. It installs from crates.io. You need Rust and a C compiler, which on macOS means `xcode-select --install` and on Debian or Ubuntu means `build-essential`.
+
+```bash
+cargo install firecrawl-local
+```
+
+If you don't have Rust, [Firecrawl Cloud](#firecrawl-cloud) runs the same scrape with nothing to build and no signup.
+
+```bash
+npx -y firecrawl-cli@latest scrape https://firecrawl.dev
+```
+
+Scrape a page and print its markdown.
+
+```bash
+firecrawl-local scrape https://firecrawl.dev --markdown
+```
+
+Crawl a site and save one markdown file per page.
+
+```bash
+firecrawl-local crawl https://docs.firecrawl.dev --limit 50 --out ./pages
+```
+
+List every URL on a site.
+
+```bash
+firecrawl-local map https://firecrawl.dev
+```
+
+Pages that need JavaScript render in the Chrome or Chromium already on your machine, and PDFs and Office documents are parsed locally too. Without a browser, static pages still work and a page that needed one comes back with a warning.
+
+### Add it to your AI agent
+
+`init` finds Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI and Codex on your machine and adds Firecrawl Local to each one as an MCP server. It backs up every config file first, and the MCP server itself needs Node.js 22 or newer.
+
+```bash
+firecrawl-local init
+```
+
+Restart your AI tool afterwards. Its scrape, crawl, map and batch scrape tools run on your machine, and the other Firecrawl tools go to Firecrawl Cloud.
+
+### Run the Firecrawl API on localhost
+
+`serve` answers the Firecrawl v2 API on port 3002, so code written for Firecrawl runs against it unchanged and local routes need no API key.
+
+```bash
+firecrawl-local serve
+```
+
+Point any Firecrawl SDK at it by setting the API URL.
+
+```python
+from firecrawl import Firecrawl
+
+app = Firecrawl(api_url="http://localhost:3002")
+print(app.scrape("https://firecrawl.dev").markdown)
+```
+
+The [Firecrawl Local README](apps/local) covers every command and option, the security defaults for `serve` and running it in Docker. Move to [Firecrawl Cloud](#firecrawl-cloud) when you need structured JSON, Interact, the Agent or scale beyond one machine.
+
+---
+
+## What runs where
+
+| Feature | Firecrawl Local | Firecrawl Cloud |
+|---------|-----------------|-----------------|
+| [Scrape](#scrape) | Markdown, HTML, raw HTML and links | Adds structured JSON, summaries, screenshots and browser actions |
+| [Crawl](#crawl), [Map](#map) and [Batch Scrape](#batch-scrape) | ✅ | ✅ |
+| PDFs and Office documents | ✅ | ✅, plus [Parse](https://docs.firecrawl.dev/features/parse) for uploaded files |
+| [Search](#search) | Through Firecrawl Cloud, no account needed | ✅ |
+| [Alexandria](#alexandria) | Through Firecrawl Cloud after `firecrawl-local login` | ✅ |
+| [Interact](#interact), [Agent](#agent) and [Monitor](https://docs.firecrawl.dev/features/monitoring) | | ✅ |
+
+Scraping, crawling and mapping run on your machine. By default a single-page scrape that won't load there is fetched by Firecrawl Cloud instead and marked `"source": "firecrawl-cloud"` in the result. Those Cloud calls work without an account at a limited rate, and `firecrawl-local login` puts them on your Firecrawl account. Set `FIRECRAWL_CLOUD=off` to keep everything on your machine.
+
+---
+
 ## Self-hosting
 
 ![Open Source vs Cloud](https://raw.githubusercontent.com/firecrawl/firecrawl/main/img/open-source-cloud.png)
@@ -582,7 +593,7 @@ The server runs with Docker Compose alongside Redis, PostgreSQL and a browser se
 
 ## Contributing
 
-We love contributions! Please read our [Contributing Guide](https://github.com/firecrawl/firecrawl/blob/main/CONTRIBUTING.md) before submitting a pull request.
+Firecrawl is open source because the infrastructure agents depend on should be open. Issues and pull requests are welcome. Please read the [Contributing Guide](https://github.com/firecrawl/firecrawl/blob/main/CONTRIBUTING.md) before you open one.
 
 ### Contributors
 

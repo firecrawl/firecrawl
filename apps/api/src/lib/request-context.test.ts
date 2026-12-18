@@ -4,6 +4,8 @@ import type { RequestContext } from "../service/request-context";
 import type { ScrapeJobKickoffSitemap, ScrapeJobSingleUrls } from "../types";
 import type { StoredCrawl } from "./crawl-redis";
 import {
+  contextAllowedVendors,
+  contextUsOnly,
   crawlContext,
   jobContext,
   requestContext,
@@ -229,5 +231,34 @@ describe("storedZeroDataRetention", () => {
     expect(storedZeroDataRetention({})).toBeUndefined();
     expect(storedZeroDataRetention(null)).toBeUndefined();
     expect(storedZeroDataRetention(undefined)).toBeUndefined();
+  });
+});
+
+const policyCtx = (fields: Partial<RequestContext>): RequestContext => ({
+  teamId: "team",
+  zeroDataRetention: false,
+  ...fields,
+});
+
+describe("data policy reads", () => {
+  it("reads US-only from the policy region or a legacy usOnly", () => {
+    expect(contextUsOnly(policyCtx({ dataPolicy: { region: "us" } }))).toBe(
+      true,
+    );
+    expect(
+      contextUsOnly(policyCtx({ usOnly: true, dataPolicy: { region: "any" } })),
+    ).toBe(true);
+  });
+
+  it("prefers the live team's policy over the context's", () => {
+    const withVendors = policyCtx({
+      dataPolicy: { allowedVendors: ["openai"] },
+    });
+    expect(contextAllowedVendors(withVendors)).toEqual(["openai"]);
+    expect(
+      contextAllowedVendors(withVendors, {
+        dataPolicy: { allowedVendors: [] },
+      }),
+    ).toEqual([]);
   });
 });

@@ -28,6 +28,7 @@ export interface CoreEngineSpec<N extends EngineName = EngineName> {
 export const coreEngineFeatures = {
   actions: { priority: 20 },
   waitFor: { priority: 1 },
+  waitForSelector: { priority: 10 },
   screenshot: { priority: 10 },
   "screenshot@fullScreen": { priority: 10 },
   pdf: { priority: 100 },
@@ -37,9 +38,14 @@ export const coreEngineFeatures = {
   useFastMode: { priority: 90 },
   location: { priority: 10 },
   mobile: { priority: 10 },
+  viewport: { priority: 10 },
+  colorScheme: { priority: 10 },
+  dismissOverlays: { priority: 10 },
+  includeFrames: { priority: 10 },
   skipTlsVerification: { priority: 10 },
   stealthProxy: { priority: 20 },
   disableAdblock: { priority: 10 },
+  network: { priority: 25 },
 } as const satisfies Record<EngineFeatureName, EngineFeature>;
 
 // Registration order matches the waterfall tie-break order.
@@ -59,6 +65,7 @@ const coreEngineSpecsList = [
     quality: 20,
     features: {
       waitFor: true,
+      waitForSelector: true,
       skipTlsVerification: true,
     },
     method: "scrapeURLWithPlaywright",

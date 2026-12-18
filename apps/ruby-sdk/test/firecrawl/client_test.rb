@@ -182,6 +182,23 @@ class ClientTest < Minitest::Test
     assert_equal "<h1>Test</h1>", doc.html
   end
 
+  def test_scrape_sends_video_format_max_resolution
+    stub = stub_request(:post, "#{BASE_URL}/v2/scrape")
+      .with { |req| JSON.parse(req.body)["formats"] == [{ "type" => "video", "maxResolution" => "480p" }, { "type" => "video" }] }
+      .to_return(status: 200, body: JSON.generate(data: { video: "https://storage.example/video.mp4" }), headers: { "Content-Type" => "application/json" })
+
+    options = Firecrawl::Models::ScrapeOptions.new(formats: [
+      Firecrawl::Models::VideoFormat.new(max_resolution: "480p"),
+      Firecrawl::Models::VideoFormat.new,
+    ])
+    @client.scrape("https://www.youtube.com/watch?v=abc", options)
+    assert_requested stub
+  end
+
+  def test_video_format_rejects_unknown_max_resolution
+    assert_raises(ArgumentError) { Firecrawl::Models::VideoFormat.new(max_resolution: "500p") }
+  end
+
   def test_scrape_raises_on_nil_url
     assert_raises(ArgumentError) { @client.scrape(nil) }
   end

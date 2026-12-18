@@ -5,6 +5,13 @@ All notable changes to the Firecrawl PHP SDK will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.18.0] - 2026-12-01
+
+### Added
+- `VideoFormat::with(maxResolution: '480p')` caps the resolution of the
+  `video` format. Presets are `VideoFormat::MAX_RESOLUTIONS` (144p to 2160p).
+  Omit `maxResolution` for best quality.
+
 ## [1.17.0] - 2026-11-17
 
 ### Changed

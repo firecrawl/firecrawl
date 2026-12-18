@@ -5,10 +5,18 @@ use serde::{Deserialize, Serialize};
 use crate::client::Client;
 use crate::scrape::ScrapeOptions;
 use crate::types::{
-    DiscoveredTool, Document, SearchCategory, SearchResultImage, SearchResultNews, SearchResultWeb,
-    SearchSource,
+    DiscoveredTool, Document, Format, SearchCategory, SearchResultImage, SearchResultNews,
+    SearchResultWeb, SearchSource,
 };
 use crate::FirecrawlError;
+
+/// Search lane for `/v2/search`.
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchLane {
+    Instant,
+    Ultra,
+}
 
 /// Options for search requests.
 #[serde_with::skip_serializing_none]
@@ -20,6 +28,14 @@ pub struct SearchOptions {
 
     /// Search sources to query (web, news, images, alexandria, skills).
     pub sources: Option<Vec<SearchSource>>,
+
+    /// Search lane: `Instant` (default) is the standard rate; `Ultra` also calls paid
+    /// sources, up to 20 credits a search.
+    pub lane: Option<SearchLane>,
+
+    /// Deprecated: use `lane`.
+    #[deprecated(note = "use `lane`")]
+    pub enrichment: Option<bool>,
 
     /// Enable Alexandria domain-tool discovery (send alongside `sources: ["alexandria"]`).
     pub domain_tools: Option<bool>,
@@ -89,6 +105,23 @@ pub struct SearchData {
     pub tools: Option<Vec<DiscoveredTool>>,
     /// Short skill cards. Present when `skills` was requested.
     pub skills: Option<Vec<SkillCard>>,
+    /// Supplemental structured enrichment records attached alongside web results.
+    pub additional_results: Option<Vec<SearchAdditionalResult>>,
+}
+
+/// Supplemental structured enrichment record returned in `data.additionalResults`.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchAdditionalResult {
+    #[serde(rename = "type")]
+    pub result_type: String,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    pub attribution: Option<String>,
+    pub as_of: Option<String>,
+    pub data: serde_json::Value,
 }
 
 /// Short skill card returned by the `skills` search source.
@@ -132,7 +165,12 @@ impl<'de> serde::Deserialize<'de> for SearchResultOrDocument {
         let is_document = value.get("markdown").is_some()
             || value.get("html").is_some()
             || value.get("rawHtml").is_some()
-            || value.get("metadata").is_some();
+            || value.get("metadata").is_some()
+            || value.get("linksWithText").is_some()
+            || value.get("emails").is_some()
+            || value.get("phoneNumbers").is_some()
+            || value.get("parsed").is_some()
+            || value.get("network").is_some();
 
         if is_document {
             Document::deserialize(value)
@@ -212,6 +250,20 @@ impl Client {
             return Err(FirecrawlError::Misuse("Query cannot be empty".into()));
         }
         let mut options = options.into().unwrap_or_default();
+        if options
+            .scrape_options
+            .as_ref()
+            .and_then(|scrape| scrape.formats.as_ref())
+            .is_some_and(|formats| {
+                formats
+                    .iter()
+                    .any(|format| matches!(format, Format::Network(_)))
+            })
+        {
+            return Err(FirecrawlError::Misuse(
+                "The network format is not supported for search".into(),
+            ));
+        }
         if options.origin.is_none() {
             options.origin = Some(format!("rust-sdk@{}", env!("CARGO_PKG_VERSION")));
         }
@@ -579,5 +631,57 @@ mod tests {
         }
 
         mock.assert();
+    }
+
+    #[test]
+    fn test_search_result_with_parsed_contacts_or_links_with_text_is_document() {
+        let entry: SearchResultOrDocument = serde_json::from_value(json!({
+            "url": "https://example.com/contact",
+            "emails": ["team@example.com"],
+            "phoneNumbers": ["+1-555-0100"],
+            "linksWithText": [{ "url": "https://example.com/docs", "text": "Docs" }],
+            "parsed": { "heading": "Contact" }
+        }))
+        .unwrap();
+
+        match entry {
+            SearchResultOrDocument::Document(doc) => {
+                assert_eq!(doc.emails, Some(vec!["team@example.com".to_string()]));
+                assert_eq!(doc.phone_numbers, Some(vec!["+1-555-0100".to_string()]));
+                assert_eq!(
+                    doc.links_with_text,
+                    Some(vec![crate::LinkWithText {
+                        url: "https://example.com/docs".to_string(),
+                        text: "Docs".to_string(),
+                    }])
+                );
+                assert_eq!(doc.parsed, Some(json!({ "heading": "Contact" })));
+            }
+            SearchResultOrDocument::WebResult(_) => panic!("Expected Document, got WebResult"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_search_rejects_network_format_before_request() {
+        let client = Client::new_selfhosted("http://127.0.0.1:9", Some("test_key")).unwrap();
+        let result = client
+            .search(
+                "firecrawl",
+                SearchOptions {
+                    scrape_options: Some(ScrapeOptions {
+                        formats: Some(vec![Format::Network(crate::NetworkFormatOptions {
+                            urls: vec!["https://api.example.com/*".to_string()],
+                        })]),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+        assert!(
+            matches!(result, Err(FirecrawlError::Misuse(ref msg)) if msg.contains("network")),
+            "Expected FirecrawlError::Misuse for network format in search, got: {result:?}"
+        );
     }
 }
