@@ -15,9 +15,25 @@ describe("parseMarkdownToSentences", () => {
       "| Size | Price |\n| --- | --- |\n| 128GB | $799 |\n| 256GB | $899 |";
     const s = parseMarkdownToSentences(md);
     expect(s).toEqual([
-      { text: "Size | Price", source: "table", blockId: 0, isHeader: true },
-      { text: "128GB | $799", source: "table", blockId: 0 },
-      { text: "256GB | $899", source: "table", blockId: 0 },
+      {
+        text: "Size | Price",
+        source: "table",
+        blockId: 0,
+        isHeader: true,
+        cells: ["Size", "Price"],
+      },
+      {
+        text: "128GB | $799",
+        source: "table",
+        blockId: 0,
+        cells: ["128GB", "$799"],
+      },
+      {
+        text: "256GB | $899",
+        source: "table",
+        blockId: 0,
+        cells: ["256GB", "$899"],
+      },
     ]);
   });
 });
@@ -30,6 +46,16 @@ describe("assembleAnswer", () => {
     // Select only the "256GB" row (index 2) — header (index 0) must be pulled in.
     const out = assembleAnswer(sentences, [2]);
     expect(out).toBe("| Size | Price |\n| --- | --- |\n| 256GB | $899 |");
+  });
+
+  it("keeps table cells in their columns when some cells are empty", () => {
+    const md =
+      "|  | Price | Stock |\n| --- | --- | --- |\n| 128GB |  | 4 |\n| 256GB | $899 | 0 |";
+    const sentences = parseMarkdownToSentences(md);
+    const out = assembleAnswer(sentences, [1]);
+    expect(out).toBe(
+      "|  | Price | Stock |\n| --- | --- | --- |\n| 128GB |  | 4 |",
+    );
   });
 
   it("merges same-block text spans back into one paragraph", () => {
