@@ -1389,6 +1389,84 @@ mod tests {
   }
 
   #[tokio::test]
+  async fn browser_challenge_in_js_shell_is_reported_as_blocked() {
+    use axum::extract::State;
+    use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+    use axum::response::IntoResponse;
+    use axum::{routing::get, Router};
+
+    let html = r#"<!doctype html>
+      <html>
+        <head><title>Welcome</title></head>
+        <body>
+          <div id="root"></div>
+          <script>
+            document.getElementById("root").textContent =
+              "Welcome to this website with ordinary visible content.";
+          </script>
+        </body>
+      </html>"#;
+
+    let app = Router::new()
+      .route(
+        "/",
+        get(
+          move |State(html): State<&'static str>, headers: HeaderMap| async move {
+            let mut response = (StatusCode::OK, html).into_response();
+
+            // Only the browser navigation receives the challenge header.
+            // The initial plain fetch receives an ordinary HTTP 200.
+            if headers.contains_key("sec-fetch-mode") {
+              response.headers_mut().insert(
+                HeaderName::from_static("cf-mitigated"),
+                HeaderValue::from_static("challenge"),
+              );
+            }
+
+            response
+          },
+        ),
+      )
+      .with_state(html);
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+      .await
+      .unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+      let _ = axum::serve(listener, app).await;
+    });
+
+    let engine = Engine::new(EngineConfig {
+      policy: crate::guard::NetworkPolicy::AllowPrivate,
+      user_agent: None,
+      browser: BrowserMode::Auto,
+    })
+    .unwrap();
+
+    assert!(
+      engine.has_browser(),
+      "This regression test requires an installed Chrome or Chromium."
+    );
+
+    let url = format!("http://{addr}/");
+    let doc = engine
+      .scrape(&url, &ScrapeOptions::default())
+      .await
+      .unwrap();
+
+    assert_eq!(doc["metadata"]["statusCode"], 200, "{doc}");
+    assert_eq!(doc["metadata"]["engine"], "local-fetch", "{doc}");
+    assert_eq!(
+      doc["blocked"], true,
+      "Browser challenge must not be accepted as rendered content: {doc}"
+    );
+
+    engine.shutdown().await;
+  }
+
+  #[tokio::test]
   async fn article_mentioning_cloudflare_is_not_blocked() {
     let base = serve_page(200, false, ARTICLE_HTML).await;
     let doc = scrape_local(&base).await;
