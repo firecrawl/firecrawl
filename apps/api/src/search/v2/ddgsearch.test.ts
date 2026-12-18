@@ -92,6 +92,15 @@ describe("formatDdgDateFilter", () => {
     });
   });
 
+  it("prefers the qdr: part over a DuckDuckGo date range in the same value", () => {
+    expect(
+      formatDdgDateFilter("qdr:w,2024-01-01..2024-12-31", fixedNow),
+    ).toEqual({ kind: "range", value: "w" });
+    expect(
+      formatDdgDateFilter("2024-01-01..2024-12-31,qdr:d3", fixedNow),
+    ).toEqual({ kind: "range", value: "2026-12-13..2026-12-16" });
+  });
+
   it("leaves unrecognised qdr: values unfiltered", () => {
     expect(formatDdgDateFilter("qdr:", fixedNow)).toEqual({ kind: "none" });
     expect(formatDdgDateFilter("qdr:x", fixedNow)).toEqual({ kind: "none" });

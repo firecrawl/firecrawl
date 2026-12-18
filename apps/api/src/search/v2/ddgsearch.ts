@@ -105,17 +105,18 @@ export function formatDdgDateFilter(
   if (!tbs) {
     return { kind: "none" };
   }
-  if (["d", "w", "m", "y"].includes(tbs) || tbs.includes("..")) {
-    return { kind: "range", value: tbs };
-  }
   const parts = tbs.split(",");
-  // A qdr: part, alone or combined with others such as sbd:1.
+  // A recognised qdr: part wins, alone or combined with other values, so it
+  // is checked before tbs can be passed through as-is.
   const qdr = parts.find(part => part.startsWith("qdr:"));
   if (qdr !== undefined) {
     const qdrFilter = formatDdgQdrFilter(qdr.slice("qdr:".length), now);
     if (qdrFilter) {
       return qdrFilter;
     }
+  }
+  if (["d", "w", "m", "y"].includes(tbs) || tbs.includes("..")) {
+    return { kind: "range", value: tbs };
   }
   if (!parts.includes("cdr:1")) {
     return { kind: "none" };
