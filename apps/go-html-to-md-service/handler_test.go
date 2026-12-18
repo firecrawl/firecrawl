@@ -300,6 +300,61 @@ func TestConvertHTML_ZeroDataRetention_SuppressesLogs(t *testing.T) {
 	}
 }
 
+func TestConvertHTML_ZeroDataRetention_SuppressesErrorLogs(t *testing.T) {
+	converter := NewConverter()
+	handler := NewHandler(converter)
+
+	router := mux.NewRouter()
+	handler.RegisterRoutes(router)
+
+	originalLogger := log.Logger
+	t.Cleanup(func() {
+		log.Logger = originalLogger
+	})
+
+	testCases := []struct {
+		name   string
+		body   string
+		status int
+	}{
+		{
+			name:   "empty html",
+			body:   `{"html":""}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "invalid json",
+			body:   `{"html":`,
+			status: http.StatusBadRequest,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logBuf bytes.Buffer
+			log.Logger = zerolog.New(&logBuf).Level(zerolog.DebugLevel)
+
+			req, err := http.NewRequest("POST", "/convert", bytes.NewBufferString(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Request-ID", "scrape-id-should-not-be-logged")
+			req.Header.Set("X-Zero-Data-Retention", "true")
+
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
+
+			if rr.Code != tc.status {
+				t.Fatalf("handler returned wrong status code: got %v want %v", rr.Code, tc.status)
+			}
+			if logs := logBuf.String(); logs != "" {
+				t.Errorf("expected no logs for ZDR error response, got: %q", logs)
+			}
+		})
+	}
+}
+
 func TestConvertHTML_NonZDR_LogsRequestID(t *testing.T) {
 	converter := NewConverter()
 	handler := NewHandler(converter)
@@ -340,4 +395,3 @@ func TestConvertHTML_NonZDR_LogsRequestID(t *testing.T) {
 		t.Errorf("expected completion log for non-ZDR conversion, got: %q", logs)
 	}
 }
-
