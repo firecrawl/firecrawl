@@ -25,6 +25,15 @@ describe("normalizeUrlOnlyHostname", () => {
     expect(normalizeUrlOnlyHostname(url)).toBe(expected);
   });
 
+  it.each([
+    "www.example.com?lang=en",
+    "example.com#section",
+    "//www.example.com/docs",
+    "www.example.com:8080/docs",
+  ])("extracts only the hostname from %s", (url) => {
+    expect(normalizeUrlOnlyHostname(url)).toBe("example.com");
+  });
+
   it("should handle URLs with paths", () => {
     const url = "https://www.example.com/path/to/resource";
     const expected = "example.com";
