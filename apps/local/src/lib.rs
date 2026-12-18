@@ -37,6 +37,7 @@ declare_vendored_native!();
 pub mod browser;
 pub mod cloud;
 pub mod crawl;
+mod dns;
 pub mod documents;
 pub mod fetch;
 pub mod guard;
