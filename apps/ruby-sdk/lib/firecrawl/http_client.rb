@@ -123,7 +123,7 @@ module Firecrawl
         body_str = response.body || ""
 
         if code >= 200 && code < 300
-          return body_str.empty? ? {} : JSON.parse(body_str)
+          return parse_success_body(body_str, code)
         end
 
         error_message = extract_error_message(body_str, code)
@@ -159,6 +159,31 @@ module Firecrawl
         end
         raise FirecrawlError.new("Request failed: #{e.message}")
       end
+    end
+
+    # Turns a 2xx body into a Hash.
+    # A leading UTF-8 BOM is stripped before parsing. Empty and whitespace-only
+    # bodies (including BOM plus whitespace) are {}. Non-JSON bodies and JSON
+    # values that are not objects raise FirecrawlError instead of JSON::ParserError
+    # or a later TypeError/NoMethodError in callers.
+    def parse_success_body(body_str, status_code)
+      raw = body_str.b
+      raw = raw.byteslice(3..-1) || +"" if raw.start_with?("\xEF\xBB\xBF".b)
+      text = raw.force_encoding(Encoding::UTF_8)
+      return {} if text.empty? || (text.valid_encoding? && text.strip.empty?)
+
+      parsed = JSON.parse(text)
+      return parsed if parsed.is_a?(Hash)
+
+      raise FirecrawlError.new(
+        "HTTP #{status_code} response was not a JSON object",
+        status_code: status_code
+      )
+    rescue JSON::ParserError
+      raise FirecrawlError.new(
+        "HTTP #{status_code} response was not valid JSON",
+        status_code: status_code
+      )
     end
 
     def perform_request(uri, request)
