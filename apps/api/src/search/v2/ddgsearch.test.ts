@@ -19,6 +19,86 @@ describe("formatDdgDateFilter", () => {
     });
   });
 
+  it("translates Google-style qdr: filters to DuckDuckGo's relative filters", () => {
+    expect(formatDdgDateFilter("qdr:d", fixedNow)).toEqual({
+      kind: "range",
+      value: "d",
+    });
+    expect(formatDdgDateFilter("qdr:w", fixedNow)).toEqual({
+      kind: "range",
+      value: "w",
+    });
+    expect(formatDdgDateFilter("qdr:m", fixedNow)).toEqual({
+      kind: "range",
+      value: "m",
+    });
+    expect(formatDdgDateFilter("qdr:y", fixedNow)).toEqual({
+      kind: "range",
+      value: "y",
+    });
+    // DuckDuckGo has no past-hour filter.
+    expect(formatDdgDateFilter("qdr:h", fixedNow)).toEqual({
+      kind: "range",
+      value: "d",
+    });
+  });
+
+  it("translates qdr: filters with a count to a date range ending today", () => {
+    expect(formatDdgDateFilter("qdr:d3", fixedNow)).toEqual({
+      kind: "range",
+      value: "2026-12-13..2026-12-16",
+    });
+    expect(formatDdgDateFilter("qdr:w2", fixedNow)).toEqual({
+      kind: "range",
+      value: "2026-12-02..2026-12-16",
+    });
+    expect(formatDdgDateFilter("qdr:m6", fixedNow)).toEqual({
+      kind: "range",
+      value: "2026-06-16..2026-12-16",
+    });
+    expect(formatDdgDateFilter("qdr:y2", fixedNow)).toEqual({
+      kind: "range",
+      value: "2024-12-16..2026-12-16",
+    });
+    expect(formatDdgDateFilter("qdr:h12", fixedNow)).toEqual({
+      kind: "range",
+      value: "2026-12-16..2026-12-16",
+    });
+    expect(formatDdgDateFilter("qdr:h13", fixedNow)).toEqual({
+      kind: "range",
+      value: "2026-12-15..2026-12-16",
+    });
+    expect(
+      formatDdgDateFilter("qdr:m1", new Date("2026-03-31T12:00:00.000Z")),
+    ).toEqual({ kind: "range", value: "2026-02-28..2026-03-31" });
+    expect(formatDdgDateFilter("qdr:y100", fixedNow)).toEqual({
+      kind: "range",
+      value: "1970-01-01..2026-12-16",
+    });
+    expect(formatDdgDateFilter("qdr:d1000000000", fixedNow)).toEqual({
+      kind: "range",
+      value: "1970-01-01..2026-12-16",
+    });
+  });
+
+  it("uses the qdr: part of a combined filter", () => {
+    expect(formatDdgDateFilter("qdr:w,sbd:1", fixedNow)).toEqual({
+      kind: "range",
+      value: "w",
+    });
+    expect(formatDdgDateFilter("sbd:1,qdr:d3", fixedNow)).toEqual({
+      kind: "range",
+      value: "2026-12-13..2026-12-16",
+    });
+  });
+
+  it("leaves unrecognised qdr: values unfiltered", () => {
+    expect(formatDdgDateFilter("qdr:", fixedNow)).toEqual({ kind: "none" });
+    expect(formatDdgDateFilter("qdr:x", fixedNow)).toEqual({ kind: "none" });
+    expect(formatDdgDateFilter("qdr:d0", fixedNow)).toEqual({ kind: "none" });
+    expect(formatDdgDateFilter("sbd:1", fixedNow)).toEqual({ kind: "none" });
+  });
+
   it("translates closed and open-ended cdr:1 date ranges", () => {
     expect(
       formatDdgDateFilter(
