@@ -184,6 +184,7 @@ export async function completeTruncatedHandoff(
       meta.options.skipTlsVerification,
       { headers: meta.options.headers, signal: meta.abort.asSignal() },
       maxSize,
+      { zeroDataRetention: meta.internalOptions.zeroDataRetention === true },
     );
   } catch (error: unknown) {
     if (error instanceof AbortManagerThrownError) {
