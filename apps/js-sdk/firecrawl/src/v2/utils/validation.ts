@@ -709,6 +709,9 @@ export function ensureValidParseOptions(options?: ParseOptions): void {
   ) {
     throw new Error("parse does not support cache/index options");
   }
+  if (raw.webBotAuth !== undefined) {
+    throw new Error("parse does not support webBotAuth");
+  }
   if (raw.proxy !== undefined && raw.proxy !== "basic" && raw.proxy !== "auto") {
     throw new Error("parse only supports proxy values of 'basic' or 'auto'");
   }

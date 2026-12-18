@@ -106,7 +106,7 @@ _SCRAPE_OPTION_KEYS = frozenset({
     "viewport", "color_scheme", "dismiss_cookies", "dismiss_popups", "include_frames",
     "parsers", "actions", "location", "skip_tls_verification",
     "remove_base64_images", "fast_mode", "use_mock", "block_ads",
-    "proxy", "max_age", "store_in_cache", "lockdown", "check_prompt_injection",
+    "proxy", "max_age", "store_in_cache", "lockdown", "web_bot_auth", "check_prompt_injection",
     "threat_protection",
     "profile", "audit_metadata",
 })
@@ -204,6 +204,7 @@ class FirecrawlClient:
         max_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
+        web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
         profile: Optional[Dict[str, Any]] = None,
@@ -241,6 +242,7 @@ class FirecrawlClient:
             max_age: Maximum age of the cache
             store_in_cache: Whether to store the result in the cache
             lockdown: Serve only previously cached results; never make outbound requests. Returns 404 SCRAPE_LOCKDOWN_CACHE_MISS on cache miss.
+            web_bot_auth: Opt in to RFC 9421 Web Bot Auth signing (Ed25519) with the verified FirecrawlAgent/1.0 identity and robots.txt compliance. Default off.
             check_prompt_injection: Scan the page content for prompt injection with any format except rawBase64, before LLM-backed formats run. A detection fails the scrape. Adds 4 credits when the check scans the whole page.
             threat_protection: Enterprise per-request override of the team's threat protection policy
             profile: Browser profile for persistent state (e.g. {"name": "my-profile", "saveChanges": True})
@@ -276,6 +278,7 @@ class FirecrawlClient:
                 max_age=max_age,
                 store_in_cache=store_in_cache,
                 lockdown=lockdown,
+                web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
                 threat_protection=threat_protection,
                 profile=profile,
@@ -284,7 +287,7 @@ class FirecrawlClient:
                 domain_tools=domain_tools,
                 tool_detail=tool_detail,
             ).items() if v is not None}
-        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, check_prompt_injection, threat_protection, profile, audit_metadata, integration, domain_tools, tool_detail]) else None
+        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, web_bot_auth, check_prompt_injection, threat_protection, profile, audit_metadata, integration, domain_tools, tool_detail]) else None
         if alexandria is not None:
             if url is not None or auto_resume is not None or (options and set(options.model_dump(exclude_none=True, exclude_unset=True)) - {"timeout", "integration"}):
                 raise ValueError("alexandria cannot be combined with URL scrape options")
@@ -745,6 +748,7 @@ class FirecrawlClient:
         max_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
+        web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
         profile: Optional[Dict[str, Any]] = None,
@@ -833,6 +837,7 @@ class FirecrawlClient:
                 remove_base64_images=remove_base64_images, fast_mode=fast_mode,
                 use_mock=use_mock, block_ads=block_ads, proxy=proxy,
                 max_age=max_age, store_in_cache=store_in_cache, lockdown=lockdown,
+                web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
                 threat_protection=threat_protection, profile=profile,
                 audit_metadata=audit_metadata,
@@ -923,6 +928,7 @@ class FirecrawlClient:
         max_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
+        web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
         profile: Optional[Dict[str, Any]] = None,
@@ -1006,6 +1012,7 @@ class FirecrawlClient:
                 remove_base64_images=remove_base64_images, fast_mode=fast_mode,
                 use_mock=use_mock, block_ads=block_ads, proxy=proxy,
                 max_age=max_age, store_in_cache=store_in_cache, lockdown=lockdown,
+                web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
                 threat_protection=threat_protection, profile=profile,
                 audit_metadata=audit_metadata,
@@ -1493,6 +1500,7 @@ class FirecrawlClient:
         max_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
+        web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
         audit_metadata: Optional[AuditMetadata] = None,
@@ -1574,10 +1582,11 @@ class FirecrawlClient:
                 max_age=max_age,
                 store_in_cache=store_in_cache,
                 lockdown=lockdown,
+                web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
                 threat_protection=threat_protection,
             ).items() if v is not None}
-        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, check_prompt_injection, threat_protection]) else None
+        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, web_bot_auth, check_prompt_injection, threat_protection]) else None
 
         return batch_module.start_batch_scrape(
             self.http_client,
@@ -2049,6 +2058,7 @@ class FirecrawlClient:
         max_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
+        web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
         audit_metadata: Optional[AuditMetadata] = None,
@@ -2092,10 +2102,11 @@ class FirecrawlClient:
                 max_age=max_age,
                 store_in_cache=store_in_cache,
                 lockdown=lockdown,
+                web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
                 threat_protection=threat_protection,
             ).items() if v is not None}
-        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, check_prompt_injection, threat_protection]) else None
+        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, web_bot_auth, check_prompt_injection, threat_protection]) else None
 
         return batch_module.batch_scrape(
             self.http_client,

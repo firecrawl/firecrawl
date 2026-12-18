@@ -348,6 +348,7 @@ class TestPrepareScrapeOptions:
             block_ads=False,
             store_in_cache=False,
             lockdown=True,
+            web_bot_auth=True,
             max_age=7200000,  # 2 hours
             actions=[screenshot_action],
             parsers=["pdf"]
@@ -366,6 +367,9 @@ class TestPrepareScrapeOptions:
         assert result["storeInCache"] is False
         assert "lockdown" in result
         assert result["lockdown"] is True
+        assert "webBotAuth" in result
+        assert result["webBotAuth"] is True
+        assert "web_bot_auth" not in result
         assert "maxAge" in result
         assert result["maxAge"] == 7200000
         
