@@ -29,6 +29,9 @@ interface QueryBuilderResult {
   categoryMap: Map<string, string>;
 }
 
+// Search backends return no results for a query longer than this.
+const MAX_QUERY_LENGTH = 2048;
+
 // Default research sites
 const DEFAULT_RESEARCH_SITES = [
   "arxiv.org",
@@ -129,13 +132,18 @@ export function buildSearchQuery(
     includeDomains.length > 0
       ? " " + includeDomains.map(domain => `site:${domain}`).join(" OR ")
       : "";
-  const excludeFilter =
-    excludeDomains.length > 0
-      ? " " + excludeDomains.map(domain => `-site:${domain}`).join(" ")
-      : "";
+  // Excluded domains that don't fit stay out of the query; providers still
+  // drop their results by filtering on excludeDomains.
+  let query = baseQuery + categoryFilter + includeFilter;
+  for (const domain of excludeDomains) {
+    const term = ` -site:${domain}`;
+    if (query.length + term.length <= MAX_QUERY_LENGTH) {
+      query += term;
+    }
+  }
 
   return {
-    query: baseQuery + categoryFilter + includeFilter + excludeFilter,
+    query,
     categoryMap,
   };
 }
