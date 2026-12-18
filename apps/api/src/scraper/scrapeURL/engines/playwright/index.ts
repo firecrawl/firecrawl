@@ -4,6 +4,7 @@ import type { EngineScrapeResult } from "..";
 import type { Meta } from "../..";
 import { robustFetch } from "../../lib/fetch";
 import { getInnerJson } from "@mendable/firecrawl-rs";
+import { PlainHttpThroughProxyError } from "../utils/safeFetch";
 import {
   isDirectMarkdownContentType,
   withMarkdownNegotiationHeaders,
@@ -17,6 +18,15 @@ export async function scrapeURLWithPlaywright(
     throw new Error("PLAYWRIGHT_MICROSERVICE_URL is not configured");
   }
 
+  const targetUrl = meta.rewrittenUrl ?? meta.url;
+  if (
+    meta.internalOptions.zeroDataRetention === true &&
+    config.PROXY_SERVER &&
+    !targetUrl.toLowerCase().startsWith("https://")
+  ) {
+    throw new PlainHttpThroughProxyError();
+  }
+
   const waitAfterLoad =
     typeof meta.options.waitFor === "number" ? meta.options.waitFor : 0;
   const checkSelector =
@@ -28,7 +38,7 @@ export async function scrapeURLWithPlaywright(
       "Content-Type": "application/json",
     },
     body: {
-      url: meta.rewrittenUrl ?? meta.url,
+      url: targetUrl,
       wait_after_load: waitAfterLoad,
       check_selector: checkSelector,
       timeout: meta.abort.scrapeTimeout(),
