@@ -13,6 +13,7 @@ import { getError } from './helpers/get_error';
 import { Server } from 'proxy-chain';
 import {
   isInternalHost,
+  PLAIN_HTTP_BLOCKED_HEADER,
   ssrfPrepareRequest,
   tlsOnlyPrepareRequest,
 } from './helpers/ssrf';
@@ -44,6 +45,13 @@ class InsecureConnectionError extends Error {
   ) {
     super(`Blocked insecure target URL "${blockedUrl}": ${reason}`);
     this.name = 'InsecureConnectionError';
+  }
+}
+
+class PlainHttpBlockedError extends Error {
+  constructor() {
+    super('Plain http:// is not allowed for this request');
+    this.name = 'PlainHttpBlockedError';
   }
 }
 
@@ -99,6 +107,7 @@ let tlsOnlyProxyPort: number | null = null;
 
 type ContextSecurityState = {
   blockedNavigationRequestUrl: string | null;
+  tlsOnly: boolean;
 };
 class Semaphore {
   private permits: number;
@@ -195,6 +204,7 @@ const createContext = async (
   const viewport = { width: 1280, height: 800 };
   const securityState: ContextSecurityState = {
     blockedNavigationRequestUrl: null,
+    tlsOnly,
   };
 
   const contextOptions: any = {
@@ -205,7 +215,7 @@ const createContext = async (
   };
 
   contextOptions.proxy = {
-    server: `http://127.0.0.1:${tlsOnly && tlsOnlyProxyPort ? tlsOnlyProxyPort : ssrfProxyPort}`,
+    server: `http://127.0.0.1:${tlsOnly ? tlsOnlyProxyPort : ssrfProxyPort}`,
   };
 
   const newContext = await browser.newContext(contextOptions);
@@ -288,6 +298,13 @@ const scrapePage = async (
       );
     }
     throw error;
+  }
+
+  if (
+    securityState.tlsOnly &&
+    response?.headers()[PLAIN_HTTP_BLOCKED_HEADER] === '1'
+  ) {
+    throw new PlainHttpBlockedError();
   }
 
   if (waitAfterLoad > 0) {
@@ -550,6 +567,14 @@ app.post('/scrape', async (req: Request, res: Response) => {
         content: '',
         pageStatusCode: 403,
         pageError: error.message,
+      });
+    }
+    if (error instanceof PlainHttpBlockedError) {
+      return res.json({
+        content: '',
+        pageStatusCode: 403,
+        pageError: error.message,
+        plainHttpBlocked: true,
       });
     }
     console.error('Scrape error:', error);

@@ -107,6 +107,8 @@ export const ssrfPrepareRequest =
     return { dnsLookup: pinnedLookup(addresses) };
   };
 
+export const PLAIN_HTTP_BLOCKED_HEADER = 'x-plain-http-blocked';
+
 /**
  * Wraps a prepare function so the proxy only opens CONNECT tunnels to ports
  * other than 80. Plain http:// requests and port 80 tunnels are refused.
@@ -115,7 +117,9 @@ export const tlsOnlyPrepareRequest =
   (inner: PrepareRequestFunction): PrepareRequestFunction =>
   async (params) => {
     if (params.isHttp || params.port === 80) {
-      throw new RequestError('Blocked: only https:// is allowed', 403);
+      throw new RequestError('Blocked: only https:// is allowed', 403, {
+        [PLAIN_HTTP_BLOCKED_HEADER]: '1',
+      });
     }
     return inner(params);
   };

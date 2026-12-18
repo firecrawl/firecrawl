@@ -55,6 +55,7 @@ export async function scrapeURLWithPlaywright(
       content: z.string(),
       pageStatusCode: z.number(),
       pageError: z.string().optional(),
+      plainHttpBlocked: z.boolean().optional(),
       contentType: z.string().optional(),
       etag: z.string().optional(),
       // Optional: older playwright-service builds don't send it.
@@ -63,6 +64,10 @@ export async function scrapeURLWithPlaywright(
     mock: meta.mock,
     abort: meta.abort.asSignal(),
   });
+
+  if (response.plainHttpBlocked === true) {
+    throw new PlainHttpThroughProxyError();
+  }
 
   const isDirectMarkdown = isDirectMarkdownContentType(response.contentType);
   if (response.contentType?.includes("application/json")) {
