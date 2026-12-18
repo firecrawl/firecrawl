@@ -117,7 +117,19 @@ jobs:
           npm_config_ignore_scripts: 'true' # keeps pnpm from rebuilding the cached native lib
 
       - name: Run core unit tests
-        run: pnpm test:core --reporter=default --reporter=github-actions
+        id: core
+        run: >-
+          pnpm test:core --reporter=default --reporter=github-actions
+          --reporter=json --outputFile.json=core-results.json
         working-directory: apps/api
         env:
           npm_config_ignore_scripts: 'true' # keeps pnpm from rebuilding the cached native lib
+
+      - name: Summarize failed API core assertions
+        if: ${{ !cancelled() && steps.core.outcome == 'failure' && hashFiles('apps/api/core-results.json') != '' }}
+        continue-on-error: true
+        uses: Mattbusel/throng/actions/test-summary@5fc62f88f474d9072680c1f35a4ecf9566f3611a
+        with:
+          report: apps/api/core-results.json
+          comment: 'false'
+          token: ''
