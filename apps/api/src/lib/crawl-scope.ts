@@ -58,7 +58,6 @@ export function stripNonRouteHash(url: string): string {
     const parsed = new URL(url);
     if (
       !parsed.hash ||
-      parsed.hash.length <= 2 ||
       (!parsed.hash.startsWith("#/") && !parsed.hash.startsWith("#!/"))
     ) {
       parsed.hash = "";
