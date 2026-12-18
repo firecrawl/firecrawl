@@ -38,6 +38,7 @@ const providerImplementations: Record<
           lang: query.lang,
           country: query.country,
           location: query.location,
+          timeout: query.timeout,
         };
         if (query.page !== undefined) {
           legacyOptions.page = query.page;
@@ -56,6 +57,7 @@ const providerImplementations: Record<
         country: query.country,
         location: query.location,
         safe: query.safe,
+        timeout: query.timeout,
       };
       if (query.page !== undefined) {
         v2Options.page = query.page;
