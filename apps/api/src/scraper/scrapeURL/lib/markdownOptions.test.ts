@@ -188,6 +188,81 @@ describe("markdownOptions", () => {
       expect(out).toBe("Home — see Guide");
     });
 
+    it("strips CRLF reference-style links and images", () => {
+      // CRLF input is split on LF, so each line still ends with CR.
+      // Reference definitions must still match, and kept lines must keep that CR.
+      expect(
+        applyMarkdownFormatOptions(
+          "See [site][ex]\r\n\r\n[ex]: https://example.com\r\n",
+          { includeLinks: false },
+        ),
+      ).toBe("See site");
+
+      expect(
+        applyMarkdownFormatOptions(
+          'See [site][ex]\r\n\r\n[ex]: https://example.com "Title"\r\n',
+          { includeLinks: false },
+        ),
+      ).toBe("See site");
+
+      expect(
+        applyMarkdownFormatOptions(
+          "See [site][ex]\r\n\r\n[ex]: <https://example.com>\r\n",
+          { includeLinks: false },
+        ),
+      ).toBe("See site");
+
+      expect(
+        applyMarkdownFormatOptions(
+          "See [site][ex]\r\n\r\n[ex]: https://example.com \r\n",
+          { includeLinks: false },
+        ),
+      ).toBe("See site");
+
+      expect(
+        applyMarkdownFormatOptions(
+          "![alt][img]\r\n\r\n[img]: https://example.com/a.png\r\n",
+          { includeImages: false },
+        ),
+      ).toBe("");
+
+      expect(
+        applyMarkdownFormatOptions(
+          '![alt][img]\r\n\r\n[img]: https://example.com/a.png "Pic"\r\n',
+          { includeImages: false },
+        ),
+      ).toBe("");
+
+      expect(
+        applyMarkdownFormatOptions(
+          "Pic ![alt][img] here\r\n\r\n[img]: <https://example.com/a.png>\r\n",
+          { includeImages: false },
+        ),
+      ).toBe("Pic  here");
+
+      expect(
+        applyMarkdownFormatOptions(
+          "See [site][ex]\r\n\r\n[ex]: https://example.com\r\n",
+          { includeImages: false },
+        ),
+      ).toBe("See [site][ex]\r\n\n[ex]: https://example.com");
+
+      expect(
+        applyMarkdownFormatOptions(
+          "![alt][img]\r\n\r\n[img]: https://example.com/a.png\r\n",
+          { includeLinks: false },
+        ),
+      ).toBe("![alt][img]\r\n\n[img]: https://example.com/a.png");
+
+      // A trailing CR must not keep a closing fence open, or hide the ref def after it.
+      expect(
+        applyMarkdownFormatOptions(
+          '```md\r\n[keep](https://example.com)\r\n```\r\n\r\nSee [site][ex]\r\n\r\n[ex]: https://example.com "Title"\r\n',
+          { includeLinks: false },
+        ),
+      ).toBe("```md\r\n[keep](https://example.com)\r\n```\r\n\nSee site");
+    });
+
     it("does not alter links or images inside fenced code blocks or inline code spans", () => {
       const md = [
         "Inline `[keep](https://example.com)` and `![keep](img.png)`.",
