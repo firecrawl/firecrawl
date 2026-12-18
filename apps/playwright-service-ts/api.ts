@@ -11,7 +11,11 @@ import dotenv from 'dotenv';
 import UserAgent from 'user-agents';
 import { getError } from './helpers/get_error';
 import { Server } from 'proxy-chain';
-import { isInternalHost, ssrfPrepareRequest } from './helpers/ssrf';
+import {
+  isInternalHost,
+  ssrfPrepareRequest,
+  tlsOnlyPrepareRequest,
+} from './helpers/ssrf';
 
 dotenv.config();
 
@@ -75,20 +79,23 @@ const buildUpstreamProxyUrl = (): string | undefined => {
   return url.toString();
 };
 
-const startSSRFProxy = async (): Promise<number> => {
+const startSSRFProxy = async (tlsOnly: boolean): Promise<number> => {
+  const prepare = ssrfPrepareRequest({
+    allowLocal: ALLOW_LOCAL_WEBHOOKS,
+    upstreamProxyUrl: buildUpstreamProxyUrl(),
+  });
   const server = new Server({
     port: 0,
     host: '127.0.0.1',
-    prepareRequestFunction: ssrfPrepareRequest({
-      allowLocal: ALLOW_LOCAL_WEBHOOKS,
-      upstreamProxyUrl: buildUpstreamProxyUrl(),
-    }),
+    prepareRequestFunction: tlsOnly ? tlsOnlyPrepareRequest(prepare) : prepare,
   });
   await server.listen();
   return server.port;
 };
 
 let ssrfProxyPort: number;
+// Used for zero data retention when PROXY_SERVER is set, so plain http:// never reaches it.
+let tlsOnlyProxyPort: number | null = null;
 
 type ContextSecurityState = {
   blockedNavigationRequestUrl: string | null;
@@ -156,6 +163,7 @@ interface UrlModel {
   headers?: { [key: string]: string };
   check_selector?: string;
   skip_tls_verification?: boolean;
+  zero_data_retention?: boolean;
 }
 
 let browser: Browser;
@@ -178,6 +186,7 @@ const initializeBrowser = async () => {
 const createContext = async (
   skipTlsVerification: boolean = false,
   userAgentOverride?: string,
+  tlsOnly: boolean = false,
 ): Promise<{
   context: BrowserContext;
   securityState: ContextSecurityState;
@@ -196,7 +205,7 @@ const createContext = async (
   };
 
   contextOptions.proxy = {
-    server: `http://127.0.0.1:${ssrfProxyPort}`,
+    server: `http://127.0.0.1:${tlsOnly && tlsOnlyProxyPort ? tlsOnlyProxyPort : ssrfProxyPort}`,
   };
 
   const newContext = await browser.newContext(contextOptions);
@@ -368,7 +377,9 @@ app.post('/scrape', async (req: Request, res: Response) => {
     headers,
     check_selector,
     skip_tls_verification = false,
+    zero_data_retention = false,
   }: UrlModel = req.body;
+  const tlsOnly = zero_data_retention === true && tlsOnlyProxyPort !== null;
 
   console.log(`================= Scrape Request =================`);
   console.log(`URL: ${url}`);
@@ -429,6 +440,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
     const contextBundle = await createContext(
       skip_tls_verification,
       userAgentOverride,
+      tlsOnly,
     );
     requestContext = contextBundle.context;
     securityState = contextBundle.securityState;
@@ -552,7 +564,8 @@ app.post('/scrape', async (req: Request, res: Response) => {
 });
 
 const start = async () => {
-  ssrfProxyPort = await startSSRFProxy();
+  ssrfProxyPort = await startSSRFProxy(false);
+  if (PROXY_SERVER) tlsOnlyProxyPort = await startSSRFProxy(true);
   await initializeBrowser();
   app.listen(port, () => {
     console.log(`Server is running on port ${port}`);

@@ -47,6 +47,7 @@ export async function scrapeURLWithPlaywright(
         meta.options.formats,
       ),
       skip_tls_verification: meta.options.skipTlsVerification,
+      zero_data_retention: meta.internalOptions.zeroDataRetention === true,
     },
     method: "POST",
     logger: meta.logger.child("scrapeURLWithPlaywright/robustFetch"),

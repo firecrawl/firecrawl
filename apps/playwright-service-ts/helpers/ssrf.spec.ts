@@ -8,6 +8,7 @@ import {
   pinnedLookup,
   resolvePublicAddresses,
   ssrfPrepareRequest,
+  tlsOnlyPrepareRequest,
 } from './ssrf';
 
 const PUBLIC_IP = '8.8.8.8';
@@ -184,4 +185,37 @@ test('with an upstream proxy, no dnsLookup is pinned', async () => {
   });
   const result = await prepare({ hostname: 'example.test' } as never);
   assert.deepEqual(result, { upstreamProxyUrl: 'http://proxy.internal:8080' });
+});
+
+test('tls-only proxy refuses plain http and port 80 tunnels', async () => {
+  const target = await startTarget();
+  const prepared: number[] = [];
+  const server = new Server({
+    port: 0,
+    host: '127.0.0.1',
+    prepareRequestFunction: tlsOnlyPrepareRequest(async ({ port }) => {
+      prepared.push(port);
+      return {};
+    }),
+  });
+  await server.listen();
+  try {
+    assert.equal(
+      await requestViaProxy(
+        server.port,
+        `http://127.0.0.1:${target.port}/private`,
+      ),
+      403,
+    );
+    assert.equal(await connectViaProxy(server.port, '127.0.0.1:80'), 403);
+    assert.equal(
+      await connectViaProxy(server.port, `127.0.0.1:${target.port}`),
+      200,
+    );
+    assert.deepEqual(prepared, [target.port]);
+    assert.equal(target.hits(), 0);
+  } finally {
+    await server.close(true);
+    target.close();
+  }
 });

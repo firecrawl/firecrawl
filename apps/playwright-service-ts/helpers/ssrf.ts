@@ -106,3 +106,16 @@ export const ssrfPrepareRequest =
     if (upstreamProxyUrl) return { upstreamProxyUrl };
     return { dnsLookup: pinnedLookup(addresses) };
   };
+
+/**
+ * Wraps a prepare function so the proxy only opens CONNECT tunnels to ports
+ * other than 80. Plain http:// requests and port 80 tunnels are refused.
+ */
+export const tlsOnlyPrepareRequest =
+  (inner: PrepareRequestFunction): PrepareRequestFunction =>
+  async (params) => {
+    if (params.isHttp || params.port === 80) {
+      throw new RequestError('Blocked: only https:// is allowed', 403);
+    }
+    return inner(params);
+  };
