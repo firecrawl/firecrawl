@@ -38,6 +38,84 @@ vi.mock("../services/worker/scrape-worker", () => ({
 const parts: CoreParts = { core: { name: "core" }, logger: { error: vi.fn() } };
 
 describe("scrapeSearchResults", () => {
+  it.each([
+    {
+      name: "inherits the search timeout when no scrape timeout is set",
+      searchTimeout: 60_000,
+      scrapeTimeout: undefined,
+      expectedTimeout: 60_000,
+    },
+    {
+      name: "preserves an explicitly set scrape timeout",
+      searchTimeout: 60_000,
+      scrapeTimeout: 12_000,
+      expectedTimeout: 12_000,
+    },
+    {
+      name: "applies the minimum scrape timeout to a smaller search timeout",
+      searchTimeout: 500,
+      scrapeTimeout: undefined,
+      expectedTimeout: 1000,
+    },
+    {
+      name: "preserves an inherited search timeout at Node's timer limit",
+      searchTimeout: 2_147_483_647,
+      scrapeTimeout: undefined,
+      expectedTimeout: 2_147_483_647,
+    },
+    {
+      name: "caps a larger inherited search timeout at Node's timer limit",
+      searchTimeout: 2_147_483_648,
+      scrapeTimeout: undefined,
+      expectedTimeout: 2_147_483_647,
+    },
+    {
+      name: "caps an inherited search timeout of 2,147,484,647 ms at Node's timer limit",
+      searchTimeout: 2_147_484_647,
+      scrapeTimeout: undefined,
+      expectedTimeout: 2_147_483_647,
+    },
+    {
+      name: "does not cap an explicit scrape timeout above Node's timer limit",
+      searchTimeout: 60_000,
+      scrapeTimeout: 2_147_483_648,
+      expectedTimeout: 2_147_483_648,
+    },
+  ])("$name", async ({ searchTimeout, scrapeTimeout, expectedTimeout }) => {
+    vi.mocked(processJobInternal).mockClear();
+    const searchScrapeOptions = { ...defaultScrapeOptions };
+    if (scrapeTimeout !== undefined) {
+      searchScrapeOptions.timeout = scrapeTimeout;
+    }
+
+    await scrapeSearchResults(
+      [
+        {
+          url: "https://example.com",
+          title: "Example",
+          description: "Desc",
+        },
+      ],
+      {
+        teamId: "team-1",
+        origin: "api",
+        timeout: searchTimeout,
+        scrapeOptions: searchScrapeOptions,
+        apiKeyId: 123,
+      },
+      logger,
+      null,
+    );
+
+    expect(processJobInternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          scrapeOptions: expect.objectContaining({ timeout: expectedTimeout }),
+        }),
+      }),
+    );
+  });
+
   it("preserves billing metadata and uses limits.jobPriority on spawned scrape jobs", async () => {
     const jobPriority = vi.fn().mockResolvedValue(17);
 
