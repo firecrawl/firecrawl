@@ -94,6 +94,7 @@ def _prepare_parse_options_payload(
             opts.pop("minAge", None)
             opts.pop("storeInCache", None)
             opts.pop("lockdown", None)
+            opts.pop("webBotAuth", None)
             request_data.update(opts)
 
     request_data["origin"] = request_data.get("origin") or origin or f"python-sdk@{version}"

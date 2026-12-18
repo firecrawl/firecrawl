@@ -1403,6 +1403,9 @@ class ScrapeOptions(BaseModel):
     min_age: Optional[int] = None
     store_in_cache: Optional[bool] = None
     lockdown: Optional[bool] = None
+    # Opt in to RFC 9421 Web Bot Auth signing (Ed25519) with the verified
+    # FirecrawlAgent/1.0 identity and robots.txt compliance. Default off.
+    web_bot_auth: Optional[bool] = Field(default=None, alias="webBotAuth")
     # Scans the page content for prompt injection with any format except
     # rawBase64, before LLM-backed formats run. A detection fails the scrape.
     # Adds 4 credits when the check scans the whole page.

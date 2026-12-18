@@ -398,6 +398,12 @@ export interface ScrapeOptions {
   storeInCache?: boolean;
   lockdown?: boolean;
   /**
+   * Opt in to RFC 9421 Web Bot Auth signing (Ed25519) with the verified
+   * FirecrawlAgent/1.0 identity and robots.txt compliance. Default off.
+   * Incompatible with lockdown and stealth/enhanced proxies.
+   */
+  webBotAuth?: boolean;
+  /**
    * Scans the page content for prompt injection with any format except
    * rawBase64, before LLM-backed formats run. A detection fails the scrape
    * with SCRAPE_PROMPT_INJECTION_DETECTED.
@@ -501,6 +507,7 @@ export type ParseOptions = Omit<
   | "minAge"
   | "storeInCache"
   | "lockdown"
+  | "webBotAuth"
   | "proxy"
   | "threatProtection"
   | "toolDetail"

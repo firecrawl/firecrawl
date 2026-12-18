@@ -68,6 +68,7 @@ class TestAsyncScrapeRequestPreparation:
             max_age=1000,
             store_in_cache=False,
             lockdown=True,
+            web_bot_auth=True,
         )
         payload = await _prepare_scrape_request("https://example.com", opts)
         assert payload["url"] == "https://example.com"
@@ -87,6 +88,7 @@ class TestAsyncScrapeRequestPreparation:
         assert payload["maxAge"] == 1000
         assert payload["storeInCache"] is False
         assert payload["lockdown"] is True
+        assert payload["webBotAuth"] is True
 
     @pytest.mark.asyncio
     async def test_interact_request_and_response_normalization(self):
