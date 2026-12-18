@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shouldStartNuqPrefetchWorker } from "./harness";
+import { shouldStartNuqPrefetchWorker } from "./harness-helpers";
 
 describe("shouldStartNuqPrefetchWorker", () => {
   const rabbitUrl = "amqp://localhost:5672";
