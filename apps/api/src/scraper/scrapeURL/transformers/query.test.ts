@@ -34,6 +34,15 @@ vi.mock("@dqbd/tiktoken", async importOriginal => {
 vi.mock("../../../lib/generic-ai", () => ({
   getModel: mocks.getModel,
 }));
+// Cost accounting is outside these query behavior tests. Importing the full
+// extraction module also initializes unrelated native document backends.
+vi.mock("./llmExtract", async () => {
+  const { modelPrices } = await import("../../../lib/model-prices");
+  return {
+    calculateCost: vi.fn(() => 0),
+    modelPriceByName: new Map(Object.entries(modelPrices)),
+  };
+});
 
 import { encoding_for_model } from "@dqbd/tiktoken";
 import { keepWholeLines, performDirectQuoteQuery, performQuery } from "./query";
@@ -253,6 +262,39 @@ function useCoreProvidersOnly(options?: {
 }
 
 describe("performDirectQuoteQuery highlights", () => {
+  it.each(["highlights", "directQuote"])(
+    "preserves selected code indentation in %s without changing model lines",
+    async mode => {
+      respond("[0,1]");
+      const markdown = "```python\nif active:\n    run()\n```";
+      const document = makeDocument(markdown);
+      const prompt = "How is the task run?";
+      let answer: string | null;
+      if (mode === "highlights") {
+        answer = await performDirectQuoteQuery(
+          makeMeta([]),
+          document,
+          prompt,
+          markdown,
+          "highlights",
+        );
+      } else {
+        await performQuery(
+          makeMeta([{ type: "query", prompt, mode: "directQuote" }]),
+          document,
+        );
+        answer = document.answer;
+      }
+
+      expect(sentLines(calls()[0].prompt)).toEqual([
+        "0: if active:",
+        "1: run()",
+      ]);
+      expect(answer).toBe(markdown);
+      expect(document.warning).toBeUndefined();
+    },
+  );
+
   it("uses gemini-3.5-flash-lite with minimal thinking on vertex or google", async () => {
     respond("[0]");
     const docGoogle = makeDocument("hello world.");
