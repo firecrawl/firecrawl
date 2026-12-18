@@ -56,6 +56,48 @@ function parseDdgCdrDate(raw: string): string | undefined {
   return parsed.toISOString().slice(0, 10);
 }
 
+// Google-style relative filter (the part after "qdr:"): a unit of hours,
+// days, weeks, months or years, with an optional count ("d3" = past 3 days).
+function formatDdgQdrFilter(qdr: string, now: Date): DdgDateFilter | undefined {
+  const match = /^([hdwmy])(\d*)$/.exec(qdr);
+  if (!match) {
+    return undefined;
+  }
+  const [, unit, rawCount] = match;
+  if (rawCount === "") {
+    // DuckDuckGo has no past-hour filter, so the past day is the closest.
+    return { kind: "range", value: unit === "h" ? "d" : unit };
+  }
+  const count = Number(rawCount);
+  if (count < 1) {
+    return undefined;
+  }
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const day = now.getUTCDate();
+  let start: Date;
+  if (unit === "h") {
+    start = new Date(now.getTime() - count * 60 * 60 * 1000);
+  } else if (unit === "d" || unit === "w") {
+    const days = unit === "w" ? count * 7 : count;
+    start = new Date(Date.UTC(year, month, day - days));
+  } else {
+    const months = unit === "y" ? count * 12 : count;
+    // A month before March 31 is the last day of February, not March 3.
+    const lastDay = new Date(
+      Date.UTC(year, month - months + 1, 0),
+    ).getUTCDate();
+    start = new Date(Date.UTC(year, month - months, Math.min(day, lastDay)));
+  }
+  // Start no earlier than DDG_MIN_OPEN_DATE. A count too large for a Date
+  // gives an invalid start, which fails the comparison and is clamped too.
+  const from =
+    start.getTime() >= Date.parse(DDG_MIN_OPEN_DATE)
+      ? start.toISOString().slice(0, 10)
+      : DDG_MIN_OPEN_DATE;
+  return { kind: "range", value: `${from}..${now.toISOString().slice(0, 10)}` };
+}
+
 export function formatDdgDateFilter(
   tbs: string | undefined,
   now: Date = new Date(),
@@ -63,10 +105,19 @@ export function formatDdgDateFilter(
   if (!tbs) {
     return { kind: "none" };
   }
+  const parts = tbs.split(",");
+  // A recognised qdr: part wins, alone or combined with other values, so it
+  // is checked before tbs can be passed through as-is.
+  const qdr = parts.find(part => part.startsWith("qdr:"));
+  if (qdr !== undefined) {
+    const qdrFilter = formatDdgQdrFilter(qdr.slice("qdr:".length), now);
+    if (qdrFilter) {
+      return qdrFilter;
+    }
+  }
   if (["d", "w", "m", "y"].includes(tbs) || tbs.includes("..")) {
     return { kind: "range", value: tbs };
   }
-  const parts = tbs.split(",");
   if (!parts.includes("cdr:1")) {
     return { kind: "none" };
   }
