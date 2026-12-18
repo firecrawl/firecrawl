@@ -18,24 +18,63 @@ const IMAGE = /!\[([^\]]*)\]\([^)]*\)/g;
 const INLINE_CODE = /(`+)(?:(?!\1)[^\n])*\1/g;
 const INLINE_LINK =
   /\[([^\]\n]*)\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+["'][^"'\n]*["'])?\s*\)/g;
+// Blockquote markers are container syntax, so `> [g]: /guide` and
+// `> > [g]: https://example.com` are still reference definitions.
 const REFERENCE_DEFINITION =
-  /^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(<[^>\n]+>|\S+)/gm;
+  /^(?:>[ \t]?)*[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(<[^>\n]+>|\S+)/gm;
 const REFERENCE_LINK = /\[([^\]\n]+)\]\[([^\]\n]*)\]/g;
 const AUTOLINK = /<((?:https?:\/\/|mailto:)[^>\s]+)>/g;
 const BARE_URL = /(?:^|[\s(<])(https?:\/\/[^\s<>"'`)\]]+)/g;
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
+const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const BLOCKQUOTE_MARKER_RE = /^[ \t]{0,3}>[ \t]?/;
+const LIST_MARKER_RE = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/;
 
 interface TextRange {
   start: number;
   end: number;
 }
 
+/**
+ * Drops leading blockquote markers and one list-item marker so a fence can be
+ * recognized inside those containers. `> ``` `, `>> ~~~`, `- ``` `, and
+ * `1. ``` ` all reduce to the fence line. List markers are only recognized at
+ * the start of the remaining line; an indented nested marker is left alone so
+ * a fence we cannot close does not swallow the rest of the document.
+ */
+function stripContainerPrefix(line: string): string {
+  let rest = line;
+
+  for (;;) {
+    const quote = BLOCKQUOTE_MARKER_RE.exec(rest);
+    if (!quote) {
+      break;
+    }
+    rest = rest.slice(quote[0].length);
+  }
+
+  const list = LIST_MARKER_RE.exec(rest);
+  if (list) {
+    rest = rest.slice(list[0].length);
+  }
+
+  return rest;
+}
+
 function stripFencedCode(text: string): string {
   const out: Array<string> = [];
   let fence: string | null = null;
+  // Closing lines are prefix-stripped only when the opener was inside a
+  // container. A top-level fence keeps the raw line, so a sample that itself
+  // contains `> ``` ` or `- ``` ` is not closed early.
+  let inContainer = false;
 
   for (const line of text.split("\n")) {
-    const match = line.match(/^[ \t]{0,3}(`{3,}|~{3,})/);
+    let content = line;
+    if (fence === null || inContainer) {
+      content = stripContainerPrefix(line);
+    }
+    const match = content.match(FENCE_RE);
 
     if (fence !== null) {
       // A closing fence carries no info string, so anything trailing it means
@@ -44,9 +83,10 @@ function stripFencedCode(text: string): string {
         match &&
         match[1][0] === fence[0] &&
         match[1].length >= fence.length &&
-        line.slice(match[0].length).trim() === ""
+        content.slice(match[0].length).trim() === ""
       ) {
         fence = null;
+        inContainer = false;
       }
       out.push("");
       continue;
@@ -54,6 +94,7 @@ function stripFencedCode(text: string): string {
 
     if (match) {
       fence = match[1];
+      inContainer = content !== line;
       out.push("");
       continue;
     }
