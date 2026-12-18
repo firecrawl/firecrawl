@@ -1,6 +1,16 @@
 import { logger } from "./logger";
 import type { MapDocument } from "../controllers/v2/types";
 
+// Letters, marks and digits of any script. Splitting on /\W+/ left empty words (leading or
+// trailing punctuation, any non-ASCII query), and an empty RegExp matches at every
+// position, which scored every URL as similar to the query.
+const queryWords = (query: string) =>
+  query
+    .normalize("NFC")
+    .toLowerCase()
+    .split(/[^\p{L}\p{M}\p{N}_]+/u)
+    .filter(Boolean);
+
 function cosineSimilarity(vec1: Array<number>, vec2: Array<number>): number {
   const dotProduct = vec1.reduce((sum, val, i) => sum + val * vec2[i], 0);
   const magnitude1 = Math.sqrt(vec1.reduce((sum, val) => sum + val * val, 0));
@@ -18,9 +28,9 @@ export function performCosineSimilarity(
   try {
     // Function to convert text to vector
     const textToVector = (text: string): Array<number> => {
-      const words = searchQuery.toLowerCase().split(/\W+/);
+      const words = queryWords(searchQuery);
       return words.map(word => {
-        const count = (text.toLowerCase().match(new RegExp(word, "g")) || [])
+        const count = (text.normalize("NFC").toLowerCase().match(new RegExp(word, "g")) || [])
           .length;
         return count / text.length;
       });
@@ -54,9 +64,9 @@ export function performCosineSimilarityV2(
   try {
     // Function to convert text to vector
     const textToVector = (text: string): Array<number> => {
-      const words = searchQuery.toLowerCase().split(/\W+/);
+      const words = queryWords(searchQuery);
       return words.map(word => {
-        const count = (text.toLowerCase().match(new RegExp(word, "g")) || [])
+        const count = (text.normalize("NFC").toLowerCase().match(new RegExp(word, "g")) || [])
           .length;
         return count / text.length;
       });
