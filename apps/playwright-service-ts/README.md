@@ -26,6 +26,13 @@ OR
 npm run dev
 ```
 
+## Running outside Docker
+
+Two optional environment variables help when the service runs directly on a host:
+
+- `CHROMIUM_PATH`: a Chromium to use instead of the browser from `npx playwright install` (which you can then skip), for platforms where Playwright's browser builds don't run, such as Alpine Linux. For example `CHROMIUM_PATH=/usr/bin/chromium`.
+- `LISTEN_HOST`: the address to listen on, for example `127.0.0.1`. When it is unset, the service listens on all addresses, which the Docker setup relies on.
+
 ## USE
 
 ```bash
