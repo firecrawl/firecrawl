@@ -45,6 +45,37 @@ describe("safeMarkdownToHtml", () => {
     expect(html).toContain("Hello");
   });
 
+  it("groups only consecutive top-level paragraphs into translation tables", async () => {
+    const markdown = [
+      "# Chapter",
+      "First **original**.",
+      "Second original.",
+      "- Keep this item\n- And this one",
+      "Third original.",
+    ].join("\n\n");
+    const normal = await safeMarkdownToHtml(markdown, noopLogger, "test-normal");
+    const worksheet = await safeMarkdownToHtml(
+      markdown,
+      noopLogger,
+      "test-worksheet",
+      { translationWorksheet: true },
+    );
+
+    expect(normal).not.toContain("<table>");
+    expect(worksheet.replace(/<table>[\s\S]*?<\/table>\n?/g, "<table/>\n")).toBe(
+      `<h1>Chapter</h1>\n<table/>\n${normal.match(/<ul>[\s\S]*?<\/ul>\n/)?.[0]}<table/>\n`,
+    );
+    const bodies = [...worksheet.matchAll(/<tbody>([\s\S]*?)<\/tbody>/g)];
+    expect(bodies.map(([, body]) =>
+      body.replace(/>\s+</g, "><").trim(),
+    )).toEqual([
+      "<tr><td>First <strong>original</strong>.</td><td></td></tr>" +
+        "<tr><td>Second original.</td><td></td></tr>",
+      "<tr><td>Third original.</td><td></td></tr>",
+    ]);
+    expect(worksheet.match(/<td><\/td>/g)).toHaveLength(3);
+  });
+
   it("does not throw on pathologically deep or large markdown", async () => {
     // 50,000 nested blockquotes
     const deep = "> ".repeat(50_000) + "content";
