@@ -684,6 +684,11 @@ export type MarkdownSource = z.infer<typeof markdownSourceSchema>;
 
 const markdownFormatWithOptions = z.strictObject({
   type: z.literal("markdown"),
+  customRules: z.array(z.strictObject({
+    selector: z.string().min(1).max(256),
+    prefix: z.string().max(1024),
+    suffix: z.string().max(1024),
+  })).max(50).optional(),
   includeLinks: z.boolean().optional(),
   includeImages: z.boolean().optional(),
   sourcePreference: z
