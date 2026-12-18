@@ -18,6 +18,8 @@ interface Sentence {
   blockId: number;
   lang?: string;
   isHeader?: boolean;
+  // Table cells including empty ones; `text` drops empties to match training.
+  cells?: Array<string>;
 }
 
 const MARKED_TOKEN_TYPES = new Set([
@@ -46,10 +48,6 @@ const MARKED_TOKEN_TYPES = new Set([
 
 function isMarkedToken(token: Token): token is MarkedToken {
   return MARKED_TOKEN_TYPES.has(token.type);
-}
-
-function formatTableRow(text: string): string {
-  return "| " + text.split(" | ").join(" | ") + " |";
 }
 
 function extractInlineText(tokens: Array<Token>): string {
@@ -155,25 +153,31 @@ export function parseMarkdownToSentences(markdown: string): Array<Sentence> {
         }
         case "table": {
           const bid = blockId++;
-          const headerText = token.header
-            .map(cell => extractInlineText(cell.tokens).trim())
-            .filter(Boolean)
-            .join(" | ");
+          const headerCells = token.header.map(cell =>
+            extractInlineText(cell.tokens).trim(),
+          );
+          const headerText = headerCells.filter(Boolean).join(" | ");
           if (headerText) {
             result.push({
               text: headerText,
               source: "table",
               blockId: bid,
               isHeader: true,
+              cells: headerCells,
             });
           }
           for (const row of token.rows) {
-            const rowText = row
-              .map(cell => extractInlineText(cell.tokens).trim())
-              .filter(Boolean)
-              .join(" | ");
+            const cells = row.map(cell =>
+              extractInlineText(cell.tokens).trim(),
+            );
+            const rowText = cells.filter(Boolean).join(" | ");
             if (rowText) {
-              result.push({ text: rowText, source: "table", blockId: bid });
+              result.push({
+                text: rowText,
+                source: "table",
+                blockId: bid,
+                cells,
+              });
             }
           }
           break;
@@ -266,17 +270,21 @@ export function assembleAnswer(
 
   let tableRows: Array<string> | null = null;
 
+  function formatTableRow(cur: (typeof selected)[number]): string {
+    return "| " + (cur.cells ?? cur.text.split(" | ")).join(" | ") + " |";
+  }
+
   function startTable(cur: (typeof selected)[number]) {
     tableRows = [];
     if (cur.isHeader) {
-      const cols = cur.text.split(" | ");
+      const cols = cur.cells ?? cur.text.split(" | ");
       const escaped = cols.map(c => c.replaceAll("*", String.raw`\*`));
       tableRows.push(
         "| " + escaped.join(" | ") + " |",
         "| " + cols.map(() => "---").join(" | ") + " |",
       );
     } else {
-      tableRows.push(formatTableRow(cur.text));
+      tableRows.push(formatTableRow(cur));
     }
   }
 
@@ -286,12 +294,12 @@ export function assembleAnswer(
       return;
     }
     if (cur.isHeader) {
-      const cols = cur.text.split(" | ");
+      const cols = cur.cells ?? cur.text.split(" | ");
       const escaped = cols.map(c => c.replaceAll("*", String.raw`\*`));
       tableRows.unshift("| " + escaped.join(" | ") + " |");
       tableRows.splice(1, 0, "| " + cols.map(() => "---").join(" | ") + " |");
     } else {
-      tableRows.push(formatTableRow(cur.text));
+      tableRows.push(formatTableRow(cur));
     }
   }
 
