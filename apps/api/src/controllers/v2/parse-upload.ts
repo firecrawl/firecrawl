@@ -567,7 +567,14 @@ export async function parseUploadRefPayloadMiddleware(
       ...options,
       file: resolved.file,
     };
-    res.once("finish", () => {
+    let cleanedUp = false;
+    const cleanup = () => {
+      if (cleanedUp) {
+        return;
+      }
+      cleanedUp = true;
+      res.off("finish", cleanup);
+      res.off("close", cleanup);
       Promise.all([
         resolved.cleanup(),
         releaseUnparsedUploadRef(payload.teamId, payload.uploadId),
@@ -577,7 +584,9 @@ export async function parseUploadRefPayloadMiddleware(
           uploadId: payload.uploadId,
         });
       });
-    });
+    };
+    res.once("finish", cleanup);
+    res.once("close", cleanup);
     next();
   } catch (error: unknown) {
     res.status(400).json({
