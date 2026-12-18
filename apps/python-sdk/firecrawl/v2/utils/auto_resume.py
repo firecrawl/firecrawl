@@ -10,6 +10,8 @@ total sleeping - whichever comes first.
 """
 
 import math
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Optional
 
 RESUME_MAX_ATTEMPTS = 5
@@ -41,13 +43,34 @@ def processing_continues_delay_s(response) -> Optional[float]:
         return None
     seconds = _finite_seconds(details.get("retryAfterSeconds"))
     if seconds is None:
-        try:
-            seconds = _finite_seconds(float(response.headers.get("Retry-After", "")))
-        except (TypeError, ValueError):
-            seconds = None
+        seconds = _retry_after_header_seconds(response.headers.get("Retry-After", ""))
     if seconds is None:
         seconds = 60.0
     return min(RESUME_MAX_DELAY_S, max(RESUME_MIN_DELAY_S, seconds))
+
+
+def _retry_after_header_seconds(raw) -> Optional[float]:
+    """Seconds from a Retry-After header (RFC 9110 §10.2.3).
+
+    The value is either delay-seconds or an HTTP-date. Numeric delay-seconds
+    are parsed first. An HTTP-date is the delay until that instant; a date
+    already in the past is 0 so the caller's min/max clamp still applies.
+    An unparseable value returns None so the caller can use the default.
+    """
+    try:
+        return _finite_seconds(float(raw))
+    except (TypeError, ValueError):
+        pass
+    if not isinstance(raw, str) or raw == "":
+        return None
+    try:
+        dt = parsedate_to_datetime(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    delay = (dt.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds()
+    return 0.0 if delay < 0.0 else delay
 
 
 def _finite_seconds(value) -> Optional[float]:
