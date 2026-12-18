@@ -604,7 +604,6 @@ final class FirecrawlClient
         }
 
         while (isset($data['next']) && is_string($data['next']) && $data['next'] !== '') {
-            $this->assertSameOrigin($data['next']);
             $nextResponse = $this->http->getAbsolute($data['next']);
             $nextData = $nextResponse['data'] ?? $nextResponse;
             if (isset($nextResponse['next'])) {
@@ -966,42 +965,10 @@ final class FirecrawlClient
         throw new JobTimeoutException($jobId, $timeoutSec, 'Batch scrape');
     }
 
-    private function assertSameOrigin(string $url): void
-    {
-        $baseScheme = parse_url($this->http->getBaseUrl(), PHP_URL_SCHEME);
-        $baseHost = parse_url($this->http->getBaseUrl(), PHP_URL_HOST);
-        $basePort = parse_url($this->http->getBaseUrl(), PHP_URL_PORT);
-        $nextScheme = parse_url($url, PHP_URL_SCHEME);
-        $nextHost = parse_url($url, PHP_URL_HOST);
-        $nextPort = parse_url($url, PHP_URL_PORT);
-
-        $basePort ??= is_string($baseScheme) && strcasecmp($baseScheme, 'https') === 0
-            ? 443
-            : 80;
-        $nextPort ??= is_string($nextScheme) && strcasecmp($nextScheme, 'https') === 0
-            ? 443
-            : 80;
-
-        if (
-            $baseScheme === null ||
-            $nextScheme === null ||
-            $baseHost === null ||
-            $nextHost === null ||
-            strcasecmp($baseScheme, $nextScheme) !== 0 ||
-            strcasecmp($baseHost, $nextHost) !== 0 ||
-            $basePort !== $nextPort
-        ) {
-            throw new FirecrawlException(
-                'Pagination URL origin does not match the API base URL. Refusing to follow: ' . $url,
-            );
-        }
-    }
-
     private function paginateCrawl(CrawlJob $job): CrawlJob
     {
         $current = $job;
         while ($current->getNext() !== null && $current->getNext() !== '') {
-            $this->assertSameOrigin($current->getNext());
             $nextRaw = $this->http->getAbsolute($current->getNext());
             $nextPage = CrawlJob::fromArray($nextRaw);
 
@@ -1019,7 +986,6 @@ final class FirecrawlClient
     {
         $current = $job;
         while ($current->getNext() !== null && $current->getNext() !== '') {
-            $this->assertSameOrigin($current->getNext());
             $nextRaw = $this->http->getAbsolute($current->getNext());
             $nextPage = BatchScrapeJob::fromArray($nextRaw);
 
