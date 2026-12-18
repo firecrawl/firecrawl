@@ -874,6 +874,15 @@ async function installDependencies() {
   logger.success("Dependencies installed");
 }
 
+// The prefetch worker marks queued jobs active and hands them to the NuQ
+// workers through RabbitMQ. Without RabbitMQ it cannot hand them over, and the
+// workers, which then take queued jobs from Postgres, never see those jobs.
+export function shouldStartNuqPrefetchWorker(
+  nuqConfig: Pick<typeof config, "NUQ_BACKEND" | "NUQ_RABBITMQ_URL">,
+): boolean {
+  return nuqConfig.NUQ_BACKEND !== "fdb" && !!nuqConfig.NUQ_RABBITMQ_URL;
+}
+
 async function startServices(command?: Array<string>): Promise<Services> {
   // Setup NUQ PostgreSQL container if needed
   const nuqPostgres = await setupNuqPostgres();
@@ -946,19 +955,19 @@ async function startServices(command?: Array<string>): Promise<Services> {
     ),
   );
 
-  const nuqPrefetchWorker =
-    config.NUQ_BACKEND === "fdb"
-      ? undefined
-      : execForward(
-          "nuq-prefetch-worker",
-          roleCommand("nuq-prefetch-worker", "nuq-prefetch-worker:production"),
-          {
-            NUQ_PREFETCH_WORKER_PORT: String(NUQ_PREFETCH_WORKER_PORT),
-            NUQ_REDUCE_NOISE: "true",
-            NUQ_POD_NAME: "nuq-prefetch-worker-0",
-            NUQ_PREFETCH_REPLICAS: String(1),
-          },
-        );
+  // setupNuqRabbitMQ() above sets NUQ_RABBITMQ_URL when it starts RabbitMQ.
+  const nuqPrefetchWorker = shouldStartNuqPrefetchWorker(config)
+    ? execForward(
+        "nuq-prefetch-worker",
+        roleCommand("nuq-prefetch-worker", "nuq-prefetch-worker:production"),
+        {
+          NUQ_PREFETCH_WORKER_PORT: String(NUQ_PREFETCH_WORKER_PORT),
+          NUQ_REDUCE_NOISE: "true",
+          NUQ_POD_NAME: "nuq-prefetch-worker-0",
+          NUQ_PREFETCH_REPLICAS: String(1),
+        },
+      )
+    : undefined;
 
   const nuqReconcilerWorker =
     config.NUQ_BACKEND === "fdb"
