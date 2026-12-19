@@ -1,3 +1,4 @@
+import { generateText } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { coreLlmProviderNames } from "../service/llm-providers";
@@ -316,6 +317,73 @@ describe("coreLlmProviders and getModel", () => {
         );
       }
     } finally {
+      cleanup();
+    }
+  });
+
+  const sparkBase = "https://maas-api.cn-huabei-1.xf-yun.com/v2";
+  it.each([
+    [sparkBase, "spark-x2.6", "openai.chat"],
+    [sparkBase, "spark-x2.6-4b", "openai.chat"],
+    [sparkBase + "/", "spark-x2.6", "openai.chat"],
+    [sparkBase + "/", "spark-x2.6-4b", "openai.chat"],
+    [sparkBase, "spark-x2.6-preview", "openai.responses"],
+    [sparkBase, "gpt-4o-mini", "openai.responses"],
+    [sparkBase + "/other", "spark-x2.6", "openai.responses"],
+    [
+      "https://maas-token-api.cn-huabei-1.xf-yun.com/v2",
+      "spark-x2.6",
+      "openai.responses",
+    ],
+    ["https://example.org/v2", "spark-x2.6", "openai.responses"],
+    ["", "spark-x2.6-4b", "openai.responses"],
+  ])("routes %s with %s to %s", async (base, name, provider) => {
+    vi.stubEnv("OPENAI_BASE_URL", base);
+    vi.stubEnv("MODEL_NAME", name);
+    const { getModel, cleanup } = await loadFresh();
+    try {
+      const model = getModel("gpt-4o-mini", "openai");
+      expect(model.modelId).toBe(name);
+      expect(model.provider).toBe(provider);
+      expect(
+        getModel("gpt-4o-mini", "openai", { ignoreModelOverride: true })
+          .provider,
+      ).toBe("openai.responses");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("sends SparkMaaS requests to chat completions without retrying a rejected request on Responses", async () => {
+    vi.stubEnv("OPENAI_BASE_URL", sparkBase + "/");
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.stubEnv("MODEL_NAME", "spark-x2.6-4b");
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        Response.json(
+          { error: { message: "Invalid request" } },
+          { status: 400 },
+        ),
+    );
+    const { getModel, cleanup } = await loadFresh();
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const model = getModel("gpt-4o-mini", "openai");
+      await expect(
+        generateText({ model, prompt: "提取书名" }),
+      ).rejects.toMatchObject({
+        statusCode: 400,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(String(url)).toBe(sparkBase + "/chat/completions");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        model: "spark-x2.6-4b",
+        messages: [{ role: "user", content: "提取书名" }],
+      });
+    } finally {
+      vi.unstubAllGlobals();
       cleanup();
     }
   });
