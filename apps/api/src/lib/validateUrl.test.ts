@@ -65,6 +65,31 @@ describe("isSameDomain", () => {
     );
     expect(result).toBe(true);
   });
+
+  it("should separate registrants sharing a multi-part TLD", () => {
+    expect(
+      isSameDomain("https://a.example.co.uk", "https://b.other.co.uk"),
+    ).toBe(false);
+    expect(
+      isSameDomain("https://a.first.github.io", "https://b.second.github.io"),
+    ).toBe(false);
+  });
+
+  it("should treat multi-part TLD subdomains as the same domain", () => {
+    expect(
+      isSameDomain("https://docs.example.co.uk", "https://example.co.uk"),
+    ).toBe(true);
+    expect(
+      isSameDomain("https://www.docs.example.co.uk", "https://example.co.uk"),
+    ).toBe(true);
+  });
+
+  it("should compare IP literals in full", () => {
+    expect(isSameDomain("http://127.0.0.1", "http://10.0.0.1")).toBe(false);
+    expect(isSameDomain("http://127.0.0.1:80", "http://127.0.0.1:81")).toBe(
+      true,
+    );
+  });
 });
 
 describe("isSameSubdomain", () => {
@@ -126,6 +151,23 @@ describe("isSameSubdomain", () => {
       "http://blog.example.com",
     );
     expect(result).toBe(false);
+  });
+
+  it("should handle multi-part TLDs", () => {
+    expect(
+      isSameSubdomain("https://docs.example.co.uk", "https://docs.example.co.uk"),
+    ).toBe(true);
+    expect(
+      isSameSubdomain("https://docs.example.co.uk", "https://blog.example.co.uk"),
+    ).toBe(false);
+    expect(
+      isSameSubdomain("https://docs.example.co.uk", "https://example.co.uk"),
+    ).toBe(false);
+  });
+
+  it("should compare IP literals in full", () => {
+    expect(isSameSubdomain("http://127.0.0.1", "http://10.0.0.1")).toBe(false);
+    expect(isSameSubdomain("http://127.0.0.1", "http://127.0.0.1")).toBe(true);
   });
 });
 
