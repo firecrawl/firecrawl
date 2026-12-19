@@ -138,7 +138,7 @@ class Watcher:
                         self._sent_error = True
                         # Emit a final failed snapshot for listeners
                         if self._kind == "crawl":
-                            job = CrawlJob(status="failed", completed=0, total=0, credits_used=0, expires_at=None, next=None, data=[])
+                            job = CrawlJob(id=self._job_id, status="failed")
                         else:
                             job = BatchScrapeJob(status="failed", completed=0, total=0, credits_used=0, expires_at=None, next=None, data=[])
                         self._emit(job)
@@ -175,6 +175,7 @@ class Watcher:
                                 docs.append(Document(**d))
                         if self._kind == "crawl":
                             job = CrawlJob(
+                                id=self._job_id,
                                 status="completed",
                                 completed=raw_payload.get("completed", 0),
                                 total=raw_payload.get("total", 0),
@@ -210,6 +211,7 @@ class Watcher:
                                 d = normalize_document_input(doc)
                                 docs.append(Document(**d))
                         job = CrawlJob(
+                            id=self._job_id,
                             status=status_str,
                             completed=payload.get("completed", 0),
                             total=payload.get("total", 0),
