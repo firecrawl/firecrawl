@@ -76,8 +76,9 @@ function getHostParts(hostname: string): HostParts {
   const parsed = parseHostname(host);
   const isIp = parsed.isIp === true;
   const domain = parsed.domain ?? host;
-  const subdomain =
-    domain === host ? "" : host.slice(0, host.length - domain.length - 1);
+  // Use the parser's own subdomain instead of slicing the host: the slice
+  // keeps a trailing root dot from fully qualified hostnames.
+  const subdomain = parsed.subdomain ?? "";
   return { domain, subdomain, isIp };
 }
 

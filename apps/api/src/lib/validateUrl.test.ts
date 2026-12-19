@@ -165,6 +165,15 @@ describe("isSameSubdomain", () => {
     ).toBe(false);
   });
 
+  it("should ignore a trailing root dot on fully qualified hostnames", () => {
+    expect(
+      isSameSubdomain("https://docs.example.co.uk.", "https://docs.example.co.uk"),
+    ).toBe(true);
+    expect(
+      isSameSubdomain("https://docs.example.co.uk.", "https://blog.example.co.uk"),
+    ).toBe(false);
+  });
+
   it("should compare IP literals in full", () => {
     expect(isSameSubdomain("http://127.0.0.1", "http://10.0.0.1")).toBe(false);
     expect(isSameSubdomain("http://127.0.0.1", "http://127.0.0.1")).toBe(true);
