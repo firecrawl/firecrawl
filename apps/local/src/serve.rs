@@ -672,7 +672,7 @@ async fn health() -> impl IntoResponse {
 
 /// Resolves on Ctrl-C or, on Unix, SIGTERM, so the caller can stop the
 /// browser before the process exits.
-async fn shutdown_signal() {
+pub async fn shutdown_signal() {
   #[cfg(unix)]
   {
     use tokio::signal::unix::{signal, SignalKind};
