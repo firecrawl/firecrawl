@@ -992,7 +992,7 @@ export async function generateCompletions({
             "You are a JSON repair expert. Your only job is to fix malformed JSON and return valid JSON that matches the original structure and intent as closely as possible. Do not include any explanation or commentary - only return the fixed JSON. Do not return it in a Markdown code block, just plain JSON.",
           providerOptions: {
             anthropic: {
-              thinking: { type: "enabled", budgetTokens: 12_000 },
+              thinking: { type: "enabled", budgetTokens: 2048 },
             },
             google: {
               labels: {
