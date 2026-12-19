@@ -463,37 +463,58 @@ impl Engine {
         // A bot check (a 403 or 503, a "verifying your browser" page) often
         // clears in a real browser. Keep what the browser got only when it is
         // real content, so a page that stays blocked still reads as blocked.
-        let challenged = can_render
-          && (matches!(fetched.status, 403 | 503) || crate::cloud::looks_like_bot_check(&markdown));
+        // The first response's own signals count too: `cf-mitigated: challenge`
+        // or challenge markup in the raw HTML means the plain fetch was a
+        // challenge even when the status and wording look ordinary (#5963).
+        // That holds whether or not a browser is available to clear it.
+        let mut challenged = matches!(fetched.status, 403 | 503)
+          || crate::cloud::looks_like_bot_check(&markdown)
+          || crate::cloud::is_challenge_response(&fetched.headers, &raw_html);
         let nav_only = looks_like_nav_only_shell(&raw_html, &markdown);
         let needs_javascript =
           (200..400).contains(&fetched.status) && (needs_browser(&raw_html, &markdown) || nav_only);
         let shell = can_render && !challenged && needs_javascript;
         let mut render = Render::NotNeeded;
-        let rendered = if challenged {
+        let rendered = if challenged && can_render {
           match self
             .render_with_markdown(&parsed, opts, &formats, wait_for, timeout, false)
             .await
           {
-            Ok((doc, rendered_md))
-              if !crate::cloud::looks_like_bot_check(&rendered_md)
-                && visible_chars(&rendered_md) > visible_chars(&markdown).max(200) =>
+            Ok((doc, rendered_md, rendered_challenge))
+              if accept_challenged_render(&rendered_md, rendered_challenge, &markdown) =>
             {
               Some(doc)
             }
-            _ => None,
+            Ok(_) => {
+              render = Render::Rejected;
+              None
+            }
+            Err(e) => {
+              render = Render::Failed(e.message);
+              None
+            }
           }
         } else if shell {
           // Keep the render unless it came back with clearly less text than
-          // the plain fetch had (a consent wall, a half-loaded page).
+          // the plain fetch had (a consent wall, a half-loaded page), or it
+          // is still a challenge page.
           match self
             .render_with_markdown(&parsed, opts, &formats, wait_for, timeout, false)
             .await
           {
-            Ok((doc, rendered_md))
-              if nav_only || visible_chars(&rendered_md) * 10 >= visible_chars(&markdown) * 8 =>
+            Ok((doc, rendered_md, rendered_challenge))
+              if !render_is_challenge(&rendered_md, rendered_challenge)
+                && (nav_only
+                  || visible_chars(&rendered_md) * 10 >= visible_chars(&markdown) * 8) =>
             {
               Some(doc)
+            }
+            Ok((_, rendered_md, rendered_challenge))
+              if render_is_challenge(&rendered_md, rendered_challenge) =>
+            {
+              challenged = true;
+              render = Render::Rejected;
+              None
             }
             Ok(_) => {
               render = Render::Rejected;
@@ -516,6 +537,12 @@ impl Engine {
               {
                 add_warning(&mut data, warning);
               }
+            }
+            if challenged {
+              // Nothing replaced the challenge (no browser, or the render
+              // stayed an interstitial). Say so, so cloud fallback can take
+              // the page (#5963).
+              data.insert("blocked".into(), Value::Bool(true));
             }
             finish_metadata(
               &mut metadata,
@@ -578,7 +605,9 @@ impl Engine {
   }
 
   /// Load the page in the local browser and build the document from what it
-  /// rendered.
+  /// rendered. A render that is still a challenge interstitial is marked
+  /// blocked, so a forced browser render is not mistaken for the real page
+  /// (#5963).
   async fn render_document(
     &self,
     requested: &Url,
@@ -588,14 +617,18 @@ impl Engine {
     timeout: Duration,
     screenshot: bool,
   ) -> Result<Map<String, Value>, ScrapeError> {
-    self
+    let (mut data, markdown, rendered_challenge) = self
       .render_with_markdown(requested, opts, formats, wait_for, timeout, screenshot)
-      .await
-      .map(|(data, _)| data)
+      .await?;
+    if render_is_challenge(&markdown, rendered_challenge) {
+      data.insert("blocked".into(), Value::Bool(true));
+    }
+    Ok(data)
   }
 
   /// `render_document`, plus the page's markdown even when markdown was not
   /// a requested format, so the caller can judge what the browser got.
+  /// Also reports whether the rendered HTML still carries challenge markup.
   async fn render_with_markdown(
     &self,
     requested: &Url,
@@ -604,7 +637,7 @@ impl Engine {
     wait_for: Duration,
     timeout: Duration,
     screenshot: bool,
-  ) -> Result<(Map<String, Value>, String), ScrapeError> {
+  ) -> Result<(Map<String, Value>, String, bool), ScrapeError> {
     let browser = self
       .browser
       .as_ref()
@@ -625,6 +658,10 @@ impl Engine {
         }
       })?;
     let final_url = Url::parse(&rendered.final_url).unwrap_or_else(|_| requested.clone());
+    // Check the markers before the HTML is consumed: markdown conversion
+    // strips the challenge scripts.
+    let rendered_challenge =
+      rendered.challenged || crate::cloud::looks_like_challenge_html(&rendered.html);
     let (mut data, mut metadata, markdown) = self
       .html_parts(rendered.html, &final_url, opts, formats)
       .await?;
@@ -645,7 +682,7 @@ impl Engine {
       "local-browser",
     );
     data.insert("metadata".into(), Value::Object(metadata));
-    Ok((data, markdown))
+    Ok((data, markdown, rendered_challenge))
   }
 
   /// Turn one HTML document into the requested formats. Also returns the
@@ -1011,6 +1048,21 @@ fn visible_chars(markdown: &str) -> usize {
   markdown.chars().filter(|c| !c.is_whitespace()).count()
 }
 
+/// True when a browser render is still a bot-protection interstitial: its
+/// HTML still carries challenge markup, or its markdown still reads like a
+/// bot check (#5963).
+fn render_is_challenge(rendered_md: &str, rendered_challenge: bool) -> bool {
+  rendered_challenge || crate::cloud::looks_like_bot_check(rendered_md)
+}
+
+/// True when a browser render may replace a challenged plain fetch. The
+/// render must not still be a challenge, and it must have clearly more
+/// visible text than the plain fetch had.
+fn accept_challenged_render(rendered_md: &str, rendered_challenge: bool, plain_md: &str) -> bool {
+  !render_is_challenge(rendered_md, rendered_challenge)
+    && visible_chars(rendered_md) > visible_chars(plain_md).max(200)
+}
+
 pub fn parse_url(input: &str) -> Result<Url, ScrapeError> {
   let trimmed = input.trim();
   let candidate = if trimmed.contains("://") {
@@ -1168,5 +1220,268 @@ mod tests {
       "https://example.com/a"
     );
     assert!(parse_url("http://").is_err());
+  }
+
+  #[test]
+  fn render_is_challenge_catches_markup_and_wording() {
+    // The challenge script is enough on its own; the markdown need not
+    // read like a bot check. Forced browser renders use the same check.
+    assert!(render_is_challenge("An ordinary article.", true));
+    assert!(render_is_challenge("Please verify you are human", false));
+    assert!(render_is_challenge(
+      "# Additional Verification Required\n\nVerification successful. Waiting for example.com to respond\n",
+      false
+    ));
+    assert!(!render_is_challenge(
+      "Just a moment ago Cloudflare published a short article.",
+      false
+    ));
+  }
+
+  #[test]
+  fn challenged_render_rejected_when_still_an_interstitial() {
+    // The interstitial is longer than the plain fetch, but it is still a
+    // bot check, so it must not replace the fetch (#5963).
+    let interstitial = "# Additional Verification Required\n\nYour Ray ID for this request is 1234567890abcdef\n\nVerification successful. Waiting for example.com to respond\n\n[Return home](https://www.example.com/)";
+    let plain = "Please wait";
+    assert!(!accept_challenged_render(interstitial, true, plain));
+    assert!(!accept_challenged_render(interstitial, false, plain));
+    let real = "The job listing page with many open roles and descriptions. ".repeat(20);
+    assert!(accept_challenged_render(&real, false, plain));
+    // Challenge markup left in the rendered HTML rejects the render even
+    // when the wording is new and longer than the plain fetch.
+    assert!(!accept_challenged_render(&real, true, plain));
+    // A render that is not clearly more content than the challenge page
+    // is not kept either.
+    assert!(!accept_challenged_render("Still short.", false, plain));
+  }
+
+  /// Cloudflare's challenge interstitial, as #5963 reported it, including
+  /// the script the plain fetch would see and the text a browser render
+  /// keeps.
+  const CHALLENGE_HTML: &str = "<!doctype html><html><head><title>Just a moment...</title>\
+    <script src=\"/cdn-cgi/challenge-platform/h/g/scripts/jsd/abc.js\"></script>\
+    <script>window._cf_chl_opt = {cType: 'managed'};</script></head><body>\
+    <h1>Additional Verification Required</h1>\
+    <p>Your Ray ID for this request is 1234567890abcdef</p>\
+    <p>Verification successful. Waiting for example.com to respond</p>\
+    </body></html>";
+
+  /// A 200 whose only challenge signal is the `cf-mitigated` header. The
+  /// body is ordinary prose, so wording and status cannot catch it.
+  const HEADER_ONLY_HTML: &str = "<!doctype html><html><head><title>Welcome</title></head><body>\
+    <p>Welcome to the site. Just a moment of ordinary text about Cloudflare, with no interstitial wording.</p>\
+    </body></html>";
+
+  /// Challenge scripts and ordinary visible text. No refusal status and no
+  /// bot-check phrase; the markup is the only signal.
+  const MARKUP_ONLY_HTML: &str = "<!doctype html><html><head><title>Welcome</title>\
+    <script src=\"/cdn-cgi/challenge-platform/h/g/scripts/jsd/abc.js\"></script>\
+    <script>window._cf_chl_opt = {cType: 'managed'};</script></head><body>\
+    <p>Welcome to the site. Nothing else is here.</p></body></html>";
+
+  const ARTICLE_HTML: &str = "<!doctype html><html><head><title>A note</title></head><body>\
+    <h1>A short note</h1>\
+    <p>Just a moment ago Cloudflare published a short article about its network. The piece mentions DataDome and PerimeterX only as names in the prose, and it is ordinary content a person wrote.</p>\
+    <p>The second paragraph keeps the page looking like an article, so the cleaner leaves the text in place rather than treating the page as empty.</p>\
+    </body></html>";
+
+  async fn serve_page(status: u16, challenge_header: bool, html: &'static str) -> String {
+    use axum::response::IntoResponse;
+    use axum::{routing::get, Router};
+    let code = axum::http::StatusCode::from_u16(status).unwrap();
+    let app = Router::new().route(
+      "/",
+      get(move || {
+        let code = code;
+        let html = html;
+        let challenge_header = challenge_header;
+        async move {
+          let mut response = (
+            code,
+            [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            html,
+          )
+            .into_response();
+          if challenge_header {
+            response.headers_mut().insert(
+              axum::http::HeaderName::from_static("cf-mitigated"),
+              axum::http::HeaderValue::from_static("challenge"),
+            );
+            response.headers_mut().insert(
+              axum::http::header::SERVER,
+              axum::http::HeaderValue::from_static("cloudflare"),
+            );
+          }
+          response
+        }
+      }),
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+      .await
+      .unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+      let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}/")
+  }
+
+  fn engine_without_browser() -> Engine {
+    Engine::new(EngineConfig {
+      policy: crate::guard::NetworkPolicy::AllowPrivate,
+      user_agent: None,
+      browser: BrowserMode::Never,
+    })
+    .unwrap()
+  }
+
+  async fn scrape_local(url: &str) -> Value {
+    let engine = engine_without_browser();
+    let cloud = crate::cloud::Cloud::new(
+      "http://127.0.0.1:9".into(),
+      None,
+      crate::cloud::CloudMode::Off,
+    )
+    .with_install_id("test-install");
+    crate::cloud::scrape_with_fallback(&engine, &cloud, url, &ScrapeOptions::default())
+      .await
+      .unwrap()
+  }
+
+  #[tokio::test]
+  async fn cloudflare_403_challenge_is_blocked() {
+    // #5963: a 403 with `cf-mitigated: challenge` and the interstitial HTML
+    // is reported as blocked, not kept as a clean local page. No browser
+    // is available, so nothing can replace the challenge.
+    let base = serve_page(403, true, CHALLENGE_HTML).await;
+    let engine = engine_without_browser();
+    let direct = engine
+      .scrape(&base, &ScrapeOptions::default())
+      .await
+      .unwrap();
+    assert_eq!(direct["blocked"], true, "{direct}");
+    assert_eq!(direct["metadata"]["statusCode"], 403, "{direct}");
+
+    let doc = scrape_local(&base).await;
+    assert_eq!(doc["blocked"], true, "{doc}");
+    assert_eq!(doc["source"], "local");
+    assert_eq!(doc["metadata"]["statusCode"], 403, "{doc}");
+    let warning = doc["warning"].as_str().unwrap_or("");
+    assert!(
+      warning.contains("bot check"),
+      "blocked page should say why it is empty: {doc}"
+    );
+  }
+
+  #[tokio::test]
+  async fn challenge_without_a_browser_is_blocked() {
+    // A 200 carrying `cf-mitigated: challenge`, or challenge markup and
+    // ordinary text, has no refusal status for `looks_blocked` to see.
+    // With no browser to clear it, the page still reads as blocked.
+    let header_only = serve_page(200, true, HEADER_ONLY_HTML).await;
+    let doc = scrape_local(&header_only).await;
+    assert_eq!(doc["metadata"]["statusCode"], 200, "{doc}");
+    assert_eq!(doc["blocked"], true, "{doc}");
+    assert_eq!(doc["source"], "local");
+
+    let markup_only = serve_page(200, false, MARKUP_ONLY_HTML).await;
+    let doc = scrape_local(&markup_only).await;
+    assert_eq!(doc["metadata"]["statusCode"], 200, "{doc}");
+    assert_eq!(doc["blocked"], true, "{doc}");
+    let md = doc["markdown"].as_str().unwrap_or("");
+    assert!(
+      !md.to_ascii_lowercase().contains("additional verification"),
+      "ordinary body text was not a phrase match: {md}"
+    );
+  }
+
+  #[tokio::test]
+  async fn browser_challenge_in_js_shell_is_reported_as_blocked() {
+    use axum::extract::State;
+    use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+    use axum::response::IntoResponse;
+    use axum::{routing::get, Router};
+
+    let html = r#"<!doctype html>
+      <html>
+        <head><title>Welcome</title></head>
+        <body>
+          <div id="root"></div>
+          <script>
+            document.getElementById("root").textContent =
+              "Welcome to this website with ordinary visible content.";
+          </script>
+        </body>
+      </html>"#;
+
+    let app = Router::new()
+      .route(
+        "/",
+        get(
+          move |State(html): State<&'static str>, headers: HeaderMap| async move {
+            let mut response = (StatusCode::OK, html).into_response();
+
+            // Only the browser navigation receives the challenge header.
+            // The initial plain fetch receives an ordinary HTTP 200.
+            if headers.contains_key("sec-fetch-mode") {
+              response.headers_mut().insert(
+                HeaderName::from_static("cf-mitigated"),
+                HeaderValue::from_static("challenge"),
+              );
+            }
+
+            response
+          },
+        ),
+      )
+      .with_state(html);
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+      .await
+      .unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+      let _ = axum::serve(listener, app).await;
+    });
+
+    let engine = Engine::new(EngineConfig {
+      policy: crate::guard::NetworkPolicy::AllowPrivate,
+      user_agent: None,
+      browser: BrowserMode::Auto,
+    })
+    .unwrap();
+
+    assert!(
+      engine.has_browser(),
+      "This regression test requires an installed Chrome or Chromium."
+    );
+
+    let url = format!("http://{addr}/");
+    let doc = engine
+      .scrape(&url, &ScrapeOptions::default())
+      .await
+      .unwrap();
+
+    assert_eq!(doc["metadata"]["statusCode"], 200, "{doc}");
+    assert_eq!(doc["metadata"]["engine"], "local-fetch", "{doc}");
+    assert_eq!(
+      doc["blocked"], true,
+      "Browser challenge must not be accepted as rendered content: {doc}"
+    );
+
+    engine.shutdown().await;
+  }
+
+  #[tokio::test]
+  async fn article_mentioning_cloudflare_is_not_blocked() {
+    let base = serve_page(200, false, ARTICLE_HTML).await;
+    let doc = scrape_local(&base).await;
+    assert_eq!(doc["metadata"]["statusCode"], 200, "{doc}");
+    assert!(doc.get("blocked").is_none(), "{doc}");
+    let md = doc["markdown"].as_str().unwrap_or("").to_ascii_lowercase();
+    assert!(md.contains("cloudflare"), "{md}");
+    assert!(md.contains("just a moment"), "{md}");
   }
 }
