@@ -54,7 +54,8 @@ export const checkUrl = (url: string) => {
     throw new Error("Invalid URL");
   }
 
-  if ((url.split(".")[0].match(/:/g) || []).length !== 1) {
+  const afterProtocol = url.slice(typedUrlObj.protocol.length + 2);
+  if (/^[/\\]*[^/\\?#]*:\/\//.test(afterProtocol)) {
     throw new Error("Invalid URL. Invalid protocol."); // for this one: http://http://example.com
   }
 

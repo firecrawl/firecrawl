@@ -84,6 +84,8 @@ function mockCrawl(options: {
   pending?: number;
   completed?: number;
   crawlError?: string;
+  originUrl?: string;
+  crawlerOptions?: { allowBackwardCrawling?: boolean } | null;
 }) {
   mocks.getCrawlError.mockResolvedValue(options.crawlError ?? null);
   mocks.getGroup.mockResolvedValue({ status: options.groupStatus });
@@ -91,6 +93,10 @@ function mockCrawl(options: {
     team_id: TEAM_ID,
     cancelled: options.cancelled,
     createdAt: Date.now(),
+    ...(options.originUrl !== undefined && { originUrl: options.originUrl }),
+    ...(options.crawlerOptions !== undefined && {
+      crawlerOptions: options.crawlerOptions,
+    }),
   });
   mocks.getGroupNumericStats.mockResolvedValue({
     completed: options.completed ?? 2,
@@ -318,5 +324,33 @@ describe("crawl status next cursor", () => {
     expect(scraping.body.data).toEqual([]);
     expect(mocks.getGroupJobs).not.toHaveBeenCalled();
     expect(scraping.body.next).toBeUndefined();
+  });
+
+  it("suppresses the crawlEntireDomain low-result warning when stored allowBackwardCrawling is true", async () => {
+    mockCrawl({
+      cancelled: false,
+      groupStatus: "completed",
+      completed: 1,
+      originUrl: "https://example.com/docs/intro",
+      crawlerOptions: { allowBackwardCrawling: true },
+    });
+
+    const withEntireDomain = await getStatusResponse();
+    expect(withEntireDomain.status).toBe(200);
+    expect(withEntireDomain.body.warning).toBeUndefined();
+
+    mockCrawl({
+      cancelled: false,
+      groupStatus: "completed",
+      completed: 1,
+      originUrl: "https://example.com/docs/intro",
+      crawlerOptions: { allowBackwardCrawling: false },
+    });
+
+    const withoutEntireDomain = await getStatusResponse();
+    expect(withoutEntireDomain.status).toBe(200);
+    expect(withoutEntireDomain.body.warning).toEqual(
+      expect.stringContaining("crawlEntireDomain=true"),
+    );
   });
 });

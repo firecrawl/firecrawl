@@ -1,6 +1,7 @@
 import { fetch as undiciFetch, Response as UndiciResponse } from "undici";
 import {
   checkAndUpdateURLForMap,
+  checkUrl,
   isSameDomain,
   isSameSubdomain,
   removeDuplicateUrls,
@@ -266,5 +267,28 @@ describe("resolveRedirects", () => {
       resolveRedirects("http://example.com", undefined, "map-redirect"),
     ).resolves.toBe("https://www.example.org/");
     expect(undiciFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("checkUrl", () => {
+  it("rejects double-scheme URLs", () => {
+    expect(() => checkUrl("http://http://example.com")).toThrow(
+      "Invalid URL. Invalid protocol.",
+    );
+    expect(() => checkUrl("http:///http://example.com")).toThrow(
+      "Invalid URL. Invalid protocol.",
+    );
+  });
+
+  it("accepts single-label hosts with ports and IPv6 literals", () => {
+    expect(checkUrl("http://localhost:3000/path")).toBe(
+      "http://localhost:3000/path",
+    );
+    expect(checkUrl("https://[2606:4700:4700::1111]/")).toBe(
+      "https://[2606:4700:4700::1111]/",
+    );
+    expect(checkUrl("https://example.com/path?next=https://other.com")).toBe(
+      "https://example.com/path?next=https://other.com",
+    );
   });
 });

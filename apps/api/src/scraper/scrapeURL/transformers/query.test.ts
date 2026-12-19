@@ -46,11 +46,7 @@ import {
 import { CostTracking } from "../../../lib/cost-tracking";
 import { modelPrices } from "../../../lib/model-prices";
 import { AbortManager, AbortManagerThrownError } from "../lib/abortManager";
-import {
-  createService,
-  replaceService,
-  service,
-} from "../../../service/service";
+import { createService, replaceService } from "../../../service/service";
 import type {
   LlmModel,
   LlmProvider,
@@ -183,7 +179,6 @@ beforeEach(() => {
             llmProviders: [
               stubProvider("vertex", () => vertexEnabled),
               stubProvider("google", () => true),
-              stubProvider("fireworks", () => true),
             ],
           },
         ],
@@ -236,8 +231,68 @@ describe("keepWholeLines", () => {
   });
 });
 
+function useCoreProvidersOnly(options?: {
+  openai?: boolean;
+  ollama?: boolean;
+}) {
+  replaceService(
+    createService(
+      { modules: {} },
+      {
+        core: {
+          name: "core",
+          llmProviders: [
+            stubProvider("openai", () => options?.openai ?? true),
+            stubProvider("ollama", () => options?.ollama ?? false),
+          ],
+        },
+        logger: { error: vi.fn() },
+      },
+    ),
+  );
+}
+
 describe("performDirectQuoteQuery highlights", () => {
-  it("keeps whole lines within the model's context window", async () => {
+  it("uses gemini-3.5-flash-lite with minimal thinking on vertex or google", async () => {
+    respond("[0]");
+    const docGoogle = makeDocument("hello world.");
+    const resGoogle = await performDirectQuoteQuery(
+      makeMeta([]),
+      docGoogle,
+      "what does it say?",
+      "hello world.",
+      "highlights",
+    );
+    expect(resGoogle).toBe("hello world.");
+    expect(mocks.getModel.mock.calls[0]).toEqual([
+      "gemini-3.5-flash-lite",
+      "google",
+      { ctx: { teamId: "test-team", zeroDataRetention: false } },
+    ]);
+    expect(calls()[0].providerOptions).toEqual({
+      google: { thinkingConfig: { thinkingLevel: "minimal" } },
+    });
+
+    mocks.getModel.mockClear();
+    vertexEnabled = true;
+    respond("[0]");
+    const docVertex = makeDocument("hello world.");
+    await performDirectQuoteQuery(
+      makeMeta([]),
+      docVertex,
+      "what does it say?",
+      "hello world.",
+      "highlights",
+    );
+    expect(mocks.getModel.mock.calls[0]).toEqual([
+      "gemini-3.5-flash-lite",
+      "vertex",
+      { ctx: { teamId: "test-team", zeroDataRetention: false } },
+    ]);
+  });
+
+  it("keeps whole lines within a smaller-window fallback model's budget", async () => {
+    mocks.generateText.mockRejectedValueOnce(new Error("unavailable"));
     respond("[0]");
     const markdown = page(40_000);
     const document = makeDocument(markdown);
@@ -250,16 +305,23 @@ describe("performDirectQuoteQuery highlights", () => {
       "highlights",
     );
 
-    const [args] = calls();
-    expect(args.telemetry?.functionId).toBe("performQuery/highlights");
-    const lines = sentLines(args.prompt);
+    const [gemini, mini] = calls();
+    expect(modelIdOf(gemini.model)).toBe("gemini-3.5-flash-lite");
+    expect(sentLines(gemini.prompt)).toHaveLength(40_000);
+    expect(modelIdOf(mini.model)).toBe("gpt-4o-mini");
+    expect(mini.telemetry?.functionId).toBe("performQuery/highlights");
+
+    const lines = sentLines(mini.prompt);
     expect(lines.length).toBeLessThan(40_000);
     lines.forEach((line, i) =>
       expect(line).toBe(`${i}: Line number ${i} says something short.`),
     );
+    const budget = Math.floor(
+      modelPrices["gpt-4o-mini"].max_input_tokens * 0.8,
+    );
     const tokens = countTokens(lines.join("\n"));
-    expect(tokens).toBeLessThanOrEqual(131_072 - 16_384);
-    expect(tokens).toBeGreaterThan(131_072 - 16_384 - 100);
+    expect(tokens).toBeLessThanOrEqual(budget);
+    expect(tokens).toBeGreaterThan(budget - 100);
     expect(highlights).toContain("Line number 0");
     expect(document.warning).toContain(
       "highlights were generated from the first part of it",
@@ -267,8 +329,9 @@ describe("performDirectQuoteQuery highlights", () => {
   });
 
   it("keeps part of a single sentence longer than the window", async () => {
+    useCoreProvidersOnly();
     respond("[0]");
-    // One sentence (no punctuation), ~300k tokens.
+    // One sentence (no punctuation), ~300k tokens (> gpt-4o-mini's 80% budget).
     const markdown = "word ".repeat(300_000);
     const document = makeDocument(markdown);
 
@@ -280,13 +343,17 @@ describe("performDirectQuoteQuery highlights", () => {
       "highlights",
     );
 
+    const budget = Math.floor(
+      modelPrices["gpt-4o-mini"].max_input_tokens * 0.8,
+    );
     const lines = sentLines(calls()[0].prompt);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^0: word word/);
-    expect(countTokens(lines[0])).toBeLessThanOrEqual(131_072 - 16_384);
+    expect(countTokens(lines[0])).toBeLessThanOrEqual(budget);
   });
 
   it("trims by bytes when the tokenizer fails", async () => {
+    useCoreProvidersOnly();
     vi.mocked(encoding_for_model).mockImplementationOnce(() => {
       throw new Error("tokenizer unavailable");
     });
@@ -302,14 +369,17 @@ describe("performDirectQuoteQuery highlights", () => {
       "highlights",
     );
 
+    const budget = Math.floor(
+      modelPrices["gpt-4o-mini"].max_input_tokens * 0.8,
+    );
     const lines = sentLines(calls()[0].prompt);
     lines.forEach((line, i) =>
       expect(line).toBe(`${i}: Line number ${i} says something short.`),
     );
     // The byte cut keeps everything up to the last whole line.
     const bytes = Buffer.byteLength(lines.join("\n"));
-    expect(bytes).toBeLessThanOrEqual(131_072 - 16_384);
-    expect(bytes).toBeGreaterThan(131_072 - 16_384 - 100);
+    expect(bytes).toBeLessThanOrEqual(budget);
+    expect(bytes).toBeGreaterThan(budget - 100);
     expect(highlights).toContain("Line number 0");
   });
 
@@ -331,6 +401,7 @@ describe("performDirectQuoteQuery highlights", () => {
   });
 
   it("trims long pages through performQuery and populates answer and warning", async () => {
+    useCoreProvidersOnly();
     respond("[0]");
     const document = makeDocument(page(40_000));
 
@@ -512,7 +583,7 @@ describe("performQuery freeform", () => {
     expect(doc.answer).toBe("from ollama");
   });
 
-  it("falls back to the default core provider in directQuote/highlights when fireworks is unregistered", async () => {
+  it("falls back to the default core provider in directQuote/highlights when vertex and google are unregistered", async () => {
     replaceService(
       createService(
         { modules: {} },
@@ -550,37 +621,42 @@ describe("performQuery freeform", () => {
     expect(highlights).toBe("hello world.");
   });
 
-  it("sets a warning instead of throwing when no matching provider is registered", async () => {
+  it.each(["freeform", "directQuote"] as const)(
+    "rejects %s without trying disabled providers",
+    async mode => {
+      useCoreProvidersOnly({ openai: false, ollama: false });
+      await expect(
+        performQuery(
+          makeMeta([{ type: "query", prompt: "what does it say?", mode }]),
+          makeDocument("hello world."),
+        ),
+      ).rejects.toMatchObject({ code: "LLM_NOT_CONFIGURED" });
+      expect(mocks.getModel).not.toHaveBeenCalled();
+      expect(mocks.generateText).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not fall back from Google to disabled OpenAI", async () => {
     replaceService(
       createService(
         { modules: {} },
         {
           core: {
             name: "core",
-            llmProviders: [],
+            llmProviders: [
+              stubProvider("google", () => true),
+              stubProvider("openai", () => false),
+            ],
           },
           logger: { error: vi.fn() },
         },
       ),
     );
-    mocks.getModel.mockImplementationOnce((name: string, provider?: string) => {
-      const providerName = provider ?? "openai";
-      const registered = service.llmProviders.get(providerName);
-      if (!registered) {
-        throw new Error(`LLM provider "${providerName}" is not registered`);
-      }
-      return registered.model(name);
-    });
-
+    mocks.generateText.mockRejectedValueOnce(new Error("upstream failed"));
     const doc = makeDocument("hello world.");
-    await performQuery(
-      makeMeta([
-        { type: "query", prompt: "what does it say?", mode: "directQuote" },
-      ]),
-      doc,
-    );
-
-    expect(doc.answer).toBeUndefined();
+    await performQuery(makeMeta([{ type: "query", prompt: "hi" }]), doc);
+    expect(mocks.getModel).toHaveBeenCalledTimes(1);
+    expect(mocks.getModel.mock.calls[0][1]).toBe("google");
     expect(doc.warning).toContain("Query generation failed after all models.");
   });
 });
@@ -664,6 +740,7 @@ describe("query abort handling", () => {
     }
     expect(caught.tier).toBe("scrape");
     expect(caught.inner).toBe(timeoutError);
+    expect(mocks.generateText).toHaveBeenCalledTimes(1);
   });
 
   it("passes abortSignal and stops model fallback when performQuery freeform aborts", async () => {

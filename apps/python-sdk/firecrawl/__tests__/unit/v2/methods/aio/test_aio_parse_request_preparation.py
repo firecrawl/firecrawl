@@ -30,3 +30,41 @@ class TestAsyncParseRequestPreparation:
     async def test_prepare_parse_request_rejects_missing_path(self):
         with pytest.raises(ValueError, match="File path does not exist"):
             await _prepare_parse_request("/tmp/does-not-exist-async-upload.html")
+
+    @pytest.mark.asyncio
+    async def test_prepare_parse_request_accepts_parse_rules_contacts_and_links_with_text(self):
+        from firecrawl.v2.types import LinksFormat, ParseRule, ParseRulesFormat
+
+        options = ScrapeOptions(
+            formats=[
+                ParseRulesFormat(
+                    rules={
+                        "title": "h1",
+                        "items": ParseRule(selector="li", type="list", output="text"),
+                    }
+                ),
+                "emails",
+                "phoneNumbers",
+                LinksFormat(include_text=True),
+            ]
+        )
+        fields, _ = await _prepare_parse_request(
+            b"<html><body><h1>Title</h1><ul><li>A</li></ul></body></html>",
+            options,
+            filename="async-upload.html",
+            content_type="text/html",
+        )
+
+        payload = json.loads(fields["options"])
+        assert payload["formats"] == [
+            {
+                "type": "parse",
+                "rules": {
+                    "title": "h1",
+                    "items": {"selector": "li", "type": "list", "output": "text"},
+                },
+            },
+            "emails",
+            "phoneNumbers",
+            {"type": "links", "includeText": True},
+        ]

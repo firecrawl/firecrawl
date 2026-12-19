@@ -4,6 +4,8 @@ import { z } from "zod";
 import { generateObject, NoObjectGeneratedError } from "ai";
 import { Semaphore } from "async-mutex";
 import { getModel } from "../../../lib/generic-ai";
+import { service } from "../../../service";
+import { extractionProvider } from "../../../service/llm-providers";
 import type { CostTracking } from "../../../lib/cost-tracking";
 import { CostLimitExceededError } from "../../../lib/cost-tracking";
 import { calculateCost } from "../transformers/llmExtract";
@@ -189,9 +191,8 @@ async function classifyChunk(
   }
 }
 
-// Caps in-flight classifier calls across several concurrent scans, e.g. one
-// per page of a smart-scrape result, which would otherwise each burst up to
-// GUARD_CONCURRENCY_LIMIT calls at once.
+// Caps in-flight classifier calls across several concurrent page scans,
+// which would otherwise each burst up to GUARD_CONCURRENCY_LIMIT calls at once.
 export function createPromptInjectionGuardLimiter(): Semaphore {
   return new Semaphore(GUARD_CONCURRENCY_LIMIT);
 }
@@ -229,7 +230,8 @@ export async function checkForPromptInjection({
     GUARD_CHUNK_OVERLAP_CHARS,
   );
 
-  const model = getModel(GUARD_MODEL, "openai", {
+  const provider = extractionProvider(service.llmProviders);
+  const model = getModel(GUARD_MODEL, provider, {
     ctx,
     teamId: metadata.teamId,
     teamFlags,
