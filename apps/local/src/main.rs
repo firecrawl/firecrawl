@@ -10,6 +10,7 @@ use firecrawl_local::{
   guard::NetworkPolicy,
   init::{self, InitOptions},
   login::{self, LoginSession},
+  mcp,
   scrape::{BrowserMode, Engine, EngineConfig, ScrapeOptions},
   serve::{self, ServeConfig},
 };
@@ -206,11 +207,14 @@ async fn launch_mcp(engine: Arc<Engine>) -> Result<(), String> {
   let package = std::env::var("FIRECRAWL_MCP_PACKAGE")
     .ok()
     .filter(|p| !p.trim().is_empty())
-    .unwrap_or_else(|| "firecrawl-mcp".to_string());
+    .unwrap_or_else(|| mcp::DEFAULT_PACKAGE.to_string());
   let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
   let mut command = tokio::process::Command::new(npx);
   command
     .args(["-y", &package])
+    // Only what npx and Node need, not the whole shell: see `mcp`.
+    .env_clear()
+    .envs(mcp::child_env(std::env::vars_os()))
     .env("FIRECRAWL_API_URL", format!("http://{addr}"))
     .stdin(std::process::Stdio::inherit())
     .stdout(std::process::Stdio::inherit())
