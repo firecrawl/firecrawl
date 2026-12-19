@@ -63,9 +63,12 @@ security, availability, capacity, upgrades, data retention, and compliance.
 - **If you run NuQ PostgreSQL yourself** instead of the `apps/nuq-postgres`
   image, do what that image does: install the `pg_cron` package for your
   PostgreSQL major version, add `pg_cron` to `shared_preload_libraries`, set
-  `cron.database_name` to the database that holds the NuQ schema, and load
-  `apps/nuq-postgres/nuq.sql` into it. By default `pg_cron` runs each job over
-  a new connection to `localhost`. If that connection needs a password that
+  `cron.database_name` to the database that holds the NuQ schema, restart
+  PostgreSQL so both settings take effect, and only then load
+  `apps/nuq-postgres/nuq.sql` into it. `nuq.sql` also creates the `pgcrypto`
+  extension, which some PostgreSQL installs ship in a separate `contrib`
+  package. By default `pg_cron` runs each job over a new connection to
+  `localhost`. If that connection needs a password that
   `pg_cron` doesn't have, every job fails and Firecrawl logs no error: crawls
   and batch scrapes never finish (`nuq_group_crawl_finished`), stalled jobs are
   never requeued, and old jobs are never cleaned up. Set
