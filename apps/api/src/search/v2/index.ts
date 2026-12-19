@@ -142,6 +142,14 @@ export async function search({
     return {};
   } catch (error: unknown) {
     if (webProvider) {
+      if (error instanceof SearchModeUnavailableError) {
+        throw error;
+      }
+      // Don't log the query, URL, upstream JSON or potentially sensitive validation details.
+      logger.warn("Job provider request failed", {
+        provider: webProvider,
+        cause: error instanceof Error ? error.name : "unknown",
+      });
       throw new SearchModeUnavailableError(
         "No reliable public job sample is available.",
       );

@@ -102,7 +102,7 @@ const configSchema = z.object({
   PDF_EXTRACTION_CONCURRENCY: z.coerce.number().int().positive().default(3),
 
   // Search Services
-  ENABLE_TENSORUST_JOBS: z.stringbool().default(false),
+  ENABLE_TENSORUST_JOBS: emptyStringAsDefault(z.stringbool().default(false)),
   SEARXNG_ENDPOINT: z.string().optional(),
   SEARXNG_ENGINES: z.string().optional(),
   SEARXNG_CATEGORIES: z.string().optional(),

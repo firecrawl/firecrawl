@@ -378,11 +378,16 @@ describe("buildSearchProviderRegistry", () => {
   });
 
   it("lists all built-in search provider names and specs in default priority order", () => {
-    expect(coreSearchProviderNames).toEqual(["searxng", "duckduckgo"]);
+    expect(coreSearchProviderNames).toEqual([
+      "searxng",
+      "duckduckgo",
+      "tensorust-jobs",
+    ]);
     expect(Object.isFrozen(coreSearchProviderNames)).toBe(true);
     expect(coreSearchProviderSpecs).toEqual([
       { name: "searxng", priority: 50 },
       { name: "duckduckgo", priority: 0 },
+      { name: "tensorust-jobs", priority: -1 },
     ]);
     expect(Object.isFrozen(coreSearchProviderSpecs)).toBe(true);
   });

@@ -115,6 +115,14 @@ export const HOSTS = {
   "example.com": ["not a vendor", "placeholder result URL"],
   "firecrawl.dev": ["not a vendor", "Firecrawl link in user-facing messages"],
   "html.duckduckgo.com": ["duckduckgo", "default search provider"],
+  "tools.tensorust.com": [
+    "tensorust",
+    "Public jobs API only for ENABLE_TENSORUST_JOBS and an explicit webProvider request",
+  ],
+  "www.linkedin.com": [
+    "not a vendor",
+    "canonical target URL of a public job listing, built from its numeric ID",
+  ],
   "parse.firecrawl.dev": [
     "not a vendor",
     "synthetic URL naming an uploaded file, never fetched",

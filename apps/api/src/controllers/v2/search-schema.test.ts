@@ -11,6 +11,14 @@ describe("searchRequestSchema defaults", () => {
     expect(searchRequestSchema.parse(request)).toMatchObject(request);
     for (const override of [
       { location: "" },
+      { location: undefined },
+      { location: "   " },
+      { query: "   " },
+      { query: "data\nanalyst" },
+      { query: "analyst site:example.com" },
+      { country: "DE" },
+      { safe: false },
+      { lang: "de" },
       { query: "x".repeat(101) },
       { sources: ["web", "news"] },
       { includeDomains: ["example.com"] },

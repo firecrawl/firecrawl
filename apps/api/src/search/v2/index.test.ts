@@ -574,9 +574,46 @@ describe("Tensorust public job snapshots", () => {
     expect(mocks.ddgSearch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { jobs: [] },
+    { jobId: "abcde" },
+    { jobId: "123" },
+    { warnings: ["partial"] },
+    { paid: true },
+  ])(
+    "rejects unusable snapshots without fallback: %j",
+    async ({ jobId, ...override }) => {
+      config.ENABLE_TENSORUST_JOBS = true;
+      const job = {
+        jobId: jobId ?? "123456",
+        title: "Analyst",
+        companyName: "Example",
+        location: "Berlin",
+        salary: "",
+        postedDate: "",
+      };
+      vi.stubGlobal("fetch", async () =>
+        Response.json({
+          source: "public",
+          paid: false,
+          warnings: [],
+          jobs: [job],
+          ...override,
+        }),
+      );
+      await expect(search(input)).rejects.toBeInstanceOf(
+        SearchModeUnavailableError,
+      );
+      expect(mocks.ddgSearch).not.toHaveBeenCalled();
+    },
+  );
+
   it("never falls back to broad web search on restriction or denial", async () => {
     config.ENABLE_TENSORUST_JOBS = true;
-    const fetch = vi.fn(async () => new Response(null, { status: 429 }));
+    const cancel = vi.fn();
+    const fetch = vi.fn(
+      async () => new Response(new ReadableStream({ cancel }), { status: 429 }),
+    );
     vi.stubGlobal("fetch", fetch);
     await expect(search({ ...input, usOnly: true })).rejects.toBeInstanceOf(
       UsOnlyUnavailableError,
@@ -598,6 +635,7 @@ describe("Tensorust public job snapshots", () => {
     await expect(search(input)).rejects.toBeInstanceOf(
       SearchModeUnavailableError,
     );
+    expect(cancel).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledOnce();
     expect(mocks.ddgSearch).not.toHaveBeenCalled();
   });

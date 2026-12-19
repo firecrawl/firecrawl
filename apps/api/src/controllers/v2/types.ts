@@ -1,6 +1,7 @@
 export type AgentInteropStatus = "trusted" | "none" | "invalid";
 import type { Request } from "express";
 import { config } from "../../config";
+import { usesSearchSyntax } from "../../search/operators";
 import { z } from "zod";
 import { protocolIncluded, checkUrl } from "../../lib/validateUrl";
 import { hasReachableHost } from "../../lib/url-utils";
@@ -2214,7 +2215,11 @@ function validJobSearch(x: z.infer<typeof searchRequestSchemaBase>) {
   }
   return (
     validJobField(x.query) &&
+    !usesSearchSyntax(x.query) &&
     validJobField(x.location) &&
+    x.country === undefined &&
+    x.safe === undefined &&
+    x.lang === "en" &&
     x.sources.length === 1 &&
     x.sources[0] === "web" &&
     !x.date &&

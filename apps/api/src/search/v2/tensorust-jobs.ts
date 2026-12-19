@@ -63,6 +63,10 @@ export async function tensorustJobs(query: SearchQuery) {
     },
   );
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    query.logger?.warn("Tensorust returned an unsuccessful response", {
+      status: response.status,
+    });
     throw new SearchModeUnavailableError("Public jobs unavailable.");
   }
   const { jobs } = sample.parse(await response.json());
