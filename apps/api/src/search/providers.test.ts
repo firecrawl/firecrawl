@@ -38,10 +38,11 @@ const byName = (name: string) =>
   coreSearchProviders.find(provider => provider.name === name)!;
 
 describe("coreSearchProviders", () => {
-  it("registers only SearXNG and DuckDuckGo matching coreSearchProviderSpecs", () => {
+  it("registers providers matching coreSearchProviderSpecs", () => {
     expect(coreSearchProviders.map(provider => provider.name)).toEqual([
       "searxng",
       "duckduckgo",
+      "tensorust-jobs",
     ]);
     expect(
       coreSearchProviders.map(provider =>

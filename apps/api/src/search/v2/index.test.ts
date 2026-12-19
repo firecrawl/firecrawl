@@ -504,3 +504,101 @@ describe("service.searchProviders dispatch in v2 search", () => {
     });
   });
 });
+describe("Tensorust public job snapshots", () => {
+  const input = {
+    logger,
+    query: "data analyst",
+    location: "Berlin",
+    webProvider: "tensorust-jobs" as const,
+  };
+
+  afterEach(() => {
+    config.ENABLE_TENSORUST_JOBS = false;
+    vi.unstubAllGlobals();
+  });
+
+  it("requires both the operator and the request to opt in", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    config.ENABLE_TENSORUST_JOBS = false;
+    await expect(search(input)).rejects.toBeInstanceOf(
+      SearchModeUnavailableError,
+    );
+    expect(mocks.ddgSearch).not.toHaveBeenCalled();
+    config.ENABLE_TENSORUST_JOBS = true;
+    await search({ query: "data analyst", logger });
+    expect(mocks.ddgSearch).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("performs one free lookup with stable, deduplicated job links", async () => {
+    config.ENABLE_TENSORUST_JOBS = true;
+    const job = {
+      jobId: "123456",
+      url: "https://example.org",
+      title: "Analyst",
+      companyName: "Example",
+      location: "Berlin",
+      postedDate: "2026-01-01",
+      salary: "",
+    };
+    const fetch = vi.fn(async () =>
+      Response.json({
+        source: "public",
+        paid: false,
+        jobs: [job, job],
+        warnings: [],
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const result = await search(input);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://tools.tensorust.com/api/linkedin-jobs?channel=firecrawl",
+      expect.objectContaining({
+        method: "POST",
+        redirect: "error",
+        body: JSON.stringify({
+          source: "public",
+          paid: false,
+          queries: [{ keywords: "data analyst", location: "Berlin" }],
+        }),
+      }),
+    );
+    expect(result.web).toEqual([
+      {
+        title: "Analyst",
+        url: "https://www.linkedin.com/jobs/view/123456/",
+        description: "Example · Berlin · 2026-01-01",
+      },
+    ]);
+    expect(mocks.ddgSearch).not.toHaveBeenCalled();
+  });
+
+  it("never falls back to broad web search on restriction or denial", async () => {
+    config.ENABLE_TENSORUST_JOBS = true;
+    const fetch = vi.fn(async () => new Response(null, { status: 429 }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(search({ ...input, usOnly: true })).rejects.toBeInstanceOf(
+      UsOnlyUnavailableError,
+    );
+    await expect(
+      search({ ...input, enterprise: ["zdr"] }),
+    ).rejects.toBeInstanceOf(SearchModeUnavailableError);
+    await expect(
+      search({
+        ...input,
+        ctx: {
+          teamId: "demo",
+          zeroDataRetention: false,
+          dataPolicy: { allowedVendors: ["searxng"] },
+        },
+      }),
+    ).rejects.toBeInstanceOf(SearchModeUnavailableError);
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(search(input)).rejects.toBeInstanceOf(
+      SearchModeUnavailableError,
+    );
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(mocks.ddgSearch).not.toHaveBeenCalled();
+  });
+});

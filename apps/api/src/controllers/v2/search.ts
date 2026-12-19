@@ -338,6 +338,7 @@ async function searchControllerInner(
     const result = await executeSearch(
       {
         query: planned.query,
+        webProvider: req.body.webProvider,
         limit: planned.limit,
         tbs: req.body.tbs,
         date: req.body.date,

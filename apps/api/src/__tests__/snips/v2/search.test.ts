@@ -19,6 +19,33 @@ beforeAll(async () => {
   });
 }, 10_000);
 
+// A live public lookup is opt-in, even for deployments with general search.
+describeIf(!TEST_PRODUCTION && config.ENABLE_TENSORUST_JOBS)(
+  "Public job search",
+  () => {
+    const jobs = {
+      webProvider: "tensorust-jobs" as const,
+      query: "data analyst",
+      location: "Berlin",
+    };
+    it("returns canonical listing URLs", async () => {
+      const { web } = await search({ ...jobs, limit: 2 }, identity);
+      expect(web?.length).toBeGreaterThan(0);
+      expect(web?.length).toBeLessThanOrEqual(2);
+      for (const result of web ?? []) {
+        expect(result.url).toMatch(
+          /^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/$/,
+        );
+      }
+    }, 30_000);
+
+    it("rejects empty locations", async () => {
+      const response = await searchRaw({ ...jobs, location: "" }, identity);
+      expect(response.statusCode).toBe(400);
+    });
+  },
+);
+
 // NOTE: if DDG gives us issues with this, we can disable if SEARXNG is not enabled
 describeIf(TEST_PRODUCTION || HAS_SEARCH || HAS_PROXY)("Search tests", () => {
   it.concurrent("works", async () => {

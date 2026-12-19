@@ -13,6 +13,7 @@ import { searchWithProvider } from "../../lib/search-metrics";
 
 export async function search({
   query,
+  webProvider,
   logger,
   requestId,
   advanced = false,
@@ -35,6 +36,7 @@ export async function search({
   ctx = undefined,
 }: {
   query: string;
+  webProvider?: SearchQuery["webProvider"];
   logger: Logger;
   requestId?: string;
   advanced?: boolean;
@@ -58,7 +60,18 @@ export async function search({
   /** The context the request runs under, when the caller has one. */
   ctx?: RequestContext;
 }): Promise<SearchV2Response> {
-  const enabledProviders = service.searchProviders.enabled();
+  const enabledProviders = service.searchProviders
+    .enabled()
+    .filter(provider =>
+      webProvider
+        ? provider.name === webProvider
+        : provider.name !== "tensorust-jobs",
+    );
+  if (webProvider && enabledProviders.length === 0) {
+    throw new SearchModeUnavailableError(
+      "The selected job provider is not enabled.",
+    );
+  }
   const usProviders = usOnly
     ? enabledProviders.filter(provider => provider.supportsUsOnly === true)
     : enabledProviders;
@@ -93,6 +106,7 @@ export async function search({
   }
 
   const searchQuery: SearchQuery = {
+    webProvider,
     query,
     logger,
     requestId,
@@ -127,6 +141,11 @@ export async function search({
     // Fallback to empty response
     return {};
   } catch (error: unknown) {
+    if (webProvider) {
+      throw new SearchModeUnavailableError(
+        "No reliable public job sample is available.",
+      );
+    }
     logger.error(`Error in search function`, { error });
     return {};
   }
