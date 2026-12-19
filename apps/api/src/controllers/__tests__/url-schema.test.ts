@@ -70,6 +70,22 @@ describe.each([["v2", urlSchemaV2]])("%s url schema", (_version, schema) => {
     expect(result.error!.issues[0].message).toContain("top-level domain");
   });
 
+  it.each([
+    "http://[2607:f8b0:4004:c07::71]/",
+    "https://[2607:f8b0:4004:c07::71]:8443/path?q=test",
+    "https://example.com/docs/http://example.org",
+  ])("preserves valid URLs containing additional colons: %s", url => {
+    expect(parse({ url })).toMatchObject({ success: true, data: { url } });
+  });
+
+  it.each([
+    "http://http://example.com",
+    "https://https://example.com",
+    "https://[::::]/",
+  ])("rejects a repeated scheme or malformed IPv6 literal: %s", url => {
+    expect(parse({ url }).success).toBe(false);
+  });
+
   describe("private and loopback target rejection", () => {
     const previousAllowLocalWebhooks = config.ALLOW_LOCAL_WEBHOOKS;
 
