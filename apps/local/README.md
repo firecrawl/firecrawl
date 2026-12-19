@@ -223,6 +223,7 @@ Do not use `seccomp=unconfined` for this. It removes the whole filter from a con
 | `FIRECRAWL_LOCAL_ALLOW_PRIVATE` | Let `serve` callers reach private addresses, same as `--allow-private` |
 | `FIRECRAWL_LOCAL_USER_AGENT` | Override the User-Agent |
 | `FIRECRAWL_LOCAL_SCROLL` | Scroll rendered pages before reading them |
+| `FIRECRAWL_LOCAL_WAIT_UNTIL` | `load` (default) or `domcontentloaded`: what a rendered page waits for before it's read once the network and the page go quiet. `domcontentloaded` reads a page without waiting for slow embeds, ads and thumbnails |
 | `FIRECRAWL_LOCAL_HOME` | Folder for Firecrawl Local's own files, such as its install ID |
 | `FIRECRAWL_CLI_CREDENTIALS` | Path of the saved login, which defaults to the Firecrawl CLI's |
 | `FIRECRAWL_MCP_PACKAGE` | npm package `mcp` runs, default `firecrawl-mcp` |

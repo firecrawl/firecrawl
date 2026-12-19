@@ -248,8 +248,36 @@ pub struct BrowserPool {
   chrome: PathBuf,
   policy: NetworkPolicy,
   user_agent: String,
+  wait_until: WaitUntil,
   launched: Mutex<Option<Launched>>,
   pages: Semaphore,
+}
+
+/// What a rendered page's navigation waits for before the page settles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitUntil {
+  /// `load`, in the page and every frame in it: the default.
+  Load,
+  /// `DOMContentLoaded`: the page's document parsed, and its deferred and
+  /// module scripts run. Settling then waits for the network and the page to
+  /// go quiet, not for `load`, so a slow embed, ad or thumbnail doesn't hold
+  /// the page back.
+  DomContentLoaded,
+}
+
+impl WaitUntil {
+  /// From `FIRECRAWL_LOCAL_WAIT_UNTIL`.
+  fn from_env() -> Self {
+    Self::parse(std::env::var("FIRECRAWL_LOCAL_WAIT_UNTIL").ok().as_deref())
+  }
+
+  /// `domcontentloaded`, in any case, or `load` for anything else or nothing.
+  fn parse(value: Option<&str>) -> Self {
+    match value {
+      Some(v) if v.trim().eq_ignore_ascii_case("domcontentloaded") => Self::DomContentLoaded,
+      _ => Self::Load,
+    }
+  }
 }
 
 /// Find a Chromium-family browser. `FIRECRAWL_CHROME_PATH` wins.
@@ -296,11 +324,21 @@ pub fn find_chrome() -> Option<PathBuf> {
 
 impl BrowserPool {
   pub fn new(policy: NetworkPolicy, user_agent: &str, max_pages: usize) -> Option<Arc<Self>> {
+    Self::waiting_until(policy, user_agent, max_pages, WaitUntil::from_env())
+  }
+
+  fn waiting_until(
+    policy: NetworkPolicy,
+    user_agent: &str,
+    max_pages: usize,
+    wait_until: WaitUntil,
+  ) -> Option<Arc<Self>> {
     let chrome = find_chrome()?;
     Some(Arc::new(Self {
       chrome,
       policy,
       user_agent: user_agent.to_string(),
+      wait_until,
       launched: Mutex::new(None),
       pages: Semaphore::new(max_pages.max(1)),
     }))
@@ -431,7 +469,6 @@ impl BrowserPool {
     // Chrome runs behind, for this response and everything else the page
     // loads, so there is nothing further to check here.
     let navigated = self.navigate(page, url, timeout, watch).await?;
-    let status = navigated.status;
     // A page read without its `load` settles in what's left of the render's
     // time, so what arrived is read before the render runs out.
     let budget = if navigated.loaded {
@@ -445,7 +482,9 @@ impl BrowserPool {
 
     let trace = std::env::var_os("FIRECRAWL_LOCAL_TRACE").is_some();
     let t0 = Instant::now();
-    settle(page, watch, budget, true).await;
+    // Waiting until the document is parsed, it needn't be complete either.
+    let parsed_is_done = self.wait_until == WaitUntil::DomContentLoaded;
+    settle(page, watch, budget, true, parsed_is_done).await;
     if trace {
       eprintln!("[render] first settle {:?}", t0.elapsed());
       if let Ok(open) = watch.in_flight.lock() {
@@ -467,7 +506,14 @@ impl BrowserPool {
       std::env::var_os("FIRECRAWL_LOCAL_SCROLL").is_some() && scroll_through(page).await;
     let changed = scrolled && page_changed_since(page, watch, before_scroll).await;
     if changed {
-      settle(page, watch, Duration::from_millis(2500), false).await;
+      settle(
+        page,
+        watch,
+        Duration::from_millis(2500),
+        false,
+        parsed_is_done,
+      )
+      .await;
     }
     if trace {
       eprintln!(
@@ -478,6 +524,11 @@ impl BrowserPool {
     if !wait_for.is_zero() {
       tokio::time::sleep(wait_for).await;
     }
+
+    // A page read before it loaded has its status from the watch, which may
+    // not have seen the document's response as the page was found parsed: by
+    // now, once it settled, it has.
+    let status = navigated.status.or_else(|| watch.document_status());
 
     let final_url = page
       .url()
@@ -527,6 +578,9 @@ impl BrowserPool {
   /// `goto` gives up, is read anyway once its document is parsed, instead of
   /// failing for what never arrived. A page that loads in time is read as
   /// before.
+  ///
+  /// With [`WaitUntil::DomContentLoaded`], the page is read as soon as its
+  /// `DOMContentLoaded` handlers ran, whether or not it loads.
   async fn navigate(
     &self,
     page: &chromiumoxide::Page,
@@ -538,7 +592,26 @@ impl BrowserPool {
     let load_by = timeout - timeout / 4;
     // A page read without its `load` is parsed in time to be read.
     let parsed_by = Instant::now() + timeout.saturating_sub(READ_MARGIN);
-    match tokio::time::timeout(load_by, page.goto(url.as_str())).await {
+    let goto = tokio::time::timeout(load_by, page.goto(url.as_str()));
+    let went = match self.wait_until {
+      WaitUntil::Load => goto.await,
+      WaitUntil::DomContentLoaded => {
+        tokio::pin!(goto);
+        tokio::select! {
+          went = &mut goto => went,
+          parsed = wait_until_parsed(page, parsed_by, true) => {
+            if !parsed {
+              return Err("the page did not finish loading in time".to_string());
+            }
+            return Ok(Navigated {
+              status: watch.document_status(),
+              loaded: false,
+            });
+          }
+        }
+      }
+    };
+    match went {
       Ok(Ok(_)) => {
         let response = page.wait_for_navigation_response().await.ok().flatten();
         let status = response
@@ -552,7 +625,7 @@ impl BrowserPool {
       }
       // Still loading, by the render's clock or by `goto`'s.
       Err(_) | Ok(Err(CdpError::Timeout)) => {
-        if !wait_until_parsed(page, parsed_by).await {
+        if !wait_until_parsed(page, parsed_by, false).await {
           return Err("the page did not finish loading in time".to_string());
         }
         Ok(Navigated {
@@ -592,37 +665,51 @@ struct Navigated {
 }
 
 /// Wait until the page's own document is parsed, no longer the blank tab it
-/// opened as and past `loading`, by `deadline`. False if it isn't by then. It
-/// looks at least once, as a document is usually parsed long before.
-async fn wait_until_parsed(page: &chromiumoxide::Page, deadline: Instant) -> bool {
-  let probe = "(() => document.readyState + ' ' + location.href)()";
+/// opened as and past `loading`, by `deadline`; with `content_loaded`, until
+/// its `DOMContentLoaded` handlers ran too, as its deferred and module scripts
+/// run after parsing and before them. False if it isn't parsed by then. A page
+/// parsed whose `DOMContentLoaded` hasn't come by then, as a deferred script
+/// that never arrives holds it back, is read as it is. It looks at least once,
+/// as a document is usually parsed long before.
+async fn wait_until_parsed(
+  page: &chromiumoxide::Page,
+  deadline: Instant,
+  content_loaded: bool,
+) -> bool {
+  let probe = "(() => { const nav = performance.getEntriesByType('navigation')[0]; \
+    return document.readyState + ' ' + (nav && nav.domContentLoadedEventEnd > 0) + ' ' + location.href })()";
+  let mut parsed = false;
   loop {
     let left = deadline.saturating_duration_since(Instant::now());
     let ask = left.clamp(Duration::from_millis(500), Duration::from_secs(2));
     if let Ok(Ok(v)) = tokio::time::timeout(ask, page.evaluate(probe)).await {
       let state = v.into_value::<String>().unwrap_or_default();
-      if let Some((ready, href)) = state.split_once(' ') {
-        if ready != "loading" && !href.starts_with("about:blank") {
+      let mut parts = state.splitn(3, ' ');
+      if let (Some(ready), Some(handled), Some(href)) = (parts.next(), parts.next(), parts.next()) {
+        parsed = ready != "loading" && !href.starts_with("about:blank");
+        let done = !content_loaded || handled == "true" || ready == "complete";
+        if parsed && done {
           return true;
         }
       }
     }
     if Instant::now() >= deadline {
-      return false;
+      return parsed;
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
   }
 }
 
-/// Wait until the page has really finished: the document is complete, the
-/// network is idle, no fetch or XHR is in flight, and neither the DOM nor the
-/// text has changed for about half a second. A page with no text yet gets up
-/// to three seconds to produce some.
+/// Wait until the page has really finished: the document is complete, or with
+/// `parsed_is_done` parsed, the network is idle, no fetch or XHR is in flight,
+/// and neither the DOM nor the text has changed for about half a second. A
+/// page with no text yet gets up to three seconds to produce some.
 async fn settle(
   page: &chromiumoxide::Page,
   watch: &NetWatch,
   budget: Duration,
   wait_for_text: bool,
+  parsed_is_done: bool,
 ) {
   let started = Instant::now();
   let empty_budget = if wait_for_text {
@@ -639,7 +726,11 @@ async fn settle(
       Err(_) => String::new(),
     };
     let mut parts = now.split(':');
-    let complete = parts.next() == Some("complete");
+    let complete = match parts.next() {
+      Some("complete") => true,
+      Some("interactive") => parsed_is_done,
+      _ => false,
+    };
     let pending: usize = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
     let text_len: usize = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
     let dom_quiet_ms: u64 = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
@@ -912,14 +1003,31 @@ mod tests {
           let n = stream.read(&mut buf).await.unwrap_or(0);
           let request = String::from_utf8_lossy(&buf[..n]);
           let target = request.split_whitespace().nth(1).unwrap_or("");
-          let embed = if target.ends_with("/never") {
+          let (status, embed) = if target.ends_with("/never") {
             // Never answers, and holds the connection open.
             tokio::time::sleep(Duration::from_secs(600)).await;
             return;
+          } else if target.ends_with("/slow.js") {
+            // Past the 1.5 s after which the network counts a request as one
+            // that never ends, so only `DOMContentLoaded` waits for it.
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let script = "document.querySelector('main').insertAdjacentHTML('beforeend', \
+                          '<p>Added by a deferred script.</p>')";
+            let response = format!(
+              "HTTP/1.1 200 OK\r\ncontent-type: text/javascript\r\ncontent-length: {}\r\n\
+               connection: close\r\n\r\n{script}",
+              script.len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+            return;
+          } else if target.ends_with("/deferred") {
+            ("200 OK", "<script defer src=\"/slow.js\"></script>")
+          } else if target.ends_with("/missing") {
+            ("404 Not Found", "")
           } else if target.ends_with("/plain") {
-            ""
+            ("200 OK", "")
           } else {
-            "<iframe src=\"/never\"></iframe>"
+            ("200 OK", "<iframe src=\"/never\"></iframe>")
           };
           let body = format!(
             "<!doctype html><html><head><title>Notices</title></head><body><main>\
@@ -927,7 +1035,7 @@ mod tests {
              {embed}</main></body></html>"
           );
           let response = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\
+            "HTTP/1.1 {status}\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\
              connection: close\r\n\r\n{body}",
             body.len()
           );
@@ -938,10 +1046,16 @@ mod tests {
     Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
   }
 
-  /// `url` rendered by a pool of its own within `timeout`, with how long it
-  /// took; `None` where Chrome can't run, which says why.
-  async fn render(url: &Url, timeout: Duration) -> Option<(Result<Rendered, String>, Duration)> {
-    let Some(pool) = BrowserPool::new(NetworkPolicy::AllowPrivate, "test", 1) else {
+  /// `url` rendered by a pool of its own within `timeout`, navigating until
+  /// `wait_until`, with how long it took; `None` where Chrome can't run,
+  /// which says why.
+  async fn render(
+    url: &Url,
+    timeout: Duration,
+    wait_until: WaitUntil,
+  ) -> Option<(Result<Rendered, String>, Duration)> {
+    let Some(pool) = BrowserPool::waiting_until(NetworkPolicy::AllowPrivate, "test", 1, wait_until)
+    else {
       eprintln!("skipped: no Chrome on this machine");
       return None;
     };
@@ -966,7 +1080,7 @@ mod tests {
   #[tokio::test]
   async fn a_page_whose_load_never_fires_is_read_once_its_document_is_parsed() {
     let timeout = Duration::from_secs(8);
-    let Some((rendered, took)) = render(&pages().await, timeout).await else {
+    let Some((rendered, took)) = render(&pages().await, timeout, WaitUntil::Load).await else {
       return;
     };
     let rendered = rendered.expect("the page is read without its iframe");
@@ -982,7 +1096,7 @@ mod tests {
   #[tokio::test]
   async fn a_page_that_loads_is_read_as_before() {
     let url = pages().await.join("/plain").unwrap();
-    let Some((rendered, took)) = render(&url, Duration::from_secs(8)).await else {
+    let Some((rendered, took)) = render(&url, Duration::from_secs(8), WaitUntil::Load).await else {
       return;
     };
     let rendered = rendered.expect("the page is read");
@@ -990,6 +1104,50 @@ mod tests {
     assert_eq!(rendered.status, Some(200));
     // It loads at once: the render doesn't wait out its share for `load`.
     assert!(took < Duration::from_secs(6), "{took:?}");
+  }
+
+  #[tokio::test]
+  async fn waiting_until_dom_content_loaded_reads_a_page_without_waiting_for_its_load() {
+    // Waiting for `load` would take 15 seconds of these 20.
+    let timeout = Duration::from_secs(20);
+    let wait_until = WaitUntil::DomContentLoaded;
+    let Some((rendered, took)) = render(&pages().await, timeout, wait_until).await else {
+      return;
+    };
+    let rendered = rendered.expect("the page is read without its iframe");
+    assert!(rendered.html.contains("examination are out"));
+    assert_eq!(rendered.status, Some(200));
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    // A page that loads is read the same.
+    let url = pages().await.join("/plain").unwrap();
+    let (rendered, _) = render(&url, timeout, wait_until).await.unwrap();
+    assert!(rendered
+      .expect("the page is read")
+      .html
+      .contains("examination are out"));
+    // What its deferred scripts add, which run before `DOMContentLoaded`,
+    // however long one takes to arrive.
+    let url = pages().await.join("/deferred").unwrap();
+    let (rendered, _) = render(&url, timeout, wait_until).await.unwrap();
+    assert!(rendered
+      .expect("the page is read")
+      .html
+      .contains("Added by a deferred script"));
+    // A page that answers with an error says so.
+    let url = pages().await.join("/missing").unwrap();
+    let (rendered, _) = render(&url, timeout, wait_until).await.unwrap();
+    assert_eq!(rendered.expect("the page is read").status, Some(404));
+  }
+
+  #[test]
+  fn waiting_until_load_is_the_default() {
+    assert_eq!(WaitUntil::parse(None), WaitUntil::Load);
+    assert_eq!(WaitUntil::parse(Some("load")), WaitUntil::Load);
+    assert_eq!(WaitUntil::parse(Some("networkidle")), WaitUntil::Load);
+    assert_eq!(
+      WaitUntil::parse(Some(" DOMContentLoaded ")),
+      WaitUntil::DomContentLoaded
+    );
   }
 
   #[test]
