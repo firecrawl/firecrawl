@@ -183,14 +183,21 @@ async def wait_agent(
     poll_interval: int = 2,
     timeout: Optional[int] = None,
 ) -> AgentResponse:
-    start_ts = asyncio.get_event_loop().time()
+    loop = asyncio.get_event_loop()
+    deadline = loop.time() + timeout if timeout is not None else None
     while True:
         status = await get_agent_status(client, job_id)
         if status.status in ("completed", "failed", "cancelled"):
             return status
-        if timeout is not None and (asyncio.get_event_loop().time() - start_ts) > timeout:
+        delay = max(1, poll_interval)
+        if deadline is not None:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return status
+            delay = min(delay, remaining)
+        await asyncio.sleep(delay)
+        if deadline is not None and loop.time() >= deadline:
             return status
-        await asyncio.sleep(max(1, poll_interval))
 
 
 async def agent(
