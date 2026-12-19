@@ -7,22 +7,40 @@ import {
   TEST_PRODUCTION,
   TEST_SUITE_WEBSITE,
 } from "../lib";
+import type { Identity } from "./lib";
 import {
   asyncCrawl,
   asyncCrawlWaitForFinish,
   crawl,
   crawlOngoing,
   crawlStart,
+  getMapLinks,
   map,
-  Identity,
   idmux,
   scrapeTimeout,
   TEST_API_URL,
 } from "./lib";
 import request from "./lib";
+import {
+  MAX_PATH_PATTERNS,
+  MAX_TOTAL_PATH_PATTERNS,
+} from "../../../lib/crawl-regex";
 import { describe, it, expect } from "vitest";
+import { z } from "zod";
+
+const validationDetailsBodySchema = z.object({
+  details: z.array(z.object({ message: z.string().optional() })),
+});
 
 let identity: Identity;
+
+const hostOf = (value?: string) => {
+  try {
+    return new URL(value!).hostname.replace(/^www\./, "");
+  } catch {
+    return undefined;
+  }
+};
 
 const normalizeUrlForCompare = (value: string) => {
   const url = new URL(value);
@@ -35,9 +53,9 @@ beforeAll(async () => {
   identity = await idmux({
     name: "crawl",
     concurrency: 100,
-    credits: 1000000,
+    credits: 1_000_000,
   });
-}, 10000);
+}, 10_000);
 
 describe("Crawl tests", () => {
   const base = TEST_SUITE_WEBSITE;
@@ -112,7 +130,7 @@ describe("Crawl tests", () => {
       expect(mapResponse.body.success).toBe(true);
 
       const sitemapUrls = new Set(
-        mapResponse.body.links.map(link => normalizeUrlForCompare(link.url)),
+        getMapLinks(mapResponse).map(link => normalizeUrlForCompare(link.url)),
       );
       const baseNormalized = normalizeUrlForCompare(base);
 
@@ -191,6 +209,98 @@ describe("Crawl tests", () => {
     10 * scrapeTimeout,
   );
 
+  it.concurrent(
+    "rejects path patterns that are too expensive to compile",
+    async () => {
+      // 19 characters that expand to a{15625}. Compiling patterns like this
+      // with the engine's default limits is a CPU denial-of-service vector.
+      const res = await crawlStart(
+        {
+          url: "https://firecrawl.dev",
+          excludePaths: ["a{5}{5}{5}{5}{5}{5}"],
+        },
+        identity,
+      );
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(res.body.error).toMatch(/exceeds size limit/);
+    },
+    scrapeTimeout,
+  );
+
+  it.concurrent(
+    "accepts several hundred keyword path patterns per field",
+    async () => {
+      const res = await crawlStart(
+        {
+          url: "https://firecrawl.dev",
+          limit: 1,
+          includePaths: Array.from({ length: 300 }, (_, i) => `topic${i}`),
+          excludePaths: Array.from({ length: 300 }, (_, i) => `skip${i}`),
+        },
+        identity,
+      );
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(typeof res.body.id).toBe("string");
+    },
+    scrapeTimeout,
+  );
+
+  it.concurrent(
+    "rejects more path patterns than the engine will compile",
+    async () => {
+      const res = await crawlStart(
+        {
+          url: "https://firecrawl.dev",
+          excludePaths: Array.from(
+            { length: MAX_PATH_PATTERNS + 1 },
+            (_, i) => `^/p${i}`,
+          ),
+        },
+        identity,
+      );
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.success).toBe(false);
+      // Schema-level (non-custom) issues are reported in details, not error.
+      const parsedBody = validationDetailsBodySchema.safeParse(res.body);
+      const details = parsedBody.success ? parsedBody.data.details : [];
+      expect(details.map(issue => issue.message)).toContainEqual(
+        expect.stringMatching(
+          new RegExp(`at most ${MAX_PATH_PATTERNS} patterns`),
+        ),
+      );
+    },
+    scrapeTimeout,
+  );
+
+  it.concurrent(
+    "rejects include and exclude patterns that together exceed the budget",
+    async () => {
+      const half = Math.floor(MAX_TOTAL_PATH_PATTERNS / 2) + 1;
+      const res = await crawlStart(
+        {
+          url: "https://firecrawl.dev",
+          includePaths: Array.from({ length: half }, (_, i) => `^/a${i}`),
+          excludePaths: Array.from({ length: half }, (_, i) => `^/b${i}`),
+        },
+        identity,
+      );
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(res.body.error).toMatch(
+        new RegExp(
+          `together accept at most ${MAX_TOTAL_PATH_PATTERNS} patterns`,
+        ),
+      );
+    },
+    scrapeTimeout,
+  );
+
   // TODO: port to new dynamic url system
   // concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
   //   "filters URLs properly when using regexOnFullURL",
@@ -254,6 +364,45 @@ describe("Crawl tests", () => {
     10 * scrapeTimeout,
   );
 
+  it.concurrent(
+    "crawl status completedAt follows the failed jobs when no page succeeds",
+    async () => {
+      // The start URL cannot resolve, so the only job in the crawl fails.
+      const results = await crawl(
+        {
+          url: `https://crawl-completed-at-${crypto.randomUUID()}.invalid/`,
+          limit: 1,
+        },
+        identity,
+        false,
+      );
+      const afterCrawl = Date.now();
+
+      expect(results.success).toBe(true);
+      if (!results.success) {
+        return;
+      }
+      expect(results.status).not.toBe("scraping");
+      expect(results.completed).toBe(0);
+      expect(typeof results.createdAt).toBe("string");
+      expect(typeof results.completedAt).toBe("string");
+
+      const createdAtMs = new Date(results.createdAt!).getTime();
+      const completedAtMs = new Date(results.completedAt!).getTime();
+
+      // Before the fix, completedAt fell back to createdAt (duration 0)
+      // because only successful jobs had a finish time.
+      expect(completedAtMs).toBeGreaterThan(createdAtMs);
+      expect(results.duration).toBeGreaterThan(0);
+
+      // completedAt must not be later than the moment the crawl was seen as
+      // done. Allow a small gap for clock differences between the test
+      // runner and the worker.
+      expect(completedAtMs).toBeLessThanOrEqual(afterCrawl + 1000);
+    },
+    10 * scrapeTimeout,
+  );
+
   concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
     "delay parameter works",
     async () => {
@@ -311,13 +460,15 @@ describe("Crawl tests", () => {
       await asyncCrawlWaitForFinish(res.id, identity);
 
       // wait for crawl finish to happen on DB cron
-      await new Promise(resolve => setTimeout(resolve, 15000));
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 15_000);
+      });
 
       const ongoing2 = await crawlOngoing(identity);
 
       expect(ongoing2.crawls.find(x => x.id === res.id)).toBeUndefined();
     },
-    3 * scrapeTimeout + 15000,
+    3 * scrapeTimeout + 15_000,
   );
 
   // TEMP: Flaky
@@ -471,14 +622,6 @@ describe("Crawl tests", () => {
 
       expect(res.success).toBe(true);
       if (res.success) {
-        const hostOf = (value?: string) => {
-          try {
-            return new URL(value!).hostname.replace(/^www\./, "");
-          } catch {
-            return undefined;
-          }
-        };
-
         // The page reached via the external iana.org link (identified by its
         // pre-redirect sourceURL). Absent before the fix, when it was rejected
         // as EXTERNAL_LINK.
@@ -560,7 +703,7 @@ describe("Crawl tests", () => {
           // Test with various invalid prompts
           const invalidPrompts = [
             "", // Empty prompt
-            "a".repeat(10000), // Screaming
+            "a".repeat(10_000), // Screaming
             "!!!@@@###$$$%%%", // Gibberish
             "Generate me a million dollars", // Nonsensical crawl instruction
           ];
@@ -610,7 +753,7 @@ describe("Crawl tests", () => {
       // Check specifically for robots.txt warning
       if (results.warning && results.warning.includes("robots.txt")) {
         expect(results.warning).toContain("robots.txt");
-        expect(results.warning).toContain("/scrape endpoint");
+        expect(results.warning).toContain("robotsBlocked");
       }
     },
     10 * scrapeTimeout,
@@ -621,7 +764,7 @@ describe("Crawl tests", () => {
     async () => {
       const robotsIdentity = await idmux({
         name: "crawl/robotsUserAgent",
-        credits: 10000,
+        credits: 10_000,
         flags: { customRobotsAgent: "allowed" },
       });
 
@@ -675,21 +818,18 @@ describe("Crawl tests", () => {
   );
 
   describe("UUID validation", () => {
-    it.concurrent(
-      "should reject invalid UUID 'None' for crawl status",
-      async () => {
-        const response = await request(TEST_API_URL)
-          .get("/v2/crawl/None")
-          .set("Authorization", `Bearer ${identity.apiKey}`)
-          .send();
+    it.concurrent("should reject invalid UUID 'None' for crawl status", async () => {
+      const response = await request(TEST_API_URL)
+        .get("/v2/crawl/None")
+        .set("Authorization", `Bearer ${identity.apiKey}`)
+        .send();
 
-        expect(response.statusCode).toBe(400);
-        expect(response.body.success).toBe(false);
-        expect(response.body.error).toBe(
-          "Invalid job ID format. Job ID must be a valid UUID.",
-        );
-      },
-    );
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error).toBe(
+        "Invalid job ID format. Job ID must be a valid UUID.",
+      );
+    });
 
     it.concurrent("should reject malformed UUID for crawl cancel", async () => {
       const response = await request(TEST_API_URL)

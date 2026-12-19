@@ -64,6 +64,28 @@ func TestScrapeOptionsPreservesStringFormats(t *testing.T) {
 	}
 }
 
+func TestScrapeOptionsSerializesVideoFormatMaxResolution(t *testing.T) {
+	payload, err := json.Marshal(ScrapeOptions{
+		FormatOptions: []interface{}{
+			VideoFormat{MaxResolution: VideoMaxResolution480p},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Marshal ScrapeOptions: %v", err)
+	}
+	if !strings.Contains(string(payload), `"formats":[{"type":"video","maxResolution":"480p"}]`) {
+		t.Fatalf("serialized video format = %s", payload)
+	}
+
+	payload, err = json.Marshal(ScrapeOptions{FormatOptions: []interface{}{VideoFormat{}}})
+	if err != nil {
+		t.Fatalf("Marshal ScrapeOptions: %v", err)
+	}
+	if !strings.Contains(string(payload), `"formats":[{"type":"video"}]`) {
+		t.Fatalf("serialized video format without cap = %s", payload)
+	}
+}
+
 func TestScrapeOptionsSerializesPDFParserPagesAndBlocks(t *testing.T) {
 	pages := true
 	blocks := true
@@ -162,6 +184,121 @@ func TestScrapeOptionsSerializesRedactPII(t *testing.T) {
 	}
 }
 
+func TestScrapeOptionsSerializesCheckPromptInjection(t *testing.T) {
+	payload, err := json.Marshal(ScrapeOptions{
+		CheckPromptInjection: Bool(true),
+	})
+	if err != nil {
+		t.Fatalf("Marshal ScrapeOptions: %v", err)
+	}
+
+	if !strings.Contains(string(payload), `"checkPromptInjection":true`) {
+		t.Fatalf("serialized checkPromptInjection = %s", payload)
+	}
+}
+
+func TestScrapeOptionsSendsJsonOptionsAsJsonFormat(t *testing.T) {
+	payload, err := json.Marshal(ScrapeOptions{
+		Formats: []string{"markdown", "json"},
+		JsonOptions: &JsonOptions{
+			Prompt: "Extract the product name",
+			Schema: map[string]interface{}{"type": "object"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Marshal ScrapeOptions: %v", err)
+	}
+
+	jsonBody := string(payload)
+	want := `"formats":["markdown",{"type":"json","prompt":"Extract the product name","schema":{"type":"object"}}]`
+	if !strings.Contains(jsonBody, want) {
+		t.Fatalf("serialized formats = %s, want to contain %s", jsonBody, want)
+	}
+	if strings.Contains(jsonBody, "jsonOptions") {
+		t.Fatalf("serialized options = %s, want no top-level jsonOptions", jsonBody)
+	}
+}
+
+func TestScrapeOptionsAddsJsonFormatForJsonOptions(t *testing.T) {
+	payload, err := json.Marshal(ScrapeOptions{
+		FormatOptions: []interface{}{"markdown", QuestionFormat{Question: "What is it?"}},
+		JsonOptions:   &JsonOptions{Prompt: "Extract the title"},
+	})
+	if err != nil {
+		t.Fatalf("Marshal ScrapeOptions: %v", err)
+	}
+
+	want := `"formats":["markdown",{"type":"question","question":"What is it?"},{"type":"json","prompt":"Extract the title"}]`
+	if !strings.Contains(string(payload), want) {
+		t.Fatalf("serialized formats = %s, want to contain %s", payload, want)
+	}
+}
+
+func TestScrapeOptionsReplacesJsonFormatObjectWithJsonOptions(t *testing.T) {
+	payload, err := json.Marshal(ScrapeOptions{
+		FormatOptions: []interface{}{"markdown", map[string]interface{}{"type": "json"}},
+		JsonOptions:   &JsonOptions{Prompt: "Extract the title"},
+	})
+	if err != nil {
+		t.Fatalf("Marshal ScrapeOptions: %v", err)
+	}
+
+	want := `"formats":["markdown",{"type":"json","prompt":"Extract the title"}]`
+	if !strings.Contains(string(payload), want) {
+		t.Fatalf("serialized formats = %s, want to contain %s", payload, want)
+	}
+}
+
+func TestCrawlScrapeOptionsSendJsonOptionsAsJsonFormat(t *testing.T) {
+	payload, err := json.Marshal(CrawlOptions{
+		ScrapeOptions: &ScrapeOptions{
+			Formats:     []string{"json"},
+			JsonOptions: &JsonOptions{Prompt: "Extract the title"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Marshal CrawlOptions: %v", err)
+	}
+
+	jsonBody := string(payload)
+	want := `"scrapeOptions":{"formats":[{"type":"json","prompt":"Extract the title"}]}`
+	if !strings.Contains(jsonBody, want) {
+		t.Fatalf("serialized crawl options = %s, want to contain %s", jsonBody, want)
+	}
+}
+
+func TestParseOptionsSendJsonOptionsAsJsonFormat(t *testing.T) {
+	payload, err := json.Marshal(ParseOptions{
+		Formats:     []string{"json"},
+		JsonOptions: &JsonOptions{Prompt: "Extract the title"},
+	})
+	if err != nil {
+		t.Fatalf("Marshal ParseOptions: %v", err)
+	}
+
+	jsonBody := string(payload)
+	want := `"formats":[{"type":"json","prompt":"Extract the title"}]`
+	if !strings.Contains(jsonBody, want) {
+		t.Fatalf("serialized parse options = %s, want to contain %s", jsonBody, want)
+	}
+	if strings.Contains(jsonBody, "jsonOptions") {
+		t.Fatalf("serialized parse options = %s, want no top-level jsonOptions", jsonBody)
+	}
+}
+
+func TestScrapeOptionsSerializesDomainTools(t *testing.T) {
+	payload, err := json.Marshal(ScrapeOptions{
+		DomainTools: Bool(true),
+	})
+	if err != nil {
+		t.Fatalf("Marshal ScrapeOptions: %v", err)
+	}
+
+	if !strings.Contains(string(payload), `"domainTools":true`) {
+		t.Fatalf("serialized domainTools = %s", payload)
+	}
+}
+
 func TestSearchOptionsSerializesHighlights(t *testing.T) {
 	payload, err := json.Marshal(SearchOptions{Highlights: Bool(false)})
 	if err != nil {
@@ -170,6 +307,26 @@ func TestSearchOptionsSerializesHighlights(t *testing.T) {
 
 	if !strings.Contains(string(payload), `"highlights":false`) {
 		t.Fatalf("serialized search options = %s", payload)
+	}
+}
+
+func TestSearchOptionsSerializesCountry(t *testing.T) {
+	payload, err := json.Marshal(SearchOptions{Country: String("de")})
+	if err != nil {
+		t.Fatalf("Marshal SearchOptions: %v", err)
+	}
+
+	if !strings.Contains(string(payload), `"country":"de"`) {
+		t.Fatalf("serialized search options = %s", payload)
+	}
+
+	payload, err = json.Marshal(SearchOptions{})
+	if err != nil {
+		t.Fatalf("Marshal SearchOptions: %v", err)
+	}
+
+	if strings.Contains(string(payload), `"country"`) {
+		t.Fatalf("serialized search options without country = %s", payload)
 	}
 }
 

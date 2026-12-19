@@ -1,4 +1,4 @@
-import type { ZodTypeAny } from "zod";
+import type { AnyZodSchema } from "../utils/zodSchemaToJson";
 // Public types for Firecrawl JS/TS SDK v2 (camelCase only)
 
 export type FormatString =
@@ -7,6 +7,8 @@ export type FormatString =
   | "rawHtml"
   | "links"
   | "images"
+  | "emails"
+  | "phoneNumbers"
   | "screenshot"
   | "summary"
   | "changeTracking"
@@ -30,8 +32,18 @@ export interface Format {
 export interface JsonFormat extends Format {
   type: "json";
   prompt?: string;
-  schema?: Record<string, unknown> | ZodTypeAny;
+  schema?: Record<string, unknown> | AnyZodSchema;
+  /** @deprecated Use the top-level `checkPromptInjection` scrape option. */
   checkPromptInjection?: boolean;
+}
+
+export type ScreenshotImageFormat = "png" | "jpeg" | "webp";
+
+export interface ScreenshotClip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface ScreenshotFormat {
@@ -39,6 +51,10 @@ export interface ScreenshotFormat {
   fullPage?: boolean;
   quality?: number;
   viewport?: Viewport | { width: number; height: number };
+  selector?: string;
+  clip?: ScreenshotClip;
+  format?: ScreenshotImageFormat;
+  settleAnimations?: boolean;
 }
 
 export interface ChangeTrackingFormat extends Format {
@@ -49,7 +65,7 @@ export interface ChangeTrackingFormat extends Format {
    * auto-converted to JSON Schema by the SDK before being sent — see
    * `utils/validation.ts`.
    */
-  schema?: Record<string, unknown> | ZodTypeAny;
+  schema?: Record<string, unknown> | AnyZodSchema;
   prompt?: string;
   tag?: string;
 }
@@ -61,9 +77,88 @@ export interface AttributesFormat extends Format {
   }>;
 }
 
+export type VideoMaxResolution =
+  | "144p"
+  | "240p"
+  | "360p"
+  | "480p"
+  | "720p"
+  | "1080p"
+  | "1440p"
+  | "2160p";
+
+export interface VideoFormat {
+  type: "video";
+  /** Caps the rendition height; omit it for best quality. */
+  maxResolution?: VideoMaxResolution;
+}
+
 export interface QuestionFormat {
   type: "question";
   question: string;
+}
+
+export interface NetworkFormat {
+  type: "network";
+  urls: string[];
+}
+
+export interface NetworkResponse {
+  url: string;
+  status: number;
+  contentType?: string;
+  body: string;
+  encoding: "utf8" | "base64";
+}
+
+export interface LinksFormat {
+  type: "links";
+  includeText?: boolean;
+}
+
+export interface LinkWithText {
+  url: string;
+  text: string;
+}
+
+export interface EmailsFormat {
+  type: "emails";
+}
+
+export interface PhoneNumbersFormat {
+  type: "phoneNumbers";
+}
+
+export interface ParseRuleObject {
+  selector: string;
+  type?: "item" | "list";
+  output?: "text" | "html" | `@${string}` | ParseRules;
+}
+
+export type ParseRule = string | ParseRuleObject;
+
+export type ParseRules = {
+  [key: string]: ParseRule;
+};
+
+export type ParsedValue =
+  | string
+  | null
+  | ParsedValue[]
+  | { [key: string]: ParsedValue };
+
+export type ParsedResult = {
+  [key: string]: ParsedValue;
+};
+
+/**
+ * Deterministic CSS-rule extraction format (`{ type: "parse", rules }`).
+ * Distinct from the `/v2/parse` file-upload endpoint types (`ParseFormatString`,
+ * `ParseFormatOption`, `ParseFormatInfo`).
+ */
+export interface ParseFormat {
+  type: "parse";
+  rules: ParseRules;
 }
 
 export interface HighlightsFormat {
@@ -81,25 +176,33 @@ export interface QueryFormat {
 export type FormatOption =
   | FormatString
   | Format
+  | LinksFormat
+  | EmailsFormat
+  | PhoneNumbersFormat
+  | ParseFormat
   | JsonFormat
   | ChangeTrackingFormat
   | ScreenshotFormat
   | AttributesFormat
+  | VideoFormat
   | QuestionFormat
   | HighlightsFormat
-  | QueryFormat;
+  | QueryFormat
+  | NetworkFormat;
+
+export type SearchFormatOption = Exclude<FormatOption, NetworkFormat>;
 
 export type ParseFormatString = Exclude<
   FormatString,
   "screenshot" | "changeTracking" | "branding" | "audio" | "video"
 >;
 
-export interface ParseFormat {
-  type: ParseFormatString;
-}
-
 export type ParseFormatOption =
   | ParseFormatString
+  | { type: ParseFormatString }
+  | LinksFormat
+  | EmailsFormat
+  | PhoneNumbersFormat
   | ParseFormat
   | JsonFormat
   | AttributesFormat
@@ -123,6 +226,10 @@ export interface ScreenshotAction {
   fullPage?: boolean;
   quality?: number;
   viewport?: Viewport | { width: number; height: number };
+  selector?: string;
+  clip?: ScreenshotClip;
+  format?: ScreenshotImageFormat;
+  settleAnimations?: boolean;
 }
 
 export interface ClickAction {
@@ -188,6 +295,16 @@ export interface AuditMetadata {
   username: string;
 }
 
+/**
+ * OCR raster images (PNG, JPEG, JPEG 2000, TIFF, GIF, BMP, WebP, AVIF) as
+ * one-page documents. Part of the default parsers list next to "pdf"; takes
+ * no options, so the string "image" is equivalent. Omit it from an explicit
+ * list to keep image URLs failing as unsupported files.
+ */
+export type ImageParser = {
+  type: "image";
+};
+
 export type PDFParser = {
   type: "pdf";
   mode?: "fast" | "auto" | "ocr";
@@ -240,6 +357,15 @@ export interface PdfPageBlocks {
   items: PdfBlockItem[];
 }
 
+export interface Viewport {
+  width: number;
+  height: number;
+}
+
+export type ColorScheme = "light" | "dark";
+
+export type IncludeFrames = "auto" | boolean;
+
 export interface ScrapeOptions {
   formats?: FormatOption[];
   headers?: Record<string, string>;
@@ -247,9 +373,14 @@ export interface ScrapeOptions {
   excludeTags?: string[];
   onlyMainContent?: boolean;
   timeout?: number;
-  waitFor?: number;
+  waitFor?: number | string;
   mobile?: boolean;
-  parsers?: Array<string | PDFParser>;
+  viewport?: Viewport;
+  colorScheme?: ColorScheme;
+  dismissCookies?: boolean;
+  dismissPopups?: boolean;
+  includeFrames?: IncludeFrames;
+  parsers?: Array<string | PDFParser | ImageParser>;
   actions?: ActionOption[];
   location?: LocationConfig;
   skipTlsVerification?: boolean;
@@ -266,6 +397,19 @@ export interface ScrapeOptions {
   minAge?: number;
   storeInCache?: boolean;
   lockdown?: boolean;
+  /**
+   * Opt in to RFC 9421 Web Bot Auth signing (Ed25519) with the verified
+   * FirecrawlAgent/1.0 identity and robots.txt compliance. Default off.
+   * Incompatible with lockdown and stealth/enhanced proxies.
+   */
+  webBotAuth?: boolean;
+  /**
+   * Scans the page content for prompt injection with any format except
+   * rawBase64, before LLM-backed formats run. A detection fails the scrape
+   * with SCRAPE_PROMPT_INJECTION_DETECTED.
+   * Adds 4 credits when the check scans the whole page.
+   */
+  checkPromptInjection?: boolean;
   redactPII?: boolean | RedactPIIOptions;
   threatProtection?: ThreatProtectionOptions;
   auditMetadata?: AuditMetadata;
@@ -275,10 +419,19 @@ export interface ScrapeOptions {
   };
   integration?: string;
   origin?: string;
+  /** Include domain-matched Alexandria tools for this URL in `tools`. Default off. */
+  domainTools?: boolean;
+  /** Summary by default; compact returns identity and description, full includes contracts. */
+  toolDetail?: "compact" | "summary" | "full";
 }
 
 export type RedactPIIEntity =
-  "PERSON" | "EMAIL" | "PHONE" | "LOCATION" | "FINANCIAL" | "SECRET";
+  | "PERSON"
+  | "EMAIL"
+  | "PHONE"
+  | "LOCATION"
+  | "FINANCIAL"
+  | "SECRET";
 
 export interface RedactPIIOptions {
   /**
@@ -304,8 +457,14 @@ export interface RedactPIIOptions {
  * fields you provide replace the team policy's values.
  */
 export interface ThreatProtectionOptions {
-  /** "off" disables scanning for this request; "normal" applies the policy. */
-  mode?: "off" | "normal";
+  /**
+   * "off" disables scanning for this request; "manual-only" enforces only the
+   * blacklist / whitelist / blocked TLDs (no provider scan, no scan fee);
+   * "normal" scans with Google Web Risk; "zscaler" classifies through your
+   * organization's Zscaler connection. Enforced teams may raise the mode per
+   * request but never lower it.
+   */
+  mode?: "off" | "manual-only" | "normal" | "zscaler";
   /** Block verdicts at or above this risk score (integer 0-100). */
   riskScoreThreshold?: number;
   /** Exact domains or globs like "*.example.com" to always block (max 1000). */
@@ -319,7 +478,12 @@ export interface ThreatProtectionOptions {
 }
 
 export type ParseFileData =
-  Blob | File | Buffer | Uint8Array | ArrayBuffer | string;
+  | Blob
+  | File
+  | Buffer
+  | Uint8Array
+  | ArrayBuffer
+  | string;
 
 export interface ParseFile {
   data: ParseFileData;
@@ -332,18 +496,37 @@ export type ParseOptions = Omit<
   | "formats"
   | "waitFor"
   | "mobile"
+  | "viewport"
+  | "colorScheme"
+  | "dismissCookies"
+  | "dismissPopups"
+  | "includeFrames"
   | "actions"
   | "location"
   | "maxAge"
   | "minAge"
   | "storeInCache"
   | "lockdown"
+  | "webBotAuth"
   | "proxy"
   | "threatProtection"
+  | "toolDetail"
 > & {
   formats?: ParseFormatOption[];
   proxy?: "basic" | "auto";
 };
+
+/** A file format accepted by the parse endpoint. */
+export interface ParseFormatInfo {
+  /** Format identifier, e.g. "pdf". */
+  format: string;
+  kind: "document" | "image" | (string & {});
+  /** File extensions including the leading dot, e.g. ".pdf". */
+  extensions: string[];
+  mimeTypes: string[];
+  /** False when the format is recognized but not enabled on this deployment. */
+  available: boolean;
+}
 
 export interface WebhookConfig {
   url: string;
@@ -354,7 +537,11 @@ export interface WebhookConfig {
 
 // Agent webhook events differ from crawl: has 'action' and 'cancelled', no 'page'
 export type AgentWebhookEvent =
-  "started" | "action" | "completed" | "failed" | "cancelled";
+  | "started"
+  | "action"
+  | "completed"
+  | "failed"
+  | "cancelled";
 
 export interface AgentWebhookConfig {
   url: string;
@@ -402,6 +589,7 @@ export interface BrandingProfile {
       h1?: string;
       h2?: string;
       h3?: string;
+      h4?: string;
       body?: string;
       small?: string;
       [key: string]: string | undefined;
@@ -448,7 +636,52 @@ export interface BrandingProfile {
       borderRadius?: string;
       [key: string]: string | undefined;
     };
+    card?: {
+      background?: string;
+      textColor?: string;
+      borderColor?: string;
+      borderWidth?: string;
+      borderRadius?: string;
+      borderRadiusCorners?: {
+        topLeft?: string;
+        topRight?: string;
+        bottomRight?: string;
+        bottomLeft?: string;
+      };
+      padding?: string;
+      shadow?: string;
+      [key: string]: unknown;
+    };
     [key: string]: unknown;
+  };
+  shadows?: {
+    sm?: string;
+    md?: string;
+    lg?: string;
+    xl?: string;
+    inner?: string;
+    [key: string]: string | undefined;
+  };
+  logos?: Array<{
+    url: string;
+    type: "logo" | "icon";
+    theme?: "light" | "dark" | "unknown";
+    width?: number;
+    height?: number;
+    alt?: string;
+    href?: string;
+  }>;
+  socials?: Record<string, string>;
+  links?: {
+    pricing?: string;
+    careers?: string;
+    blog?: string;
+    contact?: string;
+    privacy?: string;
+    terms?: string;
+    docs?: string;
+    about?: string;
+    [key: string]: string | undefined;
   };
   icons?: {
     style?: string;
@@ -475,7 +708,10 @@ export interface BrandingProfile {
     headerHeight?: string;
     footerHeight?: string;
     [key: string]:
-      number | string | Record<string, number | string | undefined> | undefined;
+      | number
+      | string
+      | Record<string, number | string | undefined>
+      | undefined;
   };
   tone?: {
     voice?: string;
@@ -503,7 +739,8 @@ export interface ProductPrice {
 }
 
 export interface ProductAvailability {
-  inStock: boolean;
+  /** null when the page doesn't state stock. */
+  inStock: boolean | null;
   text?: string;
 }
 
@@ -519,6 +756,9 @@ export interface ProductSale {
 export interface ProductVariant {
   id?: string;
   sku?: string;
+  gtin?: string;
+  mpn?: string;
+  condition?: "new" | "used" | "refurbished" | "damaged";
   title?: string;
   values?: Record<string, unknown>;
   price?: ProductPrice;
@@ -657,14 +897,20 @@ export interface DocumentMetadata {
 }
 
 export interface Document {
+  /** API guidance, separate from extracted page content. */
+  agent_hints?: string[];
   markdown?: string;
   html?: string;
   rawHtml?: string;
   json?: unknown;
+  parsed?: ParsedResult;
   summary?: string;
   metadata?: DocumentMetadata;
   links?: string[];
+  linksWithText?: LinkWithText[];
   images?: string[];
+  emails?: string[];
+  phoneNumbers?: string[];
   screenshot?: string;
   audio?: string;
   video?: string;
@@ -674,6 +920,7 @@ export interface Document {
     values: string[];
   }>;
   actions?: Record<string, unknown>;
+  network?: NetworkResponse[];
   answer?: string;
   highlights?: string;
   warning?: string;
@@ -685,6 +932,8 @@ export interface Document {
   pages?: PdfPage[];
   /** Typed PDF layout blocks, present only when `parsers[].blocks` is true. */
   blocks?: PdfPageBlocks[];
+  /** Present when `domainTools` discovered contracts matching this URL. */
+  tools?: DiscoveredTool[];
 }
 
 // Pagination configuration for auto-fetching pages from v2 endpoints that return a `next` URL
@@ -769,6 +1018,60 @@ export interface DeveloperSearchResponse {
   sources?: DeveloperSearchSourceStatus[];
 }
 
+export type GovSearchCourtType =
+  | "federal-supreme"
+  | "federal-appellate"
+  | "federal-district"
+  | "federal-bankruptcy"
+  | "federal-special"
+  | "military"
+  | "state-supreme"
+  | "state-appellate"
+  | "state-trial"
+  | "state-special"
+  | "state-attorney-general";
+
+export interface GovSearchOptions {
+  /** Total ranked results, 1–100 (default 10). */
+  k?: number;
+  /** Keep only pages of one jurisdiction: "us" for federal, or "us-" plus a two-letter state or territory code, such as "us-ca" or "us-dc". */
+  jurisdiction?: string;
+  /** Keep only pages labeled for one court, by CourtListener court id, such as "scotus", "ca9" or "nysd". */
+  court?: string;
+  /** Keep only pages from one type of court. */
+  courtType?: GovSearchCourtType;
+  /** Keep only pages that cite a law or case, as a printed citation such as "42 U.S.C. § 1983" or "5 U.S. 137", or a citation id such as "us:usc:42:1983". A list of up to 32 keeps pages citing any of them. */
+  cites?: string | string[];
+  /** Keep only pages from one site, such as "irs.gov". */
+  domain?: string;
+  /** Result groups to return: `web` (the default) and `gov`, the same results with the index's labels. */
+  sources?: GovSearchSource[];
+}
+
+export type GovSearchSource = "web" | "gov";
+
+/** A Government Index result with the index's labels; a label the index does not have is absent. */
+export interface GovSearchResult extends SearchResultWeb {
+  /** "us" for federal, or "us-" plus a two-letter state or territory code. */
+  jurisdiction?: string;
+  /** CourtListener court id, such as "scotus" or "ca9". */
+  court?: string;
+  courtType?: GovSearchCourtType;
+  /** Citation ids of the laws and cases the page cites. */
+  cites?: string[];
+  /** Citation ids other pages cite this page by; pass one as `cites` to find them. */
+  citedAs?: string[];
+  lang?: string;
+  /** Crawl time in Unix milliseconds. */
+  updatedAt?: number;
+}
+
+export interface GovSearchResponse {
+  success: boolean;
+  /** `web` is present unless `sources` leaves it out; `gov` is present when `sources` includes it. */
+  data: { web?: SearchResultWeb[]; gov?: GovSearchResult[] };
+}
+
 export interface SearchResultWeb {
   url: string;
   title?: string;
@@ -796,17 +1099,174 @@ export interface SearchResultImages {
   position?: number;
 }
 
+export interface SkillCard {
+  id: string;
+  name: string;
+  description: string;
+  source: "official" | "provider";
+  provider?: string;
+  similarity?: number;
+}
+
+export type SearchAdditionalResultType =
+  | "person"
+  | "company"
+  | "stock"
+  | "jobs"
+  | "paper"
+  | "vertical";
+
+export interface SearchAdditionalResult {
+  type: SearchAdditionalResultType;
+  url?: string;
+  title?: string;
+  summary?: string;
+  attribution?: string | null;
+  asOf?: string | null;
+  data: Record<string, unknown>;
+}
+
 export interface SearchData {
+  agent_hints?: string[];
+  warning?: string;
   web?: Array<SearchResultWeb | Document>;
   news?: Array<SearchResultNews | Document>;
   images?: Array<SearchResultImages | Document>;
+  tools?: DiscoveredTool[];
+  skills?: SkillCard[];
+  additionalResults?: SearchAdditionalResult[];
+}
+
+/** A complete tool contract returned by semantic or contextual discovery. */
+export interface DiscoveredTool {
+  next?: AlexandriaCall;
+  id?: string;
+  provider: string;
+  capability: string;
+  name?: string;
+  description: string;
+  creditsCost?: number;
+  perRecord?: boolean;
+  options?: Array<{
+    name: string;
+    type: string;
+    required?: boolean;
+    [key: string]: unknown;
+  }>;
+  requiresOneOf?: string[][];
+  response?: {
+    about?: string;
+    key?: string;
+    fields?: Array<{ name: string; type: string; [key: string]: unknown }>;
+    [key: string]: unknown;
+  };
+  examples?: Partial<Record<"javascript" | "python" | "curl", string>> &
+    Record<string, string>;
+  example?: {
+    recordedAt: string;
+    request: Record<string, unknown>;
+    response: unknown;
+  };
+  label?: string;
+  whenToUse?: string;
+  returns?: unknown;
+  discovery?: unknown;
+  attribution?: unknown;
+  matchedBy?: Array<"semantic" | "domain">;
+  matchedUrls?: string[];
+  concept?: string;
+  cohorts?: string[];
+  similarity?: number;
+}
+
+export interface FindToolsOptions {
+  urls?: string[];
+  providers?: string[];
+  categories?: string[];
+  groups?: string[];
+  capabilities?: string[];
+  level?: "providers" | "groups" | "tools";
+  expand?: Array<"options" | "response" | "examples">;
+  limit?: number;
+  offset?: number;
+}
+
+export interface FindToolsData {
+  level: "categories" | "providers" | "groups" | "tools";
+  items: Array<{
+    id: string;
+    name?: string;
+    next?: AlexandriaCall;
+    execute?: Pick<AlexandriaCall, "provider" | "capability">;
+    [key: string]: unknown;
+  }>;
+  total: number;
+  next: AlexandriaCall | null;
+  /** Opaque feedback token of this find-tools call. Absent when the API issues none. */
+  feedbackToken?: string;
+}
+
+export interface AlexandriaScrapeRequest extends AlexandriaOptions {
+  alexandria: AlexandriaCall | AlexandriaCall[];
+}
+
+export interface AlexandriaCall {
+  provider: string;
+  capability: string;
+  options?: Record<string, unknown>;
+}
+
+export interface AlexandriaScrapeError {
+  code: string;
+  message: string;
+  status?: number;
+  /** Present when credits were captured before the failure. */
+  chargeId?: string;
+}
+
+export type AlexandriaScrapeResult =
+  | {
+      provider: string;
+      capability: string;
+      creditsCost: number;
+      data: unknown;
+      records?: number;
+      upstreamStatus?: number;
+      recordedAt?: string;
+      /** Opaque token to pass to `alexandriaFeedback`. Absent under zero data retention. */
+      feedbackToken?: string;
+      error?: undefined;
+      [key: string]: unknown;
+    }
+  | {
+      provider?: string;
+      capability?: string;
+      feedbackToken?: string;
+      error: AlexandriaScrapeError;
+      [key: string]: unknown;
+    };
+
+export interface AlexandriaScrapeData {
+  scrapeId: string;
+  requestId: string;
+  alexandria: AlexandriaScrapeResult[];
+  creditsCost: number;
+}
+
+export interface AlexandriaOptions {
+  /** Reuse this ID with the identical payload when retrying an execution. */
+  requestId?: string;
+  timeout?: number;
+  integration?: string;
+  origin?: string;
 }
 
 /**
  * Narrows ordinary **web search**. A category does not switch `search()` to a
  * different index.
  *
- * - `github` — restrict web results to github.com (a `site:` filter).
+ * - `github` — removed. Use `developer` for GitHub issues, pull requests and
+ *   READMEs.
  * - `research` — restrict web results to a fixed list of ~14 academic
  *   *websites* (arxiv.org, pubmed.ncbi.nlm.nih.gov, nature.com, science.org,
  *   ieee.org, sciencedirect.com, biorxiv.org, medrxiv.org, ...). It returns
@@ -814,6 +1274,8 @@ export interface SearchData {
  * - `pdf` — restrict results to PDFs (adds `filetype:pdf`).
  * - `developer` — developer-index results (issues, pull requests, READMEs and
  *   documentation) served in `web`; cannot be combined with other categories.
+ * - `gov` — Government Index results served in `web`; cannot be combined
+ *   with other categories.
  *
  * ⚠️ `categories: ["research"]` is **not** Firecrawl's research paper index.
  * To search papers themselves — ~43M abstracts, roughly 90% biomedical
@@ -825,13 +1287,26 @@ export interface SearchData {
  * happen to live on academic domains → `search({ categories: ["research"] })`.
  */
 export interface CategoryOption {
-  type: "github" | "research" | "pdf" | "developer";
+  type: "github" | "research" | "pdf" | "developer" | "gov";
 }
 
 export interface SearchRequest {
   query: string;
+  /** `instant` (default) is the standard rate; `ultra` also calls paid sources, up to 20 credits a search. */
+  lane?: "instant" | "ultra";
+  /** @deprecated Use `lane`. */
+  enrichment?: boolean;
+  /** Include domain-matched tools in tools alongside semantic matches. */
+  domainTools?: boolean;
+  /** Compact by default; summary adds metadata, full includes contracts. */
+  toolDetail?: "compact" | "summary" | "full";
   sources?: Array<
-    "web" | "news" | "images" | { type: "web" | "news" | "images" }
+    | "web"
+    | "news"
+    | "images"
+    | "alexandria"
+    | "skills"
+    | { type: "web" | "news" | "images" | "alexandria" | "skills" }
   >;
   /**
    * Narrow web search by category. See {@link CategoryOption}.
@@ -842,18 +1317,22 @@ export interface SearchRequest {
    * `firecrawl.research.searchPapers()` instead.
    */
   categories?: Array<
-    "github" | "research" | "pdf" | "developer" | CategoryOption
+    "github" | "research" | "pdf" | "developer" | "gov" | CategoryOption
   >;
   includeDomains?: string[];
   excludeDomains?: string[];
   limit?: number;
   tbs?: string;
   location?: string;
+  /** ISO 3166-1 alpha-2 country code used to geo-target the search results. */
+  country?: string;
   ignoreInvalidURLs?: boolean;
   timeout?: number; // ms
   /** Generate query-relevant highlights for search results. Defaults to true. */
   highlights?: boolean;
-  scrapeOptions?: ScrapeOptions;
+  scrapeOptions?: Omit<ScrapeOptions, "toolDetail" | "formats"> & {
+    formats?: SearchFormatOption[];
+  };
   /**
    * Enterprise search options. Use `["zdr"]` for end-to-end Zero Data
    * Retention or `["anon"]` for anonymized search. Must be enabled for
@@ -882,7 +1361,7 @@ export interface CrawlOptions {
   delay?: number | null;
   maxConcurrency?: number | null;
   webhook?: string | WebhookConfig | null;
-  scrapeOptions?: ScrapeOptions | null;
+  scrapeOptions?: Omit<ScrapeOptions, "toolDetail"> | null;
   regexOnFullURL?: boolean;
   zeroDataRetention?: boolean;
   integration?: string;
@@ -892,6 +1371,10 @@ export interface CrawlOptions {
 export interface CrawlResponse {
   id: string;
   url: string;
+  /** Options generated from `prompt`, returned only when the crawl was started with one. */
+  promptGeneratedOptions?: Record<string, unknown>;
+  /** Options the crawl runs with after the generated ones are applied, returned only with `prompt`. */
+  finalCrawlerOptions?: Record<string, unknown>;
 }
 
 export interface CrawlJob {
@@ -906,7 +1389,7 @@ export interface CrawlJob {
 }
 
 export interface BatchScrapeOptions {
-  options?: ScrapeOptions;
+  options?: Omit<ScrapeOptions, "toolDetail">;
   webhook?: string | WebhookConfig;
   appendToId?: string;
   ignoreInvalidURLs?: boolean;
@@ -935,6 +1418,7 @@ export interface BatchScrapeJob {
 }
 
 export interface MapData {
+  agent_hints?: string[];
   id?: string;
   links: SearchResultWeb[];
 }
@@ -998,6 +1482,60 @@ export interface FeedbackResponse {
   warning?: string;
 }
 
+export interface AlexandriaProviderFeedback {
+  name: string;
+  issue:
+    | "missing_provider"
+    | "insufficient_coverage"
+    | "provider_unavailable"
+    | "other";
+  why: string;
+}
+
+export type AlexandriaCapabilityFeedback = {
+  name: string;
+  provider: string;
+  why: string;
+} & (
+  | { issue: "new_capability_request"; requestedFunctionality: string }
+  | {
+      issue:
+        | "missing_capability"
+        | "insufficient_functionality"
+        | "incorrect_result"
+        | "execution_error"
+        | "other";
+      requestedFunctionality?: string;
+    }
+);
+
+export interface AlexandriaCallRating {
+  /** The `feedbackToken` of an Alexandria call result. */
+  token: string;
+  rating: FeedbackRating;
+}
+
+export interface AlexandriaFeedbackRequest {
+  /** Session-level rating, applied to every call in `tokens`. */
+  rating: FeedbackRating;
+  requestedWebsite: { url: string; requestedFunctionality: string };
+  rationale: string;
+  objective?: string;
+  providerFeedback?: AlexandriaProviderFeedback[];
+  capabilityFeedback?: AlexandriaCapabilityFeedback[];
+  /** Tokens of the calls `rating` covers: at most 20, newest last. */
+  tokens?: string[];
+  /** Per-call ratings: at most 20. A token here need not also be in `tokens`. */
+  callRatings?: AlexandriaCallRating[];
+  integration?: string | null;
+  origin?: string;
+}
+
+export interface AlexandriaFeedbackResponse extends FeedbackResponse {
+  /** Tokens that failed verification (expired, other team, or forged). */
+  rejectedTokens?: number;
+}
+
 /**
  * Schedule for a monitor.
  *
@@ -1056,7 +1594,7 @@ export interface MonitorScrapeTarget {
   id?: string;
   type: "scrape";
   urls: string[];
-  scrapeOptions?: ScrapeOptions;
+  scrapeOptions?: Omit<ScrapeOptions, "toolDetail">;
 }
 
 export interface MonitorCrawlTarget {
@@ -1064,7 +1602,7 @@ export interface MonitorCrawlTarget {
   type: "crawl";
   url: string;
   crawlOptions?: CrawlOptions;
-  scrapeOptions?: ScrapeOptions;
+  scrapeOptions?: Omit<ScrapeOptions, "toolDetail">;
 }
 
 export interface MonitorSearchTarget {
@@ -1078,7 +1616,9 @@ export interface MonitorSearchTarget {
 }
 
 export type MonitorTarget =
-  MonitorScrapeTarget | MonitorCrawlTarget | MonitorSearchTarget;
+  | MonitorScrapeTarget
+  | MonitorCrawlTarget
+  | MonitorSearchTarget;
 
 export interface CreateMonitorRequest {
   name: string;
@@ -1201,7 +1741,11 @@ export interface MonitorCheck {
   reservedCredits?: number | null;
   actualCredits?: number | null;
   billingStatus:
-    "not_applicable" | "reserved" | "confirmed" | "released" | "failed";
+    | "not_applicable"
+    | "reserved"
+    | "confirmed"
+    | "released"
+    | "failed";
   summary: MonitorSummary;
   targetResults?: MonitorTargetResult[];
   notificationStatus?: unknown;
@@ -1298,9 +1842,83 @@ export interface AgentExchangeOptions {
   toolkits?: string[];
   maxCalls?: number;
   requireApproval?: boolean;
-  /** Answers a pendingApproval from the previous turn of the thread. */
+  /**
+   * Answers a pendingApproval from the previous turn of the thread. A `terms`
+   * approval is accepted or declined as a whole: `callIds` and `always` are
+   * ignored on it.
+   */
   approve?: { approvalId: string; callIds?: string[]; always?: boolean };
   decline?: { approvalId: string };
+  /**
+   * What to do when a provider the agent would use needs data terms the team
+   * has not accepted. Gated providers are never called in any mode:
+   * - "skip" (server default): answer with accepted providers only and list
+   *   the gated ones in `exchange.skippedProviders`.
+   * - "ask": the same, plus `exchange.requiresAction` and a `terms`
+   *   pendingApproval. Get your user's explicit consent, call terms/accept,
+   *   then continue the thread with `approve: { approvalId }`.
+   * Terms gating is rolling out: until it is on for a thread, none of the
+   * terms fields appear. There is no auto-accept mode. Omitted on a follow-up turn inherits the
+   * previous turn's value.
+   */
+  onTermsRequired?: AgentOnTermsRequired;
+}
+
+export type AgentOnTermsRequired = "skip" | "ask";
+
+/** A gated provider the run would have used but did not. */
+export interface AgentSkippedProvider {
+  provider: string;
+  name: string;
+  capability?: string;
+  /** What it would have added, in the agent's words. */
+  adds?: string;
+  reason: "terms_required";
+  /** The gating terms version. */
+  version: string;
+  /** Where a person accepts the terms in the dashboard. */
+  termsUrl: string;
+}
+
+/**
+ * The exact Exchange calls to view and accept a provider's terms. Nothing here
+ * is executed for you, and terms/accept must only be called after the user
+ * has explicitly agreed to that provider's terms.
+ */
+export interface AgentTermsRequiredAction {
+  type: "accept_terms";
+  /**
+   * The `terms` pendingApproval that answers this. After the user agrees and
+   * terms/accept succeeds, continue the thread with
+   * `exchange.approve: { approvalId }`, or refuse with `decline`.
+   */
+  approvalId: string;
+  providers: {
+    provider: string;
+    name: string;
+    capability?: string;
+    adds?: string;
+    version: string;
+    /** null when the catalog published no digest; terms/show returns it. */
+    digest: string | null;
+    url: string;
+    show: {
+      provider: "firecrawl";
+      capability: "terms/show";
+      options: { provider: string };
+    };
+    accept: {
+      provider: "firecrawl";
+      capability: "terms/accept";
+      options: {
+        provider: string;
+        version: string;
+        /** null when the catalog published no digest; terms/show returns it. */
+        digest: string | null;
+        confirmed: true;
+      };
+    };
+  }[];
 }
 
 /** Per-run summary reported on a status response. */
@@ -1309,8 +1927,26 @@ export interface AgentExchangeSummary {
   /** What the run resolved to after thread inheritance, not what it requested. */
   toolkits?: string[];
   requireApproval?: boolean;
+  onTermsRequired?: AgentOnTermsRequired;
   paidCalls: number;
   creditsUsed: number | null;
+  /** Gated providers that would have helped and were not used. Any mode. */
+  skippedProviders?: AgentSkippedProvider[];
+  /** "ask" mode, when a terms offer ended the turn. */
+  requiresAction?: AgentTermsRequiredAction;
+}
+
+/** A provider in a `terms` pendingApproval. */
+export interface AgentTermsGate {
+  provider: string;
+  name: string;
+  logo?: string;
+  capability?: string;
+  adds?: string;
+  version: string;
+  /** null when the catalog published no digest; terms/show returns it. */
+  digest: string | null;
+  url: string;
 }
 
 /** A follow-up the agent offers for the next turn of the thread. */
@@ -1319,25 +1955,51 @@ export interface AgentSuggestion {
   prompt: string;
 }
 
-/** A turn that ended waiting for the caller to allow or refuse paid calls. */
-export interface PendingApproval {
+/** A paid call a `calls` pendingApproval is holding back. */
+export interface PendingApprovalCall {
+  id: string;
+  provider: string;
+  capability: string;
+  input: Record<string, unknown>;
+  more?: Record<string, unknown>[];
+  creditsEstimate: number | null;
+}
+
+interface PendingApprovalBase {
   id: string;
   reason: string;
-  calls: {
-    id: string;
-    provider: string;
-    capability: string;
-    input: Record<string, unknown>;
-    more?: Record<string, unknown>[];
-    creditsEstimate: number | null;
-  }[];
   resolution: null | {
     approved: boolean;
+    /** Calls approved. Ignored on terms offers. */
     callIds: string[];
     always: boolean;
     byRunId: string;
   };
 }
+
+/**
+ * A turn that ended waiting for the caller to allow or refuse paid calls.
+ * `kind` is absent on items written before terms offers existed.
+ */
+export interface PendingCallsApproval extends PendingApprovalBase {
+  kind?: "calls";
+  calls: PendingApprovalCall[];
+  terms?: never;
+}
+
+/**
+ * A turn that ended waiting for the caller to accept providers' data terms
+ * ("ask" mode). `calls` is always empty (typed `never[]` rather
+ * than `[]` so existing `pendingApproval.calls[0]` code still compiles).
+ */
+export interface PendingTermsApproval extends PendingApprovalBase {
+  kind: "terms";
+  calls: never[];
+  terms: AgentTermsGate[];
+}
+
+/** Narrow on `kind === "terms"`. */
+export type PendingApproval = PendingCallsApproval | PendingTermsApproval;
 
 export interface AgentResponse {
   success: boolean;
@@ -1354,6 +2016,11 @@ export interface AgentStatusResponse {
   status: "processing" | "completed" | "failed";
   error?: string;
   data?: unknown;
+  /** Best-effort result on a failed run; never a completed `data` value. */
+  partial?: unknown;
+  /** Schema validity of `partial`, when a schema was supplied. */
+  partialSchemaValid?: boolean;
+  stopReason?: "credit_limit_reached";
   /**
    * Server-provided model name. Widened past the request-side union on
    * purpose: new models ship without an SDK release, so pinning this to known
@@ -1399,6 +2066,9 @@ export interface AgentThreadRun {
   message: string | null;
   /** Only present when the request asked for includeData. */
   data?: unknown;
+  partial?: unknown;
+  partialSchemaValid?: boolean;
+  stopReason?: "credit_limit_reached";
   suggestions?: AgentSuggestion[] | null;
   pendingApproval?: PendingApproval | null;
   exchange?: AgentExchangeSummary | null;
@@ -1466,7 +2136,10 @@ export interface AgentListOptions {
 }
 
 export type AgentTraceAgentRole =
-  "orchestrator" | "subagent" | "browser" | "system";
+  | "orchestrator"
+  | "subagent"
+  | "browser"
+  | "system";
 
 export interface AgentTraceAgentIdentity {
   id: string;
@@ -1479,6 +2152,7 @@ export interface AgentTraceError {
   code:
     | "cancelled"
     | "credit_limit_reached"
+    | "insufficient_credits"
     | "parent_finished"
     | "refused"
     | "internal";
@@ -1520,7 +2194,11 @@ export interface AgentTraceRunCancelRequestedEvent extends AgentTraceEventBase {
 export interface AgentTraceRunFinishedEvent extends AgentTraceEventBase {
   type: "run.finished";
   outcome:
-    "succeeded" | "failed" | "cancelled" | "refused" | "credit_limit_reached";
+    | "succeeded"
+    | "failed"
+    | "cancelled"
+    | "refused"
+    | "credit_limit_reached";
   /** The canonical schema always writes this key (nullable), but older rows may omit it. */
   error?: AgentTraceError | null;
 }
@@ -1537,12 +2215,14 @@ export interface AgentTraceAgentFinishedEvent extends AgentTraceEventBase {
   error?: AgentTraceError | null;
 }
 
-export interface AgentTraceBrowserSessionStartedEvent extends AgentTraceEventBase {
+export interface AgentTraceBrowserSessionStartedEvent
+  extends AgentTraceEventBase {
   type: "browser.session.started";
   sessionId: string;
 }
 
-export interface AgentTraceBrowserSessionFinishedEvent extends AgentTraceEventBase {
+export interface AgentTraceBrowserSessionFinishedEvent
+  extends AgentTraceEventBase {
   type: "browser.session.finished";
   sessionId: string;
   durationMs: number;
@@ -1616,6 +2296,8 @@ export interface AgentTraceResponse {
   creditsUsed?: number;
   /** Present only when the trace was requested with liveView: true. */
   activeBrowserSessions?: AgentTraceActiveBrowserSession[];
+  /** True for a zero data retention run: events are limited to content-free lifecycle events. */
+  zeroDataRetention?: boolean;
   error?: string;
 }
 
@@ -1634,7 +2316,7 @@ export interface AgentOptions {
 
 export interface ConcurrencyCheck {
   concurrency: number;
-  maxConcurrency: number;
+  maxConcurrency: number | null;
 }
 
 export interface CreditUsage {
@@ -1682,6 +2364,8 @@ export interface CrawlErrorsResponse {
     url: string;
     code?: string;
     error: string;
+    /** Present when the page needs provider terms accepted first. */
+    requiresAction?: RequiresAction;
   }[];
   robotsBlocked: string[];
 }
@@ -1705,17 +2389,46 @@ export interface ErrorDetails {
   status?: number;
 }
 
+/** An out-of-band step the API requires before the request can succeed. */
+export interface RequiresAction {
+  type: "accept_terms" | (string & {});
+  terms?: string;
+  version?: string;
+  url?: string;
+}
+
+export function parseRequiresAction(
+  value: unknown,
+): RequiresAction | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record.type !== "string") return undefined;
+  const action: RequiresAction = { type: record.type };
+  if (typeof record.terms === "string") action.terms = record.terms;
+  if (typeof record.version === "string") action.version = record.version;
+  if (typeof record.url === "string") action.url = record.url;
+  return action;
+}
+
 export class SdkError extends Error {
+  declare agent_hints?: string[];
+  requestId?: string;
   status?: number;
   code?: string;
   details?: unknown;
   jobId?: string;
+  /** Present on exchange-mediated scrape failures that already captured credits. */
+  chargeId?: string;
+  /** Present when the API needs an out-of-band step first, such as accepting provider terms. */
+  requiresAction?: RequiresAction;
   constructor(
     message: string,
     status?: number,
     code?: string,
     details?: unknown,
     jobId?: string,
+    chargeId?: string,
+    requiresAction?: RequiresAction,
   ) {
     super(message);
     this.name = "FirecrawlSdkError";
@@ -1723,6 +2436,8 @@ export class SdkError extends Error {
     this.code = code;
     this.details = details;
     this.jobId = jobId;
+    this.chargeId = chargeId;
+    this.requiresAction = requiresAction;
   }
 }
 
@@ -1751,7 +2466,7 @@ export interface QueueStatusResponse {
   jobsInQueue: number;
   activeJobsInQueue: number;
   waitingJobsInQueue: number;
-  maxConcurrency: number;
+  maxConcurrency: number | null;
   mostRecentSuccess: string | null;
 }
 
@@ -1777,11 +2492,13 @@ export interface BrowserExecuteResponse {
   stderr?: string;
   exitCode?: number;
   killed?: boolean;
+  truncated?: boolean;
   error?: string;
 }
 
 export interface BrowserDeleteResponse {
   success: boolean;
+  status?: string;
   sessionDurationMs?: number;
   creditsBilled?: number;
   error?: string;
@@ -1856,6 +2573,9 @@ export interface PaperResult {
   ids?: IdMap;
   title: string;
   abstract: string;
+  authors?: string[];
+  createdDate?: string;
+  updateDate?: string;
   /** Final ranking score (post-rerank when enabled). Not normalized. */
   score: number;
   /** Present on similarity results. */
@@ -1917,12 +2637,109 @@ export interface SimilarPapersResponse {
   note?: string | null;
 }
 
+export type ProteinMatchedBy =
+  | "accession"
+  | "secondary_accession"
+  | "entry_name"
+  | "gene"
+  | "synonym"
+  | "name";
+
+export type ProteinEvidenceKind =
+  | "experimental"
+  | "large_scale_experimental"
+  | "author_statement"
+  | "curator_inference"
+  | "by_similarity"
+  | "sequence_analysis"
+  | "imported"
+  | "untagged";
+
+export interface ProteinOrganism {
+  taxonId: number;
+  scientificName: string;
+  commonName?: string;
+}
+
+export interface ProteinEvidence {
+  kind: ProteinEvidenceKind;
+  eco?: string;
+  /** `pmid:<id>`, accepted by `getPaper`. */
+  paperId?: string;
+  /** Accession of the protein a `by_similarity` statement was inferred from. */
+  fromProtein?: string;
+}
+
+export interface ProteinStatement {
+  text: string;
+  note: boolean;
+  molecule?: string;
+  topology?: string;
+  orientation?: string;
+  evidence: ProteinEvidence[];
+}
+
+export interface ProteinGoTerm {
+  id: string;
+  term: string;
+  code: string;
+  assignedBy: string;
+  paperIds: string[];
+}
+
+export interface ProteinCandidate {
+  accession: string;
+  entryName: string;
+  gene?: string;
+  name: string;
+  organism: ProteinOrganism;
+  matchedBy: ProteinMatchedBy;
+}
+
+export interface ProteinEntry extends ProteinCandidate {
+  synonyms: string[];
+  url: string;
+  subcellularLocation: ProteinStatement[];
+  function: ProteinStatement[];
+  goCellularComponent: ProteinGoTerm[];
+  paperIds: string[];
+}
+
+interface ProteinLookupBase {
+  success: boolean;
+  /** UniProtKB release, such as `2026_04`. */
+  release: string;
+  /** UniProt's CC BY 4.0 credit. Print it with any results you show to a person. */
+  notice: string;
+}
+
+export interface ProteinLookupFound extends ProteinLookupBase {
+  match: "found";
+  protein: ProteinEntry;
+}
+
+export interface ProteinLookupAmbiguous extends ProteinLookupBase {
+  match: "ambiguous";
+  /** At most 10 of the `candidateCount` matches. */
+  candidates: ProteinCandidate[];
+  candidateCount: number;
+}
+
+export interface ProteinLookupNotFound extends ProteinLookupBase {
+  match: "not_found";
+}
+
+/** Narrow on `match`. */
+export type ProteinLookupResponse =
+  | ProteinLookupFound
+  | ProteinLookupAmbiguous
+  | ProteinLookupNotFound;
+
 /**
- * Component scores; each field is present only when that signal contributed.
+ * Component scores.
  *
- * @deprecated Use the developer index instead. The research index GitHub
- * search stops responding after 2026-11-03. The developer index does not
- * expose a score breakdown. See
+ * @deprecated The research index GitHub search endpoint was removed after
+ * 2026-11-03. Use `developerSearch()` instead. See
  * https://docs.firecrawl.dev/features/developer.
  */
 export interface GitHubScoreBreakdown {
@@ -1934,8 +2751,8 @@ export interface GitHubScoreBreakdown {
 }
 
 /**
- * @deprecated Use the developer index instead. The research index GitHub
- * search stops responding after 2026-11-03. See
+ * @deprecated The research index GitHub search endpoint was removed after
+ * 2026-11-03. Use `developerSearch()` instead. See
  * https://docs.firecrawl.dev/features/developer.
  */
 export interface GitHubSearchItem {
@@ -1961,8 +2778,8 @@ export interface GitHubSearchItem {
 }
 
 /**
- * @deprecated Use the developer index instead. The research index GitHub
- * search stops responding after 2026-11-03. See
+ * @deprecated The research index GitHub search endpoint was removed after
+ * 2026-11-03. Use `developerSearch()` instead. See
  * https://docs.firecrawl.dev/features/developer.
  */
 export interface GitHubSearchResponse {
@@ -1986,6 +2803,7 @@ export interface SearchPapersOptions {
   from?: string;
   /** Inclusive upper bound on created/updated date (lexicographic). */
   to?: string;
+  sort?: "relevance" | "date_desc";
 }
 
 /** Options for `research.getPaper`. */
@@ -2010,11 +2828,20 @@ export interface SimilarPapersOptions {
   anchor?: string[];
 }
 
+/** Options for `research.lookupProtein`. */
+export interface LookupProteinOptions {
+  /**
+   * NCBI taxon ID, scientific name or UniProt common name of the organism in
+   * which a gene symbol or protein name is looked up first (default `9606`).
+   */
+  organism?: string;
+}
+
 /**
  * Options for `research.searchGithub`.
  *
- * @deprecated Use the developer index instead. The research index GitHub
- * search stops responding after 2026-11-03. See
+ * @deprecated The research index GitHub search endpoint was removed after
+ * 2026-11-03. Use `developerSearch()` instead. See
  * https://docs.firecrawl.dev/features/developer.
  */
 export interface SearchGithubOptions {

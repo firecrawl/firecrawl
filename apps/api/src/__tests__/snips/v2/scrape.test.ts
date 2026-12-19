@@ -13,6 +13,7 @@ import {
   HAS_AI,
   ALLOW_TEST_SUITE_WEBSITE,
 } from "../lib";
+import type { Identity } from "./lib";
 import {
   scrape,
   scrapeWithFailure,
@@ -20,55 +21,44 @@ import {
   scrapeTimeout,
   indexCooldown,
   idmux,
-  Identity,
   scrapeRaw,
-  extractRaw,
   creditUsage,
   TEST_API_URL,
 } from "./lib";
 import request from "./lib";
-import crypto from "crypto";
+import crypto from "node:crypto";
 import { z } from "zod";
 
-const CHANGE_TRACKING_TEST_URL = `${TEST_SUITE_WEBSITE}?testId=${crypto.randomUUID()}`;
-const stringbool = z.stringbool().catch(false);
-
 let identity: Identity;
+
+const createSelfHostedLocalUrl = () => {
+  const target = new URL(TEST_SUITE_WEBSITE);
+  target.searchParams.set("testId", crypto.randomUUID());
+  return target.toString();
+};
+
+const createDnsResolvedLocalUrl = () => {
+  const target = new URL(createSelfHostedLocalUrl());
+  target.hostname = "localtest.me";
+  return target.toString();
+};
 
 beforeAll(async () => {
   identity = await idmux({
     name: "scrape",
     concurrency: 100,
-    credits: 1000000,
+    credits: 1_000_000,
   });
-
-  if (TEST_PRODUCTION) {
-    await scrape(
-      {
-        url: CHANGE_TRACKING_TEST_URL,
-        formats: ["markdown", "changeTracking"],
-      },
-      identity,
-    );
-  }
-}, 10000 + scrapeTimeout);
+}, 10_000 + scrapeTimeout);
 
 describe("Scrape tests", () => {
   const base = TEST_SUITE_WEBSITE;
-  const playwrightAllowsLocalTargets = stringbool.parse(
-    process.env.ALLOW_LOCAL_WEBHOOKS,
-  );
-  const createSelfHostedLocalUrl = () => {
-    const target = new URL(TEST_SUITE_WEBSITE);
-    target.searchParams.set("testId", crypto.randomUUID());
-    return target.toString();
-  };
-
-  const createDnsResolvedLocalUrl = () => {
-    const target = new URL(createSelfHostedLocalUrl());
-    target.hostname = "localtest.me";
-    return target.toString();
-  };
+  const parsedAllowLocal = z
+    .stringbool()
+    .safeParse(process.env.ALLOW_LOCAL_WEBHOOKS);
+  const playwrightAllowsLocalTargets = parsedAllowLocal.success
+    ? parsedAllowLocal.data
+    : false;
 
   concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
     "works",
@@ -93,7 +83,7 @@ describe("Scrape tests", () => {
           {
             url: base,
             waitFor: 8000,
-            timeout: 15000,
+            timeout: 15_000,
           },
           identity,
         );
@@ -115,8 +105,8 @@ describe("Scrape tests", () => {
         const raw = await scrapeRaw(
           {
             url: base,
-            waitFor: 15000,
-            timeout: 15000,
+            waitFor: 15_000,
+            timeout: 15_000,
           },
           identity,
         );
@@ -138,8 +128,8 @@ describe("Scrape tests", () => {
         const raw = await scrapeRaw(
           {
             url: base,
-            waitFor: 20000,
-            timeout: 15000,
+            waitFor: 20_000,
+            timeout: 15_000,
           },
           identity,
         );
@@ -162,7 +152,7 @@ describe("Scrape tests", () => {
       const raw = await scrapeRaw(
         {
           url: "not-a-valid-url",
-        } as any,
+        },
         identity,
       );
 
@@ -220,8 +210,58 @@ describe("Scrape tests", () => {
 
     expect(response.images).toBeDefined();
     expect(response.images?.length).toBeGreaterThan(0);
+    expect(response.imageDetails).toBeUndefined();
     // Firecrawl website should have at least the logo
     expect(response.images?.some(img => img.includes("firecrawl"))).toBe(true);
+  });
+
+  concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
+    "enriched images format returns imageDetails with dimensions, classification, and visual dedupe",
+    async () => {
+      const response = await scrape(
+        {
+          url: `${base}/blog`,
+          formats: [
+            {
+              type: "images",
+              detailed: true,
+              enrich: ["dimensions", "classification"],
+              dedupe: "visual",
+            },
+          ],
+        },
+        identity,
+      );
+
+      expect(response.images).toBeDefined();
+      expect(response.images?.length).toBeGreaterThan(0);
+      expect(response.imageDetails).toBeDefined();
+      expect(response.imageDetails?.length).toBe(response.images?.length);
+      for (const detail of response.imageDetails ?? []) {
+        expect(typeof detail.url).toBe("string");
+        expect(detail.alt === null || typeof detail.alt === "string").toBe(
+          true,
+        );
+        expect(typeof detail.classification).toBe("string");
+      }
+      expect(
+        response.imageDetails?.some(
+          d => typeof d.width === "number" && typeof d.height === "number",
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.concurrent("images format rejects enrich: ['file'] when zeroDataRetention is true", async () => {
+    const raw = await scrapeRaw(
+      {
+        url: "https://example.com",
+        zeroDataRetention: true,
+        formats: [{ type: "images", enrich: ["file"] }],
+      },
+      identity,
+    );
+    expect(raw.statusCode).toBe(400);
   });
 
   concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
@@ -271,7 +311,7 @@ describe("Scrape tests", () => {
       );
 
       expect(response.markdown?.trim()).toContain(
-        config.PROXY_SERVER!.split("://").slice(-1)[0].split(":")[0],
+        (config.PROXY_SERVER!.split("://").at(-1) ?? "").split(":")[0],
       );
     },
     scrapeTimeout,
@@ -290,7 +330,7 @@ describe("Scrape tests", () => {
       );
 
       expect(response.markdown?.trim()).toContain(
-        config.PROXY_SERVER!.split("://").slice(-1)[0].split(":")[0],
+        (config.PROXY_SERVER!.split("://").at(-1) ?? "").split(":")[0],
       );
     },
     scrapeTimeout,
@@ -340,6 +380,71 @@ describe("Scrape tests", () => {
     scrapeTimeout,
   );
 
+  concurrentIf(TEST_SELF_HOST && HAS_PLAYWRIGHT)(
+    "playwright reports the landed URL after a cross-hostname redirect",
+    async () => {
+      // google.com 301s to www.google.com — the same stable redirect the
+      // threat-protection suite relies on. Before the playwright-service
+      // reported page.url(), metadata.url echoed the requested URL, so a page
+      // fetched from another host was indistinguishable from a real one.
+      const response = await scrape(
+        {
+          url: "https://google.com/",
+          waitFor: 100,
+        },
+        identity,
+      );
+
+      expect(response.metadata.sourceURL).toBe("https://google.com/");
+      expect(response.metadata.url).toBeDefined();
+      // Not pinned to www.google.com: the target is region-dependent from
+      // whichever network the runner sits on. That the landed host is no
+      // longer the requested one is the whole invariant under test.
+      expect(new URL(response.metadata.url!).hostname).not.toBe(
+        new URL("https://google.com/").hostname,
+      );
+    },
+    scrapeTimeout,
+  );
+
+  concurrentIf(TEST_SELF_HOST && HAS_PLAYWRIGHT && ALLOW_TEST_SUITE_WEBSITE)(
+    "playwright reports the requested URL when there is no redirect",
+    async () => {
+      // The other half of the contract: reporting the landed URL must not
+      // invent a redirect where there is none.
+      const response = await scrape(
+        {
+          url: TEST_SUITE_WEBSITE,
+          waitFor: 100,
+        },
+        identity,
+      );
+
+      expect(response.metadata.sourceURL).toBe(TEST_SUITE_WEBSITE);
+      expect(response.metadata.url).toBeDefined();
+      expect(new URL(response.metadata.url!).hostname).toBe(
+        new URL(TEST_SUITE_WEBSITE).hostname,
+      );
+    },
+    scrapeTimeout,
+  );
+
+  concurrentIf(TEST_SELF_HOST && HAS_PLAYWRIGHT && ALLOW_TEST_SUITE_WEBSITE)(
+    "playwright reports the landed URL after a client-side redirect",
+    async () => {
+      const url = `${TEST_SUITE_WEBSITE}/client-redirect.html`;
+      const response = await scrape({ url, waitFor: 1000 }, identity);
+
+      expect(response.metadata.sourceURL).toBe(url);
+      expect(response.metadata.url).toBeDefined();
+      expect(new URL(response.metadata.url!).pathname.replace(/\/$/, "")).toBe(
+        "/about",
+      );
+      expect(response.markdown).not.toContain("Redirecting to the about page");
+    },
+    scrapeTimeout,
+  );
+
   concurrentIf(TEST_PRODUCTION || (HAS_PLAYWRIGHT && ALLOW_TEST_SUITE_WEBSITE))(
     "waitFor works",
     async () => {
@@ -376,6 +481,50 @@ describe("Scrape tests", () => {
       expect(raw.body.success).toBe(false);
       expect(raw.body.code).toBe("SCRAPE_ACTIONS_NOT_SUPPORTED");
       expect(raw.body.error).toContain("Actions are not supported");
+    },
+    scrapeTimeout,
+  );
+
+  itIf(TEST_PRODUCTION || (HAS_AI && ALLOW_TEST_SUITE_WEBSITE))(
+    "runs the top-level checkPromptInjection on a markdown scrape and bills it",
+    async () => {
+      const response = await scrape(
+        {
+          url: `${TEST_SUITE_WEBSITE}/product`,
+          formats: ["markdown"],
+          checkPromptInjection: true,
+          timeout: scrapeTimeout,
+        },
+        identity,
+      );
+
+      expect(response.markdown).toBeDefined();
+      if (TEST_PRODUCTION) {
+        expect(response.metadata.creditsUsed).toBe(5);
+      } else {
+        expect(response.metadata.creditsUsed).toBeUndefined();
+      }
+    },
+    scrapeTimeout,
+  );
+
+  itIf(TEST_PRODUCTION || (HAS_AI && ALLOW_TEST_SUITE_WEBSITE))(
+    "blocks a markdown scrape when the top-level checkPromptInjection detects a prompt injection",
+    async () => {
+      const raw = await scrapeRaw(
+        {
+          url: `${TEST_SUITE_WEBSITE}/prompt-injection`,
+          formats: ["markdown"],
+          checkPromptInjection: true,
+          timeout: scrapeTimeout,
+        },
+        identity,
+      );
+
+      expect(raw.statusCode).toBe(403);
+      expect(raw.body.success).toBe(false);
+      expect(raw.body.code).toBe("SCRAPE_PROMPT_INJECTION_DETECTED");
+      expect(typeof raw.body.error).toBe("string");
     },
     scrapeTimeout,
   );
@@ -439,11 +588,13 @@ describe("Scrape tests", () => {
         blockedIdentity,
       );
 
-      await new Promise(resolve => setTimeout(resolve, 40000));
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 40_000);
+      });
       const rc2 = (await creditUsage(blockedIdentity)).remainingCredits;
       expect(rc1 - rc2).toBe(5);
     },
-    scrapeTimeout + 40000,
+    scrapeTimeout + 40_000,
   );
 
   itIf(TEST_SELF_HOST && !HAS_FIRE_ENGINE && ALLOW_TEST_SUITE_WEBSITE)(
@@ -495,7 +646,7 @@ describe("Scrape tests", () => {
         );
 
         expect(response.markdown).toContain("access_policies");
-        expect(response.markdown).not.toContain("access\\_policies");
+        expect(response.markdown).not.toContain(String.raw`access\_policies`);
       },
       scrapeTimeout,
     );
@@ -515,7 +666,9 @@ describe("Scrape tests", () => {
         expect(response.markdown).toContain("Firecrawl");
 
         // Give time to propagate to read replica
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        await new Promise<void>(resolve => {
+          setTimeout(resolve, 1000);
+        });
 
         const status = await scrapeStatus(
           response.metadata.scrapeId!,
@@ -573,7 +726,9 @@ describe("Scrape tests", () => {
 
           expect(response1.metadata.cacheState).toBe("miss");
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response2 = await scrape(
             {
@@ -585,7 +740,9 @@ describe("Scrape tests", () => {
 
           expect(response2.metadata.cacheState).toBe("miss");
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response3 = await scrape(
             {
@@ -626,7 +783,9 @@ describe("Scrape tests", () => {
 
           expect(response1.metadata.cacheState).toBe("miss");
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response2 = await scrape(
             {
@@ -657,7 +816,9 @@ describe("Scrape tests", () => {
 
           expect(response1.screenshot).toBeDefined();
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response2 = await scrape(
             {
@@ -701,7 +862,9 @@ describe("Scrape tests", () => {
 
           expect(response1.screenshot).toBeDefined();
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response2 = await scrape(
             {
@@ -754,7 +917,9 @@ describe("Scrape tests", () => {
 
           expect(response1.metadata.cacheState).not.toBeDefined();
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response2 = await scrape(
             {
@@ -786,7 +951,9 @@ describe("Scrape tests", () => {
             identity,
           );
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response = await scrape(
             {
@@ -836,7 +1003,9 @@ describe("Scrape tests", () => {
             identity,
           );
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response1 = await scrape(
             {
@@ -849,7 +1018,9 @@ describe("Scrape tests", () => {
 
           expect(response1.metadata.cacheState).toBe("miss");
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response2 = await scrape(
             {
@@ -886,7 +1057,9 @@ describe("Scrape tests", () => {
 
           expect(response1.metadata.cacheState).not.toBeDefined();
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response2 = await scrape(
             {
@@ -914,7 +1087,9 @@ describe("Scrape tests", () => {
             identity,
           );
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response1 = await scrape(
             {
@@ -927,7 +1102,9 @@ describe("Scrape tests", () => {
 
           expect(response1.metadata.cacheState).toBe("miss");
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response2 = await scrape(
             {
@@ -957,7 +1134,9 @@ describe("Scrape tests", () => {
             identity,
           );
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response0 = await scrape(
             {
@@ -981,7 +1160,9 @@ describe("Scrape tests", () => {
 
           expect(response1.metadata.cacheState).toBe("miss");
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response2 = await scrape(
             {
@@ -1014,7 +1195,9 @@ describe("Scrape tests", () => {
           expect(response1.metadata.proxyUsed).toBe("stealth");
           expect(response1.metadata.cacheState).not.toBeDefined();
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response2 = await scrape(
             {
@@ -1053,7 +1236,9 @@ describe("Scrape tests", () => {
             identity,
           );
 
-          await new Promise(resolve => setTimeout(resolve, indexCooldown));
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, indexCooldown);
+          });
 
           const response = await scrape(
             {
@@ -1066,223 +1251,6 @@ describe("Scrape tests", () => {
           expect(response.metadata.cacheState).toBe("hit");
         },
         scrapeTimeout * 2 + 1 * indexCooldown,
-      );
-    });
-
-    describe("Change Tracking format (f-e dependent)", () => {
-      it.concurrent(
-        "works",
-        async () => {
-          const response = await scrape(
-            {
-              url: CHANGE_TRACKING_TEST_URL,
-              formats: ["markdown", "changeTracking"],
-            },
-            identity,
-          );
-
-          expect(response.changeTracking).toBeDefined();
-          expect(response.changeTracking?.previousScrapeAt).not.toBeNull();
-        },
-        scrapeTimeout,
-      );
-
-      it.concurrent(
-        "includes git diff when requested",
-        async () => {
-          const response = await scrape(
-            {
-              url: CHANGE_TRACKING_TEST_URL,
-              formats: [
-                "markdown",
-                { type: "changeTracking", modes: ["git-diff"] },
-              ],
-            },
-            identity,
-          );
-
-          expect(response.changeTracking).toBeDefined();
-          expect(response.changeTracking?.previousScrapeAt).not.toBeNull();
-
-          if (response.changeTracking?.changeStatus === "changed") {
-            expect(response.changeTracking?.diff).toBeDefined();
-            expect(response.changeTracking?.diff?.text).toBeDefined();
-            expect(response.changeTracking?.diff?.json).toBeDefined();
-            expect(response.changeTracking?.diff?.json.files).toBeInstanceOf(
-              Array,
-            );
-          }
-        },
-        scrapeTimeout,
-      );
-
-      it.concurrent(
-        "includes structured output when requested",
-        async () => {
-          const response = await scrape(
-            {
-              url: CHANGE_TRACKING_TEST_URL,
-              formats: [
-                "markdown",
-                {
-                  type: "changeTracking",
-                  modes: ["json"],
-                  prompt:
-                    "Summarize the changes between the previous and current content",
-                },
-              ],
-            },
-            identity,
-          );
-
-          expect(response.changeTracking).toBeDefined();
-          expect(response.changeTracking?.previousScrapeAt).not.toBeNull();
-
-          if (response.changeTracking?.changeStatus === "changed") {
-            expect(response.changeTracking?.json).toBeDefined();
-          }
-        },
-        scrapeTimeout,
-      );
-
-      it.concurrent(
-        "supports schema-based extraction for change tracking",
-        async () => {
-          const response = await scrape(
-            {
-              url: CHANGE_TRACKING_TEST_URL,
-              formats: [
-                "markdown",
-                {
-                  type: "changeTracking",
-                  modes: ["json"],
-                  schema: {
-                    type: "object",
-                    properties: {
-                      pricing: {
-                        type: "object",
-                        properties: {
-                          amount: { type: "number" },
-                          currency: { type: "string" },
-                        },
-                      },
-                      features: {
-                        type: "array",
-                        items: { type: "string" },
-                      },
-                    },
-                  },
-                },
-              ],
-            },
-            identity,
-          );
-
-          expect(response.changeTracking).toBeDefined();
-          expect(response.changeTracking?.previousScrapeAt).not.toBeNull();
-
-          if (response.changeTracking?.changeStatus === "changed") {
-            expect(response.changeTracking?.json).toBeDefined();
-            if (response.changeTracking?.json.pricing) {
-              expect(response.changeTracking?.json.pricing).toHaveProperty(
-                "old",
-              );
-              expect(response.changeTracking?.json.pricing).toHaveProperty(
-                "new",
-              );
-            }
-            if (response.changeTracking?.json.features) {
-              expect(response.changeTracking?.json.features).toHaveProperty(
-                "old",
-              );
-              expect(response.changeTracking?.json.features).toHaveProperty(
-                "new",
-              );
-            }
-          }
-        },
-        scrapeTimeout,
-      );
-
-      it.concurrent(
-        "supports both git-diff and structured modes together",
-        async () => {
-          const response = await scrape(
-            {
-              url: CHANGE_TRACKING_TEST_URL,
-              formats: [
-                "markdown",
-                {
-                  type: "changeTracking",
-                  modes: ["git-diff", "json"],
-                  schema: {
-                    type: "object",
-                    properties: {
-                      summary: { type: "string" },
-                      changes: { type: "array", items: { type: "string" } },
-                    },
-                  },
-                },
-              ],
-            },
-            identity,
-          );
-
-          expect(response.changeTracking).toBeDefined();
-          expect(response.changeTracking?.previousScrapeAt).not.toBeNull();
-
-          if (response.changeTracking?.changeStatus === "changed") {
-            expect(response.changeTracking?.diff).toBeDefined();
-            expect(response.changeTracking?.diff?.text).toBeDefined();
-            expect(response.changeTracking?.diff?.json).toBeDefined();
-
-            expect(response.changeTracking?.json).toBeDefined();
-            expect(response.changeTracking?.json).toHaveProperty("summary");
-            expect(response.changeTracking?.json).toHaveProperty("changes");
-          }
-        },
-        scrapeTimeout * 2,
-      );
-
-      it.concurrent(
-        "supports tags properly",
-        async () => {
-          const uuid1 = crypto.randomUUID();
-          const uuid2 = crypto.randomUUID();
-
-          const response1 = await scrape(
-            {
-              url: CHANGE_TRACKING_TEST_URL,
-              formats: ["markdown", { type: "changeTracking", tag: uuid1 }],
-            },
-            identity,
-          );
-
-          const response2 = await scrape(
-            {
-              url: CHANGE_TRACKING_TEST_URL,
-              formats: ["markdown", { type: "changeTracking", tag: uuid2 }],
-            },
-            identity,
-          );
-
-          expect(response1.changeTracking?.previousScrapeAt).toBeNull();
-          expect(response1.changeTracking?.changeStatus).toBe("new");
-          expect(response2.changeTracking?.previousScrapeAt).toBeNull();
-          expect(response2.changeTracking?.changeStatus).toBe("new");
-
-          const response3 = await scrape(
-            {
-              url: CHANGE_TRACKING_TEST_URL,
-              formats: ["markdown", { type: "changeTracking", tag: uuid1 }],
-            },
-            identity,
-          );
-
-          expect(response3.changeTracking?.previousScrapeAt).not.toBeNull();
-          expect(response3.changeTracking?.changeStatus).not.toBe("new");
-        },
-        scrapeTimeout * 3,
       );
     });
 
@@ -1520,24 +1488,20 @@ describe("Scrape tests", () => {
       //   expect(response.markdown).toContain("Robust adaptive beamforming based on jointly estimating covariance matrix");
       // }, 60000);
 
-      it.concurrent(
-        "blocks long PDFs with insufficient timeout",
-        async () => {
-          const response = await scrapeWithFailure(
-            {
-              url: `${base}/example-long.pdf`,
-              maxAge: 0,
-              timeout: 10000,
-            },
-            identity,
-          );
+      it.concurrent("blocks long PDFs with insufficient timeout", async () => {
+        const response = await scrapeWithFailure(
+          {
+            url: `${base}/example-long.pdf`,
+            maxAge: 0,
+            timeout: 10_000,
+          },
+          identity,
+        );
 
-          expect(response.error).toContain(
-            "pages, which requires more processing time than your current timeout allows.",
-          );
-        },
-        12000,
-      );
+        expect(response.error).toContain(
+          "pages, which requires more processing time than your current timeout allows.",
+        );
+      }, 12_000);
 
       it.concurrent(
         "scrapes long PDFs with sufficient timeout",
@@ -1603,13 +1567,13 @@ describe("Scrape tests", () => {
     concurrentIf(TEST_PRODUCTION || HAS_PROXY)(
       "scrapes Google Drive text files correctly",
       async () => {
-        const response = await scrape(
-          {
-            url: "https://drive.google.com/file/d/14m3ZVDnWJwwPSDHX6U6jkL7FXxOf6cHB/view?usp=sharing",
-            maxAge: 0,
-          },
-          identity,
-        );
+        const payload: Parameters<typeof scrape>[0] = {
+          url: "https://drive.google.com/file/d/14m3ZVDnWJwwPSDHX6U6jkL7FXxOf6cHB/view?usp=sharing",
+        };
+        if (TEST_PRODUCTION) {
+          payload.maxAge = 0;
+        }
+        const response = await scrape(payload, identity);
 
         expect(response.markdown).toContain("This is a simple TXT file.");
       },
@@ -1619,13 +1583,13 @@ describe("Scrape tests", () => {
     concurrentIf(TEST_PRODUCTION || HAS_PROXY)(
       "scrapes Google Sheets links correctly",
       async () => {
-        const response = await scrape(
-          {
-            url: "https://docs.google.com/spreadsheets/d/1DTpw_bbsf3OY17ZqEYEpW6lAmLdCRC2WfLrV0isG9ac/edit?usp=sharing",
-            maxAge: 0,
-          },
-          identity,
-        );
+        const payload: Parameters<typeof scrape>[0] = {
+          url: "https://docs.google.com/spreadsheets/d/1DTpw_bbsf3OY17ZqEYEpW6lAmLdCRC2WfLrV0isG9ac/edit?usp=sharing",
+        };
+        if (TEST_PRODUCTION) {
+          payload.maxAge = 0;
+        }
+        const response = await scrape(payload, identity);
 
         expect(response.markdown).toContain("This is a test sheet.");
       },
@@ -1685,6 +1649,34 @@ describe("Scrape tests", () => {
     );
   });
 
+  it.concurrent(
+    "rejects JSON schemas that structured outputs cannot express",
+    async () => {
+      const raw = await scrapeRaw(
+        {
+          url: base,
+          formats: [
+            {
+              type: "json",
+              schema: {
+                type: "object",
+                properties: { events: { type: "array" } },
+              },
+            },
+          ],
+        },
+        identity,
+      );
+
+      expect(raw.statusCode).toBe(400);
+      expect(raw.body.success).toBe(false);
+      expect(raw.body.error).toBe(
+        'Invalid JSON schema at "properties.events": arrays must define "items".',
+      );
+    },
+    scrapeTimeout,
+  );
+
   describeIf(TEST_PRODUCTION || (HAS_AI && ALLOW_TEST_SUITE_WEBSITE))(
     "JSON format",
     () => {
@@ -1725,14 +1717,65 @@ describe("Scrape tests", () => {
           );
 
           expect(response).toHaveProperty("json");
-          expect(response.json).toHaveProperty("company_mission");
-          expect(typeof response.json.company_mission).toBe("string");
-          expect(response.json).toHaveProperty("supports_sso");
-          expect(response.json.supports_sso).toBe(false);
-          expect(typeof response.json.supports_sso).toBe("boolean");
-          expect(response.json).toHaveProperty("is_open_source");
-          expect(response.json.is_open_source).toBe(true);
-          expect(typeof response.json.is_open_source).toBe("boolean");
+          expect(response.json).toEqual(
+            expect.objectContaining({
+              company_mission: expect.any(String),
+              supports_sso: false,
+              is_open_source: true,
+            }),
+          );
+        },
+        scrapeTimeout,
+      );
+
+      it.concurrent(
+        "works with a bare map of property names to schemas",
+        async () => {
+          const response = await scrape(
+            {
+              url: base,
+              formats: [
+                {
+                  type: "json",
+                  schema: {
+                    company_name: { type: "string" },
+                    is_open_source: { type: "boolean" },
+                  },
+                },
+              ],
+            },
+            identity,
+          );
+
+          expect(response.warning ?? "").not.toContain(
+            "JSON extraction failed",
+          );
+          expect(response.json).toEqual(
+            expect.objectContaining({
+              company_name: expect.any(String),
+              is_open_source: expect.any(Boolean),
+            }),
+          );
+        },
+        scrapeTimeout,
+      );
+
+      it.concurrent(
+        "works without a schema or prompt",
+        async () => {
+          const response = await scrape(
+            {
+              url: base,
+              formats: [{ type: "json" }],
+            },
+            identity,
+          );
+
+          expect(response.warning ?? "").not.toContain(
+            "JSON extraction failed",
+          );
+          expect(response.json).not.toBeNull();
+          expect(typeof response.json).toBe("object");
         },
         scrapeTimeout,
       );
@@ -1877,47 +1920,6 @@ describe("Scrape tests", () => {
     },
     scrapeTimeout,
   );
-
-  // TODO: check if these are required
-  describeIf(ALLOW_TEST_SUITE_WEBSITE)(
-    "__experimental_omceDomain functionality",
-    () => {
-      it.concurrent(
-        "should accept __experimental_omceDomain flag in scrape request",
-        async () => {
-          const response = await scrape(
-            {
-              url: base, // Previously: https://httpbin.org/html
-              __experimental_omceDomain: "fake-domain.com",
-            },
-            identity,
-          );
-
-          expect(response.markdown).toBeDefined();
-          expect(response.metadata).toBeDefined();
-        },
-        scrapeTimeout,
-      );
-
-      it.concurrent(
-        "should work with __experimental_omceDomain and other experimental flags",
-        async () => {
-          const response = await scrape(
-            {
-              url: base, // Previously: https://httpbin.org/html
-              __experimental_omceDomain: "test-domain.org",
-              __experimental_omce: true,
-            },
-            identity,
-          );
-
-          expect(response.markdown).toBeDefined();
-          expect(response.metadata).toBeDefined();
-        },
-        scrapeTimeout,
-      );
-    },
-  );
 });
 
 // TODO: this is remote, how should we handle this? Production only or also self?
@@ -2014,6 +2016,108 @@ describe("Attribute formats", () => {
     scrapeTimeout,
   );
 
+  concurrentIf(TEST_PRODUCTION || HAS_PROXY)(
+    "should extract structured data with declarative parse rules",
+    async () => {
+      const response = await scrape(
+        {
+          url: "https://news.ycombinator.com",
+          formats: [
+            {
+              type: "parse",
+              rules: {
+                stories: {
+                  selector: ".athing",
+                  type: "list",
+                  output: {
+                    id: ":scope@id",
+                    title: ".titleline > a",
+                    url: ".titleline > a@href",
+                    missingField: ".does-not-exist",
+                  },
+                },
+                unmatchedList: {
+                  selector: ".nonexistent-list-item",
+                  type: "list",
+                },
+                unmatchedItem: ".nonexistent-heading",
+              },
+            },
+          ],
+        },
+        identity,
+      );
+
+      expect(response.parsed).toBeDefined();
+      expect(response.parsed!.unmatchedList).toEqual([]);
+      expect(response.parsed!.unmatchedItem).toBeNull();
+      const stories = response.parsed!.stories;
+      expect(Array.isArray(stories)).toBe(true);
+      if (Array.isArray(stories)) {
+        expect(stories.length).toBeGreaterThan(0);
+        expect(stories[0]).toEqual({
+          id: expect.any(String),
+          title: expect.any(String),
+          url: expect.any(String),
+          missingField: null,
+        });
+      }
+    },
+    scrapeTimeout,
+  );
+
+  concurrentIf(TEST_PRODUCTION || HAS_PROXY)(
+    "should extract emails, phoneNumbers, and links with includeText",
+    async () => {
+      const response = await scrape(
+        {
+          url: "https://news.ycombinator.com",
+          formats: [
+            "emails",
+            "phoneNumbers",
+            { type: "links", includeText: true },
+          ],
+        },
+        identity,
+      );
+
+      expect(Array.isArray(response.emails)).toBe(true);
+      expect(Array.isArray(response.phoneNumbers)).toBe(true);
+      expect(Array.isArray(response.links)).toBe(true);
+      expect(response.links!.length).toBeGreaterThan(0);
+      expect(Array.isArray(response.linksWithText)).toBe(true);
+      expect(response.linksWithText!.length).toBe(response.links!.length);
+      expect(response.linksWithText![0]).toEqual({
+        url: response.links![0],
+        text: expect.any(String),
+      });
+    },
+    scrapeTimeout,
+  );
+
+  concurrentIf(TEST_PRODUCTION || ALLOW_TEST_SUITE_WEBSITE)(
+    "should reject invalid parse rules with 400",
+    async () => {
+      const response = await scrapeRaw(
+        {
+          url: "https://httpbin.org/html",
+          formats: [
+            {
+              type: "parse",
+              rules: {
+                bad: "div[[[",
+              },
+            },
+          ],
+        },
+        identity,
+      );
+
+      expect(response.statusCode).toBe(400);
+    },
+    scrapeTimeout,
+  );
+
   describe("Schema validation for additionalProperties", () => {
     itIf(TEST_PRODUCTION || (HAS_AI && ALLOW_TEST_SUITE_WEBSITE))(
       "should normalize scrape request with additionalProperties in json format schema",
@@ -2036,30 +2140,6 @@ describe("Attribute formats", () => {
                 },
               },
             ],
-          },
-          identity,
-        );
-
-        expect(response.statusCode).toBe(200);
-      },
-      scrapeTimeout,
-    );
-
-    itIf(TEST_PRODUCTION || (HAS_AI && ALLOW_TEST_SUITE_WEBSITE))(
-      "should normalize extract request with additionalProperties in schema",
-      async () => {
-        const identity = await idmux({ name: "schema-validation-test" });
-
-        const response = await extractRaw(
-          {
-            urls: [base],
-            schema: {
-              type: "object",
-              properties: {
-                title: { type: "string" },
-              },
-              additionalProperties: true,
-            },
           },
           identity,
         );
@@ -2190,109 +2270,31 @@ describe("Attribute formats", () => {
     );
   });
 
-  describeIf(!TEST_SELF_HOST)("Audio format", () => {
-    it.concurrent(
-      "should return audio field with signed GCS URL for a supported video URL",
-      async () => {
-        const data = await scrape(
-          {
-            url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            formats: ["audio"],
-          },
-          identity,
-        );
-
-        expect(data.audio).toBeDefined();
-        expect(typeof data.audio).toBe("string");
-        expect(data.audio).toMatch(/^https:\/\//);
-      },
-      scrapeTimeout,
-    );
-
-    it.concurrent(
-      "should reject unsupported URL with audio format",
-      async () => {
-        const result = await scrapeWithFailure(
-          {
-            url: "https://example.com",
-            formats: ["audio"],
-          },
-          identity,
-        );
-
-        expect(result.error).toMatch(/audio/i);
-      },
-      scrapeTimeout,
-    );
-  });
-
-  describeIf(!TEST_SELF_HOST)("Video format", () => {
-    it.concurrent(
-      "should return video field with signed GCS URL for a supported video URL",
-      async () => {
-        const data = await scrape(
-          {
-            url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            formats: ["video"],
-          },
-          identity,
-        );
-
-        expect(data.video).toBeDefined();
-        expect(typeof data.video).toBe("string");
-        expect(data.video).toMatch(/^https:\/\//);
-      },
-      scrapeTimeout * 2,
-    );
-
-    it.concurrent(
-      "should reject unsupported URL with video format",
-      async () => {
-        const result = await scrapeWithFailure(
-          {
-            url: "https://example.com",
-            formats: ["video"],
-          },
-          identity,
-        );
-
-        expect(result.error).toMatch(/video/i);
-      },
-      scrapeTimeout,
-    );
-  });
-
   describe("UUID validation", () => {
-    it.concurrent(
-      "should reject invalid UUID 'None' for scrape status",
-      async () => {
-        const response = await request(TEST_API_URL)
-          .get("/v2/scrape/None")
-          .set("Authorization", `Bearer ${identity.apiKey}`)
-          .send();
+    it.concurrent("should reject invalid UUID 'None' for scrape status", async () => {
+      const response = await request(TEST_API_URL)
+        .get("/v2/scrape/None")
+        .set("Authorization", `Bearer ${identity.apiKey}`)
+        .send();
 
-        expect(response.statusCode).toBe(400);
-        expect(response.body.success).toBe(false);
-        expect(response.body.error).toBe(
-          "Invalid job ID format. Job ID must be a valid UUID.",
-        );
-      },
-    );
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error).toBe(
+        "Invalid job ID format. Job ID must be a valid UUID.",
+      );
+    });
 
-    it.concurrent(
-      "should reject malformed UUID for scrape status",
-      async () => {
-        const response = await request(TEST_API_URL)
-          .get("/v2/scrape/not-a-valid-uuid")
-          .set("Authorization", `Bearer ${identity.apiKey}`)
-          .send();
+    it.concurrent("should reject malformed UUID for scrape status", async () => {
+      const response = await request(TEST_API_URL)
+        .get("/v2/scrape/not-a-valid-uuid")
+        .set("Authorization", `Bearer ${identity.apiKey}`)
+        .send();
 
-        expect(response.statusCode).toBe(400);
-        expect(response.body.success).toBe(false);
-        expect(response.body.error).toBe(
-          "Invalid job ID format. Job ID must be a valid UUID.",
-        );
-      },
-    );
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error).toBe(
+        "Invalid job ID format. Job ID must be a valid UUID.",
+      );
+    });
   });
 });

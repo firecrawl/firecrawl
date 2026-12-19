@@ -24,11 +24,13 @@
   ],
   "napi": {
     "binaryName": "firecrawl-rs",
+    "dtsHeaderFile": "core-types.d.ts",
     "targets": [
       "x86_64-pc-windows-msvc",
       "x86_64-apple-darwin",
       "x86_64-unknown-linux-gnu",
-      "aarch64-apple-darwin"
+      "aarch64-apple-darwin",
+      "aarch64-unknown-linux-gnu"
     ]
   },
   "engines": {
@@ -46,19 +48,20 @@
     "format:prettier": "prettier . -w",
     "format:toml": "taplo format",
     "format:rs": "cargo fmt",
+    "ts-bindings": "cargo run --locked -p firecrawl-core --features types --example ts_bindings",
     "lint": "oxlint .",
     "prepublishOnly": "napi prepublish -t npm",
     "version": "napi version",
     "install": "pnpm build"
   },
   "devDependencies": {
-    "@emnapi/runtime": "^1.5.0",
-    "@napi-rs/cli": "^3.7.3",
+    "@emnapi/runtime": "^1.11.3",
+    "@napi-rs/cli": "^3.12.0",
     "@taplo/cli": "^0.7.0",
     "npm-run-all2": "^8.0.4",
-    "oxlint": "^1.14.0",
-    "prettier": "^3.6.2",
-    "typescript": "^5.9.2"
+    "oxlint": "^1.98.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
   },
   "prettier": {
     "printWidth": 120,

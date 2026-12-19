@@ -3,7 +3,8 @@ Search functionality for Firecrawl v2 API.
 """
 
 from typing import Dict, Any, Union, List, TypeVar, Type
-from ..types import SearchRequest, SearchData, Document, SearchResultWeb, SearchResultNews, SearchResultImages
+from ..types import SearchRequest, SearchData, SearchAdditionalResult, Document, SearchResultWeb, SearchResultNews, SearchResultImages, DiscoveredTool, SkillCard
+from ..utils.agent_hints import agent_hint_metadata
 from ..utils.normalize import normalize_document_input, _map_search_result_keys
 from ..utils import HttpClient, handle_response_error, validate_scrape_options, prepare_scrape_options
 
@@ -35,19 +36,26 @@ def search(
         if not response_data.get("success"):
             handle_response_error(response, "search")
         data = response_data.get("data", {}) or {}
-        out = SearchData()
+        out = SearchData(warning=response_data.get("warning"), **agent_hint_metadata(response_data))
         if "web" in data:
             out.web = _transform_array(data["web"], SearchResultWeb)
         if "news" in data:
             out.news = _transform_array(data["news"], SearchResultNews)
         if "images" in data:
             out.images = _transform_array(data["images"], SearchResultImages)
+        if "tools" in data:
+            out.tools = [DiscoveredTool(**item) for item in data["tools"]]
+        if "skills" in data:
+            out.skills = [SkillCard(**item) for item in data["skills"]]
+        if "additionalResults" in data:
+            out.additional_results = [
+                SearchAdditionalResult(**item) for item in data["additionalResults"]
+            ]
         return out
     except Exception as err:
-        # If the error is an HTTP error from requests, handle it
-        # (simulate isAxiosError by checking for requests' HTTPError or Response)
-        if hasattr(err, "response"):
-            handle_response_error(getattr(err, "response"), "search")
+        response = getattr(err, "response", None)
+        if response is not None:
+            handle_response_error(response, "search")
         raise err
 
 def _transform_array(arr: List[Any], result_type: Type[T]) -> List[Union[T, 'Document']]:
@@ -65,6 +73,10 @@ def _transform_array(arr: List[Any], result_type: Type[T]) -> List[Union[T, 'Doc
                 "html" in item or
                 "rawHtml" in item or
                 "links" in item or
+                "linksWithText" in item or
+                "emails" in item or
+                "phoneNumbers" in item or
+                "parsed" in item or
                 "screenshot" in item or
                 "changeTracking" in item or
                 "summary" in item or
@@ -122,7 +134,13 @@ def _validate_search_request(request: SearchRequest) -> SearchRequest:
     
     # Validate sources (if provided)
     if request.sources is not None:
-        valid_sources = {"web", "news", "images"}
+        valid_sources = {
+            "web",
+            "news",
+            "images",
+            "alexandria",
+            "skills",
+        }
         for source in request.sources:
             if isinstance(source, str):
                 if source not in valid_sources:
@@ -133,7 +151,7 @@ def _validate_search_request(request: SearchRequest) -> SearchRequest:
     
     # Validate categories (if provided)
     if request.categories is not None:
-        valid_categories = {"github", "research", "pdf", "developer"}
+        valid_categories = {"github", "research", "pdf", "developer", "gov"}
         for category in request.categories:
             if isinstance(category, str):
                 if category not in valid_categories:
@@ -160,6 +178,23 @@ def _validate_search_request(request: SearchRequest) -> SearchRequest:
     # Validate scrape_options (if provided)
     if request.scrape_options is not None:
         validate_scrape_options(request.scrape_options)
+        raw_formats = request.scrape_options.formats
+        format_items = (
+            raw_formats.formats
+            if hasattr(raw_formats, "formats")
+            else raw_formats
+        )
+        if isinstance(format_items, list):
+            for fmt in format_items:
+                fmt_type = (
+                    fmt
+                    if isinstance(fmt, str)
+                    else fmt.get("type")
+                    if isinstance(fmt, dict)
+                    else getattr(fmt, "type", None)
+                )
+                if fmt_type == "network":
+                    raise ValueError("The network format is not supported for search")
     
     return request
 

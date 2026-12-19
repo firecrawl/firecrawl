@@ -182,8 +182,39 @@ class ClientTest < Minitest::Test
     assert_equal "<h1>Test</h1>", doc.html
   end
 
+  def test_scrape_sends_video_format_max_resolution
+    stub = stub_request(:post, "#{BASE_URL}/v2/scrape")
+      .with { |req| JSON.parse(req.body)["formats"] == [{ "type" => "video", "maxResolution" => "480p" }, { "type" => "video" }] }
+      .to_return(status: 200, body: JSON.generate(data: { video: "https://storage.example/video.mp4" }), headers: { "Content-Type" => "application/json" })
+
+    options = Firecrawl::Models::ScrapeOptions.new(formats: [
+      Firecrawl::Models::VideoFormat.new(max_resolution: "480p"),
+      Firecrawl::Models::VideoFormat.new,
+    ])
+    @client.scrape("https://www.youtube.com/watch?v=abc", options)
+    assert_requested stub
+  end
+
+  def test_video_format_rejects_unknown_max_resolution
+    assert_raises(ArgumentError) { Firecrawl::Models::VideoFormat.new(max_resolution: "500p") }
+  end
+
   def test_scrape_raises_on_nil_url
     assert_raises(ArgumentError) { @client.scrape(nil) }
+  end
+
+  def test_scrape_raises_on_success_false
+    stub_request(:post, "#{BASE_URL}/v2/scrape")
+      .to_return(
+        status: 200,
+        body: JSON.generate(success: false, code: "SCRAPE_DNS_RESOLUTION_ERROR", error: "DNS resolution failed for hostname \"nonexistent.example\"."),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    error = assert_raises(Firecrawl::FirecrawlError) { @client.scrape("https://nonexistent.example") }
+    assert_equal 200, error.status_code
+    assert_equal "SCRAPE_DNS_RESOLUTION_ERROR", error.error_code
+    assert_equal "DNS resolution failed for hostname \"nonexistent.example\".", error.message
   end
 
   def test_scrape_with_product_format
@@ -257,8 +288,51 @@ class ClientTest < Minitest::Test
     assert_nil bare.price
     assert_nil bare.sale
     refute_nil bare.availability
-    assert_equal false, bare.availability.in_stock
+    assert_nil bare.availability.in_stock
     assert_empty bare.images
+  end
+
+  def test_product_availability_in_stock_keeps_unknown_as_nil
+    {
+      { inStock: true, text: "In stock" } => true,
+      { inStock: false, text: "Sold out" } => false,
+      { inStock: nil } => nil,
+      { text: "Call for availability" } => nil,
+    }.each do |availability, expected|
+      profile = Firecrawl::Models::ProductProfile.new(
+        JSON.parse(JSON.generate(title: "Widget", url: "https://example.com/w", variants: [{ title: "Default", availability: availability }]))
+      )
+      actual = profile.variants.first.availability.in_stock
+      if expected.nil?
+        assert_nil actual, "inStock #{availability.inspect}"
+      else
+        assert_equal expected, actual, "inStock #{availability.inspect}"
+      end
+    end
+  end
+
+  def test_product_variant_identifiers
+    fixture = {
+      "sku" => "SKU-1",
+      "gtin" => "00012345678905",
+      "mpn" => "MPN-1",
+      "condition" => "refurbished",
+      "availability" => { "inStock" => nil },
+    }
+    variant = Firecrawl::Models::ProductProfile::Variant.new(JSON.parse(JSON.generate(fixture)))
+    assert_equal "SKU-1", variant.sku
+    assert_equal "00012345678905", variant.gtin
+    assert_equal "MPN-1", variant.mpn
+    assert_equal "refurbished", variant.condition
+    assert_nil variant.availability.in_stock
+
+    bare = Firecrawl::Models::ProductProfile::Variant.new({ "availability" => { "inStock" => true } })
+    assert_nil bare.gtin
+    assert_nil bare.mpn
+    assert_nil bare.condition
+
+    unknown = Firecrawl::Models::ProductProfile::Variant.new({ "condition" => "open-box" })
+    assert_equal "open-box", unknown.condition
   end
 
   def test_scrape_without_product_format_leaves_product_nil
@@ -494,6 +568,30 @@ class ClientTest < Minitest::Test
     assert_equal "batch-123", response.id
   end
 
+  def test_start_calls_send_sdk_origin
+    origin = "ruby-sdk@#{Firecrawl::VERSION}"
+    stub_request(:post, "#{BASE_URL}/v2/crawl")
+      .with(body: hash_including("origin" => origin))
+      .to_return(status: 200, body: JSON.generate(id: "crawl-origin"), headers: { "Content-Type" => "application/json" })
+    stub_request(:post, "#{BASE_URL}/v2/batch/scrape")
+      .with(body: hash_including("origin" => origin, "formats" => ["markdown"]))
+      .to_return(status: 200, body: JSON.generate(id: "batch-origin"), headers: { "Content-Type" => "application/json" })
+    stub_request(:post, "#{BASE_URL}/v2/map")
+      .with(body: hash_including("origin" => origin))
+      .to_return(status: 200, body: JSON.generate(data: { links: [] }), headers: { "Content-Type" => "application/json" })
+    stub_request(:post, "#{BASE_URL}/v2/search")
+      .with(body: hash_including("origin" => origin))
+      .to_return(status: 200, body: JSON.generate(data: { web: [] }), headers: { "Content-Type" => "application/json" })
+
+    batch_options = Firecrawl::Models::BatchScrapeOptions.new(
+      options: Firecrawl::Models::ScrapeOptions.new(formats: ["markdown"])
+    )
+    assert_equal "crawl-origin", @client.start_crawl("https://example.com").id
+    assert_equal "batch-origin", @client.start_batch_scrape(["https://a.com"], batch_options).id
+    assert_empty @client.map("https://example.com").links
+    @client.search("widgets")
+  end
+
   def test_batch_scrape_with_idempotency_key
     stub_request(:post, "#{BASE_URL}/v2/batch/scrape")
       .with(headers: { "x-idempotency-key" => "my-key" })
@@ -590,6 +688,127 @@ class ClientTest < Minitest::Test
     options = Firecrawl::Models::SearchOptions.new(limit: 5, location: "US")
     result = @client.search("test query", options)
     assert_equal 0, result.web.size
+  end
+
+  def test_search_with_country
+    stub_request(:post, "#{BASE_URL}/v2/search")
+      .with { |req| body = JSON.parse(req.body); body["country"] == "de" }
+      .to_return(
+        status: 200,
+        body: JSON.generate(data: { web: [], news: [], images: [] }),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    options = Firecrawl::Models::SearchOptions.new(limit: 5, country: "de")
+    result = @client.search("test query", options)
+    assert_equal 0, result.web.size
+  end
+
+  def test_search_omits_country_when_unset
+    stub_request(:post, "#{BASE_URL}/v2/search")
+      .with { |req| body = JSON.parse(req.body); !body.key?("country") }
+      .to_return(
+        status: 200,
+        body: JSON.generate(data: { web: [], news: [], images: [] }),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    options = Firecrawl::Models::SearchOptions.new(limit: 5)
+    result = @client.search("test query", options)
+    assert_equal 0, result.web.size
+  end
+
+  # ================================================================
+  # DEVELOPER SEARCH
+  # ================================================================
+
+  def test_developer_search_posts_query_and_options
+    origin = "ruby-sdk@#{Firecrawl::VERSION}"
+    stub = stub_request(:post, "#{BASE_URL}/v2/search/developer")
+      .with(body: {
+        "query" => "retry backoff", "k" => 5, "types" => ["issue"], "repos" => ["square/okhttp"],
+        "min_stars" => 100, "archived" => false, "origin" => origin
+      })
+      .to_return(
+        status: 200,
+        body: JSON.generate(
+          success: true,
+          partial: false,
+          results: [
+            {
+              id: "r1", url: "https://github.com/square/okhttp/issues/1", title: "retry",
+              passages: [{ text: "use backoff", citation_url: "https://github.com/square/okhttp/issues/1#c1" }],
+              license: { state: "licensed", spdx_id: "Apache-2.0" }
+            },
+            { id: "r2", url: "https://github.com/square/okhttp", passages: [], license: "Apache-2.0" }
+          ],
+          repos: [{ repo: "square/okhttp", indexed: true, types: { issue: true, pullRequest: true, readme: false } }]
+        ),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    options = Firecrawl::Models::DeveloperSearchOptions.new(
+      k: 5, types: ["issue"], repos: ["square/okhttp"], min_stars: 100, archived: false
+    )
+    response = @client.developer_search("retry backoff", options)
+
+    assert_requested stub
+    assert_instance_of Firecrawl::Models::DeveloperSearchResponse, response
+    assert response.success
+    refute response.partial
+    assert_equal 2, response.results.size
+    assert_equal "https://github.com/square/okhttp/issues/1#c1", response.results[0].passages[0].citation_url
+    assert_equal "Apache-2.0", response.results[0].license["spdx_id"]
+    assert_equal "Apache-2.0", response.results[1].license
+    assert_nil response.results[1].title
+    assert response.repos[0].indexed?
+    assert response.repos[0].types["pullRequest"]
+    assert_nil response.sources
+  end
+
+  def test_developer_search_without_options_sends_only_query_and_origin
+    stub = stub_request(:post, "#{BASE_URL}/v2/search/developer")
+      .with(body: { "query" => "okhttp interceptor", "origin" => "ruby-sdk@#{Firecrawl::VERSION}" })
+      .to_return(
+        status: 200,
+        body: JSON.generate(success: true, partial: true, results: []),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    response = @client.developer_search("okhttp interceptor")
+
+    assert_requested stub
+    assert response.partial
+    assert_empty response.results
+  end
+
+  def test_developer_search_options_reject_unknown_keys
+    error = assert_raises(ArgumentError) { Firecrawl::Models::DeveloperSearchOptions.new(min_star: 5) }
+    assert_includes error.message, "min_star"
+  end
+
+  def test_developer_search_rejects_blank_query
+    assert_raises(ArgumentError) { @client.developer_search(nil) }
+    assert_raises(ArgumentError) { @client.developer_search("") }
+    assert_raises(ArgumentError) { @client.developer_search("   ") }
+    assert_not_requested :post, "#{BASE_URL}/v2/search/developer"
+  end
+
+  def test_lookup_protein_sends_protein_organism_and_origin_as_query
+    origin = "ruby-sdk@#{Firecrawl::VERSION}"
+    found = { status: 200, body: JSON.generate(success: true, match: "found"), headers: { "Content-Type" => "application/json" } }
+    with_organism = stub_request(:get, "#{BASE_URL}/v2/search/research/proteins")
+      .with(query: { "protein" => "TP53", "organism" => "human", "origin" => origin })
+      .to_return(found)
+    without_organism = stub_request(:get, "#{BASE_URL}/v2/search/research/proteins")
+      .with(query: { "protein" => "P04637", "origin" => origin })
+      .to_return(found)
+
+    @client.lookup_protein("TP53", organism: "human")
+    @client.lookup_protein("P04637")
+
+    assert_requested with_organism
+    assert_requested without_organism
   end
 
   # ================================================================
@@ -774,6 +993,297 @@ class ClientTest < Minitest::Test
     assert_equal "https://api.firecrawl.dev/v2/agent?before=1756600000000", response.next
   end
 
+  def test_start_agent_with_exchange_thread_and_mode
+    thread_id = "0199bbbb-0000-7000-8000-000000000000"
+    approval_id = "0199aaaa-0000-7000-8000-000000000000"
+    body = nil
+    stub_request(:post, "#{BASE_URL}/v2/agent")
+      .with { |req| body = JSON.parse(req.body) }
+      .to_return(
+        status: 200,
+        body: JSON.generate(success: true, id: "agent-turn-2", threadId: thread_id, threadTurn: 2),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    options = Firecrawl::Models::AgentOptions.new(
+      prompt: "Go ahead",
+      thread_id: thread_id,
+      mode: "chat",
+      exchange: Firecrawl::Models::AgentExchangeOptions.new(
+        enabled: true,
+        toolkits: ["apollo", "clearbit"],
+        max_calls: 4,
+        require_approval: true,
+        approve: Firecrawl::Models::AgentExchangeOptions::Approve.new(
+          approval_id: approval_id,
+          call_ids: ["call-1"],
+          always: false
+        ),
+        on_terms_required: "ask"
+      )
+    )
+    response = @client.start_agent(options)
+
+    assert_equal(
+      {
+        "prompt" => "Go ahead",
+        "threadId" => thread_id,
+        "mode" => "chat",
+        "exchange" => {
+          "enabled" => true,
+          "toolkits" => ["apollo", "clearbit"],
+          "maxCalls" => 4,
+          "requireApproval" => true,
+          "approve" => { "approvalId" => approval_id, "callIds" => ["call-1"], "always" => false },
+          "onTermsRequired" => "ask",
+        },
+      },
+      body
+    )
+    assert_equal "agent-turn-2", response.id
+    assert_equal thread_id, response.thread_id
+    assert_equal 2, response.thread_turn
+  end
+
+  def test_agent_with_exchange_decline
+    approval_id = "0199aaaa-0000-7000-8000-000000000000"
+    body = nil
+    stub_request(:post, "#{BASE_URL}/v2/agent")
+      .with { |req| body = JSON.parse(req.body) }
+      .to_return(
+        status: 200,
+        body: JSON.generate(success: true, id: "agent-decline"),
+        headers: { "Content-Type" => "application/json" }
+      )
+    stub_request(:get, "#{BASE_URL}/v2/agent/agent-decline")
+      .to_return(
+        status: 200,
+        body: JSON.generate(status: "completed", mode: "chat", message: "Skipped the paid lookup."),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    options = Firecrawl::Models::AgentOptions.new(
+      prompt: "No thanks",
+      thread_id: "0199bbbb-0000-7000-8000-000000000000",
+      mode: "chat",
+      exchange: Firecrawl::Models::AgentExchangeOptions.new(
+        decline: Firecrawl::Models::AgentExchangeOptions::Decline.new(approval_id: approval_id)
+      )
+    )
+    status = @client.agent(options, poll_interval: 0, timeout: 10)
+
+    assert_equal({ "decline" => { "approvalId" => approval_id } }, body["exchange"])
+    assert_equal "chat", status.mode
+    assert_equal "Skipped the paid lookup.", status.message
+  end
+
+  def test_start_agent_omits_unset_thread_and_exchange_fields
+    body = nil
+    stub_request(:post, "#{BASE_URL}/v2/agent")
+      .with { |req| body = JSON.parse(req.body) }
+      .to_return(
+        status: 200,
+        body: JSON.generate(success: true, id: "agent-plain"),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    response = @client.start_agent(Firecrawl::Models::AgentOptions.new(prompt: "Find pricing info"))
+
+    assert_equal({ "prompt" => "Find pricing info" }, body)
+    assert_nil response.thread_id
+    assert_nil response.thread_turn
+    assert_equal({ "enabled" => true }, Firecrawl::Models::AgentExchangeOptions.new(enabled: true).to_h)
+    assert_equal(
+      { "approvalId" => "a-1" },
+      Firecrawl::Models::AgentExchangeOptions::Approve.new(approval_id: "a-1").to_h
+    )
+  end
+
+  def test_get_agent_status_with_exchange_and_pending_calls_approval
+    approval_id = "0199aaaa-0000-7000-8000-000000000000"
+    stub_request(:get, "#{BASE_URL}/v2/agent/agent-calls")
+      .to_return(
+        status: 200,
+        body: JSON.generate(
+          success: true,
+          status: "completed",
+          expiresAt: "2026-09-02T00:00:00.000Z",
+          threadId: "0199bbbb-0000-7000-8000-000000000000",
+          threadTurn: 1,
+          mode: "chat",
+          message: "Apollo can verify these emails for about 3 credits.",
+          suggestions: [{ label: "Approve", prompt: "Go ahead" }],
+          unknownField: "ignored",
+          exchange: {
+            enabled: true,
+            toolkits: ["apollo"],
+            requireApproval: true,
+            onTermsRequired: "skip",
+            paidCalls: 0,
+            creditsUsed: nil,
+            skippedProviders: [
+              {
+                provider: "clearbit",
+                name: "Clearbit",
+                capability: "company/enrich",
+                adds: "company size",
+                reason: "terms_required",
+                version: "F-1.0.0",
+                termsUrl: "https://www.firecrawl.dev/app/alexandria/clearbit",
+              },
+            ],
+          },
+          pendingApproval: {
+            id: approval_id,
+            kind: "calls",
+            reason: "Apollo charges per lookup.",
+            calls: [
+              {
+                id: "call-1",
+                provider: "apollo",
+                capability: "people/match",
+                input: { domain: "example.com" },
+                more: [{ domain: "example.org" }],
+                creditsEstimate: 3,
+              },
+            ],
+            resolution: {
+              approved: true,
+              callIds: ["call-1"],
+              always: false,
+              byRunId: "agent-turn-2",
+            },
+          }
+        ),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    status = @client.get_agent_status("agent-calls")
+
+    assert_equal "0199bbbb-0000-7000-8000-000000000000", status.thread_id
+    assert_equal 1, status.thread_turn
+    assert_equal "chat", status.mode
+    assert_equal "Apollo can verify these emails for about 3 credits.", status.message
+
+    exchange = status.exchange
+    assert_instance_of Firecrawl::Models::AgentExchangeSummary, exchange
+    assert_equal true, exchange.enabled
+    assert_equal ["apollo"], exchange.toolkits
+    assert_equal true, exchange.require_approval
+    assert_equal "skip", exchange.on_terms_required
+    assert_equal 0, exchange.paid_calls
+    assert_nil exchange.credits_used
+    assert_nil exchange.requires_action
+    skipped = exchange.skipped_providers.first
+    assert_equal "clearbit", skipped.provider
+    assert_equal "terms_required", skipped.reason
+    assert_equal "F-1.0.0", skipped.version
+    assert_equal "https://www.firecrawl.dev/app/alexandria/clearbit", skipped.terms_url
+
+    pending = status.pending_approval
+    assert_instance_of Firecrawl::Models::AgentPendingApproval, pending
+    assert_equal approval_id, pending.id
+    assert_equal "calls", pending.kind
+    assert_equal "Apollo charges per lookup.", pending.reason
+    assert_nil pending.terms
+    assert_equal true, pending.resolution.approved
+    assert_equal ["call-1"], pending.resolution.call_ids
+    assert_equal false, pending.resolution.always
+    assert_equal "agent-turn-2", pending.resolution.by_run_id
+    call = pending.calls.first
+    assert_equal "call-1", call.id
+    assert_equal "apollo", call.provider
+    assert_equal "people/match", call.capability
+    assert_equal({ "domain" => "example.com" }, call.input)
+    assert_equal [{ "domain" => "example.org" }], call.more
+    assert_equal 3, call.credits_estimate
+  end
+
+  def test_get_agent_status_with_terms_required_action
+    approval_id = "0199aaaa-0000-7000-8000-000000000000"
+    stub_request(:get, "#{BASE_URL}/v2/agent/agent-terms")
+      .to_return(
+        status: 200,
+        body: JSON.generate(
+          success: true,
+          status: "completed",
+          expiresAt: "2026-09-02T00:00:00.000Z",
+          exchange: {
+            enabled: true,
+            onTermsRequired: "ask",
+            paidCalls: 0,
+            creditsUsed: nil,
+            skippedProviders: [
+              {
+                provider: "clearbit",
+                name: "Clearbit",
+                reason: "terms_required",
+                version: "F-1.0.0",
+                termsUrl: "https://www.firecrawl.dev/app/alexandria/clearbit",
+              },
+            ],
+            requiresAction: {
+              type: "accept_terms",
+              approvalId: approval_id,
+              providers: [
+                {
+                  provider: "clearbit",
+                  name: "Clearbit",
+                  version: "F-1.0.0",
+                  digest: nil,
+                  url: "https://www.firecrawl.dev/app/alexandria/clearbit",
+                  show: { provider: "firecrawl", capability: "terms/show", options: { provider: "clearbit" } },
+                  accept: {
+                    provider: "firecrawl",
+                    capability: "terms/accept",
+                    options: { provider: "clearbit", version: "F-1.0.0", digest: nil, confirmed: true },
+                  },
+                },
+              ],
+            },
+          },
+          pendingApproval: {
+            id: approval_id,
+            kind: "terms",
+            reason: "Clearbit could add company size.",
+            calls: [],
+            terms: [
+              {
+                provider: "clearbit",
+                name: "Clearbit",
+                version: "F-1.0.0",
+                digest: nil,
+                url: "https://www.firecrawl.dev/app/alexandria/clearbit",
+              },
+            ],
+            resolution: nil,
+          }
+        ),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    status = @client.get_agent_status("agent-terms")
+
+    action = status.exchange.requires_action
+    assert_equal "accept_terms", action.type
+    assert_equal approval_id, action.approval_id
+    provider = action.providers.first
+    assert_equal "clearbit", provider.provider
+    assert_equal "F-1.0.0", provider.version
+    assert_nil provider.digest
+    assert_equal "https://www.firecrawl.dev/app/alexandria/clearbit", provider.url
+    assert_equal "terms/show", provider.show["capability"]
+    assert_equal "terms/accept", provider.accept["capability"]
+    assert_equal true, provider.accept["options"]["confirmed"]
+
+    pending = status.pending_approval
+    assert_equal "terms", pending.kind
+    assert_equal [], pending.calls
+    assert_equal "clearbit", pending.terms.first.provider
+    assert_nil pending.terms.first.digest
+    assert_nil pending.resolution
+  end
+
   # ================================================================
   # USAGE & METRICS
   # ================================================================
@@ -804,6 +1314,86 @@ class ClientTest < Minitest::Test
     assert_instance_of Firecrawl::Models::CreditUsage, result
     assert_equal 500, result.remaining_credits
     assert_equal 1000, result.plan_credits
+  end
+
+  # ================================================================
+  # PARSE FORMATS
+  # ================================================================
+
+  def test_get_parse_formats
+    stub_request(:get, "#{BASE_URL}/v2/parse/formats")
+      .with(headers: { "Authorization" => "Bearer #{API_KEY}" })
+      .to_return(
+        status: 200,
+        body: JSON.generate(success: true, data: { formats: [
+          { format: "pdf", kind: "document", extensions: [".pdf"], mimeTypes: ["application/pdf"], available: true },
+          { format: "png", kind: "image", extensions: [".png"], mimeTypes: ["image/png"], available: false },
+        ] }),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    formats = @client.get_parse_formats
+
+    assert_requested :get, "#{BASE_URL}/v2/parse/formats", times: 1
+    assert_equal 2, formats.size
+    pdf, png = formats
+    assert_instance_of Firecrawl::Models::ParseFormat, pdf
+    assert_equal "pdf", pdf.format
+    assert_equal Firecrawl::Models::ParseFormat::KIND_DOCUMENT, pdf.kind
+    assert pdf.document?
+    refute pdf.image?
+    assert_equal [".pdf"], pdf.extensions
+    assert_equal ["application/pdf"], pdf.mime_types
+    assert_equal true, pdf.available
+    assert_equal "png", png.format
+    assert png.image?
+    assert_equal ["image/png"], png.mime_types
+    assert_equal false, png.available
+  end
+
+  def test_get_parse_formats_tolerates_unknown_kind_and_fields
+    stub_request(:get, "#{BASE_URL}/v2/parse/formats")
+      .to_return(
+        status: 200,
+        body: JSON.generate(success: true, data: { formats: [
+          { format: "mp4", kind: "video", extensions: [".mp4"], mimeTypes: ["video/mp4"], available: true, maxSizeMb: 50 },
+        ] }),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    format = @client.get_parse_formats.first
+    assert_equal "mp4", format.format
+    assert_equal "video", format.kind
+    refute format.document?
+    refute format.image?
+    assert_equal ["video/mp4"], format.mime_types
+    assert_equal true, format.available
+  end
+
+  def test_get_parse_formats_authentication_error
+    stub_request(:get, "#{BASE_URL}/v2/parse/formats")
+      .to_return(
+        status: 401,
+        body: JSON.generate(error: "Invalid API key"),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    error = assert_raises(Firecrawl::AuthenticationError) { @client.get_parse_formats }
+    assert_equal 401, error.status_code
+  end
+
+  def test_get_parse_formats_server_error
+    client = Firecrawl::Client.new(api_key: API_KEY, max_retries: 0, backoff_factor: 0.0)
+    stub_request(:get, "#{BASE_URL}/v2/parse/formats")
+      .to_return(
+        status: 500,
+        body: JSON.generate(error: "Internal server error"),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    error = assert_raises(Firecrawl::FirecrawlError) { client.get_parse_formats }
+    assert_equal 500, error.status_code
+    assert_equal "Internal server error", error.message
   end
 
   # ================================================================
@@ -930,6 +1520,15 @@ class ClientTest < Minitest::Test
       }],
       opts.to_h["formats"]
     )
+  end
+
+  def test_scrape_options_to_h_check_prompt_injection
+    opts = Firecrawl::Models::ScrapeOptions.new(
+      formats: ["markdown"],
+      check_prompt_injection: true
+    )
+    assert_equal true, opts.to_h["checkPromptInjection"]
+    refute Firecrawl::Models::ScrapeOptions.new.to_h.key?("checkPromptInjection")
   end
 
   def test_json_format_to_h_keeps_explicit_false
@@ -1152,9 +1751,11 @@ class ClientTest < Minitest::Test
       only_main_content: true,
       timeout: 30000,
       proxy: "auto",
-      redact_pii: true
+      redact_pii: true,
+      check_prompt_injection: true
     )
     h = opts.to_h
+    assert_equal true, h["checkPromptInjection"]
     assert_equal ["markdown"], h["formats"]
     assert_equal true, h["onlyMainContent"]
     assert_equal 30000, h["timeout"]

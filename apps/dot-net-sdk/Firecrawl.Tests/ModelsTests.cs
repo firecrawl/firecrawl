@@ -18,6 +18,7 @@ public class ModelsTests
             Timeout = 30000,
             Mobile = false,
             RedactPII = true,
+            CheckPromptInjection = true,
             AuditMetadata = new AuditMetadata { Username = "alice@example.com" }
         };
 
@@ -29,6 +30,7 @@ public class ModelsTests
         Assert.Contains("\"timeout\":30000", json);
         Assert.Contains("\"mobile\":false", json);
         Assert.Contains("\"redactPII\":true", json);
+        Assert.Contains("\"checkPromptInjection\":true", json);
         Assert.Contains("\"auditMetadata\":{\"username\":\"alice@example.com\"}", json);
     }
 
@@ -45,6 +47,7 @@ public class ModelsTests
         Assert.DoesNotContain("\"timeout\"", json);
         Assert.DoesNotContain("\"mobile\"", json);
         Assert.DoesNotContain("\"headers\"", json);
+        Assert.DoesNotContain("\"checkPromptInjection\"", json);
     }
 
     [Fact]
@@ -501,6 +504,22 @@ public class ModelsTests
         var highlightsJson = JsonSerializer.Serialize(highlights, JsonOptions);
         Assert.Contains("\"type\":\"highlights\"", highlightsJson);
         Assert.Contains("\"query\":\"What is Firecrawl?\"", highlightsJson);
+    }
+
+    [Fact]
+    public void VideoFormat_SerializesMaxResolution()
+    {
+        var options = new ScrapeOptions
+        {
+            Formats = new List<object> { new VideoFormat { MaxResolution = VideoFormat.Resolution480p } }
+        };
+        var json = JsonSerializer.Serialize(options, JsonOptions);
+        Assert.Contains("\"formats\":[{\"type\":\"video\",\"maxResolution\":\"480p\"}]", json);
+
+        var unset = new ScrapeOptions { Formats = new List<object> { new VideoFormat() } };
+        Assert.Contains("\"formats\":[{\"type\":\"video\"}]", JsonSerializer.Serialize(unset, JsonOptions));
+
+        Assert.Throws<ArgumentException>(() => new VideoFormat { MaxResolution = "500p" });
     }
 
     [Fact]

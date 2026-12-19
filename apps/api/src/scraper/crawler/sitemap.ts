@@ -1,43 +1,67 @@
 import type { Logger } from "winston";
-import { scrapeOptions, ScrapeOptions } from "../../controllers/v2/types";
+import type { ScrapeOptions } from "../../controllers/v2/types";
+import { getV2RequestSchemas, scrapeOptions } from "../../controllers/v2/types";
 import { logger as _logger } from "../../lib/logger";
-import { Engine } from "../scrapeURL/engines";
+import type { Engine } from "../scrapeURL/engines";
+import type { DataPolicy, RequestContext } from "../../service/request-context";
+import { installedService } from "../../service/service";
 import { scrapeURL } from "../scrapeURL";
-import { useFireEngine } from "../scrapeURL/engines/fire-engine/available";
 import { CostTracking } from "../../lib/cost-tracking";
-import {
-  processSitemap,
-  SitemapProcessingResult,
-} from "@mendable/firecrawl-rs";
+import type { SitemapProcessingResult } from "@mendable/firecrawl-rs";
+import { processSitemap } from "@mendable/firecrawl-rs";
 import { fetchFileToBuffer } from "../scrapeURL/engines/utils/downloadFile";
-import { gunzip } from "node:zlib";
-import { promisify } from "node:util";
+import {
+  gunzipBounded,
+  MAX_GUNZIPPED_FILE_SIZE,
+} from "../scrapeURL/engines/utils/gunzip";
 import { SitemapError } from "../../lib/error";
-import { useIndex } from "../../services";
 
 type SitemapScrapeOptions = {
   url: string;
   maxAge: number;
   zeroDataRetention: boolean;
+  usOnly?: boolean;
+  dataPolicy?: DataPolicy;
   location: ScrapeOptions["location"];
+  headers?: Record<string, string>;
   crawlId: string;
   logger?: Logger;
   isPreCrawl?: boolean;
 };
 
 type SitemapData = {
-  urls: URL[];
-  sitemaps: URL[];
+  urls: Array<URL>;
+  sitemaps: Array<URL>;
 };
 
-const gunzipAsync = promisify(gunzip);
+interface SitemapScrapeOptionsInput {
+  formats: Array<string>;
+  maxAge?: number;
+  location?: ScrapeOptions["location"];
+  headers?: Record<string, string>;
+}
 
 async function _getSitemapXMLGZ(
   options: SitemapScrapeOptions,
 ): Promise<string> {
-  const { buffer } = await fetchFileToBuffer(options.url);
-  const decompressed = await gunzipAsync(buffer);
-  return decompressed.toString("utf-8");
+  const { buffer } = await fetchFileToBuffer(
+    options.url,
+    false,
+    options.headers ? { headers: options.headers } : undefined,
+    MAX_GUNZIPPED_FILE_SIZE,
+  );
+  let decompressed: Buffer;
+  try {
+    decompressed = await gunzipBounded(buffer);
+  } catch (error) {
+    throw new SitemapError(
+      error instanceof RangeError
+        ? "The gzipped sitemap inflates past the 50 MB limit."
+        : "The gzipped sitemap could not be decompressed.",
+      error,
+    );
+  }
+  return decompressed.toString("utf8");
 }
 
 async function getSitemapXML(options: SitemapScrapeOptions): Promise<string> {
@@ -45,47 +69,51 @@ async function getSitemapXML(options: SitemapScrapeOptions): Promise<string> {
     return await _getSitemapXMLGZ(options);
   }
 
-  const isLocationSpecified =
-    options.location && options.location.country !== "us-generic";
+  const forceEngine: Array<Engine> = ["fetch"];
+  const parentCtx: RequestContext = {
+    teamId: "sitemap",
+    zeroDataRetention: options.zeroDataRetention,
+  };
+  if (options.usOnly) {
+    parentCtx.usOnly = true;
+  }
+  if (options.dataPolicy !== undefined) {
+    parentCtx.dataPolicy = options.dataPolicy;
+  }
+  const systemCtx =
+    installedService()?.modules.policy.system("sitemap", parentCtx) ??
+    parentCtx;
 
-  const forceEngine: Engine[] = [
-    ...(options.maxAge > 0 && useIndex ? ["index" as const] : []),
-    ...(isLocationSpecified && useFireEngine
-      ? [
-          "fire-engine;tlsclient" as const,
-          "fire-engine;tlsclient;stealth" as const,
-          // final fallback to chrome-cdp to fill the index
-          "fire-engine;chrome-cdp" as const,
-          "fire-engine;chrome-cdp;stealth" as const,
-        ]
-      : []),
-    "fetch",
-    ...(!isLocationSpecified && useFireEngine
-      ? [
-          "fire-engine;tlsclient" as const,
-          "fire-engine;tlsclient;stealth" as const,
-          // final fallback to chrome-cdp to fill the index
-          "fire-engine;chrome-cdp" as const,
-          "fire-engine;chrome-cdp;stealth" as const,
-        ]
-      : []),
-  ];
+  const schema = getV2RequestSchemas().scrapeOptions;
+  const rawScrapeOptions: SitemapScrapeOptionsInput = {
+    formats: ["rawHtml"],
+  };
+  const hasHeaders = Object.keys(options.headers ?? {}).length > 0;
+  if (schema !== scrapeOptions && options.maxAge !== undefined) {
+    // A sitemap fetched with a team's own headers must never come from, or
+    // feed, the cache shared across teams.
+    rawScrapeOptions.maxAge = hasHeaders ? 0 : options.maxAge;
+  }
+  if (options.location) {
+    rawScrapeOptions.location = options.location;
+  }
+  if (hasHeaders) {
+    rawScrapeOptions.headers = options.headers;
+  }
 
   const response = await scrapeURL(
     "sitemap;" + options.crawlId,
     options.url,
-    scrapeOptions.parse({
-      formats: ["rawHtml"],
-      maxAge: options.maxAge,
-      ...(options.location ? { location: options.location } : {}),
-    }),
+    schema.parse(rawScrapeOptions),
     {
+      ctx: systemCtx,
       forceEngine,
+      sitemapFetch: "full",
       v0DisableJsDom: true,
       // externalAbort: options.abort,
-      teamId: "sitemap",
+      teamId: systemCtx.teamId,
       orgId: null,
-      zeroDataRetention: options.zeroDataRetention,
+      zeroDataRetention: systemCtx.zeroDataRetention,
       crawlId: options.crawlId,
       isPreCrawl: options.isPreCrawl,
     },
@@ -97,7 +125,12 @@ async function getSitemapXML(options: SitemapScrapeOptions): Promise<string> {
     response.document.metadata.statusCode >= 200 &&
     response.document.metadata.statusCode < 300
   ) {
-    return response.document.rawHtml!;
+    if (response.document.rawHtml === undefined) {
+      throw new SitemapError(
+        "The sitemap fetch succeeded but returned no HTML body.",
+      );
+    }
+    return response.document.rawHtml;
   } else if (!response.success) {
     throw new SitemapError(
       `Failed to fetch the sitemap from the website. The request failed with an error. This usually happens when: (1) The sitemap URL is incorrect, (2) The website is blocking access to the sitemap, (3) The website is down or unreachable, or (4) The sitemap requires authentication. Error details: ${response.error}`,

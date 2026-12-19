@@ -14,7 +14,7 @@ export function getTeamQueueLimit(concurrencyLimit: number): number {
 // column on `nuq.queue_scrape_backlog`, so the reaper can always evict
 // stale rows. A backlogged crawl job that outlives this window is
 // unrecoverable anyway — its StoredCrawl in Redis (24h TTL) is gone.
-export const MAX_BACKLOG_TIMEOUT_MS = 172800000; // 48h
+export const MAX_BACKLOG_TIMEOUT_MS = 172_800_000; // 48h
 
 export const constructConcurrencyLimitKey = (team_id: string) =>
   "concurrency-limiter:" + team_id;
@@ -39,6 +39,32 @@ export async function pushConcurrencyLimitActiveJob(
     constructConcurrencyLimitKey(team_id),
     now + timeout,
     id,
+  );
+}
+
+/** Admit and register a browser in the same operation as the capacity check. */
+export async function reserveConcurrencyLimitSlot(
+  teamId: string,
+  id: string,
+  timeout: number,
+  limit: number,
+): Promise<boolean> {
+  return (
+    (await getRedisConnection().eval(
+      `
+    local now = tonumber(ARGV[1])
+    if redis.call('ZSCORE', KEYS[1], ARGV[2]) then return 1 end
+    if redis.call('ZCOUNT', KEYS[1], now, '+inf') >= tonumber(ARGV[4]) then return 0 end
+    redis.call('ZADD', KEYS[1], now + tonumber(ARGV[3]), ARGV[2])
+    return 1
+  `,
+      1,
+      constructConcurrencyLimitKey(teamId),
+      Date.now(),
+      id,
+      timeout,
+      limit,
+    )) === 1
   );
 }
 

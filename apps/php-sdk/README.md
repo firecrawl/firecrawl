@@ -1,6 +1,8 @@
 # Firecrawl PHP SDK
 
-PHP SDK for the [Firecrawl](https://firecrawl.dev) v2 API with first-class Laravel support.
+[Firecrawl](https://firecrawl.dev) is the knowledge infrastructure to make your agents smarter. It connects your agents to the web, and to Alexandria, our library of everything else. On the web, your agent can search, read any page and act on it. In Alexandria, it calls data providers for company filings, court records, research papers and more, and gets the answer from the source. It's one account and one key, and it works in the tools you already use.
+
+This is the PHP SDK. Use it to search, scrape, parse, crawl, map and interact with the web, run Agent and Monitor jobs, and manage browser sessions, with first-class Laravel support. Alexandria is available on Firecrawl Cloud.
 
 ## Requirements
 
@@ -126,6 +128,17 @@ $doc = $client->scrape('https://www.youtube.com/watch?v=dQw4w9WgXcQ', ScrapeOpti
 echo $doc->getVideo();
 ```
 
+To cap the resolution, use `VideoFormat` instead of `'video'`. Omit `maxResolution` for best quality.
+
+```php
+use Firecrawl\Models\ScrapeOptions;
+use Firecrawl\Models\VideoFormat;
+
+$doc = $client->scrape('https://www.youtube.com/watch?v=dQw4w9WgXcQ', ScrapeOptions::with(
+    formats: [VideoFormat::with(maxResolution: '480p')],
+));
+```
+
 ### Parse
 
 Upload a local file (`html`, `pdf`, `docx`, etc.) via multipart form data and
@@ -151,6 +164,17 @@ $doc = $client->parse($file, ParseOptions::with(
     formats: ['markdown'],
 ));
 echo $doc->getMarkdown();
+```
+
+List the file formats parse accepts on the deployment you are calling.
+Image formats report `isAvailable() === false` when image OCR is disabled.
+
+```php
+foreach ($client->getParseFormats() as $format) {
+    echo $format->getFormat() . ' (' . $format->getKind() . '): '
+        . implode(', ', $format->getExtensions())
+        . ($format->isAvailable() ? '' : ' [unavailable]') . "\n";
+}
 ```
 
 ### Crawl
@@ -230,6 +254,24 @@ foreach ($result->getWeb() as $item) {
 }
 ```
 
+### Developer search
+
+Search public repositories, GitHub issues, merged pull requests, READMEs and code documentation. It replaces the research index GitHub search, which was removed after 2026-11-03.
+
+```php
+use Firecrawl\Models\DeveloperSearchOptions;
+
+$response = $client->developerSearch('retry an http request with exponential backoff', DeveloperSearchOptions::with(
+    k: 5,
+    types: ['issue', 'pull_request'],
+    repos: ['square/okhttp'],
+));
+
+foreach ($response->getResults() as $result) {
+    echo $result->getTitle() . ': ' . $result->getUrl() . "\n";
+}
+```
+
 ### Agent
 
 ```php
@@ -242,6 +284,21 @@ $result = $client->agent(AgentOptions::with(
 ));
 
 echo $result->getData();
+```
+
+To let the agent use Exchange data providers connected to your team, pass
+`exchange`. Omit `toolkits` to allow every provider the team can use.
+
+```php
+use Firecrawl\Models\AgentExchangeOptions;
+
+$result = $client->agent(AgentOptions::with(
+    prompt: 'Find the company behind example.com and its funding history',
+    exchange: AgentExchangeOptions::with(
+        enabled: true,
+        toolkits: ['provider-slug'],
+    ),
+));
 ```
 
 ### Browser Sessions

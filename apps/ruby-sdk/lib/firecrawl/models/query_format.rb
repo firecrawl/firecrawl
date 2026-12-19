@@ -43,6 +43,9 @@ module Firecrawl
     end
 
     # JSON format for extracting structured data from page content using a schema.
+    #
+    # check_prompt_injection is deprecated: use ScrapeOptions#check_prompt_injection
+    # or ParseOptions#check_prompt_injection.
     class JsonFormat
       attr_reader :schema, :prompt, :check_prompt_injection
 
@@ -63,6 +66,33 @@ module Firecrawl
 
       def type
         "json"
+      end
+    end
+
+    # Video format for supported video URLs. max_resolution caps the rendition
+    # height; omit it for best quality.
+    class VideoFormat
+      MAX_RESOLUTIONS = %w[144p 240p 360p 480p 720p 1080p 1440p 2160p].freeze
+
+      attr_reader :max_resolution
+
+      def initialize(max_resolution: nil)
+        unless max_resolution.nil? || MAX_RESOLUTIONS.include?(max_resolution)
+          raise ArgumentError, "video max_resolution must be one of #{MAX_RESOLUTIONS.join(", ")}"
+        end
+
+        @max_resolution = max_resolution
+      end
+
+      def to_h
+        {
+          "type" => "video",
+          "maxResolution" => max_resolution,
+        }.compact
+      end
+
+      def type
+        "video"
       end
     end
 

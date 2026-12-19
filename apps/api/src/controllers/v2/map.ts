@@ -1,75 +1,129 @@
-import { Response } from "express";
-import {
-  mapRequestSchema,
-  RequestWithAuth,
-  MapRequest,
+import type { Response } from "express";
+import { z } from "zod";
+import type {
+  DefaultRequestParams,
   MapResponse,
+  RequestWithAuth,
 } from "./types";
+import { getV2RequestSchemas } from "./types";
+import type { MapRequest } from "../../service/request";
 import { configDotenv } from "dotenv";
-import { billTeam } from "../../services/billing/credit_billing";
-import { logMap, logRequest } from "../../services/logging/log_job";
-import { externalRequestId } from "../../lib/external-request-id";
+import { requestContext } from "../../lib/request-context";
+import type {} from "../../lib/billing-state";
+import { finalizeResponse, service } from "../../service";
+import type { RequestContext, ResponsePayload } from "../../service";
 import { logger as _logger } from "../../lib/logger";
-import { MapTimeoutError, MapFailedError } from "../../lib/error";
-import { checkPermissions } from "../../lib/permissions";
-import { getMapResults, MapResult } from "../../lib/map-utils";
+import { MapTimeoutError, UnsupportedSiteError } from "../../lib/error";
+import type { MapResult } from "../../lib/map-utils";
+import { getMapResults } from "../../lib/map-utils";
 import { v7 as uuidv7 } from "uuid";
 import { isBaseDomain, extractBaseDomain } from "../../lib/url-utils";
-import { getScrapeZDR } from "../../lib/zdr-helpers";
-import { resolveViaAvgrab } from "../../lib/avgrab-resolve";
-import {
-  checkUrlsAgainstThreatPolicy,
-  resolveThreatProtection,
-} from "../../lib/threat-protection/request";
-import { calculateThreatScanCredits } from "../../lib/scrape-billing";
+import { installedService } from "../../service/service";
+import { readOptionalBooleanField } from "./agent-interop";
 
 configDotenv();
 
+const rawIncludeSubdomainsSchema = z.object({
+  includeSubdomains: z.boolean(),
+});
+
+const rawRequestRecordSchema = z.looseObject({});
+
+// Inherited from the crawl options schema, but /map never applies them.
+const IGNORED_CRAWL_OPTIONS = [
+  "includePaths",
+  "excludePaths",
+  "regexOnFullURL",
+  "crawlEntireDomain",
+  "deduplicateSimilarURLs",
+  "delay",
+  "ignoreRobotsTxt",
+] as const;
+
+export function getIgnoredMapCrawlOptions(
+  rawBody: unknown,
+): ReadonlyArray<string> | undefined {
+  if (
+    typeof rawBody !== "object" ||
+    rawBody === null ||
+    Array.isArray(rawBody)
+  ) {
+    return undefined;
+  }
+  const parsed = rawRequestRecordSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return undefined;
+  }
+  const sent = IGNORED_CRAWL_OPTIONS.filter(
+    key => Object.hasOwn(rawBody, key) && parsed.data[key] !== undefined,
+  );
+  return sent.length > 0 ? sent : undefined;
+}
+
+export function formatIgnoredMapCrawlOptionsWarning(
+  ignoredCrawlOptions: ReadonlyArray<string>,
+): string {
+  return `These parameters only apply to /crawl and have no effect on /map, so remove them from the request: ${ignoredCrawlOptions.join(", ")}.`;
+}
+
 export async function mapController(
-  req: RequestWithAuth<{}, MapResponse, MapRequest>,
-  res: Response<MapResponse>,
+  req: RequestWithAuth<DefaultRequestParams, MapResponse, MapRequest>,
+  res: Response<MapResponse | ResponsePayload>,
 ) {
+  const zeroDataRetention = req.ctx?.zeroDataRetention === true;
+  const mapId = req.requestId ?? uuidv7();
+  req.requestId ??= mapId;
   const logger = _logger.child({
-    jobId: uuidv7(),
+    jobId: mapId,
     teamId: req.auth.team_id,
     module: "api/v2",
     method: "mapController",
-    zeroDataRetention: getScrapeZDR(req.acuc?.flags) === "forced",
+    zeroDataRetention,
   });
   // Get timing data from middleware (includes all middleware processing time)
   const middlewareStartTime =
-    (req as any).requestTiming?.startTime || new Date().getTime();
+    req.requestTiming?.startTime || new Date().getTime();
   const controllerStartTime = new Date().getTime();
 
-  const originalRequest = req.body;
-  req.body = mapRequestSchema.parse(req.body);
-
-  const threatProtection = await resolveThreatProtection({
-    teamId: req.auth.team_id,
-    orgId: req.acuc?.org_id ?? null,
-    flags: req.acuc?.flags ?? null,
-    override: req.body.threatProtection,
-  });
-  if (threatProtection.error) {
-    return res.status(403).json({
-      success: false,
-      error: threatProtection.error,
-    });
+  const originalRequest = req.rawRequestBody ?? req.body;
+  const rawRequestForIgnored =
+    req.rawRequestBody !== undefined
+      ? req.rawRequestBody
+      : !req.ctx
+        ? req.body
+        : undefined;
+  const includeSubdomainsExplicit =
+    rawIncludeSubdomainsSchema.safeParse(originalRequest).success;
+  const ignoredCrawlOptions = getIgnoredMapCrawlOptions(rawRequestForIgnored);
+  const ignoredCrawlOptionsWarning = ignoredCrawlOptions
+    ? formatIgnoredMapCrawlOptionsWarning(ignoredCrawlOptions)
+    : undefined;
+  if (!req.ctx) {
+    req.body = getV2RequestSchemas().map.parse(req.body);
   }
-
-  const permissions = checkPermissions(req.body, req.acuc?.flags, {
-    threatProtectionOrgConfig: threatProtection.orgConfig,
-  });
-  if (permissions.error) {
-    return res.status(403).json({
-      success: false,
-      error: permissions.error,
-    });
-  }
+  const useIndex = readOptionalBooleanField(req.body, "useIndex");
+  const ignoreCache = readOptionalBooleanField(req.body, "ignoreCache");
 
   const middlewareTime = controllerStartTime - middlewareStartTime;
 
-  const mapId = uuidv7();
+  const billing = req.ctx?.billing ?? {
+    endpoint: "map" as const,
+    jobId: mapId,
+    hostedMcp: req.auth.hostedMcp,
+  };
+  const ctx: RequestContext = req.ctx
+    ? req.ctx.billing
+      ? req.ctx
+      : { ...req.ctx, billing }
+    : requestContext({
+        teamId: req.auth.team_id,
+        zeroDataRetention,
+        flags: req.acuc?.flags ?? null,
+        orgId: req.acuc?.org_id ?? null,
+        apiKeyId: req.acuc?.api_key_id ?? null,
+        billing,
+      });
+  req.ctx = ctx;
 
   logger.info("Map request", {
     request: req.body,
@@ -78,130 +132,61 @@ export async function mapController(
     mapId,
   });
 
-  await logRequest({
-    id: mapId,
-    kind: "map",
-    api_version: "v2",
-    external_request_id: externalRequestId(req),
-    team_id: req.auth.team_id,
-    origin: req.body.origin ?? "api",
-    integration: req.body.integration,
-    target_hint: req.body.url,
-    zeroDataRetention: false, // not supported for map
-    api_key_id: req.acuc?.api_key_id ?? null,
-  });
-
-  // Short-circuit: if the URL matches avgrab's resolve pattern, delegate entirely
-  try {
-    const avgrabResults = await resolveViaAvgrab(
-      req.body.url,
-      req.body.limit,
-      logger,
-    );
-
-    if (avgrabResults !== null) {
-      const creditsCost = avgrabResults.length;
-
-      billTeam(req.auth.team_id, creditsCost, req.acuc?.api_key_id ?? null, {
-        endpoint: "map",
-        jobId: mapId,
-        // Suffixed so this early-return path can never collide with the main
-        // map charge below, even if both ever billed the same mapId.
-        chargeId: `${mapId}:avgrab`,
-      }).catch(error => {
-        logger.error(
-          `Failed to bill team ${req.auth.team_id} for ${creditsCost} credits: ${error}`,
-        );
-      });
-
-      logMap({
-        id: mapId,
-        request_id: mapId,
-        url: req.body.url,
-        team_id: req.auth.team_id,
-        options: {
-          search: req.body.search,
-          sitemap: req.body.sitemap,
-          includeSubdomains: req.body.includeSubdomains,
-          ignoreQueryParameters: req.body.ignoreQueryParameters,
-          limit: req.body.limit,
-          timeout: req.body.timeout,
-          location: req.body.location,
-        },
-        results: avgrabResults,
-        credits_cost: creditsCost,
-        zeroDataRetention: false,
-      }).catch(error => {
-        logger.error(
-          `Failed to log job for team ${req.auth.team_id}: ${error}`,
-        );
-      });
-
-      return res.status(200).json({
-        success: true,
-        id: mapId,
-        links: avgrabResults,
-      });
-    }
-  } catch (error) {
-    if (error instanceof MapFailedError) {
-      return res.status(500).json({
-        success: false,
-        error: error.message,
-      });
-    }
-    logger.warn("avgrab resolve failed, falling back to standard map", {
-      error,
-    });
-  }
-
   let result: MapResult;
   let timeoutHandle: NodeJS.Timeout | null = null;
 
   const abort = new AbortController();
   try {
-    result = (await Promise.race([
-      getMapResults({
-        url: req.body.url,
-        search: req.body.search,
-        limit: req.body.limit,
-        includeSubdomains: req.body.includeSubdomains,
-        crawlerOptions: {
-          ...req.body,
-          sitemap: req.body.sitemap,
-        },
-        origin: req.body.origin,
-        teamId: req.auth.team_id,
-        orgId: req.acuc?.org_id ?? null,
-        allowExternalLinks: req.body.allowExternalLinks,
-        abort: abort.signal,
-        mock: req.body.useMock,
-        filterByPath: req.body.filterByPath !== false,
-        flags: req.acuc?.flags ?? null,
-        useIndex: req.body.useIndex,
-        ignoreCache: req.body.ignoreCache,
-        location: req.body.location,
-        headers: req.body.headers,
-        id: mapId,
-      }),
-      ...(req.body.timeout !== undefined
-        ? [
-            new Promise(
-              (_resolve, reject) =>
-                (timeoutHandle = setTimeout(() => {
-                  abort.abort(new MapTimeoutError());
-                  reject(new MapTimeoutError());
-                }, req.body.timeout)),
-            ),
-          ]
-        : []),
-    ])) as any;
+    const mapPromise = getMapResults({
+      url: req.body.url,
+      search: req.body.search,
+      limit: req.body.limit,
+      includeSubdomains: req.body.includeSubdomains,
+      includeSubdomainsExplicit,
+      crawlerOptions: {
+        ...req.body,
+        sitemap: req.body.sitemap,
+      },
+      origin: req.body.origin,
+      teamId: req.auth.team_id,
+      orgId: req.acuc?.org_id ?? null,
+      allowExternalLinks: req.body.allowExternalLinks,
+      abort: abort.signal,
+      mock: req.body.useMock,
+      filterByPath: req.body.filterByPath !== false,
+      flags: req.acuc?.flags ?? null,
+      useIndex,
+      ignoreCache,
+      location: req.body.location,
+      headers: req.body.headers,
+      id: mapId,
+      ctx,
+    });
+    if (req.body.timeout !== undefined) {
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timeoutHandle = setTimeout(() => {
+          abort.abort(new MapTimeoutError());
+          reject(new MapTimeoutError());
+        }, req.body.timeout);
+      });
+      result = await Promise.race([mapPromise, timeoutPromise]);
+    } else {
+      result = await mapPromise;
+    }
   } catch (error) {
     if (error instanceof MapTimeoutError) {
       return res.status(408).json({
         success: false,
         code: error.code,
         error: error.message,
+        jobId: mapId,
+      });
+    } else if (error instanceof UnsupportedSiteError) {
+      return res.status(403).json({
+        success: false,
+        code: error.code,
+        error: error.message,
+        jobId: mapId,
       });
     } else {
       throw error;
@@ -212,66 +197,47 @@ export async function mapController(
     }
   }
 
-  // Threat protection: remove blocked links from the returned URL list
-  // entirely. Checks are URL-level; scan fees bill +2 per unique scanned
-  // URL (see calculateThreatScanCredits).
-  //
-  // "zscaler" mode evaluates map results against local rules only (org
-  // lists + synced custom categories): one map can return thousands of
-  // URLs, and inline classification would burn the tenant's 400/hour
-  // urlLookup budget on links that may never be fetched. Every URL still
-  // gets the full provider check when a scrape of it starts.
-  let threatScanCredits = 0;
-  if (threatProtection.policy && result.mapResults.length > 0) {
-    const { decisionsByUrl } = await checkUrlsAgainstThreatPolicy(
-      result.mapResults.map(x => x.url),
-      threatProtection.policy,
-      {
+  const creditsToBill = await service.modules.billing
+    .charge({
+      kind: "map",
+      ctx,
+      requestId: mapId,
+      urls: result.mapResults.length,
+      state: result.state ?? {},
+    })
+    .catch((error: unknown) => {
+      logger.error("Failed to bill team for map credits", {
         teamId: req.auth.team_id,
-        localRulesOnly: threatProtection.policy.mode === "zscaler",
+        mapId,
+        error,
+      });
+      return undefined;
+    });
+
+  const hooks = installedService()?.hooks;
+  if (hooks?.has("map.finished")) {
+    hooks.observe("map.finished", {
+      id: result.job_id,
+      requestId: result.job_id,
+      url: req.body.url,
+      ctx,
+      urls: result.mapResults.length,
+      links: result.mapResults,
+      charged: creditsToBill,
+      options: {
+        search: req.body.search,
+        sitemap: req.body.sitemap,
+        includeSubdomains: req.body.includeSubdomains,
+        ignoreQueryParameters: req.body.ignoreQueryParameters,
+        limit: req.body.limit,
+        timeout: req.body.timeout,
+        location: req.body.location,
+        ...(ignoredCrawlOptions && { ignoredCrawlOptions }),
       },
-    );
-    threatScanCredits = calculateThreatScanCredits(decisionsByUrl.values());
-    result.mapResults = result.mapResults.filter(x => {
-      const decision = decisionsByUrl.get(x.url);
-      return decision === undefined || decision.allowed;
+      timeTakenMs: Date.now() - middlewareStartTime,
+      state: result.state,
     });
   }
-
-  // Bill the team
-  const creditsToBill = 1 + threatScanCredits;
-  billTeam(req.auth.team_id, creditsToBill, req.acuc?.api_key_id ?? null, {
-    endpoint: "map",
-    jobId: mapId,
-    chargeId: mapId,
-  }).catch(error => {
-    logger.error("Failed to bill team for map credits", {
-      teamId: req.auth.team_id,
-      creditsToBill,
-      error,
-    });
-  });
-
-  logMap({
-    id: result.job_id,
-    request_id: result.job_id,
-    url: req.body.url,
-    team_id: req.auth.team_id,
-    options: {
-      search: req.body.search,
-      sitemap: req.body.sitemap,
-      includeSubdomains: req.body.includeSubdomains,
-      ignoreQueryParameters: req.body.ignoreQueryParameters,
-      limit: req.body.limit,
-      timeout: req.body.timeout,
-      location: req.body.location,
-    },
-    results: result.mapResults,
-    credits_cost: creditsToBill,
-    zeroDataRetention: false, // not supported
-  }).catch(error => {
-    logger.error(`Failed to log job for team ${req.auth.team_id}: ${error}`);
-  });
 
   // Log final timing information
   const totalRequestTime = new Date().getTime() - middlewareStartTime;
@@ -289,8 +255,9 @@ export async function mapController(
     linksCount: result.mapResults.length,
   });
 
-  // Check if we should warn about base domain
-  let warning: string | undefined;
+  const warnings: Array<string> = ignoredCrawlOptionsWarning
+    ? [ignoredCrawlOptionsWarning]
+    : [];
   // Only show warning if results <= 1 AND user didn't explicitly request limit=1 AND URL is not base domain
   if (
     result.mapResults.length <= 1 &&
@@ -299,16 +266,18 @@ export async function mapController(
   ) {
     const baseDomain = extractBaseDomain(req.body.url);
     if (baseDomain) {
-      warning = `Only ${result.mapResults.length} result(s) found. For broader coverage, try mapping the base domain: ${baseDomain}`;
+      warnings.push(
+        `Only ${result.mapResults.length} result(s) found. For broader coverage, try mapping the base domain: ${baseDomain}`,
+      );
     }
   }
 
-  const response = {
+  const response = await finalizeResponse(req, "map", {
     success: true as const,
     id: result.job_id,
     links: result.mapResults,
-    ...(warning && { warning }),
-  };
+    ...(warnings.length > 0 && { warning: warnings.join(" ") }),
+  });
 
   return res.status(200).json(response);
 }

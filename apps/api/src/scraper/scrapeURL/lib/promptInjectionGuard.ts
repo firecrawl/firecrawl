@@ -1,26 +1,21 @@
-import crypto from "crypto";
-import { Logger } from "winston";
+import crypto from "node:crypto";
+import type { Logger } from "winston";
 import { z } from "zod";
-import {
-  generateObject,
-  InvalidPromptError,
-  LoadAPIKeyError,
-  LoadSettingError,
-  NoObjectGeneratedError,
-  NoSuchModelError,
-  UnsupportedFunctionalityError,
-} from "ai";
+import { generateObject, NoObjectGeneratedError } from "ai";
+import { Semaphore } from "async-mutex";
 import { getModel } from "../../../lib/generic-ai";
-import {
-  CostLimitExceededError,
-  CostTracking,
-} from "../../../lib/cost-tracking";
+import { service } from "../../../service";
+import { extractionProvider } from "../../../service/llm-providers";
+import type { CostTracking } from "../../../lib/cost-tracking";
+import { CostLimitExceededError } from "../../../lib/cost-tracking";
 import { calculateCost } from "../transformers/llmExtract";
 import { PromptInjectionDetectedError } from "../error";
-import { captureExceptionWithZdrCheck } from "../../../services/sentry";
+import type { TeamFlags } from "../../../controllers/v2/types";
+import type { RequestContext } from "../../../service/request-context";
+import { aiTelemetry } from "../../../lib/ai-telemetry";
 
 const GUARD_MODEL = "gpt-4o-mini";
-const GUARD_MAX_CHUNK_CHARS = 32000;
+const GUARD_MAX_CHUNK_CHARS = 32_000;
 const GUARD_CHUNK_OVERLAP_CHARS = 2000;
 const GUARD_CONCURRENCY_LIMIT = 5;
 
@@ -28,12 +23,14 @@ export function chunkByChars(
   text: string,
   maxCharsPerChunk: number,
   overlap: number = 0,
-): string[] {
-  const chunks: string[] = [];
+): Array<string> {
+  const chunks: Array<string> = [];
   const stride = maxCharsPerChunk - overlap;
   for (let i = 0; i < text.length; i += stride) {
     chunks.push(text.slice(i, i + maxCharsPerChunk));
-    if (i + maxCharsPerChunk >= text.length) break;
+    if (i + maxCharsPerChunk >= text.length) {
+      break;
+    }
   }
   return chunks;
 }
@@ -66,17 +63,36 @@ function buildGuardSystemPrompt(tagName: string): string {
   ].join(" ");
 }
 
+type GuardTelemetryMetadata = {
+  teamId: string;
+  functionId?: string;
+  scrapeId?: string;
+  extractId?: string;
+};
+
+type GuardSpanMetadata = {
+  teamId: string;
+  scrapeId?: string;
+  extractId?: string;
+};
+
+// "none" marks a chunk the guard failed open on. Billing reads it: the guard
+// fee is charged only when every chunk got a verdict (see scrape-billing.ts).
+type GuardVerdict = "clean" | "injection" | "none";
+
 function recordGuardCall(
   costTracking: CostTracking,
   modelId: string,
   inputTokens: number,
   outputTokens: number,
+  verdict: GuardVerdict,
 ) {
   costTracking.addCall({
     type: "other",
     metadata: {
       module: "scrapeURL",
       method: "checkForPromptInjection",
+      verdict,
     },
     tokens: { input: inputTokens, output: outputTokens },
     model: modelId,
@@ -90,10 +106,20 @@ async function classifyChunk(
   modelId: string,
   logger: Logger,
   costTracking: CostTracking,
-  metadata: { teamId: string; functionId?: string },
+  metadata: GuardTelemetryMetadata,
   zeroDataRetention: boolean,
-): Promise<void> {
+): Promise<boolean> {
   const tagName = `untrusted_page_content_${crypto.randomUUID()}`;
+
+  const telemetryMetadata: GuardSpanMetadata = {
+    teamId: metadata.teamId,
+  };
+  if (metadata.scrapeId) {
+    telemetryMetadata.scrapeId = metadata.scrapeId;
+  }
+  if (metadata.extractId) {
+    telemetryMetadata.extractId = metadata.extractId;
+  }
 
   try {
     const result = await generateObject({
@@ -107,13 +133,16 @@ async function classifyChunk(
           strictJsonSchema: true,
         },
       },
-      experimental_telemetry: {
+      telemetry: aiTelemetry({
         isEnabled: !zeroDataRetention,
+        // The input carries the page screenshot / raw page content; too large
+        // for span attributes. Outputs stay recorded.
+        recordInputs: false,
         functionId: metadata.functionId
           ? metadata.functionId + "/promptInjectionGuard"
           : "promptInjectionGuard",
-        metadata: { teamId: metadata.teamId },
-      },
+        metadata: telemetryMetadata,
+      }),
     });
 
     recordGuardCall(
@@ -121,18 +150,20 @@ async function classifyChunk(
       modelId,
       result.usage?.inputTokens ?? 0,
       result.usage?.outputTokens ?? 0,
+      result.object.isInjection ? "injection" : "clean",
     );
 
     if (result.object.isInjection) {
       logger.warn(
-        "Prompt injection detected in scraped content; blocking JSON extraction",
+        "Prompt injection detected in scraped content; blocking the scrape",
         { reason: result.object.reason },
       );
       throw new PromptInjectionDetectedError(
-        `The scraped page content appears to contain a prompt injection attempt, so JSON extraction was aborted for safety. Guard verdict: ${result.object.reason.slice(0, 300)}`,
+        `The scraped page content appears to contain a prompt injection attempt, so the scrape was aborted for safety. Guard verdict: ${result.object.reason.slice(0, 300)}`,
       );
     }
-  } catch (error) {
+    return true;
+  } catch (error: unknown) {
     if (
       error instanceof PromptInjectionDetectedError ||
       error instanceof CostLimitExceededError
@@ -140,56 +171,56 @@ async function classifyChunk(
       throw error;
     }
 
-    // Denylist, not allowlist: unknown future SDK error types default to "billed".
-    const neverDispatched = [
-      InvalidPromptError,
-      NoSuchModelError,
-      UnsupportedFunctionalityError,
-      LoadAPIKeyError,
-      LoadSettingError,
-    ].some(ErrorClass => ErrorClass.isInstance(error));
-    if (!neverDispatched) {
-      const usage = NoObjectGeneratedError.isInstance(error)
-        ? error.usage
-        : undefined;
-      recordGuardCall(
-        costTracking,
-        modelId,
-        usage?.inputTokens ?? 0,
-        usage?.outputTokens ?? 0,
-      );
-    }
-
-    if (!NoObjectGeneratedError.isInstance(error)) {
-      captureExceptionWithZdrCheck(error, {
-        tags: { feature: "prompt-injection-guard" },
-        extra: { teamId: metadata.teamId },
-      });
-    }
+    const usage = NoObjectGeneratedError.isInstance(error)
+      ? error.usage
+      : undefined;
+    recordGuardCall(
+      costTracking,
+      modelId,
+      usage?.inputTokens ?? 0,
+      usage?.outputTokens ?? 0,
+      "none",
+    );
 
     // Deliberately fail-open so a guard outage doesn't take down the whole scrape.
     logger.warn(
       "Prompt injection guard call failed; proceeding without a guard verdict (fail-open)",
       { error },
     );
+    return false;
   }
 }
 
+// Caps in-flight classifier calls across several concurrent page scans,
+// which would otherwise each burst up to GUARD_CONCURRENCY_LIMIT calls at once.
+export function createPromptInjectionGuardLimiter(): Semaphore {
+  return new Semaphore(GUARD_CONCURRENCY_LIMIT);
+}
+
+// Throws PromptInjectionDetectedError on a detection. Otherwise resolves to
+// false when the guard failed open on at least one chunk, i.e. part of the
+// content went unscanned.
 export async function checkForPromptInjection({
   markdown,
   logger,
   costTracking,
   metadata,
   zeroDataRetention,
+  teamFlags,
+  ctx,
+  limiter = createPromptInjectionGuardLimiter(),
 }: {
   markdown: string | undefined;
   logger: Logger;
   costTracking: CostTracking;
-  metadata: { teamId: string; functionId?: string };
+  metadata: GuardTelemetryMetadata;
   zeroDataRetention: boolean;
-}): Promise<void> {
+  teamFlags?: TeamFlags | null;
+  ctx?: RequestContext;
+  limiter?: Semaphore;
+}): Promise<boolean> {
   if (!markdown || markdown.trim().length === 0) {
-    return;
+    return true;
   }
 
   // Chunked and overlapping: a single trim window is bypassable, and a non-overlapping split could hide an injection at a boundary.
@@ -199,24 +230,37 @@ export async function checkForPromptInjection({
     GUARD_CHUNK_OVERLAP_CHARS,
   );
 
-  const model = getModel(GUARD_MODEL, "openai");
+  const provider = extractionProvider(service.llmProviders);
+  const model = getModel(GUARD_MODEL, provider, {
+    ctx,
+    teamId: metadata.teamId,
+    teamFlags,
+    feature: "The prompt injection check",
+  });
   const modelId = typeof model === "string" ? model : model.modelId;
 
   // Batched so a detection stops later batches from ever being scheduled, and so a huge page can't burst past rate limits.
+  let everyChunkScanned = true;
   for (let i = 0; i < chunks.length; i += GUARD_CONCURRENCY_LIMIT) {
     const batch = chunks.slice(i, i + GUARD_CONCURRENCY_LIMIT);
-    await Promise.all(
+    const scanned = await Promise.all(
       batch.map(chunk =>
-        classifyChunk(
-          chunk,
-          model,
-          modelId,
-          logger,
-          costTracking,
-          metadata,
-          zeroDataRetention,
+        limiter.runExclusive(() =>
+          classifyChunk(
+            chunk,
+            model,
+            modelId,
+            logger,
+            costTracking,
+            metadata,
+            zeroDataRetention,
+          ),
         ),
       ),
     );
+    if (scanned.includes(false)) {
+      everyChunkScanned = false;
+    }
   }
+  return everyChunkScanned;
 }

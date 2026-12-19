@@ -5,6 +5,88 @@ All notable changes to the Firecrawl PHP SDK will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.18.0] - 2026-12-01
+
+### Added
+- `VideoFormat::with(maxResolution: '480p')` caps the resolution of the
+  `video` format. Presets are `VideoFormat::MAX_RESOLUTIONS` (144p to 2160p).
+  Omit `maxResolution` for best quality.
+
+## [1.17.0] - 2026-11-17
+
+### Changed
+- Product variant `availability.inStock` is now `bool|null`. It is `null` when
+  the page does not state whether the product is in stock, or when
+  availability is missing, instead of defaulting to `false`. Code that treats
+  the value as a plain `bool` must handle `null` as unknown stock.
+
+## [1.16.7] - 2026-11-04
+
+### Changed
+- `searchGithub()`: the research index GitHub search endpoint it calls was
+  removed after 2026-11-03. Use `developerSearch()` instead. The method
+  remains in the SDK until the next major release.
+
+## [1.16.6] - 2026-10-20
+
+### Added
+- `developerSearch()` calls `POST /v2/search/developer`, the developer index
+  of public repositories, GitHub issues, merged pull requests, READMEs and code
+  documentation, with every filter the API takes (`DeveloperSearchOptions`)
+  and a typed `DeveloperSearchResponse`. It replaces the deprecated
+  `searchGithub()`, which stops responding after 2026-11-03.
+
+## [1.16.5] - 2026-10-19
+
+### Fixed
+- `changeTracking: true` on `ScrapeOptions` now adds the `changeTracking`
+  format (and `markdown`, which it needs) to `formats` instead of sending a
+  top-level `changeTracking` field.
+- Crawl, batch scrape and map requests now send the SDK origin
+  (`php-sdk@<version>`) like scrape does, unless the caller sets one.
+
+## [1.16.4] - 2026-10-18
+
+### Added
+- `checkPromptInjection` on `ScrapeOptions` and `ParseOptions` scans the
+  content for prompt injection before LLM-backed formats run. A detection fails
+  the request with `SCRAPE_PROMPT_INJECTION_DETECTED`. The option on
+  `JsonFormat` is deprecated in favor of the top-level one.
+- `location` on `browser()` (for example `['country' => 'GB']`) picks the
+  country the browser session runs from. The Laravel facade annotation now
+  lists `profile` and `location`.
+
+## [1.16.3] - 2026-10-06
+
+### Fixed
+- `FirecrawlException` raised for HTTP 200 responses with `success: false`
+  (e.g. `SCRAPE_DNS_RESOLUTION_ERROR`) now carries the API error code and a
+  200 status code.
+
+## [1.16.2] - 2026-10-06
+
+### Added
+- `exchange` option on `AgentOptions` (`AgentExchangeOptions`, with
+  `AgentExchangeApproval` and `AgentExchangeDecline` for answering a pending
+  approval) so agent runs can use Exchange data providers, plus `threadId` and
+  `mode` to continue a thread in extract or chat mode. Unset fields are not sent.
+- `AgentResponse::getThreadId()`/`getThreadTurn()`, and thread ID, turn, mode,
+  chat `message`, `pendingApproval` and the `exchange` run summary on
+  `AgentStatusResponse`.
+
+## [1.16.1] - 2026-10-02
+
+### Added
+- `getParseFormats()` returning a list of `ParseFormat` models (format, kind,
+  extensions, MIME types, availability) from `GET /v2/parse/formats`. Kinds
+  the SDK does not know yet are kept as plain strings.
+
+## [1.16.0] - 2026-09-08
+
+### Added
+- `country` option on `SearchOptions` to set the country for a v2 search. The
+  field is omitted when the caller does not set it.
+
 ## [1.15.0] - 2026-08-31
 
 ### Added

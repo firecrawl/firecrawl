@@ -1,153 +1,187 @@
-import { Response } from "express";
-import { externalRequestId } from "../../lib/external-request-id";
-import { config } from "../../config";
-import {
+import type { Response } from "express";
+
+import type {
+  DefaultRequestParams,
+  ErrorResponse,
   RequestWithAuth,
-  SearchRequest,
   SearchResponse,
-  searchRequestSchema,
 } from "./types";
-import { billTeam } from "../../services/billing/credit_billing";
-import {
-  adjustKeylessCredits,
-  keylessLimitBody,
-  logKeylessCreditUsage,
-  reserveKeylessCredits,
-} from "../../lib/keyless";
+import { getV2RequestSchemas } from "./types";
+import type { SearchRequest } from "../../service/request";
 import { v7 as uuidv7 } from "uuid";
-import {
-  logSearch,
-  logRequest,
-  logResearchEndpoint,
-} from "../../services/logging/log_job";
+import { contextUsOnly, requestContext } from "../../lib/request-context";
+import type {} from "../../lib/billing-state";
+import { finalizeResponse, service } from "../../service";
+import type {
+  RequestContext,
+  ResponsePayload,
+  SearchState,
+  SettleOutcome,
+} from "../../service";
 import { logger as _logger } from "../../lib/logger";
-import { ScrapeJobTimeoutError } from "../../lib/error";
+import { getErrorHttpResponse, ScrapeJobTimeoutError } from "../../lib/error";
+import { SearchModeUnavailableError } from "../../scraper/scrapeURL/error";
 import { z } from "zod";
-import { CategoryOption } from "../../lib/search-query-builder";
-import {
-  applyZdrScope,
-  captureExceptionWithZdrCheck,
-} from "../../services/sentry";
 import { executeSearch } from "../../search/execute";
-import type { BillingMetadata } from "../../services/billing/types";
-import { getSearchForcedKind, getSearchZDR } from "../../lib/zdr-helpers";
-import { projectSearchTotalCredits } from "../../lib/keyless-credit-projection";
-import { applyAgentAuthDiscoveryHeader } from "../../lib/agent-auth-discovery";
-import { resolveThreatProtection } from "../../lib/threat-protection/request";
+import { applySearchPlanHook } from "../../search/plan-hook";
+import type { BillingMetadata } from "../../lib/billing-types";
+import type { TeamPlanClass } from "../../service/search-providers";
 import {
-  actionTypesOf,
-  checkKeyEndpointRestriction,
-  checkKeyFormatRestriction,
-  formatTypesOf,
-} from "../../lib/key-restriction";
-import { wantsDeveloperCategory } from "../../search/developer";
-import { requestOrigin } from "../../lib/request-origin";
-import { isAgentInteropSecretValid } from "../../lib/agent-interop";
+  withSpan,
+  setSpanAttributes,
+  recordSpanException,
+  SpanKind,
+} from "../../lib/otel-tracer";
+import type { Span } from "../../lib/otel-tracer";
+import { installedService } from "../../service/service";
+import { jsonRecordSchema } from "../../lib/json-types";
+import {
+  readAgentInterop,
+  readBooleanField,
+  readOptionalBooleanField,
+  readSearchHighlightsOption,
+} from "./agent-interop";
+
+const IMAGE_SEARCH_US_ONLY_MESSAGE =
+  "Image search is not available for teams restricted to US-only processing.";
+const IMAGE_SEARCH_ZDR_MESSAGE =
+  "Image search is not available with zero data retention.";
+
+const enterpriseSearchModeSchema = z.enum(["default", "anon", "zdr"]);
+type EnterpriseSearchMode = z.infer<typeof enterpriseSearchModeSchema>;
+
+interface JobIdField {
+  jobId?: string;
+}
+
+const enterpriseModesBodySchema = z.object({
+  enterprise: z.array(z.unknown()),
+});
+
+const callerPlanClassSchema = z.object({
+  planClass: z.enum(["free", "self_serve", "contract"]),
+});
+
+function readEnterpriseModes(
+  body: unknown,
+): Array<EnterpriseSearchMode> | undefined {
+  const parsed = enterpriseModesBodySchema.safeParse(body);
+  if (!parsed.success) {
+    return undefined;
+  }
+  return parsed.data.enterprise.flatMap(item => {
+    const mode = enterpriseSearchModeSchema.safeParse(item);
+    return mode.success ? [mode.data] : [];
+  });
+}
+
+function readTeamPlanClass(caller: unknown): TeamPlanClass | undefined {
+  const parsed = callerPlanClassSchema.safeParse(caller);
+  return parsed.success ? parsed.data.planClass : undefined;
+}
+
+function parseSearchRequestBody(body: unknown): SearchRequest {
+  const parsed = jsonRecordSchema.safeParse(body);
+  if (!parsed.success) {
+    return getV2RequestSchemas().search.parse(body);
+  }
+  const {
+    objective: _objective,
+    clientModel: _clientModel,
+    ...rest
+  } = parsed.data;
+  return getV2RequestSchemas().search.parse(rest);
+}
 
 export async function searchController(
-  req: RequestWithAuth<{}, SearchResponse, SearchRequest>,
-  res: Response<SearchResponse>,
+  req: RequestWithAuth<DefaultRequestParams, SearchResponse, SearchRequest>,
+  res: Response<SearchResponse | ResponsePayload>,
+) {
+  const enterprise = readEnterpriseModes(req.body) ?? [];
+  const zeroDataRetentionTrace =
+    req.ctx?.zeroDataRetention === true ||
+    enterprise.includes("zdr") ||
+    enterprise.includes("anon");
+
+  return withSpan(
+    "api.search.request",
+    span => searchControllerInner(req, res, span),
+    {
+      kind: SpanKind.SERVER,
+      attributes: {
+        "api.version": "v2",
+        "search.team_id": req.auth.team_id,
+      },
+      zeroDataRetention: zeroDataRetentionTrace,
+    },
+  );
+}
+
+async function searchControllerInner(
+  req: RequestWithAuth<DefaultRequestParams, SearchResponse, SearchRequest>,
+  res: Response<SearchResponse | ResponsePayload>,
+  span: Span,
 ) {
   const middlewareStartTime =
-    (req as any).requestTiming?.startTime || new Date().getTime();
+    req.requestTiming?.startTime || new Date().getTime();
   const controllerStartTime = new Date().getTime();
 
-  const jobId = uuidv7();
-  const searchZDRMode = getSearchZDR(req.acuc?.flags);
-  const teamForcedKind = getSearchForcedKind(req.acuc?.flags);
+  const jobId = req.requestId ?? uuidv7();
+  let zeroDataRetention = req.ctx?.zeroDataRetention === true;
   let logger = _logger.child({
     jobId,
     teamId: req.auth.team_id,
     module: "api/v2",
     method: "searchController",
-    zeroDataRetention: teamForcedKind !== null,
-    teamForcedKind,
+    zeroDataRetention,
   });
 
   const middlewareTime = controllerStartTime - middlewareStartTime;
-  const isSearchPreview =
-    config.SEARCH_PREVIEW_TOKEN !== undefined &&
-    config.SEARCH_PREVIEW_TOKEN === req.body.__searchPreviewToken;
 
-  let zeroDataRetention = teamForcedKind !== null;
-  let reservedKeylessCredits = 0;
-  let reconciledKeylessCredits = false;
+  let billingHandle: unknown = undefined;
+  let settledBilling = false;
+  let jobIdField: JobIdField = {};
 
-  try {
-    const rawOrigin =
-      typeof req.body?.origin === "string" ? req.body.origin : undefined;
-    req.body = searchRequestSchema.parse(req.body);
-
-    const requestedFormats = formatTypesOf(req.body.scrapeOptions?.formats);
-    const keyRestriction = await checkKeyFormatRestriction(
-      requestedFormats,
-      // Search only scrapes (and only runs actions) when formats are
-      // requested; without them scrapeOptions is ignored entirely.
-      requestedFormats.length > 0
-        ? actionTypesOf(req.body.scrapeOptions?.actions)
-        : [],
-      req.acuc?.api_key_id,
-      req.acuc?.flags ?? null,
-    );
-    if (!keyRestriction.allowed) {
-      return res.status(keyRestriction.status).json({
-        success: false,
-        error: keyRestriction.error,
-      });
+  const settleBilling = async (outcome: SettleOutcome) => {
+    if (billingHandle === undefined || settledBilling) {
+      return;
     }
-
-    if (wantsDeveloperCategory(req.body.categories as CategoryOption[])) {
-      const developerRestriction = await checkKeyEndpointRestriction(
-        "/v2/developer/search",
-        req.acuc?.api_key_id,
-        req.acuc?.flags ?? null,
-      );
-      if (!developerRestriction.allowed) {
-        return res.status(developerRestriction.status).json({
-          success: false,
-          error: developerRestriction.error,
-        });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await service.modules.billing.settle?.(billingHandle, outcome);
+        settledBilling = true;
+        return;
+      } catch (settleError: unknown) {
+        if (attempt === 1) {
+          logger.error("Failed to settle billing reservation", {
+            teamId: req.auth.team_id,
+            jobId,
+            ok: outcome.ok,
+            error: settleError,
+          });
+        }
       }
     }
+  };
 
-    if (
-      req.body.__agentInterop &&
-      config.AGENT_INTEROP_SECRET &&
-      !isAgentInteropSecretValid(req.body.__agentInterop.auth)
-    ) {
-      return res.status(403).json({
-        success: false,
-        error: "Invalid agent interop.",
-      });
-    } else if (req.body.__agentInterop && !config.AGENT_INTEROP_SECRET) {
-      return res.status(403).json({
-        success: false,
-        error: "Agent interop is not enabled.",
-      });
+  try {
+    if (!req.ctx) {
+      req.body = parseSearchRequestBody(req.body);
     }
 
-    // Threat protection: resolve the effective policy. Blocked domains are
-    // removed from search results entirely, and scraped results inherit the
-    // policy through the scrape pipeline.
-    const threatProtection = await resolveThreatProtection({
-      teamId: req.auth.team_id,
-      orgId: req.acuc?.org_id ?? null,
-      flags: req.acuc?.flags ?? null,
-      override:
-        req.body.threatProtection ?? req.body.scrapeOptions?.threatProtection,
-    });
-    if (threatProtection.error) {
-      return res.status(403).json({
-        success: false,
-        error: threatProtection.error,
-      });
-    }
+    const requestedFormats = req.body.scrapeOptions?.formats ?? [];
+    let imagesWarning: string | undefined;
 
-    const shouldBill = req.body.__agentInterop?.shouldBill ?? true;
-    const agentRequestId = req.body.__agentInterop?.requestId ?? null;
-    const billing: BillingMetadata = req.body.__agentInterop
-      ? { endpoint: "agent" as const, jobId }
-      : { endpoint: "search" as const, jobId };
+    const agentInterop = readAgentInterop(req.body);
+    const enterpriseModes = readEnterpriseModes(req.body);
+    const shouldBill = agentInterop?.shouldBill ?? true;
+    const agentRequestId = agentInterop?.requestId ?? null;
+    const billing: BillingMetadata = req.ctx?.billing ?? {
+      ...(agentInterop
+        ? { endpoint: "agent" as const, jobId }
+        : { endpoint: "search" as const, jobId }),
+      hostedMcp: req.auth.hostedMcp,
+    };
 
     logger = logger.child({
       version: "v2",
@@ -155,211 +189,252 @@ export async function searchController(
       origin: req.body.origin,
     });
 
-    // Inject the team-forced enterprise mode so downstream billing,
-    // upstream routing, and ZDR cleanup all see it.
-    if (teamForcedKind) {
-      const existing = req.body.enterprise ?? [];
-      if (!existing.includes(teamForcedKind)) {
-        req.body.enterprise = [...existing, teamForcedKind];
-      }
-    }
-
-    const isZDR = req.body.enterprise?.includes("zdr");
-    const isAnon = req.body.enterprise?.includes("anon");
+    const isZDR = enterpriseModes?.includes("zdr");
+    const isAnon = enterpriseModes?.includes("anon");
     const isZDROrAnon = isZDR || isAnon;
-    zeroDataRetention = isZDROrAnon ?? false;
+    zeroDataRetention = req.ctx?.zeroDataRetention ?? Boolean(isZDROrAnon);
     logger = logger.child({ zeroDataRetention });
-    applyZdrScope(zeroDataRetention);
 
-    // Verify the team has searchZDR enabled before allowing enterprise ZDR/anon
-    if (isZDROrAnon && !teamForcedKind) {
-      if (searchZDRMode !== "allowed") {
-        return res.status(403).json({
-          success: false,
-          error:
-            "Zero Data Retention (ZDR) search is not enabled for your team. Contact support@firecrawl.com to enable this feature.",
+    const ctx: RequestContext = req.ctx
+      ? req.ctx.billing
+        ? req.ctx
+        : { ...req.ctx, billing }
+      : requestContext({
+          teamId: req.auth.team_id,
+          zeroDataRetention,
+          flags: req.acuc?.flags ?? null,
+          orgId: req.acuc?.org_id ?? null,
+          apiKeyId: req.acuc?.api_key_id ?? null,
+          concurrencyLimit: req.acuc?.concurrency_limit,
+          rateLimitMultiplier: req.acuc?.rate_limit_multiplier,
+          billing,
         });
-      }
-    }
-
-    // Kick off the `requests` row insert without blocking: it queues on the
-    // Postgres pool and can take seconds under pool pressure. We only need it
-    // committed before the child-row writes (logSearch et al. below) to keep
-    // the request_id FK ordering — same pattern as the scrape controllers.
-    let logRequestPromise: Promise<void> | undefined;
+    req.ctx = ctx;
     if (!agentRequestId) {
-      logRequestPromise = logRequest({
-        id: jobId,
-        kind: "search",
-        api_version: "v2",
-        external_request_id: externalRequestId(req),
-        team_id: req.auth.team_id,
-        origin: req.body.origin ?? "api",
-        integration: req.body.integration,
-        target_hint: req.body.query,
-        zeroDataRetention,
-        api_key_id: req.acuc?.api_key_id ?? null,
-      });
+      jobIdField = { jobId };
     }
 
-    const projectedKeylessCredits =
-      !isSearchPreview && shouldBill
-        ? projectSearchTotalCredits(
-            {
-              limit: req.body.limit,
-              enterprise: req.body.enterprise,
-              scrapeOptions: req.body.scrapeOptions,
-            },
-            req.acuc?.flags ?? null,
-            zeroDataRetention,
-          )
-        : 0;
-    if (projectedKeylessCredits > 0) {
-      const reservation = await reserveKeylessCredits(
-        req.auth.team_id,
-        projectedKeylessCredits,
-      );
-      if (!reservation.ok) {
-        applyAgentAuthDiscoveryHeader(res);
-        return res
-          .status(429)
-          .json(await keylessLimitBody(req.auth.team_id, "v2_search"));
+    const searchState: SearchState = {};
+    const reservation = await service.modules.billing.authorize({
+      caller: req.caller ?? { teamId: req.auth.team_id },
+      operation: "search",
+      stage: "reserve",
+      requestedUnits: req.body.limit,
+      ctx,
+      state: {
+        req,
+        shouldBill,
+        hasScrapeFormats: requestedFormats.length > 0,
+        limit: req.body.limit,
+        categories: req.body.categories,
+        sources: req.body.sources,
+        domainTools: readOptionalBooleanField(req.body, "domainTools"),
+        enterprise: enterpriseModes,
+        scrapeOptions: req.body.scrapeOptions,
+        endpoint: "v2_search",
+      },
+    });
+    if (!reservation.ok) {
+      if (reservation.refusal.headers) {
+        for (const [name, value] of Object.entries(
+          reservation.refusal.headers,
+        )) {
+          res.setHeader(name, value);
+        }
       }
-      reservedKeylessCredits = projectedKeylessCredits;
+      const parsedRefusalBody = jsonRecordSchema.safeParse(
+        reservation.refusal.body,
+      );
+      const refusalBody: ResponsePayload = parsedRefusalBody.success
+        ? {
+            ...parsedRefusalBody.data,
+            ...jobIdField,
+          }
+        : reservation.refusal.body;
+      return res.status(reservation.refusal.status).json(refusalBody);
+    }
+    billingHandle = reservation.handle;
+
+    const planHooks = installedService()?.hooks;
+    const planned = planHooks?.has("search.plan")
+      ? await applySearchPlanHook(
+          {
+            query: req.body.query,
+            limit: req.body.limit,
+            sources: req.body.sources,
+          },
+          { ctx, body: req.body, state: searchState, logger },
+        )
+      : {
+          query: req.body.query,
+          limit: req.body.limit,
+          sources: req.body.sources,
+        };
+
+    if (planHooks?.has("search.plan")) {
+      const imagesRefusal = contextUsOnly(ctx)
+        ? {
+            status: 403,
+            code: "US_ONLY_UNAVAILABLE",
+            error: IMAGE_SEARCH_US_ONLY_MESSAGE,
+          }
+        : isZDR
+          ? {
+              status: 400,
+              code: "ZDR_UNAVAILABLE",
+              error: IMAGE_SEARCH_ZDR_MESSAGE,
+            }
+          : undefined;
+      const imagesRequested = [
+        ...(req.body.sources ?? []),
+        ...planned.sources,
+      ].some(source => source.type === "images");
+      if (imagesRefusal && imagesRequested) {
+        planned.sources = planned.sources.filter(
+          source => source.type !== "images",
+        );
+        if (
+          planned.sources.length === 0 &&
+          !Array.isArray(searchState.routedResults)
+        ) {
+          await settleBilling({ ok: false });
+          return res.status(imagesRefusal.status).json({
+            success: false,
+            code: imagesRefusal.code,
+            error: imagesRefusal.error,
+          });
+        }
+        imagesWarning = imagesRefusal.error;
+      }
+    }
+
+    const searchContext: Parameters<typeof executeSearch>[1] = {
+      teamId: req.auth.team_id,
+      orgId: req.acuc?.org_id ?? null,
+      origin: req.body.origin,
+      integration: req.body.integration,
+      apiKeyId: req.acuc?.api_key_id ?? null,
+      flags: req.acuc?.flags ?? null,
+      concurrencyLimit: req.acuc?.concurrency_limit,
+      rateLimitMultiplier: req.acuc?.rate_limit_multiplier,
+      teamPlanClass: readTeamPlanClass(req.caller),
+      requestId: agentRequestId ?? jobId,
+      jobId,
+      apiVersion: "v2",
+      bypassBilling: !shouldBill,
+      zeroDataRetention,
+      billing,
+      agentIndexOnly: readBooleanField(req, "agentIndexOnly"),
+      keylessReserved: billingHandle !== undefined,
+      ctx,
+      body: req.body,
+      planApplied: true,
+      state: searchState,
+    };
+    if (req.headers["x-firecrawl-work-contact-only"] === "true") {
+      searchContext.workContactOnly = true;
     }
 
     const result = await executeSearch(
       {
-        query: req.body.query,
-        limit: req.body.limit,
+        query: planned.query,
+        limit: planned.limit,
         tbs: req.body.tbs,
+        date: req.body.date,
         filter: req.body.filter,
         lang: req.body.lang,
         country: req.body.country,
         location: req.body.location,
         safe: req.body.safe,
-        sources: req.body.sources as Array<{ type: string }>,
-        categories: req.body.categories as CategoryOption[],
+        sources: planned.sources,
+        categories: req.body.categories,
         includeDomains: req.body.includeDomains,
         excludeDomains: req.body.excludeDomains,
-        enterprise: req.body.enterprise,
+        enterprise: enterpriseModes,
         scrapeOptions: req.body.scrapeOptions,
-        highlights: req.body.highlights,
+        highlights: readSearchHighlightsOption(req.body),
         timeout: req.body.timeout,
       },
-      {
-        teamId: req.auth.team_id,
-        orgId: req.acuc?.org_id ?? null,
-        origin: req.body.origin,
-        integration: req.body.integration,
-        apiKeyId: req.acuc?.api_key_id ?? null,
-        flags: req.acuc?.flags ?? null,
-        requestId: agentRequestId ?? jobId,
-        jobId,
-        apiVersion: "v2",
-        bypassBilling: !shouldBill,
-        zeroDataRetention,
-        billing,
-        agentIndexOnly: (req as any).agentIndexOnly ?? false,
-        keylessReserved: reservedKeylessCredits > 0,
-        threatProtectionPolicy: threatProtection.policy,
-      },
+      searchContext,
       logger,
     );
 
-    // Bill team for search credits only (scrape jobs bill themselves)
-    if (!isSearchPreview && shouldBill) {
-      billTeam(
-        req.auth.team_id,
-        result.searchCredits,
-        req.acuc?.api_key_id ?? null,
-        { ...billing, chargeId: jobId },
-      ).catch(error =>
-        logger.error("Failed to bill team for search credits", {
-          teamId: req.auth.team_id,
-          searchCredits: result.searchCredits,
+    if (
+      searchState.toolsOnly === true &&
+      searchState.toolsUnavailable === true
+    ) {
+      const error =
+        "Tool discovery is temporarily unavailable. Retry the request.";
+      setSpanAttributes(span, { "search.status_code": 503 });
+      const totalRequestTime = Date.now() - middlewareStartTime;
+      const hooks = installedService()?.hooks;
+      if (hooks?.has("search.finished")) {
+        hooks.observe("search.finished", {
+          id: jobId,
+          requestId: agentRequestId ?? jobId,
+          ctx,
+          results: 0,
+          charged:
+            reservation.bypassBilling !== true && shouldBill ? 0 : undefined,
+          body: req.body,
+          response: result.response,
+          timeTakenMs: totalRequestTime,
+          isSuccessful: false,
           error,
-        }),
-      );
-    }
-
-    if (reservedKeylessCredits > 0) {
-      reconciledKeylessCredits = true;
-      adjustKeylessCredits(
-        req.auth.team_id,
-        result.totalCredits - reservedKeylessCredits,
-      ).catch(() => {});
-      logKeylessCreditUsage(req.auth.team_id, result.totalCredits).catch(
-        () => {},
-      );
-    }
-
-    const endTime = new Date().getTime();
-    const timeTakenInSeconds = (endTime - middlewareStartTime) / 1000;
-
-    // Ensure the parent `requests` row is committed before the child
-    // `searches` insert, to avoid a request_id FK violation. The insert has
-    // been in flight since the top of the controller, so this is ~free in
-    // practice; robustInsert never rejects, so this await cannot throw.
-    const logStart = Date.now();
-    await logRequestPromise;
-    const waited = Date.now() - logStart;
-    if (waited >= 5)
-      logger.warn("Had to wait for log request promise to complete", {
-        timeMs: waited,
-      });
-
-    logSearch(
-      {
-        id: jobId,
-        request_id: agentRequestId ?? jobId,
-        query: req.body.query,
-        is_successful: true,
-        error: undefined,
-        results: result.response as any,
-        num_results: result.totalResultsCount,
-        time_taken: timeTakenInSeconds,
-        team_id: req.auth.team_id,
-        options: req.body,
-        // Don't record preview tokens as billed in the ledger — only record
-        // credits when billing is actually applied.
-        credits_cost: !isSearchPreview && shouldBill ? result.searchCredits : 0,
-        zeroDataRetention,
-      },
-      false,
-    );
-
-    if (wantsDeveloperCategory(req.body.categories as CategoryOption[])) {
-      logResearchEndpoint({
-        table: "code_searches",
-        id: uuidv7(),
-        request_id: agentRequestId ?? jobId,
-        team_id: req.auth.team_id,
-        target: req.body.query,
-        options: {
-          origin: requestOrigin({ origin: rawOrigin }, req),
-          integration: req.body.integration ?? null,
-          api_version: "v2",
-          categories: req.body.categories,
-          via: "search_category",
-        },
-        response: null,
-        num_results: result.developerResultsCount,
-        time_taken: timeTakenInSeconds,
-        // Ensure preview-mode searches don't get a non-zero credits_cost
-        // in the research ledger when preview tokens are used.
-        credits_cost: !isSearchPreview && shouldBill ? result.searchCredits : 0,
-        is_successful: true,
-        zeroDataRetention,
-      }).catch(ledgerError => {
-        logger.warn("Failed to log developer category usage", {
-          error: ledgerError,
+          state: searchState,
         });
+      }
+      await settleBilling({ ok: false });
+      return res.status(503).json({
+        success: false,
+        code: "TOOL_DISCOVERY_UNAVAILABLE",
+        error,
+        ...jobIdField,
       });
     }
 
-    const totalRequestTime = new Date().getTime() - middlewareStartTime;
-    const controllerTime = new Date().getTime() - controllerStartTime;
+    const scrapedDocuments = result.scrapedDocuments ?? [];
+    const billableResultsCount =
+      result.billableResultsCount ?? result.totalResultsCount;
+    // Bills search results only; each scraped document is already billed via kind: "scrape".
+    const searchCredits =
+      reservation.bypassBilling !== true && shouldBill
+        ? await service.modules.billing
+            .charge({
+              kind: "search",
+              ctx,
+              requestId: jobId,
+              results: billableResultsCount,
+              documents: scrapedDocuments,
+              state: {
+                ...searchState,
+                enterprise: enterpriseModes,
+                threatDecisions: result.threatDecisions,
+              },
+            })
+            .catch((error: unknown) => {
+              logger.error("Failed to bill team for search credits", {
+                teamId: req.auth.team_id,
+                jobId,
+                error,
+              });
+              return undefined;
+            })
+        : undefined;
+
+    let scrapeCredits: number | undefined;
+    for (const doc of scrapedDocuments) {
+      if (typeof doc.metadata?.creditsUsed === "number") {
+        scrapeCredits = (scrapeCredits ?? 0) + doc.metadata.creditsUsed;
+      }
+    }
+    const totalCredits =
+      searchCredits !== undefined || scrapeCredits !== undefined
+        ? (searchCredits ?? 0) + (scrapeCredits ?? 0)
+        : undefined;
+    const endTime = new Date().getTime();
+    const totalRequestTime = endTime - middlewareStartTime;
+    const controllerTime = endTime - controllerStartTime;
 
     logger.info("Request metrics", {
       version: "v2",
@@ -370,25 +445,61 @@ export async function searchController(
       middlewareTime,
       controllerTime,
       totalRequestTime,
-      searchCredits: result.searchCredits,
-      scrapeCredits: result.scrapeCredits,
-      totalCredits: result.totalCredits,
+      searchCredits,
+      scrapeCredits,
+      totalCredits,
       scrapeful: result.shouldScrape,
     });
 
-    return res.status(200).json({
+    const hooks = installedService()?.hooks;
+    if (hooks?.has("search.finished")) {
+      hooks.observe("search.finished", {
+        id: jobId,
+        requestId: agentRequestId ?? jobId,
+        ctx,
+        results: result.totalResultsCount,
+        charged: searchCredits,
+        scrapeCredits,
+        totalCredits,
+        body: req.body,
+        response: result.response,
+        timeTakenMs: totalRequestTime,
+        resultCountsBySource: result.resultCountsBySource,
+        resultCategories: result.resultCategories,
+        searchTypes: result.searchTypes,
+        scrapeFormats: result.scrapeFormats,
+        shouldScrape: result.shouldScrape,
+        state: searchState,
+      });
+    }
+    const warning = [
+      ...(req.requestWarnings ?? []),
+      imagesWarning,
+      result.usOnlyWarning,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    await settleBilling({ ok: true, charged: totalCredits });
+    const responsePayload: ResponsePayload = {
       success: true,
       data: result.response,
-      creditsUsed: result.totalCredits,
       id: jobId,
-    });
-  } catch (error) {
-    if (reservedKeylessCredits > 0 && !reconciledKeylessCredits) {
-      reconciledKeylessCredits = true;
-      adjustKeylessCredits(req.auth.team_id, -reservedKeylessCredits).catch(
-        () => {},
-      );
+    };
+    if (totalCredits !== undefined) {
+      responsePayload.creditsUsed = totalCredits;
     }
+    if (warning) {
+      responsePayload.warning = warning;
+    }
+    const payload = await finalizeResponse(
+      req,
+      "search",
+      responsePayload,
+      scrapedDocuments,
+    );
+    return res.status(200).json(payload);
+  } catch (error: unknown) {
+    await settleBilling({ ok: false });
 
     if (error instanceof z.ZodError) {
       logger.warn("Invalid request body", { error: error.issues });
@@ -404,19 +515,39 @@ export async function searchController(
         success: false,
         code: error.code,
         error: error.message,
+        ...jobIdField,
       });
     }
 
-    captureExceptionWithZdrCheck(error, {
-      extra: { zeroDataRetention },
-    });
+    if (error instanceof SearchModeUnavailableError) {
+      res.setHeader("Retry-After", String(error.retryAfterSeconds));
+    }
+
+    const httpResponse = getErrorHttpResponse(error);
+    if (httpResponse) {
+      setSpanAttributes(span, { "search.status_code": httpResponse.status });
+      const errorBody: ErrorResponse = {
+        ...httpResponse.extraFields,
+        success: false,
+        error: httpResponse.message,
+        ...jobIdField,
+      };
+      if (httpResponse.code) {
+        errorBody.code = httpResponse.code;
+      }
+      return res.status(httpResponse.status).json(errorBody);
+    }
+
     logger.error("Unhandled error occurred in search", {
       version: "v2",
       error,
     });
+    recordSpanException(span, error);
+    setSpanAttributes(span, { "search.status_code": 500 });
     return res.status(500).json({
       success: false,
-      error: error.message,
+      error: error instanceof Error ? error.message : String(error),
+      ...jobIdField,
     });
   }
 }

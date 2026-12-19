@@ -1,13 +1,15 @@
 # Firecrawl Python SDK
 
-The Firecrawl Python SDK is a library that lets you easily search, scrape, and interact with the web for AI agents — returning clean Markdown or structured data your agents can ship with. It provides a simple and intuitive interface for the Firecrawl API.
+Firecrawl is the knowledge infrastructure to make your agents smarter. It connects your agents to the web, and to Alexandria, our library of everything else. On the web, your agent can search, read any page and act on it. In Alexandria, it calls data providers for company filings, court records, research papers and more, and gets the answer from the source. It's one account and one key, and it works in the tools you already use.
+
+This is the Python SDK. Use it to search, scrape, parse, crawl, map and interact with the web, run Agent and Monitor jobs, and call Firecrawl Alexandria, our library of everything else (see [Alexandria](#alexandria) below).
 
 ## Installation
 
 To install the Firecrawl Python SDK, you can use pip:
 
 ```bash 
-pip install firecrawl-py
+pip install firecrawl
 ```
 
 ## Usage
@@ -38,6 +40,16 @@ crawl_status = firecrawl.crawl(
 )
 print(crawl_status)
 ```
+
+### Request origin
+
+Requests carry an `origin` tag that identifies the client. Pass the `origin` argument to set the client default. Per-call overrides are available on methods that explicitly accept an `origin` argument, such as `interact`.
+
+```python
+firecrawl = Firecrawl(api_key="fc-YOUR_API_KEY", origin="python-sdk.my-wrapper@1.0.0")
+```
+
+By default the tag is `python-sdk@<version>`. When the client is created by code inside an installed package (a wrapper library), the default is `python-sdk.<package>@<version>` instead, for example `python-sdk.some-agent@<version>`. Application code, REPLs and notebooks keep the plain default. Detection runs once when the client is created and sends only the installed distribution name, lowercased and sanitized into a slug. Set `FIRECRAWL_DISABLE_CALLER_ORIGIN=1` to always use the plain default.
 
 ### Scraping a URL
 
@@ -97,6 +109,13 @@ doc = firecrawl.parse(
 print(doc.markdown)
 ```
 
+To see which file formats `parse` accepts, call `get_parse_formats` (also available on `AsyncFirecrawl`). Each entry has `format`, `kind` (`"document"` or `"image"`), `extensions`, `mime_types`, and `available`, which is `False` when a format is disabled on the deployment.
+
+```python
+for f in firecrawl.get_parse_formats():
+  print(f.format, f.kind, f.extensions, f.mime_types, f.available)
+```
+
 ### Crawling a Website
 
 To crawl a website, use the `crawl` method. It takes the starting URL and optional parameters as arguments. You can control depth, limits, formats, and more.
@@ -110,6 +129,19 @@ crawl_status = firecrawl.crawl(
 )
 print(crawl_status)
 ```
+
+The result is a `CrawlJob`. It includes the job `id` and any `warning` from the API, so you can use the job after the crawl ends, for example with `get_crawl_errors(crawl_status.id)`. If the crawl does not finish within `timeout`, the SDK raises `CrawlJobTimeoutError`. It is a `TimeoutError` subclass with a `job_id` attribute, so you can check or cancel the job later.
+
+```python
+from firecrawl import CrawlJobTimeoutError
+
+try:
+  crawl_status = firecrawl.crawl('https://firecrawl.dev', limit=100, timeout=120)
+except CrawlJobTimeoutError as e:
+  firecrawl.cancel_crawl(e.job_id)
+```
+
+With `AsyncFirecrawl`, you can stop waiting for `crawl()` with `Task.cancel()`, `asyncio.timeout` or `asyncio.wait_for`. If the crawl already has a job id, the SDK then sends a best-effort cancel for it. If the cancellation comes before `start_crawl` returns the id, the SDK sends no cancel, and the crawl can keep running. After the cancel, `Task.cancel()` gives you `asyncio.CancelledError`. `asyncio.timeout` and `asyncio.wait_for` give you `TimeoutError`. To keep the crawl running after you stop waiting, use `start_crawl` and `wait_crawl`.
 
 ### Asynchronous Crawling
 
@@ -163,7 +195,7 @@ if status.next:
 
 ### Cancelling a Crawl
 
-To cancel an asynchronous crawl job, use the `cancel_crawl` method. It takes the job ID of the asynchronous crawl as a parameter and returns the cancellation status.
+To cancel an asynchronous crawl job, use the `cancel_crawl` method. It takes the job ID of the asynchronous crawl as a parameter and returns the cancellation status. It returns `False` if the crawl already completed.
 
 ```python 
 cancel_crawl = firecrawl.cancel_crawl(id)
@@ -198,7 +230,8 @@ results = firecrawl.search(
 )
 ```
 
-Results are grouped by source: `.web`, `.news`, `.images` and `.developer`.
+Results are grouped by source: `.web`, `.news` and `.images`. Developer and gov
+category results are served inside `.web`.
 
 Use `categories` to narrow web search to a kind of site:
 
@@ -212,6 +245,10 @@ results = firecrawl.search("nanopore basecalling accuracy", categories=["researc
 > results. To search papers themselves, use `search_papers` below.
 
 ### Developer search
+
+Search public repositories, GitHub issues, merged pull requests, READMEs and
+code documentation. It replaces the research index GitHub search, which was
+removed after 2026-11-03.
 
 Use `developer_search` for the dedicated developer index and its complete
 filter and response contract. Generic `search(categories=["developer"])`
@@ -239,6 +276,39 @@ print(evidence.repos)  # indexed-status echoes for requested repos
 `developer_search` also supports `sources`, `topic`, `min_stars`, `max_stars`,
 `archived`, `fork`, and `skills="only"`. Supplying both `repos` and `sources`
 OR-combines GitHub-backed and documentation results.
+
+### Government search
+
+Use `gov_search` to search the Firecrawl Government Index: primary
+law and regulatory material from US federal, state, and local government
+sources, including statutes, regulations, codes, court opinions, and other
+government publications. Results come back in the ordinary web-result shape.
+Generic `search("food labeling requirements", categories=["gov"])` returns
+index results inside `.web`; like `developer`, it cannot be combined with other
+categories.
+
+```python
+law = firecrawl.gov_search("food labeling requirements", k=5)
+
+for result in law.data.web:
+    print(result.position, result.title, result.url)
+
+# State supreme court opinions that cite a federal statute:
+cases = firecrawl.gov_search(
+    "qualified immunity",
+    court_type="state-supreme",
+    cites="42 U.S.C. § 1983",
+)
+```
+
+Filters, all optional and combined with AND: `jurisdiction` (`"us"` for
+federal, or `"us-"` plus a two-letter state or territory code, such as
+`"us-ca"`), `court` (a CourtListener court id, such as `"scotus"` or `"ca9"`),
+`court_type`, `cites` (one printed citation or citation id, such as
+`"us:usc:42:1983"`), and `domain` (one site, such as `"irs.gov"`). Filters
+keep only pages the index has labeled, so a filtered search can leave out
+relevant pages, and no results does not mean none exist. Court labels are most
+complete for federal courts and case-law collections.
 
 ### Research / paper search
 
@@ -271,15 +341,15 @@ related = firecrawl.related_papers(
     intent="replication attempts in larger cohorts",
     k=20,
 )
-```
 
-> **`search_github` is deprecated.** The research index GitHub endpoint stops
-> responding after 2026-11-03. Use `developer_search` instead: it searches
-> GitHub issues, pull requests and readmes plus curated documentation sources,
-> returns matched passages, and adds filters for repo, language, license and
-> stars. It does not carry over the `scores` breakdown or the
-> `resultType: "web"` fallback results. See
-> [the developer index docs](https://docs.firecrawl.dev/features/developer).
+# Look up a protein's UniProt location, function and GO terms. Cited papers
+# come back as pmid: ids that inspect_paper accepts. Print `notice` with the
+# results. It is UniProt's CC BY 4.0 credit.
+protein = firecrawl.lookup_protein("RPUSD3", organism="9606")
+if protein["match"] == "found":
+    print(protein["protein"]["subcellularLocation"][0]["text"])
+print(protein["notice"])
+```
 
 > **Response keys are camelCase.** Unlike the rest of the SDK, the research
 > methods return the raw JSON body as a `dict` — they are not parsed into typed
@@ -400,4 +470,56 @@ firecrawl = Firecrawl(api_key="YOUR_API_KEY")
 doc_v1 = firecrawl.v1.scrape_url('https://firecrawl.dev', formats=['markdown', 'html'])
 crawl_v1 = firecrawl.v1.crawl_url('https://firecrawl.dev', limit=100)
 map_v1 = firecrawl.v1.map_url('https://firecrawl.dev')
+```
+
+### Alexandria
+
+With a matching API deployment, `search()` returns complete contracts in `tools`.
+`domain_tools=True` adds domain matches to that same list. Find Tools provides free,
+progressive catalogue lookup; Search always requires a query.
+
+```python
+result = firecrawl.search("podcast conversations about AI agents",
+                         sources=["web", "alexandria"], domain_tools=True, limit=2)
+print(result.tools[0].options)
+
+catalogue = firecrawl.find_tools(providers=["particle"], limit=2)
+if catalogue.items and catalogue.items[0].get("next"):
+    details = firecrawl.scrape(alexandria=catalogue.items[0]["next"])
+    for item in details.alexandria:
+        if item.error:
+            print(f"Lookup failed: {item.error.message}")
+        else:
+            print(item.data)
+```
+
+Use `scrape(alexandria={"provider": ..., "capability": ..., "options": ...})` to
+execute a selected tool, or pass a list of up to ten calls. Check each item's
+`error` before using `data`. Results and execution exceptions expose `request_id`;
+reuse it with the identical payload when retrying. Automatic retries retain it.
+The same methods are available with `await` on `AsyncFirecrawl`.
+
+Each Alexandria call result can carry an opaque `feedback_token`, valid for 24 hours. It
+is absent under zero data retention. Pass the tokens of the calls in a session to
+`alexandria_feedback`: `tokens` (at most 20, newest last) are covered by the session
+`rating`, and `call_ratings` (at most 20) rate individual calls. The response includes
+`rejected_tokens` when some tokens failed verification.
+
+```python
+from firecrawl import collect_feedback_tokens
+
+scraped = firecrawl.scrape(alexandria={
+    "provider": "particle",
+    "capability": "podcasts/episodes/search",
+    "options": {"semantic_search": "AI agents"},
+})
+first_token = scraped.alexandria[0].feedback_token
+response = firecrawl.alexandria_feedback({
+    "rating": "partial",
+    "requested_website": {"url": "https://example.com", "requested_functionality": "Find episodes"},
+    "rationale": "Found the episodes but the dates were missing",
+    "tokens": collect_feedback_tokens(scraped.alexandria),
+    "call_ratings": [{"token": first_token, "rating": "bad"}] if first_token else None,
+})
+print(response.rejected_tokens or 0)
 ```

@@ -4,11 +4,8 @@ import type { FeatureFlag } from "../engines";
  * The parser flags a file handoff can name. A file is exactly one of these:
  * the bytes (or header) that produced the handoff decide which.
  */
-const FILE_FEATURE_FLAGS: ReadonlySet<FeatureFlag> = new Set<FeatureFlag>([
-  "pdf",
-  "document",
-  "image",
-]);
+export const FILE_FEATURE_FLAGS: ReadonlySet<FeatureFlag> =
+  new Set<FeatureFlag>(["pdf", "document", "image"]);
 
 /**
  * Merges a handoff's feature flags into the request's set.
@@ -23,7 +20,7 @@ const FILE_FEATURE_FLAGS: ReadonlySet<FeatureFlag> = new Set<FeatureFlag>([
  */
 export function applyHandoffFeatureFlags(
   current: ReadonlySet<FeatureFlag>,
-  added: readonly FeatureFlag[],
+  added: ReadonlyArray<FeatureFlag>,
 ): Set<FeatureFlag> {
   const handedOff = added.filter(flag => FILE_FEATURE_FLAGS.has(flag));
   const next = new Set<FeatureFlag>();

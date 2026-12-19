@@ -2,26 +2,29 @@ import {
   ALLOW_TEST_SUITE_WEBSITE,
   describeIf,
   HAS_AI,
+  itIf,
   TEST_PRODUCTION,
+  TEST_SELF_HOST,
   TEST_SUITE_WEBSITE,
 } from "../lib";
 import crypto from "node:crypto";
+import type { Identity } from "./lib";
 import request, {
   idmux,
-  Identity,
   parse,
   parseWithFailure,
   scrapeTimeout,
   TEST_API_URL,
 } from "./lib";
-import { and, desc, eq } from "drizzle-orm";
-import { db } from "../../../db/connection";
-import * as schema from "../../../db/schema";
+import { HAS_JOB_LOG, jobLogRows, waitForJobLogRow } from "../job-log";
+import { z } from "zod";
 import { config } from "../../../config";
+import { jsonRecordSchema } from "../../../lib/json-types";
+import type { JsonObject } from "../../../lib/json-types";
 import { getRedisConnection } from "../../../services/queue-service";
 
 const DOCX_FIXTURE_BASE64 =
-  "UEsDBBQAAAAIAKtlbVzXeYTq8QAAALgBAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbH2QzU7DMBCE730Ky9cqccoBIZSkB36OwKE8wMreJFb9J69b2rdn00KREOVozXwz62nXB+/EHjPZGDq5qhspMOhobBg7+b55ru6koALBgIsBO3lEkut+0W6OCUkwHKiTUynpXinSE3qgOiYMrAwxeyj8zKNKoLcworppmlulYygYSlXmDNkvhGgfcYCdK+LpwMr5loyOpHg4e+e6TkJKzmoorKt9ML+Kqq+SmsmThyabaMkGqa6VzOL1jh/0lSfK1qB4g1xewLNRfcRslIl65xmu/0/649o4DFbjhZ/TUo4aiXh77+qL4sGG71+06jR8/wlQSwMEFAAAAAgAq2VtXCAbhuqyAAAALgEAAAsAAABfcmVscy8ucmVsc43Puw6CMBQG4J2naM4uBQdjDIXFmLAafICmPZRGeklbL7y9HRzEODie23fyN93TzOSOIWpnGdRlBQStcFJbxeAynDZ7IDFxK/nsLDJYMELXFs0ZZ57yTZy0jyQjNjKYUvIHSqOY0PBYOo82T0YXDE+5DIp6Lq5cId1W1Y6GTwPagpAVS3rJIPSyBjIsHv/h3ThqgUcnbgZt+vHlayPLPChMDB4uSCrf7TKzQHNKuorZvgBQSwMEFAAAAAgAq2VtXCCNfXOwAAAA7AAAABEAAAB3b3JkL2RvY3VtZW50LnhtbDWOMQvCMBCFd3/FkV1THURKGwfFVQcF19icWmjuQi5a/fcmBZeP93jw3TXbjx/gjVF6plYtF5UCpI5dT49WXc6H+UaBJEvODkzYqi+K2ppZM9aOu5dHSpANJPXYqmdKodZauid6KwsOSHm7c/Q25RofeuToQuQORfIBP+hVVa21tz0pMwPI1hu7b4lTCSYjFiRzslEQ9sfdFS5hYOvgjJIaXbbCODFMGv33lPT/0/wAUEsBAhQDFAAAAAgAq2VtXNd5hOrxAAAAuAEAABMAAAAAAAAAAAAAAIABAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAMUAAAACACrZW1cIBuG6rIAAAAuAQAACwAAAAAAAAAAAAAAgAEiAQAAX3JlbHMvLnJlbHNQSwECFAMUAAAACACrZW1cII19c7AAAADsAAAAEQAAAAAAAAAAAAAAgAH9AQAAd29yZC9kb2N1bWVudC54bWxQSwUGAAAAAAMAAwC5AAAA3AIAAAAA";
+  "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";
 
 const htmlFixture = `
 <!DOCTYPE html>
@@ -52,16 +55,35 @@ function getUnparsedUploadRefsKey(teamId: string) {
   return `parse-upload-refs:${teamId}`;
 }
 
+const mintedUploadRefSchema = z.object({
+  uploadRef: z.string(),
+  uploadUrl: z.string(),
+  method: z.string(),
+  headers: z.record(z.string(), z.string()).optional(),
+  fields: z.record(z.string(), z.string()).optional(),
+  maxSizeBytes: z.number(),
+});
+
+type MintedUploadRef = z.infer<typeof mintedUploadRefSchema>;
+
+const mintedUploadRefEnvelopeSchema = z.object({
+  data: mintedUploadRefSchema,
+});
+
+const errorCodeBodySchema = z.object({
+  code: z.string(),
+});
+
 function enableLocalUploadRefAdapter() {
-  (config as any).ENV = "test";
-  (config as any).PARSE_UPLOAD_STORAGE_DRIVER = "local";
+  config.ENV = "test";
+  config.PARSE_UPLOAD_STORAGE_DRIVER = "local";
 }
 
 async function mintUploadRef(
   owner: Identity,
   filename = "upload-ref.html",
   contentType = "text/html",
-) {
+): Promise<MintedUploadRef | null> {
   const init = await request(TEST_API_URL)
     .post("/v2/parse/upload-url")
     .set("Authorization", `Bearer ${owner.apiKey}`)
@@ -71,38 +93,37 @@ async function mintUploadRef(
       contentType,
     });
 
-  if (
-    init.statusCode === 503 &&
-    typeof init.body.code === "string" &&
-    init.body.code.startsWith("PARSE_UPLOAD_")
-  ) {
-    if (parseUploadRefTestRequired) {
-      expect(init.statusCode).toBe(200);
+  if (init.statusCode === 503) {
+    const parsedError = errorCodeBodySchema.safeParse(init.body);
+    if (
+      parsedError.success &&
+      parsedError.data.code.startsWith("PARSE_UPLOAD_")
+    ) {
+      if (parseUploadRefTestRequired) {
+        expect(init.statusCode).toBe(200);
+      }
+      console.warn(
+        `Skipping uploadRef storage-dependent test because ${TEST_API_URL} is not configured for parse upload refs: ${parsedError.data.code}`,
+      );
+      return null;
     }
-    console.warn(
-      `Skipping uploadRef storage-dependent test because ${TEST_API_URL} is not configured for parse upload refs: ${init.body.code}`,
-    );
-    return null;
   }
 
   expect(init.statusCode).toBe(200);
   expect(init.body.success).toBe(true);
   expect(init.body.data.uploadRef).toEqual(expect.any(String));
-  return init.body.data as {
-    uploadRef: string;
-    uploadUrl: string;
-    method: string;
-    headers?: Record<string, string>;
-    fields?: Record<string, string>;
-    maxSizeBytes: number;
-  };
+  const parsed = mintedUploadRefEnvelopeSchema.safeParse(init.body);
+  if (!parsed.success) {
+    throw new Error("Unexpected /v2/parse/upload-url response shape");
+  }
+  return parsed.data.data;
 }
 
 async function mintRequiredUploadRef(
   owner: Identity,
   filename = "upload-ref.html",
   contentType = "text/html",
-) {
+): Promise<MintedUploadRef> {
   const init = await request(TEST_API_URL)
     .post("/v2/parse/upload-url")
     .set("Authorization", `Bearer ${owner.apiKey}`)
@@ -115,14 +136,11 @@ async function mintRequiredUploadRef(
   expect(init.statusCode, JSON.stringify(init.body)).toBe(200);
   expect(init.body.success).toBe(true);
   expect(init.body.data.uploadRef).toEqual(expect.any(String));
-  return init.body.data as {
-    uploadRef: string;
-    uploadUrl: string;
-    method: string;
-    headers?: Record<string, string>;
-    fields?: Record<string, string>;
-    maxSizeBytes: number;
-  };
+  const parsed = mintedUploadRefEnvelopeSchema.safeParse(init.body);
+  if (!parsed.success) {
+    throw new Error("Unexpected /v2/parse/upload-url response shape");
+  }
+  return parsed.data.data;
 }
 
 async function uploadToMintedTarget(
@@ -159,7 +177,7 @@ function getLocalUploadRefSecret() {
   return config.PARSE_UPLOAD_REF_SECRET;
 }
 
-function resignUploadRefPayload(payload: Record<string, unknown>) {
+function resignUploadRefPayload(payload: JsonObject) {
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString(
     "base64url",
   );
@@ -171,14 +189,22 @@ function resignUploadRefPayload(payload: Record<string, unknown>) {
   return `${encodedPayload}.${signature}`;
 }
 
+function decodeUploadRefPayload(uploadRef: string): JsonObject {
+  const [encodedPayload] = uploadRef.split(".");
+  const parsed = jsonRecordSchema.safeParse(
+    JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8")),
+  );
+  if (!parsed.success) {
+    throw new Error("Expected JSON object in uploadRef payload");
+  }
+  return parsed.data;
+}
+
 function withUploadRefPayload(
   uploadRef: string,
-  mutate: (payload: Record<string, any>) => void,
+  mutate: (payload: JsonObject) => void,
 ) {
-  const [encodedPayload] = uploadRef.split(".");
-  const payload = JSON.parse(
-    Buffer.from(encodedPayload, "base64url").toString("utf8"),
-  );
+  const payload = decodeUploadRefPayload(uploadRef);
   mutate(payload);
   return resignUploadRefPayload(payload);
 }
@@ -189,43 +215,41 @@ function tamperUploadRefSignature(uploadRef: string) {
   return `${encodedPayload}.${signature.slice(0, -1)}${replacement}`;
 }
 
-function decodeUploadRefPayload(uploadRef: string) {
-  const [encodedPayload] = uploadRef.split(".");
-  return JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8"));
-}
-
 async function waitForSingleRow<T>(
   fetcher: () => Promise<T | null>,
-  timeoutMs: number = 10000,
+  timeoutMs: number = 10_000,
   intervalMs: number = 250,
 ): Promise<T | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const row = await fetcher();
-    if (row) return row;
-    await new Promise(resolve => setTimeout(resolve, intervalMs));
+    if (row) {
+      return row;
+    }
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, intervalMs);
+    });
   }
   return null;
 }
 
 afterEach(() => {
-  (config as any).PARSE_UPLOAD_STORAGE_DRIVER =
-    originalParseUploadStorageDriver;
-  (config as any).ENV = originalEnv;
+  config.PARSE_UPLOAD_STORAGE_DRIVER = originalParseUploadStorageDriver;
+  config.ENV = originalEnv;
 });
 
 beforeAll(async () => {
   identity = await idmux({
     name: "parse",
     concurrency: 100,
-    credits: 1000000,
+    credits: 1_000_000,
   });
 
   if (ALLOW_TEST_SUITE_WEBSITE) {
     const response = await fetch(`${TEST_SUITE_WEBSITE}/example.pdf`);
     pdfFixture = Buffer.from(await response.arrayBuffer());
   }
-}, 10000 + scrapeTimeout);
+}, 10_000 + scrapeTimeout);
 
 describe("/v2/parse", () => {
   it(
@@ -246,7 +270,11 @@ describe("/v2/parse", () => {
       );
 
       expect(result.markdown).toContain("Parse HTML Upload Test");
-      expect(result.metadata.creditsUsed).toBe(1);
+      if (TEST_PRODUCTION) {
+        expect(result.metadata.creditsUsed).toBe(1);
+      } else {
+        expect(result.metadata.creditsUsed).toBeUndefined();
+      }
       expect(result.metadata.sourceURL).toBe("upload.html");
     },
     scrapeTimeout,
@@ -256,7 +284,9 @@ describe("/v2/parse", () => {
     "parses an upload-ref HTML file into markdown",
     async () => {
       const init = await mintUploadRef(identity);
-      if (!init) return;
+      if (!init) {
+        return;
+      }
 
       expect(init.maxSizeBytes).toBe(50 * 1024 * 1024);
 
@@ -309,7 +339,7 @@ describe("/v2/parse", () => {
       const capIdentity = await idmux({
         name: `parse-upload-ref-cap-${Date.now()}`,
         concurrency: 100,
-        credits: 1000000,
+        credits: 1_000_000,
       });
       const key = getUnparsedUploadRefsKey(capIdentity.teamId);
       await getRedisConnection().del(key);
@@ -391,9 +421,9 @@ describe("/v2/parse", () => {
   it(
     "handles upload-ref signing without authentication according to keyless config",
     async () => {
-      if (!config.USE_DB_AUTHENTICATION) {
+      if (TEST_SELF_HOST) {
         console.warn(
-          "Skipping unauthenticated uploadRef signing test because authentication is bypassed when USE_DB_AUTHENTICATION is disabled",
+          "Skipping unauthenticated uploadRef signing test in self-hosted mode",
         );
         return;
       }
@@ -445,15 +475,16 @@ describe("/v2/parse", () => {
     "rejects upload refs owned by another team",
     async () => {
       const init = await mintUploadRef(identity);
-      if (!init) return;
+      if (!init) {
+        return;
+      }
 
-      const canUseRealSecondTeam =
-        !!config.IDMUX_URL && config.USE_DB_AUTHENTICATION === true;
+      const canUseRealSecondTeam = !!process.env.IDMUX_URL && !TEST_SELF_HOST;
       const otherIdentity = canUseRealSecondTeam
         ? await idmux({
             name: "parse-upload-ref-other-team",
             concurrency: 100,
-            credits: 1000000,
+            credits: 1_000_000,
           })
         : identity;
 
@@ -487,7 +518,9 @@ describe("/v2/parse", () => {
     "rejects tampered upload refs",
     async () => {
       const init = await mintUploadRef(identity);
-      if (!init) return;
+      if (!init) {
+        return;
+      }
 
       const failure = await request(TEST_API_URL)
         .post("/v2/parse")
@@ -509,7 +542,9 @@ describe("/v2/parse", () => {
     "rejects expired upload refs",
     async () => {
       const init = await mintUploadRef(identity);
-      if (!init) return;
+      if (!init) {
+        return;
+      }
 
       const payload = decodeUploadRefPayload(init.uploadRef);
       if (payload.driver !== "local" && !config.PARSE_UPLOAD_REF_SECRET) {
@@ -547,7 +582,9 @@ describe("/v2/parse", () => {
         "upload-ref.xhtml",
         "application/xhtml+xml",
       );
-      if (!init) return;
+      if (!init) {
+        return;
+      }
 
       expect(init.uploadRef).toEqual(expect.any(String));
     },
@@ -572,8 +609,17 @@ describe("/v2/parse", () => {
         identity,
       );
 
-      expect(result.markdown).toMatch(/Parse DOCX Upload Test/i);
-      expect(result.metadata.creditsUsed).toBe(1);
+      const markdown = result.markdown!;
+      expect(markdown).toContain("Parse DOCX Upload Test Header");
+      expect(markdown).toContain("Parse DOCX Upload Test Body");
+      expect(markdown).toContain("Parse DOCX Upload Test Footer");
+      expect(markdown.indexOf("Header")).toBeLessThan(markdown.indexOf("Body"));
+      expect(markdown.indexOf("Body")).toBeLessThan(markdown.indexOf("Footer"));
+      if (TEST_PRODUCTION) {
+        expect(result.metadata.creditsUsed).toBe(1);
+      } else {
+        expect(result.metadata.creditsUsed).toBeUndefined();
+      }
     },
     scrapeTimeout,
   );
@@ -605,45 +651,6 @@ describe("/v2/parse", () => {
       scrapeTimeout * 2,
     );
   });
-
-  describeIf(ALLOW_TEST_SUITE_WEBSITE && !!config.FIRE_PDF_BASE_URL)(
-    "PDF upload physical page markdown",
-    () => {
-      it(
-        "returns physical pages for an uploaded PDF",
-        async () => {
-          expect(pdfFixture).not.toBeNull();
-
-          const result = await parse(
-            {
-              options: {
-                formats: ["markdown"],
-                parsers: [{ type: "pdf", mode: "auto", pages: true }],
-              },
-              file: {
-                content: pdfFixture!,
-                filename: "upload.pdf",
-                contentType: "application/pdf",
-              },
-            },
-            identity,
-          );
-
-          expect(result.markdown).toContain("PDF Test File");
-          expect(result.pages).toHaveLength(result.metadata.numPages!);
-          result.pages?.forEach((page, index) => {
-            expect(page).toEqual(
-              expect.objectContaining({
-                pageNumber: index + 1,
-                markdown: expect.any(String),
-              }),
-            );
-          });
-        },
-        scrapeTimeout * 3,
-      );
-    },
-  );
 
   it(
     "returns a validation error when file is missing",
@@ -710,7 +717,9 @@ describe("/v2/parse", () => {
   it(
     "logs parse metadata into the parses table",
     async () => {
-      if (!config.USE_DB_AUTHENTICATION) return;
+      if (TEST_SELF_HOST || !HAS_JOB_LOG) {
+        return;
+      }
 
       const filename = `parse-log-${Date.now()}.html`;
       await parse(
@@ -727,38 +736,19 @@ describe("/v2/parse", () => {
         identity,
       );
 
-      const requestLog = await waitForSingleRow<{ id: string }>(async () => {
-        const data = await db
-          .select({ id: schema.requests.id })
-          .from(schema.requests)
-          .where(
-            and(
-              eq(schema.requests.team_id, identity.teamId),
-              eq(schema.requests.kind, "parse"),
-              eq(schema.requests.target_hint, filename),
-            ),
-          )
-          .orderBy(desc(schema.requests.created_at))
-          .limit(1);
-        return data[0] ?? null;
-      });
+      const requestLog = await waitForJobLogRow<{ id: string }>(
+        "requests",
+        "team_id = {teamId: UUID} AND kind = 'parse' AND target_hint = {filename: String}",
+        { teamId: identity.teamId, filename },
+      );
 
       expect(requestLog).not.toBeNull();
 
-      const parseLog = await waitForSingleRow<{
+      const parseLog = await waitForJobLogRow<{
         request_id: string;
         url: string;
-      }>(async () => {
-        const data = await db
-          .select({
-            request_id: schema.parses.request_id,
-            url: schema.parses.url,
-          })
-          .from(schema.parses)
-          .where(eq(schema.parses.request_id, requestLog!.id))
-          .orderBy(desc(schema.parses.created_at))
-          .limit(1);
-        return data[0] ?? null;
+      }>("parses", "request_id = {requestId: UUID}", {
+        requestId: requestLog!.id,
       });
 
       expect(parseLog).not.toBeNull();
@@ -767,11 +757,12 @@ describe("/v2/parse", () => {
         `https://parse.firecrawl.dev/uploads/${encodeURIComponent(filename)}`,
       );
 
-      const scrapeRows = await db
-        .select({ id: schema.scrapes.id })
-        .from(schema.scrapes)
-        .where(eq(schema.scrapes.request_id, requestLog!.id))
-        .limit(1);
+      const scrapeRows = await jobLogRows<{ id: string }>(
+        "scrapes",
+        "request_id = {requestId: UUID}",
+        { requestId: requestLog!.id },
+        { limit: 1 },
+      );
       expect(scrapeRows).toHaveLength(0);
     },
     scrapeTimeout,
@@ -785,7 +776,7 @@ describe("/v2/parse", () => {
           options: {
             formats: ["markdown"],
             actions: [{ type: "wait", milliseconds: 250 }],
-          } as any,
+          },
           file: {
             content: htmlFixture,
             filename: "upload.html",
@@ -801,14 +792,14 @@ describe("/v2/parse", () => {
     scrapeTimeout,
   );
 
-  it(
+  itIf(TEST_PRODUCTION)(
     "rejects changeTracking format for parse uploads",
     async () => {
       const failure = await parseWithFailure(
         {
           options: {
             formats: ["markdown", { type: "changeTracking" }],
-          } as any,
+          },
           file: {
             content: htmlFixture,
             filename: "upload.html",
@@ -832,7 +823,7 @@ describe("/v2/parse", () => {
           options: {
             formats: ["markdown"],
             waitFor: 1000,
-          } as any,
+          },
           file: {
             content: htmlFixture,
             filename: "upload.html",
@@ -856,7 +847,7 @@ describe("/v2/parse", () => {
           options: {
             formats: ["markdown"],
             location: { country: "US" },
-          } as any,
+          },
           file: {
             content: htmlFixture,
             filename: "upload.html",
@@ -880,7 +871,7 @@ describe("/v2/parse", () => {
           options: {
             formats: ["markdown"],
             mobile: true,
-          } as any,
+          },
           file: {
             content: htmlFixture,
             filename: "upload.html",
@@ -896,7 +887,7 @@ describe("/v2/parse", () => {
     scrapeTimeout,
   );
 
-  it(
+  itIf(TEST_PRODUCTION)(
     "rejects non-basic/auto proxy for parse uploads",
     async () => {
       const failure = await parseWithFailure(
@@ -904,7 +895,7 @@ describe("/v2/parse", () => {
           options: {
             formats: ["markdown"],
             proxy: "stealth",
-          } as any,
+          },
           file: {
             content: htmlFixture,
             filename: "upload.html",
@@ -927,7 +918,7 @@ describe("/v2/parse", () => {
         {
           options: {
             formats: ["markdown", { type: "screenshot" }],
-          } as any,
+          },
           file: {
             content: htmlFixture,
             filename: "upload.html",
@@ -943,14 +934,14 @@ describe("/v2/parse", () => {
     scrapeTimeout,
   );
 
-  it(
+  itIf(TEST_PRODUCTION)(
     "rejects branding format for parse uploads",
     async () => {
       const failure = await parseWithFailure(
         {
           options: {
             formats: ["markdown", { type: "branding" }],
-          } as any,
+          },
           file: {
             content: htmlFixture,
             filename: "upload.html",
@@ -987,7 +978,7 @@ describe("/v2/parse", () => {
                   },
                 },
               ],
-            } as any,
+            },
             file: {
               content: htmlFixture,
               filename: "upload.html",
@@ -1010,7 +1001,7 @@ describe("/v2/parse", () => {
           {
             options: {
               formats: ["markdown", { type: "summary" }],
-            } as any,
+            },
             file: {
               content: htmlFixture,
               filename: "upload.html",

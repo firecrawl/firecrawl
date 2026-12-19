@@ -4,6 +4,7 @@ Type definitions for Firecrawl v2 API.
 This module contains clean, modern type definitions for the v2 API.
 """
 
+import re
 import warnings
 from datetime import datetime
 from typing import Any, Dict, Generic, List, Literal, Optional, TypeVar, Union
@@ -20,6 +21,7 @@ from pydantic import (
     ValidationError,
     model_serializer,
     model_validator,
+    StringConstraints,
 )
 
 # Suppress pydantic warnings about schema field shadowing
@@ -68,6 +70,7 @@ class BaseResponse(BaseModel, Generic[T]):
     """Base response structure for all API responses."""
 
     success: bool
+    agent_hints: Optional[List[str]] = None
     data: Optional[T] = None
     error: Optional[str] = None
     warning: Optional[str] = None
@@ -277,6 +280,10 @@ class BrandingProfile(BaseModel):
     typography: Optional[Dict[str, Any]] = None
     spacing: Optional[Dict[str, Any]] = None
     components: Optional[Dict[str, Any]] = None
+    shadows: Optional[Dict[str, str]] = None
+    logos: Optional[List[Dict[str, Any]]] = None
+    socials: Optional[Dict[str, str]] = None
+    links: Optional[Dict[str, str]] = None
     icons: Optional[Dict[str, str]] = None
     images: Optional[Dict[str, Optional[str]]] = None
     animations: Optional[Dict[str, str]] = None
@@ -296,11 +303,14 @@ class ProductPrice(BaseModel):
 
 
 class ProductAvailability(BaseModel):
-    """Availability information for a product or variant."""
+    """Availability information for a product or variant.
+
+    ``in_stock`` is None when the page doesn't state stock.
+    """
 
     model_config = {"extra": "allow", "populate_by_name": True}
 
-    in_stock: bool = Field(alias="inStock")
+    in_stock: Optional[bool] = Field(default=None, alias="inStock")
     text: Optional[str] = None
 
 
@@ -328,6 +338,9 @@ class ProductVariant(BaseModel):
 
     id: Optional[str] = None
     sku: Optional[str] = None
+    gtin: Optional[str] = None
+    mpn: Optional[str] = None
+    condition: Optional[Literal["new", "used", "refurbished", "damaged"]] = None
     title: Optional[str] = None
     values: Optional[Dict[str, Any]] = None
     price: Optional[ProductPrice] = None
@@ -494,9 +507,34 @@ class PdfPage(BaseModel):
     markdown: str
 
 
+class LinkWithText(BaseModel):
+    """A link extracted from a page along with its anchor text."""
+
+    url: str
+    text: str
+
+
+class NetworkResponse(BaseModel):
+    """A captured background network response from a scrape."""
+
+    url: str
+    status: int
+    content_type: Optional[str] = Field(default=None, alias="contentType")
+    body: str
+    encoding: Literal["utf8", "base64"]
+
+    model_config = {"populate_by_name": True}
+
+
 class Document(BaseModel):
     """A scraped document."""
 
+    model_config = {"populate_by_name": True}
+
+    agent_hints: Optional[List[str]] = None
+    title: Optional[str] = None
+    description: Optional[str] = None
+    url: Optional[str] = None
     markdown: Optional[str] = None
     html: Optional[str] = None
     raw_html: Optional[str] = None
@@ -504,11 +542,16 @@ class Document(BaseModel):
     summary: Optional[str] = None
     metadata: Optional[DocumentMetadata] = None
     links: Optional[List[str]] = None
+    links_with_text: Optional[List[LinkWithText]] = Field(default=None, alias="linksWithText")
     images: Optional[List[str]] = None
+    emails: Optional[List[str]] = None
+    phone_numbers: Optional[List[str]] = Field(default=None, alias="phoneNumbers")
+    parsed: Optional[Dict[str, Any]] = None
     screenshot: Optional[str] = None
     audio: Optional[str] = None
     video: Optional[str] = None
     actions: Optional[Dict[str, Any]] = None
+    network: Optional[List[NetworkResponse]] = None
     answer: Optional[str] = None
     highlights: Optional[str] = None
     warning: Optional[str] = None
@@ -518,6 +561,7 @@ class Document(BaseModel):
     menu: Optional[MenuProfile] = None
     pages: Optional[List[PdfPage]] = None
     blocks: Optional[List[PdfPageBlocks]] = None
+    tools: Optional[List["DiscoveredTool"]] = None
 
     @property
     def metadata_typed(self) -> DocumentMetadata:
@@ -608,6 +652,8 @@ class WebhookData(BaseModel):
 class Source(BaseModel):
     """Configuration for a search source."""
 
+    model_config = {"extra": "forbid"}
+
     type: str
 
 
@@ -617,11 +663,10 @@ SourceOption = Union[str, Source]
 class Category(BaseModel):
     """Configuration for a search category.
 
-    Categories narrow ordinary **web search**. They do not switch `search()` to
-    a different index.
+    Most categories narrow ordinary **web search**; "developer" and "gov" switch
+    `search()` to their own index.
 
     Supported categories:
-    - "github": Restrict web results to github.com (a `site:` filter)
     - "research": Restrict web results to a fixed list of ~14 academic
       *websites* (arxiv.org, pubmed.ncbi.nlm.nih.gov, nature.com, science.org,
       ieee.org, sciencedirect.com, biorxiv.org, medrxiv.org, ...). This is a
@@ -630,6 +675,11 @@ class Category(BaseModel):
     - "pdf": Filter results to PDF files (adds filetype:pdf to search)
     - "developer": Developer-index results (issues, pull requests, READMEs and
       documentation) served in `web`; cannot be combined with other categories
+    - "gov": Government Index results served in `web`; cannot be combined
+      with other categories
+
+    The "github" category is removed. Use "developer" for GitHub issues, pull
+    requests and READMEs.
 
     .. warning::
        ``categories=["research"]`` is **not** Firecrawl's research paper index.
@@ -655,6 +705,8 @@ FormatString = Literal[
     "rawHtml",
     "links",
     "images",
+    "emails",
+    "phoneNumbers",
     "screenshot",
     "summary",
     "changeTracking",
@@ -669,6 +721,7 @@ FormatString = Literal[
     # snake_case versions (user-friendly)
     "raw_html",
     "change_tracking",
+    "phone_numbers",
 ]
 
 
@@ -691,6 +744,7 @@ class JsonFormat(Format):
     type: Literal["json"] = "json"
     prompt: Optional[str] = None
     schema: Optional[Any] = None
+    # Deprecated: use the top-level ScrapeOptions.check_prompt_injection.
     check_prompt_injection: Optional[bool] = None
 
 
@@ -704,6 +758,15 @@ class ChangeTrackingFormat(Format):
     tag: Optional[str] = None
 
 
+class ScreenshotClip(BaseModel):
+    """Pixel region rectangle from the document origin for screenshot clipping."""
+
+    x: Union[int, float]
+    y: Union[int, float]
+    width: Union[int, float]
+    height: Union[int, float]
+
+
 class ScreenshotFormat(BaseModel):
     """Configuration for screenshot format."""
 
@@ -711,6 +774,10 @@ class ScreenshotFormat(BaseModel):
     full_page: Optional[bool] = None
     quality: Optional[int] = None
     viewport: Optional[Union[Dict[str, int], Viewport]] = None
+    selector: Optional[str] = None
+    clip: Optional[Union[Dict[str, Union[int, float]], ScreenshotClip]] = None
+    format: Optional[Literal["png", "jpeg", "webp"]] = None
+    settle_animations: Optional[bool] = None
 
 
 class AttributeSelector(BaseModel):
@@ -749,6 +816,364 @@ class QueryFormat(Format):
     mode: Optional[Literal["freeform", "directQuote"]] = None
 
 
+VideoMaxResolution = Literal[
+    "144p", "240p", "360p", "480p", "720p", "1080p", "1440p", "2160p"
+]
+
+
+class VideoFormat(Format):
+    """Configuration for video format. max_resolution caps the rendition height; omit it for best quality."""
+
+    type: Literal["video"] = "video"
+    max_resolution: Optional[VideoMaxResolution] = None
+
+
+_NETWORK_URL_PATTERN_MAX_LENGTH = 2048
+_NETWORK_URLS_MAX_COUNT = 10
+_NETWORK_URL_GLOB_SCHEME_RE = re.compile(r"^(?:https?|\*)://\S+$")
+
+
+def _validate_network_url_patterns(urls: Any) -> List[str]:
+    if not isinstance(urls, list) or len(urls) == 0 or len(urls) > _NETWORK_URLS_MAX_COUNT:
+        raise ValueError("network format requires 1 to 10 URL patterns in 'urls'")
+    for u in urls:
+        if (
+            not isinstance(u, str)
+            or len(u) == 0
+            or len(u) > _NETWORK_URL_PATTERN_MAX_LENGTH
+            or not _NETWORK_URL_GLOB_SCHEME_RE.match(u)
+            or any(ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F for ch in u)
+        ):
+            raise ValueError(
+                "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// (max 2048 characters, no whitespace or control characters)"
+            )
+    return urls
+
+
+class NetworkFormat(BaseModel):
+    """Configuration for capturing matching background network responses."""
+
+    type: Literal["network"] = "network"
+    urls: List[str] = Field(min_length=1, max_length=10)
+
+    @field_validator("urls")
+    @classmethod
+    def validate_urls(cls, v: List[str]) -> List[str]:
+        return _validate_network_url_patterns(v)
+
+
+class LinksFormat(Format):
+    """Configuration for links extraction format."""
+
+    type: Literal["links"] = "links"
+    include_text: Optional[bool] = Field(default=None, alias="includeText")
+
+    model_config = {"populate_by_name": True, "extra": "forbid"}
+
+    @field_validator("include_text", mode="before")
+    @classmethod
+    def validate_include_text(cls, v: Any) -> Optional[bool]:
+        if v is not None and not isinstance(v, bool):
+            raise ValueError("links format 'includeText' must be a boolean")
+        return v
+
+
+class EmailsFormat(Format):
+    """Configuration for emails extraction format."""
+
+    type: Literal["emails"] = "emails"
+
+    model_config = {"extra": "forbid"}
+
+
+class PhoneNumbersFormat(Format):
+    """Configuration for phone numbers extraction format."""
+
+    type: Literal["phoneNumbers"] = "phoneNumbers"
+
+    model_config = {"extra": "forbid"}
+
+
+_MAX_PARSE_DEPTH = 5
+_MAX_PARSE_FIELDS = 100
+_MAX_PARSE_SELECTOR_LENGTH = 1000
+_PARSE_ATTR_NAME_RE = re.compile(r"\A[a-zA-Z_][a-zA-Z0-9_.:-]*\Z")
+_FORBIDDEN_PARSE_RULE_KEYS = frozenset({"__proto__", "constructor", "prototype"})
+_ALLOWED_PARSE_RULE_OBJECT_KEYS = frozenset({"selector", "type", "output"})
+
+
+def _find_top_level_at_index(raw: str) -> int:
+    """Find the last '@' outside [...] attribute selectors and quoted strings."""
+    bracket_depth = 0
+    quote: Optional[str] = None
+    last_at = -1
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]" and bracket_depth > 0:
+            bracket_depth -= 1
+        elif ch == "@" and bracket_depth == 0:
+            last_at = i
+        i += 1
+    return last_at
+
+
+def _has_valid_parse_selector_syntax(selector: str) -> bool:
+    """Validate structural CSS selector syntax without external dependencies."""
+    stack: List[str] = []
+    quote: Optional[str] = None
+    i = 0
+    n = len(selector)
+    segment_has_token = False
+    last_non_ws = ""
+
+    while i < n:
+        ch = selector[i]
+        if ch == "\\" and i + 1 < n:
+            segment_has_token = True
+            last_non_ws = ch
+            i += 2
+            continue
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            segment_has_token = True
+            last_non_ws = ch
+            i += 1
+            continue
+        if ch == "[":
+            stack.append("[")
+            j = i + 1
+            while j < n and selector[j].isspace():
+                j += 1
+            if j < n and selector[j] == "]":
+                return False
+            segment_has_token = True
+            last_non_ws = ch
+            i += 1
+            continue
+        if ch == "(":
+            stack.append("(")
+            segment_has_token = True
+            last_non_ws = ch
+            i += 1
+            continue
+        if ch == "]":
+            if not stack or stack[-1] != "[":
+                return False
+            stack.pop()
+            segment_has_token = True
+            last_non_ws = ch
+            i += 1
+            continue
+        if ch == ")":
+            if not stack or stack[-1] != "(":
+                return False
+            stack.pop()
+            segment_has_token = True
+            last_non_ws = ch
+            i += 1
+            continue
+        if ch == "," and not stack:
+            if not segment_has_token or last_non_ws in (">", "+", "~"):
+                return False
+            segment_has_token = False
+            last_non_ws = ""
+            i += 1
+            continue
+        if not ch.isspace():
+            segment_has_token = True
+            last_non_ws = ch
+        i += 1
+
+    if quote is not None or stack:
+        return False
+    if not segment_has_token or last_non_ws in (">", "+", "~"):
+        return False
+    return True
+
+
+def _validate_parse_selector(selector: Any) -> str:
+    if not isinstance(selector, str):
+        raise ValueError("Selector must be a string")
+    trimmed = selector.strip()
+    if not trimmed:
+        raise ValueError("Selector must not be empty")
+    if len(trimmed) > _MAX_PARSE_SELECTOR_LENGTH:
+        raise ValueError(
+            f"CSS selector must be at most {_MAX_PARSE_SELECTOR_LENGTH} characters"
+        )
+    if trimmed.startswith("<") or not _has_valid_parse_selector_syntax(trimmed):
+        raise ValueError(f'Invalid CSS selector: "{trimmed}"')
+    return selector
+
+
+def _validate_parse_output_string(raw_output: str) -> str:
+    if raw_output in ("text", "html"):
+        return raw_output
+    if raw_output.startswith("@"):
+        attr_name = raw_output[1:]
+        if not attr_name or not _PARSE_ATTR_NAME_RE.match(attr_name):
+            raise ValueError(f'Invalid attribute name "{attr_name}" in output')
+        return raw_output
+    raise ValueError('Rule output string must be "text", "html", or "@<attribute>"')
+
+
+def _validate_and_normalize_parse_rules(
+    rules: Any,
+    depth: int = 1,
+    state: Optional[Dict[str, int]] = None,
+) -> Dict[str, Any]:
+    """Validate and normalize a deterministic CSS parse rules tree."""
+    if not isinstance(rules, dict):
+        raise ValueError("Parse rules must be a non-empty object")
+    if len(rules) == 0:
+        raise ValueError("Parse rules must contain at least one field")
+
+    if state is None:
+        state = {"field_count": 0}
+
+    out: Dict[str, Any] = {}
+    for key, rule in rules.items():
+        if not isinstance(key, str) or not key.strip() or key in _FORBIDDEN_PARSE_RULE_KEYS:
+            raise ValueError(f'Invalid parse rule field name "{key}"')
+
+        state["field_count"] += 1
+        if state["field_count"] > _MAX_PARSE_FIELDS:
+            raise ValueError(
+                f"Parse rules cannot exceed {_MAX_PARSE_FIELDS} total fields"
+            )
+
+        if isinstance(rule, str):
+            trimmed = rule.strip()
+            if not trimmed:
+                raise ValueError("Rule selector must not be empty")
+            at_index = _find_top_level_at_index(trimmed)
+            if at_index != -1:
+                selector = trimmed[:at_index].strip()
+                attr_name = trimmed[at_index + 1 :].strip()
+                if not selector:
+                    raise ValueError(
+                        "Shorthand rule must include a CSS selector before '@'"
+                    )
+                _validate_parse_selector(selector)
+                if not attr_name or not _PARSE_ATTR_NAME_RE.match(attr_name):
+                    raise ValueError(f'Invalid attribute name "{attr_name}" after \'@\'')
+            else:
+                _validate_parse_selector(trimmed)
+            out[key] = rule
+            continue
+
+        if isinstance(rule, ParseRule):
+            rule_dict = rule.model_dump(exclude_none=True)
+        elif isinstance(rule, dict):
+            rule_dict = rule
+        else:
+            raise ValueError(
+                "Each parse rule must be a CSS selector string or a rule object"
+            )
+
+        for prop_key in rule_dict.keys():
+            if prop_key not in _ALLOWED_PARSE_RULE_OBJECT_KEYS:
+                raise ValueError(f'Unrecognized key "{prop_key}" in parse rule')
+
+        raw_selector = rule_dict.get("selector")
+        _validate_parse_selector(raw_selector)
+
+        normalized_rule: Dict[str, Any] = {"selector": raw_selector}
+
+        raw_type = rule_dict.get("type")
+        if raw_type is not None:
+            if raw_type not in ("item", "list"):
+                raise ValueError('Rule type must be "item" or "list"')
+            normalized_rule["type"] = raw_type
+
+        raw_output = rule_dict.get("output")
+        if raw_output is not None:
+            if isinstance(raw_output, str):
+                normalized_rule["output"] = _validate_parse_output_string(raw_output)
+            elif isinstance(raw_output, dict):
+                if depth >= _MAX_PARSE_DEPTH:
+                    raise ValueError(
+                        f"Parse rules cannot exceed maximum nesting depth of {_MAX_PARSE_DEPTH}"
+                    )
+                normalized_rule["output"] = _validate_and_normalize_parse_rules(
+                    raw_output,
+                    depth=depth + 1,
+                    state=state,
+                )
+            else:
+                raise ValueError(
+                    'Rule output must be "text", "html", "@<attribute>", or a nested rules object'
+                )
+
+        out[key] = normalized_rule
+
+    return out
+
+
+class ParseRule(BaseModel):
+    """A structured CSS extraction rule for the deterministic parse format."""
+
+    selector: str
+    type: Optional[Literal["item", "list"]] = None
+    output: Optional[Union[str, Dict[str, Union[str, "ParseRule", Dict[str, Any]]]]] = None
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("selector")
+    @classmethod
+    def validate_selector(cls, v: str) -> str:
+        return _validate_parse_selector(v)
+
+    @field_validator("output")
+    @classmethod
+    def validate_output(cls, v: Any) -> Any:
+        if v is None:
+            return v
+        if isinstance(v, str):
+            return _validate_parse_output_string(v)
+        if isinstance(v, dict):
+            return _validate_and_normalize_parse_rules(v, depth=2, state={"field_count": 1})
+        raise ValueError(
+            'Rule output must be "text", "html", "@<attribute>", or a nested rules object'
+        )
+
+
+ParseRule.model_rebuild()
+
+
+class ParseRulesFormat(BaseModel):
+    """Configuration for deterministic CSS rule-based structured extraction."""
+
+    type: Literal["parse"] = "parse"
+    rules: Dict[str, Any]
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("rules")
+    @classmethod
+    def validate_rules(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        return _validate_and_normalize_parse_rules(v)
+
+
 FormatOption = Union[
     Dict[str, Any],
     FormatString,
@@ -759,6 +1184,12 @@ FormatOption = Union[
     QuestionFormat,
     HighlightsFormat,
     QueryFormat,
+    VideoFormat,
+    NetworkFormat,
+    LinksFormat,
+    EmailsFormat,
+    PhoneNumbersFormat,
+    ParseRulesFormat,
     Format,
 ]
 
@@ -774,9 +1205,23 @@ class ScrapeFormats(BaseModel):
     summary: bool = False
     links: bool = False
     images: bool = False
+    emails: bool = False
+    phone_numbers: bool = False
     screenshot: bool = False
     change_tracking: bool = False
     json: bool = False
+
+    @field_validator("formats", mode="before")
+    @classmethod
+    def reject_bare_parse_format(cls, v):
+        """Reject bare 'parse' string before Union validation."""
+        if isinstance(v, list):
+            for item in v:
+                if item == "parse":
+                    raise ValueError(
+                        "parse format must be an object with 'type' and 'rules' fields"
+                    )
+        return v
 
     @field_validator("formats")
     @classmethod
@@ -786,10 +1231,14 @@ class ScrapeFormats(BaseModel):
             return v
 
         normalized_formats = []
+        network_count = 0
+        parse_count = 0
         for format_item in v:
             if isinstance(format_item, str):
                 if format_item == "query":
                     raise ValueError("query format must be an object with 'type' and 'prompt' fields")
+                if format_item == "parse":
+                    raise ValueError("parse format must be an object with 'type' and 'rules' fields")
                 normalized_formats.append(Format(type=format_item))
             elif isinstance(format_item, dict):
                 fmt_type = format_item.get('type')
@@ -802,12 +1251,45 @@ class ScrapeFormats(BaseModel):
                     raise ValueError("question format requires a non-empty 'question' string")
                 if fmt_type == 'highlights' and (not isinstance(query, str) or not query.strip()):
                     raise ValueError("highlights format requires a non-empty 'query' string")
+                if fmt_type == 'network':
+                    network_count += 1
+                    if network_count > 1:
+                        raise ValueError("You may only specify one network format")
+                    _validate_network_url_patterns(format_item.get('urls'))
+                if fmt_type == 'parse':
+                    parse_count += 1
+                    if parse_count > 1:
+                        raise ValueError("You may only specify one parse format")
+                    extra_keys = set(format_item.keys()) - {"type", "rules"}
+                    if extra_keys:
+                        raise ValueError(
+                            f"Unrecognized key(s) in parse format: {', '.join(sorted(extra_keys))}"
+                        )
+                    _validate_and_normalize_parse_rules(format_item.get('rules'))
                 # Preserve dicts as-is to avoid dropping custom fields like 'schema'
                 normalized_formats.append(format_item)
-            elif isinstance(format_item, Format):
+            elif isinstance(format_item, NetworkFormat):
+                network_count += 1
+                if network_count > 1:
+                    raise ValueError("You may only specify one network format")
+                normalized_formats.append(format_item)
+            elif isinstance(format_item, ParseRulesFormat):
+                parse_count += 1
+                if parse_count > 1:
+                    raise ValueError("You may only specify one parse format")
+                normalized_formats.append(format_item)
+            elif isinstance(format_item, (Format, ScreenshotFormat)):
                 normalized_formats.append(format_item)
             else:
                 raise ValueError(f"Invalid format format: {format_item}")
+
+        has_raw_base64 = any(
+            (isinstance(item, dict) and item.get("type") == "rawBase64")
+            or (hasattr(item, "type") and getattr(item, "type", None) == "rawBase64")
+            for item in normalized_formats
+        )
+        if has_raw_base64 and network_count > 0:
+            raise ValueError("The network format cannot be combined with rawBase64")
 
         return normalized_formats
 
@@ -840,8 +1322,12 @@ class ThreatProtectionOptions(BaseModel):
     explicitly provide replace the team policy's values.
     """
 
-    # "off" disables scanning for this request; "normal" applies the policy.
-    mode: Optional[Literal["off", "normal"]] = None
+    # "off" disables scanning for this request; "manual-only" enforces only the
+    # blacklist / whitelist / blocked TLDs (no provider scan, no scan fee);
+    # "normal" scans with Google Web Risk; "zscaler" classifies through your
+    # organization's Zscaler connection. Enforced teams may raise the mode per
+    # request but never lower it.
+    mode: Optional[Literal["off", "manual-only", "normal", "zscaler"]] = None
     # Block verdicts at or above this risk score (integer 0-100).
     risk_score_threshold: Optional[int] = Field(
         default=None, alias="riskScoreThreshold"
@@ -877,9 +1363,18 @@ class ScrapeOptions(BaseModel):
     exclude_tags: Optional[List[str]] = None
     only_main_content: Optional[bool] = None
     timeout: Optional[int] = None
-    wait_for: Optional[int] = None
+    wait_for: Optional[Union[int, str]] = None
     mobile: Optional[bool] = None
-    parsers: Optional[Union[List[str], List[Union[str, "PDFParser"]]]] = None
+    viewport: Optional[Viewport] = None
+    color_scheme: Optional[Literal["light", "dark"]] = Field(
+        default=None, alias="colorScheme"
+    )
+    dismiss_cookies: Optional[bool] = Field(default=None, alias="dismissCookies")
+    dismiss_popups: Optional[bool] = Field(default=None, alias="dismissPopups")
+    include_frames: Optional[Union[Literal["auto"], bool]] = Field(
+        default=None, alias="includeFrames"
+    )
+    parsers: Optional[Union[List[str], List[Union[str, "PDFParser", "ImageParser"]]]] = None
     actions: Optional[
         List[
             Union[
@@ -908,6 +1403,15 @@ class ScrapeOptions(BaseModel):
     min_age: Optional[int] = None
     store_in_cache: Optional[bool] = None
     lockdown: Optional[bool] = None
+    # Opt in to RFC 9421 Web Bot Auth signing (Ed25519) with the verified
+    # FirecrawlAgent/1.0 identity and robots.txt compliance. Default off.
+    web_bot_auth: Optional[bool] = Field(default=None, alias="webBotAuth")
+    # Scans the page content for prompt injection with any format except
+    # rawBase64, before LLM-backed formats run. A detection fails the scrape.
+    # Adds 4 credits when the check scans the whole page.
+    check_prompt_injection: Optional[bool] = Field(
+        default=None, alias="checkPromptInjection"
+    )
     redact_pii: Optional[Union[bool, RedactPIIOptions]] = Field(
         default=None, alias="redactPII"
     )
@@ -919,8 +1423,24 @@ class ScrapeOptions(BaseModel):
     )
     profile: Optional[Dict[str, Any]] = None
     integration: Optional[str] = None
+    # Enables Alexandria domain-tool discovery/execution for this scrape.
+    # Omitted from the serialized request entirely when unset or False.
+    domain_tools: Optional[bool] = Field(default=None, alias="domainTools")
+    tool_detail: Optional[Literal["compact", "summary", "full"]] = Field(default=None, alias="toolDetail")
 
     model_config = {"populate_by_name": True}
+
+    @field_validator("formats", mode="before")
+    @classmethod
+    def reject_bare_parse_format(cls, v):
+        """Reject bare 'parse' string before Union validation."""
+        if isinstance(v, list):
+            for item in v:
+                if item == "parse":
+                    raise ValueError(
+                        "parse format must be an object with 'type' and 'rules' fields"
+                    )
+        return v
 
     @field_validator("formats")
     @classmethod
@@ -940,6 +1460,21 @@ class ScrapeOptions(BaseModel):
 # Parse accepts a strict subset of scrape options; unsupported fields are
 # rejected by parse-specific request preparation.
 ParseOptions = ScrapeOptions
+
+
+ParseFormatKind = Union[Literal["document", "image"], str]
+
+
+class ParseFormat(BaseModel):
+    """A file format accepted by the parse endpoint."""
+
+    model_config = {"populate_by_name": True}
+
+    format: str
+    kind: ParseFormatKind
+    extensions: List[str]
+    mime_types: List[str] = Field(alias="mimeTypes")
+    available: bool
 
 
 class ScrapeRequest(BaseModel):
@@ -989,21 +1524,28 @@ class CrawlRequest(BaseModel):
 
 
 class CrawlResponse(BaseModel):
-    """Information about a crawl job."""
+    """Information about a crawl job.
+
+    The two option fields are set only when the crawl was started with a prompt.
+    """
 
     id: str
     url: str
+    prompt_generated_options: Optional[Dict[str, Any]] = None
+    final_crawler_options: Optional[Dict[str, Any]] = None
 
 
 class CrawlJob(BaseModel):
     """Crawl job status and progress data."""
 
+    id: Optional[str] = None
     status: Literal["scraping", "completed", "failed", "cancelled"]
     total: int = 0
     completed: int = 0
     credits_used: int = 0
     expires_at: Optional[datetime] = None
     next: Optional[str] = None
+    warning: Optional[str] = None
     data: List[Document] = []
 
 
@@ -1044,6 +1586,183 @@ class SearchResultImages(BaseModel):
     image_height: Optional[int] = None
     url: Optional[str] = None
     position: Optional[int] = None
+
+
+class ExchangeSearchResult(BaseModel):
+    model_config = {"extra": "allow", "populate_by_name": True}
+
+    provider: str
+    capability: str
+    concept: Optional[str] = None
+    cohorts: List[str] = Field(default_factory=list)
+    credits_cost: Optional[Union[int, float]] = Field(default=None, alias="creditsCost")
+    similarity: Optional[float] = None
+
+
+class DiscoveredTool(ExchangeSearchResult):
+    next: Optional[Dict[str, Any]] = None
+    credits_cost: Optional[int] = Field(default=None, alias="creditsCost")
+    id: Optional[str] = None
+    name: Optional[str] = None
+    description: str
+    per_record: Optional[bool] = Field(default=None, alias="perRecord")
+    options: List[Dict[str, Any]] = Field(default_factory=list)
+    requires_one_of: Optional[List[List[str]]] = Field(default=None, alias="requiresOneOf")
+    response: Dict[str, Any] = Field(default_factory=dict)
+    examples: Dict[str, str] = Field(default_factory=dict)
+    example: Optional[Dict[str, Any]] = None
+    label: Optional[str] = None
+    when_to_use: Optional[str] = Field(default=None, alias="whenToUse")
+    returns: Optional[Any] = None
+    discovery: Optional[Any] = None
+    attribution: Optional[Any] = None
+    matched_by: List[Literal["semantic", "domain"]] = Field(default_factory=list, alias="matchedBy")
+    matched_urls: List[str] = Field(default_factory=list, alias="matchedUrls")
+
+
+class FindToolsData(BaseModel):
+    model_config = {"populate_by_name": True}
+
+    level: Literal["categories", "providers", "groups", "tools"]
+    items: List[Dict[str, Any]]
+    total: int
+    next: Optional[Dict[str, Any]] = None
+    # Meta calls are not scored, so this token is optional to keep.
+    feedback_token: Optional[str] = Field(default=None, alias="feedbackToken")
+
+
+class AlexandriaCall(BaseModel):
+    model_config = {"extra": "forbid"}
+    provider: str
+    capability: str
+    options: Optional[Dict[str, Any]] = None
+
+
+class AlexandriaError(BaseModel):
+    model_config = {"extra": "allow", "populate_by_name": True}
+
+    code: str
+    message: str
+    status: Optional[int] = None
+    charge_id: Optional[str] = Field(default=None, alias="chargeId")
+
+
+class AlexandriaScrapeResult(BaseModel):
+    model_config = {"extra": "allow", "populate_by_name": True}
+
+    provider: Optional[str] = None
+    capability: Optional[str] = None
+    credits_cost: Optional[Union[int, float]] = Field(default=None, alias="creditsCost")
+    data: Any = None
+    records: Optional[int] = None
+    upstream_status: Optional[int] = Field(default=None, alias="upstreamStatus")
+    recorded_at: Optional[str] = Field(default=None, alias="recordedAt")
+    # Opaque token for alexandria_feedback. Absent under zero data retention.
+    feedback_token: Optional[str] = Field(default=None, alias="feedbackToken")
+    error: Optional[AlexandriaError] = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+
+class AlexandriaScrapeData(BaseModel):
+    model_config = {"extra": "allow", "populate_by_name": True}
+
+    scrape_id: Optional[str] = None
+    request_id: Optional[str] = None
+    alexandria: List[AlexandriaScrapeResult] = Field(default_factory=list)
+    credits_cost: Union[int, float] = Field(default=0, alias="creditsCost")
+
+
+AlexandriaFeedbackRating = Literal["good", "partial", "bad"]
+_FeedbackToken = Annotated[str, Field(min_length=1, max_length=1024)]
+_FeedbackText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class AlexandriaCallRating(BaseModel):
+    """Rating for one Alexandria call, identified by its feedback token."""
+
+    model_config = {"extra": "forbid"}
+
+    token: _FeedbackToken
+    rating: AlexandriaFeedbackRating
+
+
+class AlexandriaRequestedWebsite(BaseModel):
+    model_config = {"extra": "forbid", "populate_by_name": True}
+
+    url: str
+    requested_functionality: _FeedbackText = Field(alias="requestedFunctionality")
+
+
+class AlexandriaProviderFeedback(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    name: str
+    issue: Literal["missing_provider", "insufficient_coverage", "provider_unavailable", "other"]
+    why: _FeedbackText
+
+
+class AlexandriaCapabilityFeedback(BaseModel):
+    model_config = {"extra": "forbid", "populate_by_name": True}
+
+    name: str
+    provider: str
+    issue: Literal[
+        "new_capability_request",
+        "missing_capability",
+        "insufficient_functionality",
+        "incorrect_result",
+        "execution_error",
+        "other",
+    ]
+    why: _FeedbackText
+    requested_functionality: Optional[_FeedbackText] = Field(default=None, alias="requestedFunctionality")
+
+    @model_validator(mode="after")
+    def _require_functionality_for_new_capability(self):
+        if self.issue == "new_capability_request" and self.requested_functionality is None:
+            raise ValueError("requested_functionality is required for new_capability_request")
+        return self
+
+
+class AlexandriaFeedbackRequest(BaseModel):
+    """Feedback for Alexandria calls.
+
+    ``tokens`` lists the calls the session-level ``rating`` covers (at most 20,
+    newest last). ``call_ratings`` rates individual calls (at most 20); a token there
+    need not also be in ``tokens``.
+    """
+
+    model_config = {"extra": "forbid", "populate_by_name": True}
+
+    rating: AlexandriaFeedbackRating
+    requested_website: AlexandriaRequestedWebsite = Field(alias="requestedWebsite")
+    rationale: _FeedbackText
+    objective: Optional[_FeedbackText] = None
+    provider_feedback: Optional[List[AlexandriaProviderFeedback]] = Field(
+        default=None, alias="providerFeedback", max_length=20
+    )
+    capability_feedback: Optional[List[AlexandriaCapabilityFeedback]] = Field(
+        default=None, alias="capabilityFeedback", max_length=20
+    )
+    tokens: Optional[List[_FeedbackToken]] = Field(default=None, max_length=20)
+    call_ratings: Optional[List[AlexandriaCallRating]] = Field(
+        default=None, alias="callRatings", max_length=20
+    )
+    integration: Optional[str] = None
+    origin: Optional[str] = None
+
+
+class AlexandriaFeedbackResponse(BaseModel):
+    model_config = {"extra": "allow", "populate_by_name": True}
+
+    success: bool = True
+    feedback_id: Optional[str] = Field(default=None, alias="feedbackId")
+    credits_refunded: Optional[Union[int, float]] = Field(default=None, alias="creditsRefunded")
+    # Tokens that failed verification (expired, other team, or forged).
+    rejected_tokens: Optional[int] = Field(default=None, alias="rejectedTokens")
 
 
 class MapDocument(Document):
@@ -1163,6 +1882,7 @@ class MapRequest(BaseModel):
 class MapData(BaseModel):
     """Map results data."""
 
+    agent_hints: Optional[List[str]] = None
     links: List["SearchResult"]
 
 
@@ -1459,9 +2179,86 @@ class AgentExchangeOptions(BaseModel):
     toolkits: Optional[List[str]] = None
     max_calls: Optional[int] = Field(default=None, alias="maxCalls")
     require_approval: Optional[bool] = Field(default=None, alias="requireApproval")
-    # Answers a pending_approval from the previous turn of the thread.
+    # Answers a pending_approval from the previous turn of the thread. A
+    # "terms" approval is accepted or declined as a whole: callIds and always
+    # are ignored on it.
     approve: Optional[Dict[str, Any]] = None
     decline: Optional[Dict[str, Any]] = None
+    # What to do when a provider the agent would use needs data terms the team
+    # has not accepted. Gated providers are never called in any mode:
+    # - "skip" (server default): answer with accepted providers only and list
+    #   the gated ones in exchange.skipped_providers.
+    # - "ask": the same, plus exchange.requires_action and a "terms"
+    #   pending_approval. Get your user's explicit consent, call terms/accept,
+    #   then continue the thread with approve={"approvalId": ...}.
+    # There is no auto-accept mode. Omitted on a follow-up turn inherits the
+    # previous turn's value.
+    on_terms_required: Optional[Literal["skip", "ask"]] = Field(
+        default=None, alias="onTermsRequired"
+    )
+
+
+class AgentSkippedProvider(BaseModel):
+    """A gated provider the run would have used but did not."""
+
+    model_config = {"populate_by_name": True, "extra": "allow"}
+
+    provider: Optional[str] = None
+    name: Optional[str] = None
+    capability: Optional[str] = None
+    # What it would have added, in the agent's words.
+    adds: Optional[str] = None
+    # "terms_required".
+    reason: Optional[str] = None
+    # The gating terms version.
+    version: Optional[str] = None
+    # Where a person accepts the terms in the dashboard.
+    terms_url: Optional[str] = Field(default=None, alias="termsUrl")
+
+
+class AgentExchangeCall(BaseModel):
+    """An Exchange call spelled out for the caller to make (terms/show, terms/accept)."""
+
+    model_config = {"populate_by_name": True, "extra": "allow"}
+
+    provider: Optional[str] = None
+    capability: Optional[str] = None
+    options: Optional[Dict[str, Any]] = None
+
+
+class AgentTermsActionProvider(BaseModel):
+    """One provider whose terms the caller can view and accept."""
+
+    model_config = {"populate_by_name": True, "extra": "allow"}
+
+    provider: Optional[str] = None
+    name: Optional[str] = None
+    capability: Optional[str] = None
+    adds: Optional[str] = None
+    version: Optional[str] = None
+    # None when the catalog published no digest; terms/show returns it.
+    digest: Optional[str] = None
+    url: Optional[str] = None
+    show: Optional[AgentExchangeCall] = None
+    # Only call this after the user has explicitly agreed to the terms. Its
+    # options.digest is None when the catalog published none; terms/show
+    # returns it.
+    accept: Optional[AgentExchangeCall] = None
+
+
+class AgentTermsRequiredAction(BaseModel):
+    """The exact calls to view and accept gated providers' terms. Never run for you."""
+
+    model_config = {"populate_by_name": True, "extra": "allow"}
+
+    # "accept_terms".
+    type: Optional[str] = None
+    # Always set by the server: the "terms" pending_approval that answers this.
+    # After the user agrees and terms/accept succeeds, continue the thread with
+    # approve={"approvalId": ...}, or refuse with decline. Optional here only so a
+    # malformed payload cannot break status polling.
+    approval_id: Optional[str] = Field(default=None, alias="approvalId")
+    providers: Optional[List[AgentTermsActionProvider]] = None
 
 
 class AgentExchangeSummary(BaseModel):
@@ -1473,8 +2270,17 @@ class AgentExchangeSummary(BaseModel):
     # What the run resolved to after thread inheritance, not what it requested.
     toolkits: Optional[List[str]] = None
     require_approval: Optional[bool] = Field(default=None, alias="requireApproval")
+    on_terms_required: Optional[str] = Field(default=None, alias="onTermsRequired")
     paid_calls: Optional[int] = Field(default=None, alias="paidCalls")
     credits_used: Optional[int] = Field(default=None, alias="creditsUsed")
+    # Gated providers that would have helped and were not used. Any mode.
+    skipped_providers: Optional[List[AgentSkippedProvider]] = Field(
+        default=None, alias="skippedProviders"
+    )
+    # "ask" mode, when a terms offer ended the turn.
+    requires_action: Optional[AgentTermsRequiredAction] = Field(
+        default=None, alias="requiresAction"
+    )
 
 
 class AgentSuggestion(BaseModel):
@@ -1510,16 +2316,48 @@ class PendingApprovalResolution(BaseModel):
     by_run_id: Optional[str] = Field(default=None, alias="byRunId")
 
 
+class PendingApprovalTerms(BaseModel):
+    """A provider in a "terms" pending approval."""
+
+    model_config = {"populate_by_name": True, "extra": "allow"}
+
+    provider: Optional[str] = None
+    name: Optional[str] = None
+    logo: Optional[str] = None
+    capability: Optional[str] = None
+    adds: Optional[str] = None
+    version: Optional[str] = None
+    # None when the catalog published no digest; terms/show returns it.
+    digest: Optional[str] = None
+    url: Optional[str] = None
+
+
 class PendingApproval(BaseModel):
-    """A turn that ended waiting for the caller to allow or refuse paid calls."""
+    """A turn that ended waiting for the caller.
+
+    Two shapes, told apart by ``kind``:
+
+    - calls (``kind`` "calls", or None on items written before terms offers):
+      allow or refuse the paid ``calls``.
+    - terms (``kind`` "terms"): accept the listed providers' data ``terms``;
+      ``calls`` is always empty. Use ``is_terms`` to branch.
+
+    One model rather than a pydantic discriminated union, so an item with an
+    unknown ``kind`` still parses and status polling keeps working.
+    """
 
     model_config = {"populate_by_name": True, "extra": "allow"}
 
     id: Optional[str] = None
+    kind: Optional[str] = None
     reason: Optional[str] = None
     calls: Optional[List[PendingApprovalCall]] = None
+    terms: Optional[List[PendingApprovalTerms]] = None
     resolution: Optional[PendingApprovalResolution] = None
 
+    @property
+    def is_terms(self) -> bool:
+        return self.kind == "terms"
 
 class AgentResponse(BaseModel):
     """Response for agent operations (start/status/final)."""
@@ -1530,6 +2368,10 @@ class AgentResponse(BaseModel):
     id: Optional[str] = None
     status: Optional[Literal["processing", "completed", "failed"]] = None
     data: Optional[Any] = None
+    # Best-effort result on a failed run; never a completed `data` value.
+    partial: Optional[Any] = None
+    partial_schema_valid: Optional[bool] = Field(default=None, alias="partialSchemaValid")
+    stop_reason: Optional[str] = Field(default=None, alias="stopReason")
     error: Optional[str] = None
     # Deliberately a plain str, not a Literal: this is server-provided and new
     # models ship without an SDK release, so a narrow type turns an unknown
@@ -1623,6 +2465,9 @@ class AgentThreadRun(BaseModel):
     message: Optional[str] = None
     # Only present when the request asked for include_data.
     data: Optional[Any] = None
+    partial: Optional[Any] = None
+    partial_schema_valid: Optional[bool] = Field(default=None, alias="partialSchemaValid")
+    stop_reason: Optional[str] = Field(default=None, alias="stopReason")
     suggestions: Optional[List[AgentSuggestion]] = None
     pending_approval: Optional[PendingApproval] = Field(
         default=None, alias="pendingApproval"
@@ -1673,7 +2518,12 @@ class AgentTraceError(BaseModel):
     """Structured error attached to terminal/error trace events."""
 
     code: Literal[
-        "cancelled", "credit_limit_reached", "parent_finished", "refused", "internal"
+        "cancelled",
+        "credit_limit_reached",
+        "insufficient_credits",
+        "parent_finished",
+        "refused",
+        "internal",
     ]
     source: Literal["agent", "tool", "billing", "system"]
     retryable: bool
@@ -1835,6 +2685,9 @@ class AgentTraceResponse(BaseModel):
     active_browser_sessions: Optional[List[AgentTraceActiveBrowserSession]] = Field(
         default=None, alias="activeBrowserSessions"
     )
+    zero_data_retention: Optional[bool] = Field(
+        default=None, alias="zeroDataRetention"
+    )
     error: Optional[str] = None
 
 
@@ -1876,6 +2729,7 @@ class BrowserExecuteResponse(BaseModel):
     stderr: Optional[str] = None
     exit_code: Optional[int] = None
     killed: Optional[bool] = None
+    truncated: Optional[bool] = None
     error: Optional[str] = None
 
 
@@ -1883,6 +2737,7 @@ class BrowserDeleteResponse(BaseModel):
     """Response from deleting a browser session."""
 
     success: bool
+    status: Optional[str] = None
     session_duration_ms: Optional[int] = None
     credits_billed: Optional[int] = None
     error: Optional[str] = None
@@ -1991,6 +2846,10 @@ class ScreenshotAction(BaseModel):
     full_page: Optional[bool] = None
     quality: Optional[int] = None
     viewport: Optional[Union[Dict[str, int], Viewport]] = None
+    selector: Optional[str] = None
+    clip: Optional[Union[Dict[str, Union[int, float]], ScreenshotClip]] = None
+    format: Optional[Literal["png", "jpeg", "webp"]] = None
+    settle_animations: Optional[bool] = None
 
 
 class ClickAction(BaseModel):
@@ -2087,6 +2946,15 @@ class PDFParser(BaseModel):
         return folded
 
 
+class ImageParser(BaseModel):
+    """Image parser: OCR raster images (PNG, JPEG, JPEG 2000, TIFF, GIF, BMP,
+    WebP, AVIF) as one-page documents. Part of the default parsers list next to
+    "pdf"; takes no options, so the string "image" is equivalent. Omit it from
+    an explicit list to keep image URLs failing as unsupported files."""
+
+    type: Literal["image"] = "image"
+
+
 # Location types
 class Location(BaseModel):
     """Location configuration for scraping."""
@@ -2164,17 +3032,78 @@ class DeveloperSearchResponse(BaseModel):
     sources: Optional[List[DeveloperSearchSourceStatus]] = None
 
 
+GovSearchCourtType = Literal[
+    "federal-supreme",
+    "federal-appellate",
+    "federal-district",
+    "federal-bankruptcy",
+    "federal-special",
+    "military",
+    "state-supreme",
+    "state-appellate",
+    "state-trial",
+    "state-special",
+    "state-attorney-general",
+]
+
+GovSearchSource = Literal["web", "gov"]
+
+
+class GovSearchRequest(BaseModel):
+    """Request for the Government Index search endpoint."""
+
+    model_config = {"populate_by_name": True}
+
+    query: str
+    k: Optional[int] = Field(default=None, ge=1, le=100)
+    jurisdiction: Optional[str] = None
+    court: Optional[str] = None
+    court_type: Optional[GovSearchCourtType] = Field(default=None, alias="courtType")
+    cites: Optional[Union[str, Annotated[List[str], Field(max_length=32)]]] = None
+    domain: Optional[str] = None
+    sources: Optional[List[GovSearchSource]] = None
+
+
+class GovSearchResult(SearchResultWeb):
+    """A Government Index result with the index's labels; a label the index does not have is None."""
+
+    model_config = {"populate_by_name": True}
+
+    jurisdiction: Optional[str] = None
+    court: Optional[str] = None
+    court_type: Optional[str] = Field(default=None, alias="courtType")
+    cites: Optional[List[str]] = None
+    cited_as: Optional[List[str]] = Field(default=None, alias="citedAs")
+    lang: Optional[str] = None
+    updated_at: Optional[int] = Field(default=None, alias="updatedAt")
+
+
+class GovSearchData(BaseModel):
+    web: Optional[List[SearchResultWeb]] = None
+    gov: Optional[List[GovSearchResult]] = None
+
+
+class GovSearchResponse(BaseModel):
+    success: bool
+    data: GovSearchData
+
+
 class SearchRequest(BaseModel):
     """Request for search operations."""
 
     query: str
+    domain_tools: Optional[bool] = Field(default=None, alias="domainTools")
+    tool_detail: Optional[Literal["compact", "summary", "full"]] = Field(default=None, alias="toolDetail")
     sources: Optional[List[SourceOption]] = None
+    lane: Optional[Literal["instant", "ultra"]] = None
+    enrichment: Optional[bool] = None
     categories: Optional[List[CategoryOption]] = None
     include_domains: Optional[List[str]] = None
     exclude_domains: Optional[List[str]] = None
     limit: Optional[int] = 5
     tbs: Optional[str] = None
     location: Optional[str] = None
+    country: Optional[str] = None
     ignore_invalid_urls: Optional[bool] = None
     timeout: Optional[int] = 300000
     highlights: Optional[bool] = None
@@ -2184,6 +3113,8 @@ class SearchRequest(BaseModel):
     enterprise: Optional[List[str]] = None
     threat_protection: Optional[ThreatProtectionOptions] = None
     integration: Optional[str] = None
+
+    model_config = {"populate_by_name": True}
 
     @field_validator("sources")
     @classmethod
@@ -2249,12 +3180,58 @@ class LinkResult(BaseModel):
 SearchResult = LinkResult
 
 
+class SkillCard(BaseModel):
+    """Short skill card returned by the skills search source."""
+
+    model_config = {"extra": "ignore"}
+
+    id: str
+    name: str
+    description: str
+    source: Literal["official", "provider"]
+    provider: Optional[str] = None
+    similarity: Optional[float] = None
+
+
+SearchAdditionalResultType = Literal[
+    "person",
+    "company",
+    "stock",
+    "jobs",
+    "paper",
+    "vertical",
+]
+
+
+class SearchAdditionalResult(BaseModel):
+    """Supplemental structured record attached alongside web search results."""
+
+    model_config = {"populate_by_name": True}
+
+    type: Union[SearchAdditionalResultType, str]
+    url: Optional[str] = None
+    title: Optional[str] = None
+    summary: Optional[str] = None
+    attribution: Optional[str] = None
+    as_of: Optional[str] = Field(default=None, alias="asOf")
+    data: Dict[str, Any] = Field(default_factory=dict)
+
+
 class SearchData(BaseModel):
     """Search results grouped by source type."""
 
+    model_config = {"populate_by_name": True}
+
+    agent_hints: Optional[List[str]] = None
+    warning: Optional[str] = None
     web: Optional[List[Union[SearchResultWeb, Document]]] = None
     news: Optional[List[Union[SearchResultNews, Document]]] = None
     images: Optional[List[Union[SearchResultImages, Document]]] = None
+    tools: Optional[List[DiscoveredTool]] = None
+    skills: Optional[List[SkillCard]] = None
+    additional_results: Optional[List[SearchAdditionalResult]] = Field(
+        default=None, alias="additionalResults"
+    )
 
     @property
     def data(self):
@@ -2265,7 +3242,13 @@ class SearchData(BaseModel):
             parts.append(f".news ({len(self.news)} results)")
         if self.images:
             parts.append(f".images ({len(self.images)} results)")
-        available = ", ".join(parts) if parts else ".web, .news, or .images"
+        if self.tools:
+            parts.append(f".tools ({len(self.tools)} results)")
+        if self.skills:
+            parts.append(f".skills ({len(self.skills)} results)")
+        if self.additional_results:
+            parts.append(f".additional_results ({len(self.additional_results)} results)")
+        available = ", ".join(parts) if parts else ".web, .news, .images, .tools, .skills, or .additional_results"
         raise AttributeError(
             f"SearchData has no '.data'. Results are grouped by source: {available}"
         )
@@ -2310,11 +3293,18 @@ class JobStatus(BaseModel):
 class CrawlError(BaseModel):
     """A crawl error."""
 
+    model_config = {"populate_by_name": True}
+
     id: str
     timestamp: Optional[datetime] = None
     url: str
     code: Optional[str] = None
     error: str
+    # Set when the page needs provider terms accepted first:
+    # {"type": "accept_terms", "terms", "version", "url"}.
+    requires_action: Optional[Dict[str, Any]] = Field(
+        default=None, alias="requiresAction"
+    )
 
 
 class CrawlErrorsResponse(BaseModel):
