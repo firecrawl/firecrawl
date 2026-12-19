@@ -1,0 +1,48 @@
+name: Bump Version
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: Version bump type
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      target_path:
+        description: Directory containing the version manifest
+        required: true
+        default: apps/js-sdk/firecrawl
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: manual-version-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Bump version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+
+      - name: Bump version
+        uses: taj54/universal-version-bump@961cc4b7781838788e53f9eae4370b6ca879142e # v1
+        with:
+          release_type: ${{ inputs.release_type }}
+          target_platform: node
+          target_path: ${{ inputs.target_path }}
+          git_tag: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
