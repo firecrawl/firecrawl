@@ -645,9 +645,15 @@ module Firecrawl
       while current.next_url && !current.next_url.empty?
         raw = @http.get_absolute(current.next_url)
         next_page = Models::CrawlJob.new(raw)
-        job.data.concat(next_page.data) unless next_page.data.empty?
+        # A failed or cancelled job can keep returning a next cursor with no
+        # documents, sometimes the same cursor again. Stop at the first empty
+        # page instead of following it forever.
+        break if next_page.data.empty?
+
+        job.data.concat(next_page.data)
         current = next_page
       end
+      job.next_url = nil
       job
     end
 
@@ -657,9 +663,15 @@ module Firecrawl
       while current.next_url && !current.next_url.empty?
         raw = @http.get_absolute(current.next_url)
         next_page = Models::BatchScrapeJob.new(raw)
-        job.data.concat(next_page.data) unless next_page.data.empty?
+        # A failed or cancelled job can keep returning a next cursor with no
+        # documents, sometimes the same cursor again. Stop at the first empty
+        # page instead of following it forever.
+        break if next_page.data.empty?
+
+        job.data.concat(next_page.data)
         current = next_page
       end
+      job.next_url = nil
       job
     end
 
