@@ -769,9 +769,9 @@ defmodule Firecrawl do
     data = Map.get(body, "data") || %{}
     pages = Map.get(data, "pages") || []
     next = Map.get(body, "next") || Map.get(data, "next")
-    pages = fetch_monitor_check_pages(next, pages, opts)
-    data = data |> Map.put("pages", pages) |> Map.put("next", nil)
-    %{response | body: body |> Map.put("data", data) |> Map.put("next", nil)}
+    {pages, next} = fetch_monitor_check_pages(next, pages, opts)
+    data = data |> Map.put("pages", pages) |> Map.put("next", next)
+    %{response | body: body |> Map.put("data", data) |> Map.put("next", next)}
   end
 
   defp paginate_monitor_check_response(response, _opts), do: response
@@ -787,8 +787,8 @@ defmodule Firecrawl do
 
   defp paginate_monitor_check_response!(response, _opts), do: response
 
-  defp fetch_monitor_check_pages(nil, pages, _opts), do: pages
-  defp fetch_monitor_check_pages("", pages, _opts), do: pages
+  defp fetch_monitor_check_pages(nil, pages, _opts), do: {pages, nil}
+  defp fetch_monitor_check_pages("", pages, _opts), do: {pages, nil}
 
   defp fetch_monitor_check_pages(next, pages, opts) do
     req = client(opts)
@@ -801,7 +801,7 @@ defmodule Firecrawl do
         fetch_monitor_check_pages(next_url, pages ++ next_pages, opts)
 
       _ ->
-        pages
+        {pages, next}
     end
   end
 
