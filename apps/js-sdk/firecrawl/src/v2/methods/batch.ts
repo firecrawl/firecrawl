@@ -208,11 +208,14 @@ export async function waitForBatchCompletion(
       // Otherwise, retry after delay - error might be transient (network issue, timeout, 5xx, etc.)
     }
 
-    if (timeout != null && Date.now() - start > timeout * 1000) {
-      throw new JobTimeoutError(jobId, timeout, "batch");
+    const interval = Math.max(1000, pollInterval * 1000);
+    if (timeout != null) {
+      const remaining = timeout * 1000 - (Date.now() - start);
+      if (remaining <= 0) throw new JobTimeoutError(jobId, timeout, "batch");
+      await new Promise(r => setTimeout(r, Math.min(interval, remaining)));
+    } else {
+      await new Promise(r => setTimeout(r, interval));
     }
-
-    await new Promise(r => setTimeout(r, Math.max(1000, pollInterval * 1000)));
   }
 }
 

@@ -1,6 +1,7 @@
-import { describe, test, expect, vi } from "vitest";
+import { describe, test, expect, vi, afterEach } from "vitest";
 import { batchScrape, waitForBatchCompletion } from "../../../v2/methods/batch";
 import { crawl, waitForCrawlCompletion } from "../../../v2/methods/crawl";
+import { JobTimeoutError } from "../../../v2/types";
 
 const running = (kind: string) => ({
   status: 200,
@@ -85,5 +86,33 @@ describe("v2 waiters page through results once the job ends", () => {
       "crawl: waitTimeout is not an option; set timeout, in seconds, to limit the wait",
     );
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe("v2 waiters stop at the wait timeout", () => {
+  afterEach(() => vi.useRealTimers());
+
+  test("batch: the last poll is not followed by a full interval sleep", async () => {
+    vi.useFakeTimers();
+    const get = vi.fn(async () => running("batch/scrape"));
+    let error: unknown;
+    const job = waitForBatchCompletion({ get } as any, "job", 30, 2).catch((e) => {
+      error = e;
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(error).toBeInstanceOf(JobTimeoutError);
+    await job;
+  });
+
+  test("crawl: the last poll is not followed by a full interval sleep", async () => {
+    vi.useFakeTimers();
+    const get = vi.fn(async () => running("crawl"));
+    let error: unknown;
+    const job = waitForCrawlCompletion({ get } as any, "job", 30, 2).catch((e) => {
+      error = e;
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(error).toBeInstanceOf(JobTimeoutError);
+    await job;
   });
 });
