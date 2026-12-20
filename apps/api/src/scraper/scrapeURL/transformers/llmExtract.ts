@@ -112,7 +112,10 @@ export function openaiProviderOptions(
 ) {
   return {
     strictJsonSchema: true,
-    ...(LUNA_MODELS.has(modelId) && { reasoningEffort }),
+    ...(LUNA_MODELS.has(modelId) && {
+      reasoningEffort,
+      ...(reasoningEffort !== "none" && { reasoningSummary: null }),
+    }),
     ...(zeroDataRetention && { store: false }),
   };
 }
@@ -792,7 +795,7 @@ export async function generateCompletions({
         if (
           lastError.message.includes("Quota exceeded") ||
           lastError.message.includes("You exceeded your current quota") ||
-          lastError.message.includes("rate limit")
+          lastError.message.toLowerCase().includes("rate limit")
         ) {
           logger.warn("Quota exceeded, retrying with fallback model", {
             error: lastError.message,
@@ -1113,7 +1116,7 @@ export async function generateCompletions({
       if (
         lastError.message.includes("Quota exceeded") ||
         lastError.message.includes("You exceeded your current quota") ||
-        lastError.message.includes("rate limit")
+        lastError.message.toLowerCase().includes("rate limit")
       ) {
         logger.warn("Quota exceeded, retrying with fallback model", {
           error: lastError.message,
