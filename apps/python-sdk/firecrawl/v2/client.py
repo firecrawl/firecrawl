@@ -720,7 +720,7 @@ class FirecrawlClient:
         allow_external_links: bool = False,
         allow_subdomains: bool = False,
         ignore_robots_txt: bool = False,
-        delay: Optional[int] = None,
+        delay: Optional[Union[int, float]] = None,
         max_concurrency: Optional[int] = None,
         webhook: Optional[Union[str, WebhookConfig]] = None,
         scrape_options: Optional[ScrapeOptions] = None,
@@ -778,7 +778,7 @@ class FirecrawlClient:
             allow_external_links: Follow external domain links
             allow_subdomains: Follow subdomains
             ignore_robots_txt: Whether to ignore robots.txt rules
-            delay: Delay in seconds between scrapes
+            delay: Delay in seconds between scrapes (fractions allowed, up to 60)
             max_concurrency: Maximum number of concurrent scrapes
             webhook: Webhook configuration for notifications
             scrape_options: Page scraping configuration (takes precedence over direct scrape kwargs)
@@ -899,7 +899,7 @@ class FirecrawlClient:
         allow_external_links: bool = False,
         allow_subdomains: bool = False,
         ignore_robots_txt: bool = False,
-        delay: Optional[int] = None,
+        delay: Optional[Union[int, float]] = None,
         max_concurrency: Optional[int] = None,
         webhook: Optional[Union[str, WebhookConfig]] = None,
         scrape_options: Optional[ScrapeOptions] = None,
@@ -955,7 +955,7 @@ class FirecrawlClient:
             allow_external_links: Follow external domain links
             allow_subdomains: Follow subdomains
             ignore_robots_txt: Whether to ignore robots.txt rules
-            delay: Delay in seconds between scrapes
+            delay: Delay in seconds between scrapes (fractions allowed, up to 60)
             max_concurrency: Maximum number of concurrent scrapes
             webhook: Webhook configuration for notifications
             scrape_options: Page scraping configuration (takes precedence over direct scrape kwargs)

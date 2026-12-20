@@ -1514,7 +1514,7 @@ class CrawlRequest(BaseModel):
     allow_subdomains: bool = False
     ignore_robots_txt: bool = False
     robots_user_agent: Optional[str] = None
-    delay: Optional[int] = None
+    delay: Optional[Union[int, float]] = None
     max_concurrency: Optional[int] = None
     webhook: Optional[Union[str, WebhookConfig]] = None
     scrape_options: Optional[ScrapeOptions] = None
@@ -1795,7 +1795,7 @@ class CrawlParamsData(BaseModel):
     allow_subdomains: bool = False
     ignore_robots_txt: bool = False
     robots_user_agent: Optional[str] = None
-    delay: Optional[int] = None
+    delay: Optional[Union[int, float]] = None
     max_concurrency: Optional[int] = None
     webhook: Optional[Union[str, WebhookConfig]] = None
     scrape_options: Optional[ScrapeOptions] = None
