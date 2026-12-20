@@ -221,7 +221,7 @@ Do not use `seccomp=unconfined` for this. It removes the whole filter from a con
 | `FIRECRAWL_CHROME_PATH` | Path to the Chrome or Chromium to use |
 | `FIRECRAWL_LOCAL_TOKEN` | Bearer token for `serve`, same as `--token` |
 | `FIRECRAWL_LOCAL_ALLOW_PRIVATE` | Let `serve` callers reach private addresses, same as `--allow-private` |
-| `FIRECRAWL_LOCAL_PUBLIC_ONLY` | `true` or `1` refuses private addresses in `scrape`, `crawl`, `map` and `mcp`, same as `--public-only` |
+| `FIRECRAWL_LOCAL_PUBLIC_ONLY` | Refuse private addresses in `scrape`, `crawl`, `map` and `mcp` as with `--public-only`. Enable with `true`, `1`, `yes`, `on`, `t` or `y`. Disable with `false`, `0`, `no`, `off`, `f` or `n` (default). Values are case-insensitive. |
 | `FIRECRAWL_LOCAL_USER_AGENT` | Override the User-Agent |
 | `FIRECRAWL_LOCAL_SCROLL` | Scroll rendered pages before reading them |
 | `FIRECRAWL_LOCAL_HOME` | Folder for Firecrawl Local's own files, such as its install ID |
