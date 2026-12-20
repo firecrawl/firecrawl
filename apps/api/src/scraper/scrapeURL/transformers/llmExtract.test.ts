@@ -440,7 +440,7 @@ describe("performCleanContent", () => {
 
   it("should skip cleaning when input tokens exceed model max output tokens", async () => {
     const longMarkdown = "A".repeat(200_000); // simulate a very long document
-    // Simulate 80,000 tokens - well above gpt-4o-mini's 16,384 output limit
+    // Simulate 80,000 tokens - well above the 16,384-token cleaning cap
     mockEncode.mockReturnValue(new Uint32Array(80_000));
 
     const document = makeDocument(longMarkdown);
@@ -459,7 +459,7 @@ describe("performCleanContent", () => {
   });
 
   it("should not skip cleaning when input tokens are within model output limit", async () => {
-    // Simulate 5,000 tokens - well within gpt-4o-mini's 16,384 output limit
+    // Simulate 5,000 tokens - well within the 16,384-token cleaning cap
     mockEncode.mockReturnValue(new Uint32Array(5000));
 
     const document = makeDocument("Short content for cleaning");

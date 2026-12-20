@@ -10,7 +10,7 @@ import { contextUsOnly } from "../../../lib/request-context";
 import { service } from "../../../service";
 import { queryProviders } from "../../../service/llm-providers";
 import { LlmNotConfiguredError } from "../error";
-import { calculateCost, modelPriceByName } from "./llmExtract";
+import { calculateCost, modelPriceByName, OPENAI_MODEL } from "./llmExtract";
 import {
   parseMarkdownToSentences,
   assembleAnswer,
@@ -27,12 +27,21 @@ const directQuoteIndicesSchema = z.array(z.unknown());
 
 const QUERY_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
-// The Vertex provider falls back to the "google" key, so this covers both.
-const QUERY_PROVIDER_OPTIONS = {
-  google: {
-    thinkingConfig: { thinkingLevel: "minimal" },
-  },
-};
+function queryProviderOptions(
+  modelName: string,
+  zeroDataRetention: boolean,
+): Parameters<typeof generateText>[0]["providerOptions"] {
+  if (modelName === QUERY_GEMINI_MODEL) {
+    // The Vertex provider falls back to the "google" key, so this covers both.
+    return { google: { thinkingConfig: { thinkingLevel: "minimal" } } };
+  }
+  return {
+    openai: {
+      ...(modelName === OPENAI_MODEL && { reasoningEffort: "none" }),
+      ...(zeroDataRetention && { store: false }),
+    },
+  };
+}
 
 // Only these providers may serve zero data retention requests.
 const ZDR_QUERY_PROVIDERS = new Set(["openai", "ollama"]);
@@ -67,12 +76,12 @@ function buildQueryModelChain(
     name:
       provider === "vertex" || provider === "google"
         ? QUERY_GEMINI_MODEL
-        : config.MODEL_NAME?.trim() || "gpt-4o-mini",
+        : config.MODEL_NAME?.trim() || OPENAI_MODEL,
     provider,
   }));
 }
 
-// o200k_base, which gpt-4o-mini uses; a close enough estimate for Gemini to
+// o200k_base, which the OpenAI model uses; a close enough estimate for Gemini to
 // stay inside 80% of its much larger window.
 const TOKENIZER_MODEL = "gpt-4o";
 
@@ -249,7 +258,7 @@ ${escapePromptTags(indexedLines)}
         system: querySystemPrompt,
         prompt: queryPrompt,
         abortSignal: meta.abort.asSignal(),
-        providerOptions: QUERY_PROVIDER_OPTIONS,
+        providerOptions: queryProviderOptions(name, zeroDataRetention),
         telemetry: aiTelemetry({
           isEnabled: !zeroDataRetention,
           functionId:
@@ -377,7 +386,7 @@ ${escapePromptTags(fitted.text)}
         system: querySystemPrompt,
         prompt: queryPrompt,
         abortSignal: meta.abort.asSignal(),
-        providerOptions: QUERY_PROVIDER_OPTIONS,
+        providerOptions: queryProviderOptions(name, zeroDataRetention),
         telemetry: aiTelemetry({
           isEnabled: !zeroDataRetention,
           functionId: "performQuery/freeform",

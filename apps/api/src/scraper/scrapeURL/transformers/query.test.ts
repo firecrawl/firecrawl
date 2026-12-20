@@ -306,20 +306,18 @@ describe("performDirectQuoteQuery highlights", () => {
       "highlights",
     );
 
-    const [gemini, mini] = calls();
+    const [gemini, luna] = calls();
     expect(modelIdOf(gemini.model)).toBe("gemini-3.5-flash-lite");
     expect(sentLines(gemini.prompt)).toHaveLength(40_000);
-    expect(modelIdOf(mini.model)).toBe("gpt-4o-mini");
-    expect(mini.telemetry?.functionId).toBe("performQuery/highlights");
+    expect(modelIdOf(luna.model)).toBe("gpt-6-luna");
+    expect(luna.telemetry?.functionId).toBe("performQuery/highlights");
 
-    const lines = sentLines(mini.prompt);
+    const lines = sentLines(luna.prompt);
     expect(lines.length).toBeLessThan(40_000);
     lines.forEach((line, i) =>
       expect(line).toBe(`${i}: Line number ${i} says something short.`),
     );
-    const budget = Math.floor(
-      modelPrices["gpt-4o-mini"].max_input_tokens * 0.8,
-    );
+    const budget = Math.floor(modelPrices["gpt-6-luna"].max_input_tokens * 0.8);
     const tokens = countTokens(lines.join("\n"));
     expect(tokens).toBeLessThanOrEqual(budget);
     expect(tokens).toBeGreaterThan(budget - 100);
@@ -332,7 +330,7 @@ describe("performDirectQuoteQuery highlights", () => {
   it("keeps part of a single sentence longer than the window", async () => {
     useCoreProvidersOnly();
     respond("[0]");
-    // One sentence (no punctuation), ~300k tokens (> gpt-4o-mini's 80% budget).
+    // One sentence (no punctuation), ~300k tokens (> gpt-6-luna's 80% budget).
     const markdown = "word ".repeat(300_000);
     const document = makeDocument(markdown);
 
@@ -344,9 +342,7 @@ describe("performDirectQuoteQuery highlights", () => {
       "highlights",
     );
 
-    const budget = Math.floor(
-      modelPrices["gpt-4o-mini"].max_input_tokens * 0.8,
-    );
+    const budget = Math.floor(modelPrices["gpt-6-luna"].max_input_tokens * 0.8);
     const lines = sentLines(calls()[0].prompt);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^0: word word/);
@@ -370,9 +366,7 @@ describe("performDirectQuoteQuery highlights", () => {
       "highlights",
     );
 
-    const budget = Math.floor(
-      modelPrices["gpt-4o-mini"].max_input_tokens * 0.8,
-    );
+    const budget = Math.floor(modelPrices["gpt-6-luna"].max_input_tokens * 0.8);
     const lines = sentLines(calls()[0].prompt);
     lines.forEach((line, i) =>
       expect(line).toBe(`${i}: Line number ${i} says something short.`),
@@ -427,8 +421,8 @@ describe("performQuery freeform", () => {
   it("trims the page separately for a smaller-window fallback model", async () => {
     mocks.generateText.mockRejectedValueOnce(new Error("unavailable"));
     respond("the answer");
-    // ~180k tokens: fits Gemini's window, not gpt-4o-mini's.
-    const markdown = "lorem ipsum dolor sit amet ".repeat(36_000);
+    // ~300k tokens: fits Gemini's window, not gpt-6-luna's.
+    const markdown = "lorem ipsum dolor sit amet ".repeat(60_000);
     const document = makeDocument(markdown);
 
     await performQuery(
@@ -436,22 +430,20 @@ describe("performQuery freeform", () => {
       document,
     );
 
-    const [gemini, mini] = calls();
+    const [gemini, luna] = calls();
     expect(modelIdOf(gemini.model)).toBe("gemini-3.5-flash-lite");
     expect(gemini.providerOptions).toEqual({
       google: { thinkingConfig: { thinkingLevel: "minimal" } },
     });
     expect(gemini.prompt).toContain(markdown);
-    expect(modelIdOf(mini.model)).toBe("gpt-4o-mini");
-    // The page is trimmed to exactly 80% of gpt-4o-mini's window; the rest of
+    expect(modelIdOf(luna.model)).toBe("gpt-6-luna");
+    // The page is trimmed to exactly 80% of gpt-6-luna's window; the rest of
     // the prompt is a few tags.
-    const budget = Math.floor(
-      modelPrices["gpt-4o-mini"].max_input_tokens * 0.8,
-    );
-    const miniTokens = countTokens(stringPrompt(mini.prompt));
-    expect(miniTokens).toBeLessThanOrEqual(budget + 100);
-    expect(miniTokens).toBeGreaterThan(budget - 100);
-    expect(mini.telemetry?.functionId).toBe("performQuery/freeform");
+    const budget = Math.floor(modelPrices["gpt-6-luna"].max_input_tokens * 0.8);
+    const lunaTokens = countTokens(stringPrompt(luna.prompt));
+    expect(lunaTokens).toBeLessThanOrEqual(budget + 100);
+    expect(lunaTokens).toBeGreaterThan(budget - 100);
+    expect(luna.telemetry?.functionId).toBe("performQuery/freeform");
     expect(document.answer).toBe("the answer");
     expect(document.warning).toContain(
       "the answer was generated from the first part of it",
@@ -503,7 +495,7 @@ describe("performQuery freeform", () => {
 
     expect(mocks.getModel.mock.calls).toEqual([
       [
-        "gpt-4o-mini",
+        "gpt-6-luna",
         "openai",
         { ctx: { teamId: "test-team", zeroDataRetention: false } },
       ],
@@ -545,7 +537,7 @@ describe("performQuery freeform", () => {
 
     expect(mocks.getModel.mock.calls).toEqual([
       [
-        "gpt-4o-mini",
+        "gpt-6-luna",
         "openai",
         { ctx: { teamId: "test-team", zeroDataRetention: false } },
       ],
@@ -576,7 +568,7 @@ describe("performQuery freeform", () => {
 
     expect(mocks.getModel.mock.calls).toEqual([
       [
-        "gpt-4o-mini",
+        "gpt-6-luna",
         "ollama",
         { ctx: { teamId: "test-team", zeroDataRetention: false } },
       ],
@@ -614,7 +606,7 @@ describe("performQuery freeform", () => {
 
     expect(mocks.getModel.mock.calls).toEqual([
       [
-        "gpt-4o-mini",
+        "gpt-6-luna",
         "openai",
         { ctx: { teamId: "test-team", zeroDataRetention: false } },
       ],
@@ -704,7 +696,10 @@ describe("zero data retention routing", () => {
     await performQuery(zdrMeta([{ type: "query", prompt: "hi" }]), doc);
 
     expect(providersUsed()).toEqual(["openai"]);
-    expect(modelIdOf(calls()[0].model)).toBe("gpt-4o-mini");
+    expect(modelIdOf(calls()[0].model)).toBe("gpt-6-luna");
+    expect(calls()[0].providerOptions).toEqual({
+      openai: { reasoningEffort: "none", store: false },
+    });
     expect(calls()[0].telemetry).toEqual({
       isEnabled: false,
       integrations: [],
@@ -737,6 +732,10 @@ describe("zero data retention routing", () => {
 
       expect(providersUsed()).toEqual(["openai", "openai"]);
       expect(calls().map(args => args.telemetry?.isEnabled)).toEqual([
+        false,
+        false,
+      ]);
+      expect(calls().map(args => args.providerOptions?.openai?.store)).toEqual([
         false,
         false,
       ]);
