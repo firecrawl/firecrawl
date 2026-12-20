@@ -34,12 +34,10 @@ struct Cli {
     default_value = "auto"
   )]
   browser: String,
-  /// Let pages rendered in Chrome only read: requests other than GET, HEAD
-  /// and OPTIONS fail, and WebSockets, workers, frames, popups and WebRTC are
-  /// refused. For pages you do not trust, where the network adds credentials.
   #[arg(
     long,
     global = true,
+    help = "Limit Chrome to GET, HEAD and OPTIONS requests without a body. URLs can still carry data or trigger changes.",
     env = "FIRECRAWL_LOCAL_READ_ONLY",
     value_parser = clap::builder::BoolishValueParser::new()
   )]

@@ -170,13 +170,12 @@ async fn with_read_only_csp(
   } else {
     base64::engine::general_purpose::STANDARD.encode(body.body)
   };
-  let mut headers: Vec<HeaderEntry> = e
-    .response_headers
-    .clone()
-    .unwrap_or_default()
-    .into_iter()
-    .filter(|h| !h.name.eq_ignore_ascii_case("content-length"))
-    .collect();
+  let mut headers = e.response_headers.clone().unwrap_or_default();
+  headers.retain(|header| {
+    !["content-length", "content-encoding", "transfer-encoding"]
+      .iter()
+      .any(|name| header.name.eq_ignore_ascii_case(name))
+  });
   headers.push(HeaderEntry::new("Content-Security-Policy", READ_ONLY_CSP));
   let mut params = FulfillRequestParams::new(e.request_id.clone(), status);
   params.response_headers = Some(headers);
@@ -185,10 +184,6 @@ async fn with_read_only_csp(
   Ok(params)
 }
 
-/// Keeps a page from writing anywhere while it renders: a request that is not
-/// a read fails, every document is served with [`READ_ONLY_CSP`], and
-/// service workers are bypassed. For pages nobody vouches for, rendered where
-/// the network adds credentials or reaches services that trust their callers.
 struct ReadOnly {
   task: tokio::task::JoinHandle<()>,
 }

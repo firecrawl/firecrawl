@@ -143,7 +143,6 @@ pub struct EngineConfig {
   pub policy: NetworkPolicy,
   pub user_agent: Option<String>,
   pub browser: BrowserMode,
-  /// Rendered pages may only read: see [`crate::browser::BrowserPool`].
   pub read_only: bool,
 }
 
