@@ -1379,6 +1379,7 @@ export async function performLLMExtract(
     const groundingPrompt =
       meta.internalOptions.llmTelemetry === undefined &&
       jsonGroundingPromptEnabled(meta.internalOptions.teamId);
+    const groundingPromptLabel = groundingPrompt ? "on" : "off";
     const jsonOptions: GenerateCompletionsOptions["options"] = groundingPrompt
       ? { ...jsonFormat, systemPrompt: JSON_GROUNDING_SYSTEM_PROMPT }
       : jsonFormat;
@@ -1410,7 +1411,7 @@ export async function performLLMExtract(
         scrapeId: meta.id,
         telemetry: {
           ...meta.internalOptions.llmTelemetry?.metadata,
-          jsonGroundingPrompt: groundingPrompt ? "on" : "off",
+          jsonGroundingPrompt: groundingPromptLabel,
         },
       },
       zeroDataRetention: meta.internalOptions.zeroDataRetention,
@@ -1485,6 +1486,7 @@ export async function performLLMExtract(
             functionId: SHADOW_ABSTENTION_FUNCTION_ID,
             telemetry: {
               feature: SHADOW_ABSTENTION_FEATURE,
+              jsonGroundingPrompt: groundingPromptLabel,
             },
           },
           zeroDataRetention: false,

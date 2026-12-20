@@ -188,6 +188,27 @@ afterAll(() => {
   replaceService(undefined);
 });
 
+const originalGroundingPromptConfig = {
+  JSON_GROUNDING_PROMPT: config.JSON_GROUNDING_PROMPT,
+  JSON_GROUNDING_PROMPT_TEAM_IDS: config.JSON_GROUNDING_PROMPT_TEAM_IDS,
+  JSON_GROUNDING_PROMPT_ROLLOUT_PERCENT:
+    config.JSON_GROUNDING_PROMPT_ROLLOUT_PERCENT,
+};
+
+function setGroundingPrompt(enabled: boolean) {
+  config.JSON_GROUNDING_PROMPT = enabled;
+  config.JSON_GROUNDING_PROMPT_TEAM_IDS = undefined;
+  config.JSON_GROUNDING_PROMPT_ROLLOUT_PERCENT = 0;
+}
+
+beforeEach(() => {
+  setGroundingPrompt(false);
+});
+
+afterAll(() => {
+  Object.assign(config, originalGroundingPromptConfig);
+});
+
 describe("removeDefaultProperty", () => {
   it("should remove the default property from a simple object", () => {
     const input = { default: "test", test: "test" };
@@ -540,10 +561,6 @@ describe("performLLMExtract grounding prompt", () => {
     vi.mocked(extractData).mockClear();
   });
 
-  afterEach(() => {
-    config.JSON_GROUNDING_PROMPT = undefined;
-  });
-
   it("sends no system prompt by default", async () => {
     await performLLMExtract(makeSchemaMeta(itemSchema), makeDocument("# page"));
 
@@ -555,7 +572,7 @@ describe("performLLMExtract grounding prompt", () => {
   });
 
   it("sends the grounding prompt and labels the call when enabled", async () => {
-    config.JSON_GROUNDING_PROMPT = true;
+    setGroundingPrompt(true);
     await performLLMExtract(
       makeSchemaMeta(itemSchema, { prompt: "Extract main item" }),
       makeDocument("# page"),
@@ -573,7 +590,7 @@ describe("performLLMExtract grounding prompt", () => {
   });
 
   it("leaves another feature's call through the json format as is", async () => {
-    config.JSON_GROUNDING_PROMPT = true;
+    setGroundingPrompt(true);
     await performLLMExtract(
       makeJsonMeta({
         llmTelemetry: {
@@ -879,7 +896,10 @@ describe("performLLMExtract optional-scalar abstention", () => {
     expect(shadowCallArgs?.extractOptions.metadata).toEqual({
       teamId: "",
       functionId: "optionalAbstentionShadow",
-      telemetry: { feature: "optional_abstention_shadow" },
+      telemetry: {
+        feature: "optional_abstention_shadow",
+        jsonGroundingPrompt: "off",
+      },
     });
     expect(shadowCallArgs?.extractOptions.options.systemPrompt).toBeUndefined();
     expect(shadowCallArgs?.extractOptions.telemetryRecordInputs).toBe(false);
@@ -939,34 +959,31 @@ describe("performLLMExtract optional-scalar abstention", () => {
   it("sends the grounding prompt on the shadow call when the served call has it", async () => {
     process.env.JSON_OPTIONAL_ABSTENTION_MODE = "shadow";
     process.env.JSON_OPTIONAL_ABSTENTION_SHADOW_SAMPLE_RATIO = "1";
-    config.JSON_GROUNDING_PROMPT = true;
+    setGroundingPrompt(true);
     vi.mocked(extractData).mockResolvedValue({
       extractedDataArray: [{ name: "Widget", price: 0 }],
       warning: undefined,
     });
 
-    try {
-      await performLLMExtract(
-        makeSchemaMeta(productSchema),
-        makeDocument("# Widget"),
-      );
+    await performLLMExtract(
+      makeSchemaMeta(productSchema),
+      makeDocument("# Widget"),
+    );
 
-      await vi.waitFor(() => {
-        expect(vi.mocked(extractData)).toHaveBeenCalledTimes(2);
-      });
-      const [servedCall, shadowCall] = vi.mocked(extractData).mock.calls;
-      expect(servedCall[0].extractOptions.options.systemPrompt).toBe(
-        JSON_GROUNDING_SYSTEM_PROMPT,
-      );
-      expect(shadowCall[0].extractOptions.options.systemPrompt).toBe(
-        JSON_GROUNDING_SYSTEM_PROMPT,
-      );
-      expect(shadowCall[0].extractOptions.metadata.telemetry).toEqual({
-        feature: "optional_abstention_shadow",
-      });
-    } finally {
-      config.JSON_GROUNDING_PROMPT = undefined;
-    }
+    await vi.waitFor(() => {
+      expect(vi.mocked(extractData)).toHaveBeenCalledTimes(2);
+    });
+    const [servedCall, shadowCall] = vi.mocked(extractData).mock.calls;
+    expect(servedCall[0].extractOptions.options.systemPrompt).toBe(
+      JSON_GROUNDING_SYSTEM_PROMPT,
+    );
+    expect(shadowCall[0].extractOptions.options.systemPrompt).toBe(
+      JSON_GROUNDING_SYSTEM_PROMPT,
+    );
+    expect(shadowCall[0].extractOptions.metadata.telemetry).toEqual({
+      feature: "optional_abstention_shadow",
+      jsonGroundingPrompt: "on",
+    });
   });
 
   it("skips shadow execution for zeroDataRetention requests, 0-eligible schemas, and 0 sample ratio", async () => {
