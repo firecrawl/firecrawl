@@ -172,7 +172,9 @@ def start_crawl(client: HttpClient, request: CrawlRequest) -> CrawlResponse:
     if response_data.get("success"):
         job_data = {
             "id": response_data.get("id"),
-            "url": response_data.get("url")
+            "url": response_data.get("url"),
+            "prompt_generated_options": response_data.get("promptGeneratedOptions"),
+            "final_crawler_options": response_data.get("finalCrawlerOptions"),
         }
 
         return CrawlResponse(**job_data)
@@ -340,9 +342,13 @@ def _fetch_all_pages(
 
         page_data = response.json()
 
+        # An API-reported page error keeps the partial results, like an HTTP failure; a page that
+        # fails validation raises rather than silently truncating the results.
         try:
             page_payload = _parse_crawl_status_response(page_data)
-        except Exception:
+        except FirecrawlError as error:
+            import logging
+            logging.getLogger("firecrawl").warning("Failed to fetch next page", extra={"error": str(error)})
             break
 
         # Add documents from this page

@@ -331,11 +331,7 @@ export async function getNextConcurrentJob(teamId: string): Promise<{
 
   // Jobs we popped but can't run due to crawl concurrency limits.
   // We'll re-add them at the end so other callers can try them later.
-  const crawlBlocked: Array<{
-    member: string;
-    score: number;
-    jobData: string;
-  }> = [];
+  const crawlBlocked: Array<{ member: string; score: number }> = [];
 
   try {
     while (true) {
@@ -435,7 +431,7 @@ export async function getNextConcurrentJob(teamId: string): Promise<{
           ).length;
           if (currentActiveConcurrency >= maxCrawlConcurrency) {
             // Crawl is at its limit - hold this job aside to re-add later
-            crawlBlocked.push({ member, score, jobData });
+            crawlBlocked.push({ member, score });
             continue;
           }
         }

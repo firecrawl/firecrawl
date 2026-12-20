@@ -619,7 +619,10 @@ describe("request-schemas", () => {
           }
           return {
             set: {
-              waitFor: Math.max(options.waitFor, 5000),
+              waitFor: Math.max(
+                typeof options.waitFor === "number" ? options.waitFor : 0,
+                5000,
+              ),
               timeout: options.timeout === 30_000 ? 60_000 : options.timeout,
             },
           };

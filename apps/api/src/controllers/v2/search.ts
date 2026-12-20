@@ -9,7 +9,7 @@ import type {
 import { getV2RequestSchemas } from "./types";
 import type { SearchRequest } from "../../service/request";
 import { v7 as uuidv7 } from "uuid";
-import { requestContext } from "../../lib/request-context";
+import { contextUsOnly, requestContext } from "../../lib/request-context";
 import type {} from "../../lib/billing-state";
 import { finalizeResponse, service } from "../../service";
 import type {
@@ -20,6 +20,7 @@ import type {
 } from "../../service";
 import { logger as _logger } from "../../lib/logger";
 import { getErrorHttpResponse, ScrapeJobTimeoutError } from "../../lib/error";
+import { SearchModeUnavailableError } from "../../scraper/scrapeURL/error";
 import { z } from "zod";
 import { executeSearch } from "../../search/execute";
 import { applySearchPlanHook } from "../../search/plan-hook";
@@ -39,10 +40,13 @@ import {
   readAgentInterop,
   readBooleanField,
   readOptionalBooleanField,
+  readSearchHighlightsOption,
 } from "./agent-interop";
 
 const IMAGE_SEARCH_US_ONLY_MESSAGE =
   "Image search is not available for teams restricted to US-only processing.";
+const IMAGE_SEARCH_ZDR_MESSAGE =
+  "Image search is not available with zero data retention.";
 
 const enterpriseSearchModeSchema = z.enum(["default", "anon", "zdr"]);
 type EnterpriseSearchMode = z.infer<typeof enterpriseSearchModeSchema>;
@@ -167,7 +171,7 @@ async function searchControllerInner(
     }
 
     const requestedFormats = req.body.scrapeOptions?.formats ?? [];
-    let usOnlyImagesWarning: string | undefined;
+    let imagesWarning: string | undefined;
 
     const agentInterop = readAgentInterop(req.body);
     const enterpriseModes = readEnterpriseModes(req.body);
@@ -269,10 +273,24 @@ async function searchControllerInner(
         };
 
     if (planHooks?.has("search.plan")) {
-      if (
-        (ctx.usOnly || ctx.flags?.usOnly) &&
-        planned.sources.some(source => source.type === "images")
-      ) {
+      const imagesRefusal = contextUsOnly(ctx)
+        ? {
+            status: 403,
+            code: "US_ONLY_UNAVAILABLE",
+            error: IMAGE_SEARCH_US_ONLY_MESSAGE,
+          }
+        : isZDR
+          ? {
+              status: 400,
+              code: "ZDR_UNAVAILABLE",
+              error: IMAGE_SEARCH_ZDR_MESSAGE,
+            }
+          : undefined;
+      const imagesRequested = [
+        ...(req.body.sources ?? []),
+        ...planned.sources,
+      ].some(source => source.type === "images");
+      if (imagesRefusal && imagesRequested) {
         planned.sources = planned.sources.filter(
           source => source.type !== "images",
         );
@@ -281,13 +299,13 @@ async function searchControllerInner(
           !Array.isArray(searchState.routedResults)
         ) {
           await settleBilling({ ok: false });
-          return res.status(403).json({
+          return res.status(imagesRefusal.status).json({
             success: false,
-            code: "US_ONLY_UNAVAILABLE",
-            error: IMAGE_SEARCH_US_ONLY_MESSAGE,
+            code: imagesRefusal.code,
+            error: imagesRefusal.error,
           });
         }
-        usOnlyImagesWarning = IMAGE_SEARCH_US_ONLY_MESSAGE;
+        imagesWarning = imagesRefusal.error;
       }
     }
 
@@ -323,6 +341,7 @@ async function searchControllerInner(
         query: planned.query,
         limit: planned.limit,
         tbs: req.body.tbs,
+        date: req.body.date,
         filter: req.body.filter,
         lang: req.body.lang,
         country: req.body.country,
@@ -334,7 +353,7 @@ async function searchControllerInner(
         excludeDomains: req.body.excludeDomains,
         enterprise: enterpriseModes,
         scrapeOptions: req.body.scrapeOptions,
-        highlights: readOptionalBooleanField(req.body, "highlights"),
+        highlights: readSearchHighlightsOption(req.body),
         timeout: req.body.timeout,
       },
       searchContext,
@@ -456,7 +475,7 @@ async function searchControllerInner(
     }
     const warning = [
       ...(req.requestWarnings ?? []),
-      usOnlyImagesWarning,
+      imagesWarning,
       result.usOnlyWarning,
     ]
       .filter(Boolean)
@@ -499,6 +518,10 @@ async function searchControllerInner(
         error: error.message,
         ...jobIdField,
       });
+    }
+
+    if (error instanceof SearchModeUnavailableError) {
+      res.setHeader("Retry-After", String(error.retryAfterSeconds));
     }
 
     const httpResponse = getErrorHttpResponse(error);

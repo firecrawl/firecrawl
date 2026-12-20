@@ -1,4 +1,3 @@
-import type { Robot } from "robots-parser";
 import robotsParser from "robots-parser";
 import type { Logger } from "winston";
 import type { ScrapeOptions } from "../controllers/v2/types";
@@ -8,9 +7,11 @@ import {
 } from "../controllers/v2/types";
 import { scrapeURL } from "../scraper/scrapeURL";
 import type { Engine } from "../scraper/scrapeURL/engines";
-import type { RequestContext } from "../service/request-context";
+import type { DataPolicy, RequestContext } from "../service/request-context";
 import { installedService } from "../service/service";
 import { CostTracking } from "./cost-tracking";
+
+type Robot = ReturnType<typeof robotsParser>;
 
 const ROBOTS_MAX_AGE = 1 * 24 * 60 * 60 * 1000;
 
@@ -34,6 +35,7 @@ export async function fetchRobotsTxt(
     url,
     zeroDataRetention,
     usOnly,
+    dataPolicy,
     location,
     headers,
     skipCache,
@@ -42,6 +44,7 @@ export async function fetchRobotsTxt(
     url: string;
     zeroDataRetention: boolean;
     usOnly?: boolean;
+    dataPolicy?: DataPolicy;
     skipTlsVerification?: boolean;
     location?: ScrapeOptions["location"];
     headers?: Record<string, string>;
@@ -61,6 +64,9 @@ export async function fetchRobotsTxt(
   };
   if (usOnly) {
     parentCtx.usOnly = true;
+  }
+  if (dataPolicy !== undefined) {
+    parentCtx.dataPolicy = dataPolicy;
   }
   const systemCtx =
     installedService()?.modules.policy.system("robots-txt", parentCtx) ??

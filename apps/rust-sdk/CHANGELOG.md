@@ -1,5 +1,67 @@
 ## CHANGELOG
 
+## [2.25.0] - 2026-12-16
+
+### Added
+
+- `Format::Network` (`NetworkFormatOptions`) captures HTTP responses matching
+  URL glob patterns (`urls`) and returns them on `Document::network` as
+  `NetworkResponse` records with `NetworkEncoding` (`Utf8` or `Base64`).
+- `Format::Parse` (`ParseFormatOptions`) and `ParseOptions::parse_rules`
+  (`ParseRules`, `ParseRule`, `ParseRuleObject`, `ParseRuleType`,
+  `ParseRuleOutput`) extract deterministic structured JSON using declarative CSS
+  rules, returned on `Document::parsed`.
+- `Format::Emails` and `Format::PhoneNumbers` (and matching `ParseFormat`
+  variants) extract contact addresses and numbers onto `Document::emails` and
+  `Document::phone_numbers`.
+- `Format::LinksWithOptions` and `ParseFormat::LinksWithOptions`
+  (`LinksFormatOptions { include_text }`) request links with visible anchor text
+  on `Document::links_with_text` (`LinkWithText`) without changing
+  `Format::Links`.
+- Extended `ScreenshotOptions` and `Action::Screenshot` with `selector`, `clip`
+  (`ScreenshotClip`), `format` (`ScreenshotImageFormat`), and
+  `settle_animations`.
+- `SearchOptions::lane` picks the search lane (`SearchLane::Instant` or
+  `SearchLane::Ultra`).
+
+### Deprecated
+
+- `SearchOptions::enrichment`. Use `lane`.
+
+## [2.24.0] - 2026-12-13
+
+### Added
+
+- `SearchOptions::enrichment` turns supplemental structured results on or off.
+  `SearchData::additional_results` holds them as `SearchAdditionalResult`
+  records.
+
+### Changed
+
+- Alexandria calls accept up to 20 argument sets per request, up from 10.
+
+## [2.23.0] - 2026-11-30
+
+### Added
+
+- `ScrapeOptions::video_options` takes `VideoOptions` with an optional
+  `max_resolution` (`VideoMaxResolution`, 144p to 2160p) that caps the video
+  rendition height. It is sent as `maxResolution` on the video format object
+  and omitted when unset, which returns best quality.
+
+## [2.22.0] - 2026-11-17
+
+### Added
+
+- `ProductVariant` includes optional `gtin`, `mpn` and `condition`.
+
+### Changed
+
+- `ProductAvailability::in_stock` is now `Option<bool>`. It is `None` when the
+  page does not state whether the product is in stock, including when the key
+  is missing. Code that reads it as a `bool` must handle `None`, which means
+  unknown stock.
+
 ## [2.21.10] - 2026-11-04
 
 ### Added

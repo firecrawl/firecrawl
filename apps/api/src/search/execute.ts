@@ -19,6 +19,7 @@ import {
 import type {
   Document,
   ScrapeOptions,
+  SearchDateRange,
   TeamFlags,
 } from "../controllers/v2/types";
 import {
@@ -33,7 +34,7 @@ import {
 } from "./operators";
 import type { BillingMetadata } from "../lib/billing-types";
 import type { TeamPlanClass } from "../service/search-providers";
-import { requestContext } from "../lib/request-context";
+import { contextUsOnly, requestContext } from "../lib/request-context";
 import type { SearchHit, SearchState } from "../service/hooks";
 import type { SearchRequest } from "../service/request";
 import type { RequestContext } from "../service/request-context";
@@ -44,6 +45,7 @@ interface SearchOptions {
   query: string;
   limit: number;
   tbs?: string;
+  date?: SearchDateRange;
   filter?: string;
   lang?: string;
   country?: string;
@@ -55,7 +57,7 @@ interface SearchOptions {
   excludeDomains?: Array<string>;
   enterprise?: Array<"default" | "anon" | "zdr">;
   scrapeOptions?: ScrapeOptions;
-  highlights?: boolean;
+  highlights?: boolean | { maxCharacters?: number };
   domainTools?: boolean;
   toolDetail?: "compact" | "summary" | "full";
   inferToolQuery?: boolean;
@@ -142,6 +144,7 @@ function buildSearchRequestFallback(
     query: options.query,
     limit: options.limit,
     tbs: options.tbs,
+    date: options.date,
     filter: options.filter,
     sources: options.sources,
     categories: fallbackCategories,
@@ -223,7 +226,7 @@ export async function executeSearch(
   }
 
   const num_results_buffer = Math.floor(limit * 2);
-  const usOnly = context.ctx?.usOnly === true || flags?.usOnly === true;
+  const usOnly = contextUsOnly(context.ctx, { flags });
 
   logger.info("Searching for results");
 
@@ -289,6 +292,7 @@ export async function executeSearch(
           ]),
           usOnly,
           teamPlanClass: context.teamPlanClass,
+          ctx: context.ctx,
           throwOnSelfHostedProviderError: context.apiVersion === "v2",
         });
 
@@ -598,6 +602,15 @@ export async function executeSearch(
     totalResultsCount += searchResponse.news.length;
   }
 
+  let papersCount = 0;
+  if (searchResponse.papers && searchResponse.papers.length > 0) {
+    if (searchResponse.papers.length > limit) {
+      searchResponse.papers = searchResponse.papers.slice(0, limit);
+    }
+    papersCount = searchResponse.papers.length;
+    totalResultsCount += papersCount;
+  }
+
   const nonBillableResultsCount =
     typeof searchState.nonBillableResultsCount === "number" &&
     Number.isFinite(searchState.nonBillableResultsCount) &&
@@ -606,7 +619,7 @@ export async function executeSearch(
       : 0;
   const billableResultsCount = Math.max(
     0,
-    totalResultsCount - nonBillableResultsCount,
+    totalResultsCount - papersCount - nonBillableResultsCount,
   );
   let scrapedDocuments: Array<Document> = [];
 
@@ -614,12 +627,13 @@ export async function executeSearch(
     scrapeOptions?.formats && scrapeOptions.formats.length > 0;
 
   if (shouldScrape && scrapeOptions) {
-    const itemsToScrape = getItemsToScrape(searchResponse, flags, {
+    const itemsToScrape = await getItemsToScrape(searchResponse, flags, {
       team_id: teamId,
       org_id: orgId ?? null,
       origin,
       zeroDataRetention,
       ctx: context.ctx,
+      scrapeOptions,
     });
 
     if (itemsToScrape.length > 0) {

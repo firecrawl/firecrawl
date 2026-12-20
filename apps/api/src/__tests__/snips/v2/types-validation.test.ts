@@ -84,7 +84,7 @@ describe("V2 Types Validation", () => {
       expect(result.formats).toEqual([{ type: "markdown" }, { type: "html" }]);
     });
 
-    it("should only allow rawBase64 as the sole format", () => {
+    it("should allow rawBase64 alone and combined with other formats", () => {
       expect(
         scrapeRequestSchema.parse({
           url: "https://example.com/file",
@@ -92,12 +92,104 @@ describe("V2 Types Validation", () => {
         }).formats,
       ).toEqual([{ type: "rawBase64" }]);
 
-      expect(() =>
+      expect(
         scrapeRequestSchema.parse({
           url: "https://example.com/file",
           formats: ["markdown", "rawBase64"],
-        }),
-      ).toThrow("The rawBase64 format cannot be combined with other formats");
+        }).formats,
+      ).toEqual([{ type: "markdown" }, { type: "rawBase64" }]);
+
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com/file",
+          formats: [
+            {
+              type: "markdown",
+              includeLinks: false,
+              includeImages: false,
+              sourcePreference: ["markdown-direct", "html-conversion"],
+            },
+            "rawBase64",
+            "html",
+          ],
+        }).formats,
+      ).toEqual([
+        {
+          type: "markdown",
+          includeLinks: false,
+          includeImages: false,
+          sourcePreference: ["markdown-direct", "html-conversion"],
+        },
+        { type: "rawBase64" },
+        { type: "html" },
+      ]);
+    });
+
+    it("should validate markdown format options", () => {
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            { type: "markdown", sourcePreference: ["markdown-direct"] },
+          ],
+        }).formats,
+      ).toEqual([{ type: "markdown", sourcePreference: ["markdown-direct"] }]);
+
+      expect(
+        scrapeRequestSchema.safeParse({
+          url: "https://example.com",
+          formats: [{ type: "markdown", sourcePreference: [] }],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        scrapeRequestSchema.safeParse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "markdown",
+              sourcePreference: ["markdown-direct", "markdown-direct"],
+            },
+          ],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        scrapeRequestSchema.safeParse({
+          url: "https://example.com",
+          formats: [{ type: "markdown", unknownOption: true }],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        scrapeRequestSchema.safeParse({
+          url: "https://example.com",
+          formats: ["markdown", { type: "markdown", includeLinks: false }],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        searchRequestSchema.parse({
+          query: "firecrawl",
+          scrapeOptions: {
+            formats: [
+              {
+                type: "markdown",
+                includeLinks: false,
+                includeImages: false,
+                sourcePreference: ["markdown-direct", "html-conversion"],
+              },
+            ],
+          },
+        }).scrapeOptions?.formats,
+      ).toEqual([
+        {
+          type: "markdown",
+          includeLinks: false,
+          includeImages: false,
+          sourcePreference: ["markdown-direct", "html-conversion"],
+        },
+      ]);
     });
 
     it("should accept valid scrape request with json format options", () => {
@@ -262,6 +354,152 @@ describe("V2 Types Validation", () => {
       }
     });
 
+    it("should accept screenshot selector, clip, format, and settleAnimations", () => {
+      const selectorRes = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [
+          {
+            type: "screenshot",
+            selector: "  #hero-card  ",
+            format: "webp",
+            quality: 80,
+            settleAnimations: false,
+            viewport: { width: 1280, height: 720 },
+          },
+        ],
+      });
+      expect(selectorRes.formats[0]).toEqual({
+        type: "screenshot",
+        fullPage: false,
+        selector: "#hero-card",
+        format: "webp",
+        quality: 80,
+        settleAnimations: false,
+        viewport: { width: 1280, height: 720 },
+      });
+
+      const clipRes = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [
+          {
+            type: "screenshot",
+            clip: { x: 10, y: 20, width: 640, height: 480 },
+            format: "jpeg",
+            quality: 85,
+            settleAnimations: true,
+          },
+        ],
+      });
+      expect(clipRes.formats[0]).toEqual({
+        type: "screenshot",
+        fullPage: false,
+        clip: { x: 10, y: 20, width: 640, height: 480 },
+        format: "jpeg",
+        quality: 85,
+        settleAnimations: true,
+      });
+
+      const actionRes = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        actions: [
+          {
+            type: "screenshot",
+            selector: ".chart",
+            format: "png",
+            settleAnimations: false,
+          },
+          {
+            type: "screenshot",
+            clip: { x: 0, y: 0, width: 800, height: 600 },
+            format: "webp",
+            quality: 75,
+          },
+        ],
+      });
+      expect(actionRes.actions).toHaveLength(2);
+    });
+
+    it("should reject mutually exclusive or out-of-bounds screenshot options", () => {
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [{ type: "screenshot", fullPage: true, selector: "#hero" }],
+        }),
+      ).toThrow(/Cannot combine 'selector' with 'fullPage: true'/);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "screenshot",
+              fullPage: true,
+              clip: { x: 0, y: 0, width: 100, height: 100 },
+            },
+          ],
+        }),
+      ).toThrow(/Cannot combine 'clip' with 'fullPage: true'/);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "screenshot",
+              selector: "#hero",
+              clip: { x: 0, y: 0, width: 100, height: 100 },
+            },
+          ],
+        }),
+      ).toThrow(/Cannot combine 'selector' with 'clip'/);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [{ type: "screenshot", selector: "   " }],
+        }),
+      ).toThrow();
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "screenshot",
+              clip: { x: 0, y: 0, width: 10_000, height: 4001 },
+            },
+          ],
+        }),
+      ).toThrow(/40 megapixels/);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "screenshot",
+              format: "webp",
+              clip: { x: 0, y: 0, width: 16_384, height: 100 },
+            },
+          ],
+        }),
+      ).toThrow(/16383/);
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [{ type: "screenshot", format: "gif" }],
+        }),
+      ).toThrow();
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          actions: [{ type: "screenshot", fullPage: true, selector: "#hero" }],
+        }),
+      ).toThrow(/Cannot combine 'selector' with 'fullPage: true'/);
+    });
+
     it("should accept attributes format with selectors", () => {
       const input: ScrapeRequestInput = {
         url: "https://example.com",
@@ -284,6 +522,36 @@ describe("V2 Types Validation", () => {
       if (format.type === "attributes") {
         expect(format.selectors).toHaveLength(1);
       }
+    });
+
+    it("should accept parse, emails, phoneNumbers, and links with includeText", () => {
+      const input: ScrapeRequestInput = {
+        url: "https://example.com",
+        formats: [
+          {
+            type: "parse",
+            rules: {
+              title: "h1",
+              heroHref: "a.hero@href",
+              items: {
+                selector: ".card",
+                type: "list",
+                output: { name: "h2", url: "a@href" },
+              },
+            },
+          },
+          "emails",
+          "phoneNumbers",
+          { type: "links", includeText: true },
+        ],
+      };
+
+      const result = scrapeRequestSchema.parse(input);
+      expect(result.formats).toHaveLength(4);
+      expect(result.formats[0].type).toBe("parse");
+      expect(result.formats[1].type).toBe("emails");
+      expect(result.formats[2].type).toBe("phoneNumbers");
+      expect(result.formats[3]).toEqual({ type: "links", includeText: true });
     });
 
     it("should reject invalid URL", () => {
@@ -492,6 +760,81 @@ describe("V2 Types Validation", () => {
       expect(result.actions?.[1].type).toBe("wait");
     });
 
+    it("should accept enhanced scroll directions, amount, and maxScrolls", () => {
+      const input: ScrapeRequestInput = {
+        url: "https://example.com",
+        actions: [
+          { type: "scroll", direction: "left", amount: 500, maxScrolls: 3 },
+          { type: "scroll", direction: "right", amount: "viewport" },
+          { type: "scroll", direction: "up", amount: "max", maxScrolls: 50 },
+        ],
+      };
+
+      const result = scrapeRequestSchema.parse(input);
+      expect(result.actions).toHaveLength(3);
+      expect(result.actions?.[0]).toEqual({
+        type: "scroll",
+        direction: "left",
+        amount: 500,
+        maxScrolls: 3,
+      });
+      expect(result.actions?.[1]).toEqual({
+        type: "scroll",
+        direction: "right",
+        amount: "viewport",
+      });
+      expect(result.actions?.[2]).toEqual({
+        type: "scroll",
+        direction: "up",
+        amount: "max",
+        maxScrolls: 50,
+      });
+    });
+
+    it("should reject invalid scroll amount or maxScrolls", () => {
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          actions: [{ type: "scroll", direction: "down", amount: 0 }],
+        }),
+      ).toThrow();
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          actions: [{ type: "scroll", direction: "down", amount: 100_001 }],
+        }),
+      ).toThrow();
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          actions: [{ type: "scroll", direction: "down", maxScrolls: 51 }],
+        }),
+      ).toThrow();
+    });
+
+    it("should validate timeoutBehavior option", () => {
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          timeoutBehavior: "return-partial",
+        }).timeoutBehavior,
+      ).toBe("return-partial");
+
+      expect(
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          timeoutBehavior: "fail",
+        }).timeoutBehavior,
+      ).toBe("fail");
+
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          timeoutBehavior: "invalid",
+        }),
+      ).toThrow();
+    });
+
     it("should reject wait action with both milliseconds and selector", () => {
       const input: ScrapeRequestInput = {
         url: "https://example.com",
@@ -559,6 +902,175 @@ describe("V2 Types Validation", () => {
 
       expect(() => scrapeRequestSchema.parse(input)).toThrow();
     });
+
+    it("should accept valid network format on scrape and batch scrape", () => {
+      const scrape = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        formats: [
+          "markdown",
+          {
+            type: "network",
+            urls: [
+              "https://api.example.com/v1/*",
+              "http://localhost:3000/data?page=*",
+              "*://cdn.example.com/items.json",
+            ],
+          },
+        ],
+      });
+      expect(scrape.formats).toEqual([
+        { type: "markdown" },
+        {
+          type: "network",
+          urls: [
+            "https://api.example.com/v1/*",
+            "http://localhost:3000/data?page=*",
+            "*://cdn.example.com/items.json",
+          ],
+        },
+      ]);
+
+      const batch = batchScrapeRequestSchema.parse({
+        urls: ["https://example.com/a", "https://example.com/b"],
+        formats: [
+          {
+            type: "network",
+            urls: ["https://api.example.com/*"],
+          },
+        ],
+      });
+      expect(batch.formats).toEqual([
+        {
+          type: "network",
+          urls: ["https://api.example.com/*"],
+        },
+      ]);
+
+      const crawl = crawlRequestSchema.parse({
+        url: "https://example.com",
+        scrapeOptions: {
+          formats: [
+            "markdown",
+            {
+              type: "network",
+              urls: ["https://api.example.com/*"],
+            },
+          ],
+        },
+      });
+      expect(crawl.scrapeOptions.formats).toEqual([
+        { type: "markdown" },
+        {
+          type: "network",
+          urls: ["https://api.example.com/*"],
+        },
+      ]);
+
+      expect(() =>
+        searchRequestSchema.parse({
+          query: "example",
+          scrapeOptions: {
+            formats: [
+              {
+                type: "network",
+                urls: ["https://api.example.com/*"],
+              },
+            ],
+          },
+        }),
+      ).toThrow();
+    });
+
+    it("should reject invalid network format inputs and incompatible combinations", () => {
+      // Bare string "network" without urls
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: ["network"],
+        }),
+      ).toThrow(/urls/i);
+
+      // Empty urls array
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [{ type: "network", urls: [] }],
+        }),
+      ).toThrow("network format requires at least 1 URL pattern");
+
+      // More than 10 URL patterns
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "network",
+              urls: Array.from(
+                { length: 11 },
+                (_, i) => `https://api.example.com/${i}`,
+              ),
+            },
+          ],
+        }),
+      ).toThrow("network format allows at most 10 URL patterns");
+
+      // Pattern exceeding 2,048 chars
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            {
+              type: "network",
+              urls: ["https://api.example.com/" + "a".repeat(2030)],
+            },
+          ],
+        }),
+      ).toThrow("Network URL patterns must be at most 2048 characters");
+
+      // Relative path / malformed scheme / non-HTTP(S) schemes / whitespace / C0 & C1 control chars
+      for (const badPattern of [
+        "/api/v1/*",
+        "*",
+        "https*://api.example.com/*",
+        "http*://api.example.com/*",
+        "file:///etc/passwd",
+        "chrome://settings/*",
+        "https://api.example.com/has space",
+        "https://api.example.com/bad\nline",
+        "https://api.example.com/c1\u0085char",
+      ]) {
+        expect(() =>
+          scrapeRequestSchema.parse({
+            url: "https://example.com",
+            formats: [{ type: "network", urls: [badPattern] }],
+          }),
+        ).toThrow(
+          "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// with no whitespace or control characters",
+        );
+      }
+
+      // Duplicate network format
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            { type: "network", urls: ["https://api.example.com/a*"] },
+            { type: "network", urls: ["https://api.example.com/b*"] },
+          ],
+        }),
+      ).toThrow("You may only specify one network format");
+
+      // Incompatible with rawBase64
+      expect(() =>
+        scrapeRequestSchema.parse({
+          url: "https://example.com",
+          formats: [
+            "rawBase64",
+            { type: "network", urls: ["https://api.example.com/*"] },
+          ],
+        }),
+      ).toThrow("The network format cannot be combined with rawBase64");
+    });
   });
 
   describe("parseRequestSchema", () => {
@@ -574,6 +1086,20 @@ describe("V2 Types Validation", () => {
           },
         }),
       ).toThrow("The rawBase64 format is not supported for parse uploads");
+    });
+
+    it("should reject network format for file uploads", () => {
+      expect(() =>
+        parseRequestSchema.parse({
+          formats: [{ type: "network", urls: ["https://api.example.com/*"] }],
+          file: {
+            buffer: Buffer.from("raw upload"),
+            filename: "upload.html",
+            contentType: "text/html",
+            kind: "html",
+          },
+        }),
+      ).toThrow("The network format is not supported for parse uploads");
     });
   });
 
@@ -1187,15 +1713,27 @@ describe("V2 Types Validation", () => {
       ]);
     });
 
-    it("should reject search request with includeDomains and excludeDomains", () => {
+    it("should accept search request with both includeDomains and excludeDomains", () => {
       const input: SearchRequestInput = {
         query: "test",
         includeDomains: ["example.com"],
-        excludeDomains: ["spam.example.com"],
+        excludeDomains: ["blog.example.com"],
+      };
+
+      const result = searchRequestSchema.parse(input);
+      expect(result.includeDomains).toEqual(["example.com"]);
+      expect(result.excludeDomains).toEqual(["blog.example.com"]);
+    });
+
+    it("should reject search request with overlapping includeDomains and excludeDomains", () => {
+      const input: SearchRequestInput = {
+        query: "test",
+        includeDomains: ["Example.com"],
+        excludeDomains: ["example.com"],
       };
 
       expect(() => searchRequestSchema.parse(input)).toThrow(
-        "includeDomains and excludeDomains cannot both be specified",
+        "includeDomains and excludeDomains cannot contain the same domain",
       );
     });
 
@@ -1379,6 +1917,141 @@ describe("V2 Types Validation", () => {
       expect(() => scrapeOptions.parse(input)).toThrow(
         "Total wait time (waitFor + wait actions) cannot exceed",
       );
+    });
+
+    it("should accept rendering controls (viewport, colorScheme, selector waitFor, dismissCookies, dismissPopups, includeFrames)", () => {
+      const result = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        viewport: { width: 1280, height: 720 },
+        colorScheme: "dark",
+        waitFor: "  #content > .ready  ",
+        dismissCookies: true,
+        dismissPopups: false,
+        includeFrames: "auto",
+      });
+
+      expect(result.viewport).toEqual({ width: 1280, height: 720 });
+      expect(result.colorScheme).toBe("dark");
+      expect(result.waitFor).toBe("#content > .ready");
+      expect(result.dismissCookies).toBe(true);
+      expect(result.dismissPopups).toBe(false);
+      expect(result.includeFrames).toBe("auto");
+    });
+
+    it("should accept boolean includeFrames and light colorScheme", () => {
+      expect(
+        scrapeOptions.parse({ colorScheme: "light", includeFrames: true }),
+      ).toMatchObject({
+        colorScheme: "light",
+        includeFrames: true,
+      });
+      expect(scrapeOptions.parse({ includeFrames: false })).toMatchObject({
+        includeFrames: false,
+      });
+    });
+
+    it("should accept rendering controls in crawl and batchScrape scrapeOptions", () => {
+      const crawl = crawlRequestSchema.parse({
+        url: "https://example.com",
+        scrapeOptions: {
+          viewport: { width: 375, height: 812 },
+          colorScheme: "dark",
+          waitFor: ".article-body",
+          dismissCookies: true,
+          dismissPopups: true,
+          includeFrames: false,
+        },
+      });
+      expect(crawl.scrapeOptions.viewport).toEqual({ width: 375, height: 812 });
+      expect(crawl.scrapeOptions.colorScheme).toBe("dark");
+      expect(crawl.scrapeOptions.waitFor).toBe(".article-body");
+      expect(crawl.scrapeOptions.dismissCookies).toBe(true);
+      expect(crawl.scrapeOptions.dismissPopups).toBe(true);
+      expect(crawl.scrapeOptions.includeFrames).toBe(false);
+
+      const batch = batchScrapeRequestSchema.parse({
+        urls: ["https://example.com"],
+        viewport: { width: 1440, height: 900 },
+        colorScheme: "light",
+        waitFor: "#loaded",
+        includeFrames: "auto",
+      });
+      expect(batch.viewport).toEqual({ width: 1440, height: 900 });
+      expect(batch.waitFor).toBe("#loaded");
+      expect(batch.includeFrames).toBe("auto");
+
+      const search = searchRequestSchema.parse({
+        query: "test",
+        scrapeOptions: {
+          viewport: { width: 1280, height: 720 },
+          colorScheme: "dark",
+          waitFor: "#results",
+          dismissCookies: true,
+          dismissPopups: false,
+          includeFrames: "auto",
+        },
+      });
+      expect(search.scrapeOptions?.viewport).toEqual({
+        width: 1280,
+        height: 720,
+      });
+      expect(search.scrapeOptions?.colorScheme).toBe("dark");
+      expect(search.scrapeOptions?.waitFor).toBe("#results");
+      expect(search.scrapeOptions?.dismissCookies).toBe(true);
+      expect(search.scrapeOptions?.dismissPopups).toBe(false);
+      expect(search.scrapeOptions?.includeFrames).toBe("auto");
+    });
+
+    it("should reject out-of-bounds or malformed viewport dimensions", () => {
+      expect(() =>
+        scrapeOptions.parse({ viewport: { width: 239, height: 720 } }),
+      ).toThrow();
+      expect(() =>
+        scrapeOptions.parse({ viewport: { width: 7681, height: 720 } }),
+      ).toThrow();
+      expect(() =>
+        scrapeOptions.parse({ viewport: { width: 1280, height: 239 } }),
+      ).toThrow();
+      expect(() =>
+        scrapeOptions.parse({ viewport: { width: 1280, height: 4321 } }),
+      ).toThrow();
+      expect(() =>
+        scrapeOptions.parse({ viewport: { width: 1280.5, height: 720 } }),
+      ).toThrow();
+      expect(() =>
+        scrapeOptions.parse({
+          viewport: { width: 1280, height: 720, scale: 2 },
+        }),
+      ).toThrow();
+    });
+
+    it("should reject invalid colorScheme and includeFrames values", () => {
+      expect(() => scrapeOptions.parse({ colorScheme: "system" })).toThrow();
+      expect(() => scrapeOptions.parse({ includeFrames: "all" })).toThrow();
+    });
+
+    it("should reject empty, whitespace-only, or oversized waitFor selectors", () => {
+      expect(() => scrapeOptions.parse({ waitFor: "" })).toThrow(
+        "waitFor selector must not be empty",
+      );
+      expect(() => scrapeOptions.parse({ waitFor: "   " })).toThrow(
+        "waitFor selector must not be empty",
+      );
+      expect(() => scrapeOptions.parse({ waitFor: "a".repeat(2049) })).toThrow(
+        "waitFor selector must be at most 2048 characters",
+      );
+      expect(() => scrapeOptions.parse({ waitFor: "2000" })).toThrow(
+        "waitFor selector must be a valid CSS selector, not a numeric string",
+      );
+    });
+
+    it("should allow waitFor selector with small timeout without failing half-timeout numeric check", () => {
+      const result = scrapeRequestSchema.parse({
+        url: "https://example.com",
+        timeout: 1000,
+        waitFor: "#ready",
+      });
+      expect(result.waitFor).toBe("#ready");
     });
   });
 

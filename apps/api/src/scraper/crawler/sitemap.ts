@@ -3,7 +3,7 @@ import type { ScrapeOptions } from "../../controllers/v2/types";
 import { getV2RequestSchemas, scrapeOptions } from "../../controllers/v2/types";
 import { logger as _logger } from "../../lib/logger";
 import type { Engine } from "../scrapeURL/engines";
-import type { RequestContext } from "../../service/request-context";
+import type { DataPolicy, RequestContext } from "../../service/request-context";
 import { installedService } from "../../service/service";
 import { scrapeURL } from "../scrapeURL";
 import { CostTracking } from "../../lib/cost-tracking";
@@ -21,7 +21,9 @@ type SitemapScrapeOptions = {
   maxAge: number;
   zeroDataRetention: boolean;
   usOnly?: boolean;
+  dataPolicy?: DataPolicy;
   location: ScrapeOptions["location"];
+  headers?: Record<string, string>;
   crawlId: string;
   logger?: Logger;
   isPreCrawl?: boolean;
@@ -36,6 +38,7 @@ interface SitemapScrapeOptionsInput {
   formats: Array<string>;
   maxAge?: number;
   location?: ScrapeOptions["location"];
+  headers?: Record<string, string>;
 }
 
 async function _getSitemapXMLGZ(
@@ -44,7 +47,7 @@ async function _getSitemapXMLGZ(
   const { buffer } = await fetchFileToBuffer(
     options.url,
     false,
-    undefined,
+    options.headers ? { headers: options.headers } : undefined,
     MAX_GUNZIPPED_FILE_SIZE,
   );
   let decompressed: Buffer;
@@ -74,6 +77,9 @@ async function getSitemapXML(options: SitemapScrapeOptions): Promise<string> {
   if (options.usOnly) {
     parentCtx.usOnly = true;
   }
+  if (options.dataPolicy !== undefined) {
+    parentCtx.dataPolicy = options.dataPolicy;
+  }
   const systemCtx =
     installedService()?.modules.policy.system("sitemap", parentCtx) ??
     parentCtx;
@@ -82,11 +88,17 @@ async function getSitemapXML(options: SitemapScrapeOptions): Promise<string> {
   const rawScrapeOptions: SitemapScrapeOptionsInput = {
     formats: ["rawHtml"],
   };
+  const hasHeaders = Object.keys(options.headers ?? {}).length > 0;
   if (schema !== scrapeOptions && options.maxAge !== undefined) {
-    rawScrapeOptions.maxAge = options.maxAge;
+    // A sitemap fetched with a team's own headers must never come from, or
+    // feed, the cache shared across teams.
+    rawScrapeOptions.maxAge = hasHeaders ? 0 : options.maxAge;
   }
   if (options.location) {
     rawScrapeOptions.location = options.location;
+  }
+  if (hasHeaders) {
+    rawScrapeOptions.headers = options.headers;
   }
 
   const response = await scrapeURL(

@@ -507,6 +507,22 @@ public class ModelsTests
     }
 
     [Fact]
+    public void VideoFormat_SerializesMaxResolution()
+    {
+        var options = new ScrapeOptions
+        {
+            Formats = new List<object> { new VideoFormat { MaxResolution = VideoFormat.Resolution480p } }
+        };
+        var json = JsonSerializer.Serialize(options, JsonOptions);
+        Assert.Contains("\"formats\":[{\"type\":\"video\",\"maxResolution\":\"480p\"}]", json);
+
+        var unset = new ScrapeOptions { Formats = new List<object> { new VideoFormat() } };
+        Assert.Contains("\"formats\":[{\"type\":\"video\"}]", JsonSerializer.Serialize(unset, JsonOptions));
+
+        Assert.Throws<ArgumentException>(() => new VideoFormat { MaxResolution = "500p" });
+    }
+
+    [Fact]
     public void WebhookConfig_SerializesCorrectly()
     {
         var config = new WebhookConfig

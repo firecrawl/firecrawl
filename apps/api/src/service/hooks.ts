@@ -79,6 +79,7 @@ export interface MapFinishedOptions {
     country?: string;
     languages?: Array<string>;
   };
+  ignoredCrawlOptions?: ReadonlyArray<string>;
 }
 
 /** Context shared across scrape-stage hooks for one scrape execution. */
@@ -110,15 +111,22 @@ export interface ScrapePlan {
 }
 
 /**
- * Options passed to HTML cleaning alongside the raw HTML. A hook handler may
- * populate `dropSignatures` with element signatures to remove during cleaning.
+ * Options passed to HTML cleaning alongside the raw HTML.
  */
 export interface HtmlCleaning {
   url: string;
+  /** Input-only raw HTML fetched for the document; mutating this field has no effect. */
+  readonly rawHtml?: string;
   includeTags: Array<string>;
   excludeTags: Array<string>;
   onlyMainContent: boolean;
-  dropSignatures?: Array<string>;
+  /**
+   * Optional pre-cleaned HTML produced by a hook handler. When set, the
+   * pipeline uses this HTML directly instead of running the default HTML
+   * transformer (bypassing default tag filtering, `includeFrames` filtering,
+   * and relative URL resolution).
+   */
+  html?: string;
 }
 
 /** Ordered list of candidate scrape engines to attempt. */
@@ -236,8 +244,18 @@ export type ResponsePayload = {
   [key: string]: ResponsePayloadValue | ReadonlyArray<ResponsePayloadValue>;
 };
 
+/** Non-sensitive HTTP request completion metadata emitted by timing middleware. */
+export interface HttpRequestCompleted {
+  teamId?: string;
+  route: string;
+  method: string;
+  statusCode: number;
+  durationSeconds: number;
+  errorCode?: string;
+}
+
 /**
- * The service's 26 typed hook points, grouped by lifecycle area.
+ * The service's 27 typed hook points, grouped by lifecycle area.
  */
 export interface HookPoints {
   // process
@@ -251,6 +269,7 @@ export interface HookPoints {
     refusal: Refusal;
   }>;
   "request.responding": Transform<ResponsePayload, ResponseInfo>;
+  "request.completed": Observe<HttpRequestCompleted>;
   // queue
   "job.enqueued": Observe<{
     jobId: string;
@@ -513,6 +532,7 @@ const rawHookPoints = {
   "request.accepted": Object.freeze({ kind: "await" as const }),
   "request.rejected": Object.freeze({ kind: "observe" as const }),
   "request.responding": Object.freeze({ kind: "transform" as const }),
+  "request.completed": Object.freeze({ kind: "observe" as const }),
   "job.enqueued": Object.freeze({ kind: "observe" as const }),
   "concurrency.limited": Object.freeze({ kind: "observe" as const }),
   "scrape.start": Object.freeze({ kind: "transform" as const }),
