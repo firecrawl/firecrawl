@@ -195,11 +195,18 @@ if status.next:
 
 ### Cancelling a Crawl
 
-To cancel an asynchronous crawl job, use the `cancel_crawl` method. It takes the job ID of the asynchronous crawl as a parameter and returns the cancellation status. It returns `False` if the crawl already completed.
+Pass the job ID returned by `start_crawl` to `cancel_crawl`. Use the ID from
+your existing job if the crawl is already running. The method returns `True` if
+the job was cancelled, or `False` if it could not be cancelled because it had
+already completed.
 
-```python 
-cancel_crawl = firecrawl.cancel_crawl(id)
-print(cancel_crawl)
+```python
+from firecrawl import Firecrawl
+
+firecrawl = Firecrawl()  # Uses FIRECRAWL_API_KEY from the environment.
+crawl_job = firecrawl.start_crawl("https://example.com", limit=100)
+cancelled = firecrawl.cancel_crawl(crawl_job.id)
+print(cancelled)
 ```
 
 ### Map a Website
