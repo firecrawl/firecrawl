@@ -92,6 +92,28 @@ def test_developer_search_accepts_flattened_spdx_license():
     assert result.results[0].license == "MIT"
 
 
+def test_developer_search_preserves_coverage_and_reranked():
+    payload = {
+        **RESPONSE,
+        "coverage": {
+            "doc": "ok",
+            "issue": "degraded",
+            "pull_request": "skipped",
+            "readme": "unavailable",
+        },
+        "reranked": True,
+    }
+    transport = Mock()
+    transport.post.return_value = _response(payload)
+    client = FirecrawlClient.__new__(FirecrawlClient)
+    client.http_client = transport
+
+    result = client.developer_search("coverage")
+
+    assert result.coverage == payload["coverage"]
+    assert result.reranked is True
+
+
 @pytest.mark.asyncio
 async def test_async_developer_search_forwards_all_filters():
     transport = Mock()
