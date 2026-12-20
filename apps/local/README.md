@@ -201,7 +201,7 @@ Pass `--read-only` or set `FIRECRAWL_LOCAL_READ_ONLY=true` to limit HTTP request
 
 Firecrawl Local adds a Content Security Policy to block forms, WebSockets, workers and frames. It keeps Chrome's popup blocker enabled, bypasses service workers and restricts non-proxied WebRTC traffic.
 
-Allowed requests can still send data in URLs or trigger changes on the receiving server. Use `--public-only` to restrict destinations as well. Keep credentials and sensitive services out of reach of untrusted pages.
+Allowed requests can still send data in URLs or trigger changes on the receiving server. For destination restrictions, `scrape`, `crawl` and `mcp` accept `--public-only`. The `serve` command already refuses private targets unless you enable `--allow-private`. Keep credentials and sensitive services out of reach of untrusted pages.
 
 Firecrawl Local identifies itself in its User-Agent and reads `robots.txt` when crawling, where site owners can address it as `FirecrawlLocal`.
 
