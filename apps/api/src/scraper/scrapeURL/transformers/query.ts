@@ -34,8 +34,8 @@ const QUERY_PROVIDER_OPTIONS = {
   },
 };
 
-// Gemini providers are left out of zero data retention requests.
-const NON_ZDR_QUERY_PROVIDERS = new Set(["vertex", "google"]);
+// Only these providers may serve zero data retention requests.
+const ZDR_QUERY_PROVIDERS = new Set(["openai", "ollama"]);
 
 function isZeroDataRetention(meta: Meta): boolean {
   return (
@@ -47,7 +47,7 @@ function isZeroDataRetention(meta: Meta): boolean {
 
 function allowedQueryProviders(zeroDataRetention: boolean): Array<string> {
   return queryProviders(service.llmProviders).filter(
-    provider => !zeroDataRetention || !NON_ZDR_QUERY_PROVIDERS.has(provider),
+    provider => !zeroDataRetention || ZDR_QUERY_PROVIDERS.has(provider),
   );
 }
 
