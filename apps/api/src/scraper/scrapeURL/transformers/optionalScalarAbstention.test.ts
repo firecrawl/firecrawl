@@ -552,6 +552,10 @@ describe("isOptionalScalarAbstentionShadowEligible", () => {
       }),
     ).toBe(false);
 
+    const aiDisabledPolicy = {
+      region: "any" as const,
+      aiFeaturesDisabled: true,
+    };
     expect(
       isOptionalScalarAbstentionShadowEligible({
         internalOptions: {
@@ -562,7 +566,7 @@ describe("isOptionalScalarAbstentionShadowEligible", () => {
         ctx: {
           teamId: "team-1",
           zeroDataRetention: false,
-          dataPolicy: { aiFeaturesDisabled: true } as never,
+          dataPolicy: aiDisabledPolicy,
         },
         isZeroDataRetentionActive: false,
       }),
