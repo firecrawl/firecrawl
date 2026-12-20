@@ -18,7 +18,6 @@ kuchikiki = "0.8.9-speedreader"
 napi = { version = "3.0.0", features = ["serde-json", "tokio_rt"] }
 napi-build = "2"
 napi-derive = "3.0.0"
-nodesig = "2.0.0"
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
@@ -30,7 +29,7 @@ rayon = "1.12.0"
 regex = "1.11.2"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
 roxmltree = "0.20.0"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.143"
 serde_path_to_error = "0.1.20"

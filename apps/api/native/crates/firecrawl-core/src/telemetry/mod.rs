@@ -52,10 +52,10 @@ static INIT: Once = Once::new();
 static CRYPTO_PROVIDER_INIT: Once = Once::new();
 static PROVIDER: OnceLock<ZdrTracerProvider> = OnceLock::new();
 
-/// Installs the `rustls` ring crypto provider once before any TLS handshake.
+/// Installs the `rustls` `aws-lc-rs` crypto provider once before any TLS handshake.
 pub fn ensure_crypto_provider() {
   CRYPTO_PROVIDER_INIT.call_once(|| {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
   });
 }
 

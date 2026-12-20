@@ -2,7 +2,6 @@ import {
   ALLOW_TEST_SUITE_WEBSITE,
   concurrentIf,
   HAS_AI,
-  HAS_FIREWORKS,
   TEST_PRODUCTION,
   TEST_SUITE_WEBSITE,
 } from "../lib";
@@ -103,7 +102,7 @@ describe("Query format", () => {
     scrapeTimeout,
   );
 
-  concurrentIf(TEST_PRODUCTION || (HAS_FIREWORKS && ALLOW_TEST_SUITE_WEBSITE))(
+  concurrentIf(TEST_PRODUCTION || (HAS_AI && ALLOW_TEST_SUITE_WEBSITE))(
     "returns a direct quote answer when query mode is directQuote",
     async () => {
       const response = await scrape(

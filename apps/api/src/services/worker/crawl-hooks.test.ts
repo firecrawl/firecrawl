@@ -656,4 +656,181 @@ describe("crawl lifecycle hooks", () => {
       }),
     ).resolves.toBeUndefined();
   });
+
+  it("strips non-route section anchors before validating source and redirected crawl URLs", async () => {
+    installHooks();
+    mocks.getCrawl.mockResolvedValue({
+      ...baseStoredCrawl(),
+      originUrl: "https://example.com/tutorial/commands/",
+    });
+    mocks.startWebScraperPipeline.mockResolvedValueOnce({
+      success: true,
+      document: {
+        markdown: "# Commands",
+        rawHtml: "<h1>Commands</h1>",
+        metadata: {
+          url: "https://example.com/tutorial/commands/#decorator-details",
+          sourceURL: "https://example.com/tutorial/commands/",
+          statusCode: 200,
+        },
+      },
+    });
+
+    await processJobInternal(
+      makeNuqJob("scrape-source-hash", {
+        mode: "single_urls",
+        url: "https://example.com/tutorial/commands/",
+        crawl_id: "crawl-hash-1",
+        team_id: "team-1",
+        zeroDataRetention: false,
+        origin: "api",
+        v1: true,
+        apiKeyId: 1,
+        isCrawlSourceScrape: true,
+        crawlerOptions: { limit: 15 },
+        scrapeOptions: defaultScrapeOptions,
+      }),
+    );
+
+    expect(mocks.crawler.filterLinks).toHaveBeenCalledWith(
+      ["https://example.com/tutorial/commands/"],
+      1,
+      5,
+      false,
+      false,
+      true,
+    );
+
+    mocks.crawler.filterURL.mockClear();
+    mocks.crawler.isRobotsAllowed.mockClear();
+    mocks.startWebScraperPipeline.mockResolvedValueOnce({
+      success: true,
+      document: {
+        markdown: "# New Target",
+        rawHtml: "<h1>New Target</h1>",
+        metadata: {
+          url: "https://example.com/tutorial/commands/new/#section",
+          sourceURL: "https://example.com/tutorial/commands/old/",
+          statusCode: 200,
+        },
+      },
+    });
+
+    await processJobInternal(
+      makeNuqJob("scrape-redirect-hash", {
+        mode: "single_urls",
+        url: "https://example.com/tutorial/commands/old/",
+        crawl_id: "crawl-hash-1",
+        team_id: "team-1",
+        zeroDataRetention: false,
+        origin: "api",
+        v1: true,
+        apiKeyId: 1,
+        crawlerOptions: { limit: 15 },
+        scrapeOptions: defaultScrapeOptions,
+      }),
+    );
+
+    expect(mocks.crawler.isRobotsAllowed).toHaveBeenCalledWith(
+      "https://example.com/tutorial/commands/new/",
+    );
+    expect(mocks.crawler.filterURL).toHaveBeenCalledWith(
+      "https://example.com/tutorial/commands/new/",
+      "https://example.com/tutorial/commands/old/",
+    );
+  });
+
+  it("skips sitemap fetches and child sitemaps once the crawl is cancelled or at limit", async () => {
+    mocks.getCrawl.mockResolvedValue({
+      ...baseStoredCrawl(),
+      cancelled: true,
+    });
+    await processJobInternal(
+      makeNuqJob("sitemap-cancelled", {
+        mode: "kickoff_sitemap",
+        crawl_id: "crawl-cancelled",
+        sitemapUrl: "https://example.com/sitemap.xml",
+        team_id: "team-1",
+        zeroDataRetention: false,
+        origin: "api",
+        v1: true,
+        apiKeyId: 1,
+      }),
+    );
+    expect(mocks.scrapeSitemap).not.toHaveBeenCalled();
+
+    mocks.getCrawl.mockResolvedValue({
+      ...baseStoredCrawl(),
+      crawlerOptions: { limit: 5, maxDepth: 5 },
+    });
+    mocks.redisEvictConnection.scard.mockResolvedValueOnce(5);
+    await processJobInternal(
+      makeNuqJob("sitemap-at-limit", {
+        mode: "kickoff_sitemap",
+        crawl_id: "crawl-at-limit",
+        sitemapUrl: "https://example.com/sitemap.xml",
+        team_id: "team-1",
+        zeroDataRetention: false,
+        origin: "api",
+        v1: true,
+        apiKeyId: 1,
+      }),
+    );
+    expect(mocks.scrapeSitemap).not.toHaveBeenCalled();
+
+    mocks.redisEvictConnection.scard
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(5);
+    mocks.scrapeSitemap.mockResolvedValueOnce({
+      urls: [{ href: "https://example.com/a" }],
+      sitemaps: [{ href: "https://example.com/sitemap-2.xml" }],
+    });
+    await processJobInternal(
+      makeNuqJob("sitemap-fills-limit", {
+        mode: "kickoff_sitemap",
+        crawl_id: "crawl-fills-limit",
+        sitemapUrl: "https://example.com/sitemap.xml",
+        team_id: "team-1",
+        zeroDataRetention: false,
+        origin: "api",
+        v1: true,
+        apiKeyId: 1,
+      }),
+    );
+    expect(mocks.scrapeSitemap).toHaveBeenCalledTimes(1);
+    expect(mocks.addScrapeJobToBullMQ).not.toHaveBeenCalled();
+
+    mocks.scrapeSitemap.mockClear();
+    mocks.addScrapeJobs.mockClear();
+    mocks.addScrapeJobToBullMQ.mockClear();
+    mocks.getCrawl
+      .mockResolvedValueOnce({
+        ...baseStoredCrawl(),
+        cancelled: false,
+      })
+      .mockResolvedValueOnce({
+        ...baseStoredCrawl(),
+        cancelled: true,
+      });
+    mocks.redisEvictConnection.scard.mockResolvedValueOnce(0);
+    mocks.scrapeSitemap.mockResolvedValueOnce({
+      urls: [{ href: "https://example.com/after-cancel" }],
+      sitemaps: [{ href: "https://example.com/sitemap-after-cancel.xml" }],
+    });
+    await processJobInternal(
+      makeNuqJob("sitemap-cancelled-mid-fetch", {
+        mode: "kickoff_sitemap",
+        crawl_id: "crawl-cancelled-mid-fetch",
+        sitemapUrl: "https://example.com/sitemap.xml",
+        team_id: "team-1",
+        zeroDataRetention: false,
+        origin: "api",
+        v1: true,
+        apiKeyId: 1,
+      }),
+    );
+    expect(mocks.scrapeSitemap).toHaveBeenCalledTimes(1);
+    expect(mocks.addScrapeJobs).not.toHaveBeenCalled();
+    expect(mocks.addScrapeJobToBullMQ).not.toHaveBeenCalled();
+  });
 });

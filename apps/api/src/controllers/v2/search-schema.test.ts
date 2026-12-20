@@ -96,3 +96,137 @@ describe("searchRequestSchema geo targeting", () => {
     },
   );
 });
+
+describe("searchRequestSchema date filter", () => {
+  it("maps from and to ISO dates to Google-style tbs for web and news", () => {
+    const request = searchRequestSchema.parse({
+      query: "climate report",
+      sources: ["web", "news"],
+      date: { from: "2024-02-29", to: "2025-12-01" },
+    });
+
+    expect(request.date).toEqual({ from: "2024-02-29", to: "2025-12-01" });
+    expect(request.tbs).toBe("cdr:1,cd_min:02/29/2024,cd_max:12/01/2025");
+    expect(request.sources).toEqual([
+      expect.objectContaining({
+        type: "web",
+        tbs: "cdr:1,cd_min:02/29/2024,cd_max:12/01/2025",
+      }),
+      expect.objectContaining({
+        type: "news",
+        tbs: "cdr:1,cd_min:02/29/2024,cd_max:12/01/2025",
+      }),
+    ]);
+  });
+
+  it("maps open-ended from-only and to-only dates to tbs", () => {
+    const fromOnly = searchRequestSchema.parse({
+      query: "climate report",
+      date: { from: "2026-01-05" },
+    });
+    expect(fromOnly.tbs).toBe("cdr:1,cd_min:01/05/2026");
+
+    const toOnly = searchRequestSchema.parse({
+      query: "climate report",
+      date: { to: "2025-06-30" },
+    });
+    expect(toOnly.tbs).toBe("cdr:1,cd_max:06/30/2025");
+  });
+
+  it("propagates mapped tbs onto object-form web and news sources", () => {
+    const request = searchRequestSchema.parse({
+      query: "climate report",
+      sources: [{ type: "web" }, { type: "news" }, { type: "images" }],
+      date: { from: "2026-03-01", to: "2026-03-01" },
+    });
+
+    expect(request.tbs).toBe("cdr:1,cd_min:03/01/2026,cd_max:03/01/2026");
+    expect(request.sources[0]).toMatchObject({
+      type: "web",
+      tbs: "cdr:1,cd_min:03/01/2026,cd_max:03/01/2026",
+    });
+    expect(request.sources[1]).toMatchObject({
+      type: "news",
+      tbs: "cdr:1,cd_min:03/01/2026,cd_max:03/01/2026",
+    });
+    expect(request.sources[2]).toEqual({ type: "images" });
+  });
+
+  it("accepts mixed string and object sources arrays", () => {
+    const request = searchRequestSchema.parse({
+      query: "climate report",
+      sources: ["web", { type: "news" }],
+      date: { from: "2026-01-01" },
+    });
+
+    expect(request.sources).toEqual([
+      expect.objectContaining({
+        type: "web",
+        tbs: "cdr:1,cd_min:01/01/2026",
+      }),
+      expect.objectContaining({
+        type: "news",
+        tbs: "cdr:1,cd_min:01/01/2026",
+      }),
+    ]);
+  });
+
+  it.each([
+    {},
+    { from: "2025-02-29" },
+    { to: "2025-04-31" },
+    { from: "2025-13-01" },
+    { from: "2025-00-10" },
+    { from: "01/05/2025" },
+    { from: "2026-05-10", to: "2026-05-09" },
+    { from: "2026-01-01", extra: "bad" },
+  ])("rejects invalid date %j", date => {
+    expect(
+      searchRequestSchema.safeParse({
+        query: "climate report",
+        date,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects combining date with top-level tbs or source tbs", () => {
+    expect(
+      searchRequestSchema.safeParse({
+        query: "climate report",
+        date: { from: "2026-01-01" },
+        tbs: "qdr:w",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      searchRequestSchema.safeParse({
+        query: "climate report",
+        date: { from: "2026-01-01" },
+        sources: [{ type: "web", tbs: "qdr:w" }],
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("searchRequestSchema domain filters", () => {
+  it("allows includeDomains and excludeDomains together", () => {
+    const request = searchRequestSchema.parse({
+      query: "docs",
+      includeDomains: ["Example.com", "firecrawl.dev"],
+      excludeDomains: ["blog.example.com"],
+    });
+
+    expect(request.includeDomains).toEqual(["example.com", "firecrawl.dev"]);
+    expect(request.excludeDomains).toEqual(["blog.example.com"]);
+  });
+
+  it("rejects exact overlap between includeDomains and excludeDomains", () => {
+    const parsed = searchRequestSchema.safeParse({
+      query: "docs",
+      includeDomains: ["Example.com"],
+      excludeDomains: ["example.com"],
+    });
+
+    expect(parsed.success).toBe(false);
+  });
+});

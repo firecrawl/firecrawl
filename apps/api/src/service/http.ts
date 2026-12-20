@@ -25,6 +25,7 @@ import type {
 } from "./modules";
 import type { RequestBodies } from "./request";
 import { service } from "./service";
+import { extractionProvider, queryProviders } from "./llm-providers";
 
 export type { AuthRoute, CoreRouteKind, RouteKind };
 
@@ -65,10 +66,11 @@ export function rejectRequest(
   res: Response,
   kind: RequestKind,
   refusal: Refusal,
+  teamId?: string,
 ): void {
   service.hooks.observe("request.rejected", {
     kind,
-    teamId: req.ctx?.teamId ?? req.caller?.teamId,
+    teamId: teamId ?? req.ctx?.teamId ?? req.caller?.teamId,
     refusal,
   });
   sendRefusal(res, refusal);
@@ -89,9 +91,12 @@ export function authenticate(
       .then(() => service.modules.auth.authenticate(req, route))
       .then(result => {
         if (!result.ok) {
+          if (result.teamId && req.requestTiming) {
+            req.requestTiming.teamId = result.teamId;
+          }
           const requestKind = requestKindForPath(req.path);
           if (requestKind) {
-            rejectRequest(req, res, requestKind, result.refusal);
+            rejectRequest(req, res, requestKind, result.refusal, result.teamId);
           } else {
             sendRefusal(res, result.refusal);
           }
@@ -163,7 +168,9 @@ const defaultRequestParsers: DefaultRequestParsers = {
   parse: rawBody => service.schemas.parse.parse(rawBody),
   crawl: rawBody => service.schemas.crawl.parse(rawBody),
   batchScrape: rawBody =>
-    z.object({ ignoreInvalidURLs: z.literal(true) }).safeParse(rawBody).success
+    z
+      .object({ ignoreInvalidURLs: z.literal(true).optional() })
+      .safeParse(rawBody).success
       ? service.schemas.batchScrapeNoURLValidation.parse(rawBody)
       : service.schemas.batchScrape.parse(rawBody),
   map: rawBody => service.schemas.map.parse(rawBody),
@@ -227,6 +234,34 @@ function buildRequestEvent<K extends RequestKind>(
   body: RequestBodies[K],
 ): RequestEvent {
   return requestEventBuilders[kind](id, ctx, body);
+}
+
+function unavailableLlmFeature(
+  body: Pick<
+    RequestBodies["scrape"],
+    "formats" | "checkPromptInjection" | "onlyCleanContent"
+  >,
+): string | undefined {
+  const providers = service.llmProviders;
+  for (const { type } of body.formats) {
+    if (
+      ((type === "query" || type === "question") &&
+        queryProviders(providers).length === 0) ||
+      ((type === "summary" || type === "json") &&
+        !extractionProvider(providers))
+    ) {
+      return `The "${type}" format`;
+    }
+  }
+  if (
+    (body.checkPromptInjection || body.onlyCleanContent) &&
+    !extractionProvider(providers)
+  ) {
+    return body.checkPromptInjection
+      ? "checkPromptInjection"
+      : "onlyCleanContent";
+  }
+  return undefined;
 }
 
 /**
@@ -304,6 +339,21 @@ export function openRequest<K extends RequestKind>(
       }
       if (admission.droppedUrls && admission.droppedUrls.length > 0) {
         req.requestDroppedUrls = admission.droppedUrls;
+      }
+
+      if (kind === "scrape" && "formats" in admittedBody) {
+        const unavailable = unavailableLlmFeature(admittedBody);
+        if (unavailable) {
+          rejectRequest(req, res, kind, {
+            status: 400,
+            body: {
+              success: false,
+              code: "LLM_NOT_CONFIGURED",
+              error: `${unavailable} requires an LLM provider. Set OPENAI_API_KEY, OPENAI_BASE_URL or OLLAMA_BASE_URL on the server.`,
+            },
+          });
+          return;
+        }
       }
 
       if (options?.authorize !== false) {

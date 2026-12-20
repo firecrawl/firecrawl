@@ -7,7 +7,12 @@ import { createLogger } from "winston";
 import { scrapeOptions } from "../controllers/v2/types";
 import { getItemsToScrape, scrapeSearchResults } from "./scrape";
 import { processJobInternal } from "../services/worker/scrape-worker";
-import { defaultModules, noBlocklist, noLimits } from "../service/defaults";
+import {
+  defaultModules,
+  noBlocklist,
+  noLimits,
+  unrestrictedPolicy,
+} from "../service/defaults";
 import type { RequestContext } from "../service/request-context";
 import type { CoreParts } from "../service/service";
 import { testService, withService } from "../service/testing";
@@ -207,7 +212,7 @@ describe("getItemsToScrape", () => {
 
   it("keeps all items under noBlocklist()", async () => {
     await withService(testService(defaultModules(), parts), async () => {
-      const items = getItemsToScrape(sampleResults, null, {
+      const items = await getItemsToScrape(sampleResults, null, {
         team_id: "team-1",
         org_id: "org-1",
         origin: "search",
@@ -233,7 +238,7 @@ describe("getItemsToScrape", () => {
         blocklist: { ...noBlocklist(), isBlocked },
       }),
       async () => {
-        const items = getItemsToScrape(sampleResults, null, {
+        const items = await getItemsToScrape(sampleResults, null, {
           team_id: "team-1",
           org_id: "org-1",
           origin: "search",
@@ -250,7 +255,7 @@ describe("getItemsToScrape", () => {
         );
 
         isBlocked.mockClear();
-        getItemsToScrape(
+        await getItemsToScrape(
           {
             web: [
               { url: "https://allowed.example/a", title: "A", description: "" },
@@ -263,6 +268,83 @@ describe("getItemsToScrape", () => {
           expect.objectContaining({ teamId: "", orgId: null }),
           { record: false },
         );
+      },
+    );
+  });
+
+  it("delegates candidate filtering to policy.admitScrapeUrl when installed", async () => {
+    const isBlocked = vi.fn(() => true);
+    const admitScrapeUrl = vi.fn(
+      async ({ url }: { url: string }) =>
+        url.endsWith("/b") || url.endsWith("/n"),
+    );
+
+    await withService(
+      testService(defaultModules(), parts, {
+        blocklist: { ...noBlocklist(), isBlocked },
+        policy: { ...unrestrictedPolicy(), admitScrapeUrl },
+      }),
+      async () => {
+        const items = await getItemsToScrape(sampleResults, null, {
+          team_id: "team-1",
+          org_id: "org-1",
+          origin: "search",
+          scrapeOptions: defaultScrapeOptions,
+        });
+        expect(items.map(i => i.scrapeInput.url)).toEqual([
+          "https://blocked.example/b",
+          "https://blocked.example/n",
+          "https://allowed.example/n",
+        ]);
+        expect(isBlocked).not.toHaveBeenCalled();
+        expect(admitScrapeUrl).toHaveBeenCalledWith({
+          url: "https://blocked.example/b",
+          ctx: expect.objectContaining({ teamId: "team-1", orgId: "org-1" }),
+          origin: "search",
+          scrapeOptions: defaultScrapeOptions,
+        });
+
+        admitScrapeUrl.mockClear();
+        await getItemsToScrape(
+          {
+            web: [
+              { url: "https://allowed.example/a", title: "A", description: "" },
+            ],
+          },
+          null,
+        );
+        expect(admitScrapeUrl).toHaveBeenCalledWith({
+          url: "https://allowed.example/a",
+          ctx: expect.objectContaining({ teamId: "", orgId: null }),
+          record: false,
+        });
+      },
+    );
+  });
+
+  it("drops only the failing candidate when policy.admitScrapeUrl rejects", async () => {
+    const admitScrapeUrl = vi.fn(async ({ url }: { url: string }) => {
+      if (url.endsWith("/b")) {
+        throw new Error("transient failure");
+      }
+      return url.endsWith("/a") || url.endsWith("/n");
+    });
+
+    await withService(
+      testService(defaultModules(), parts, {
+        policy: { ...unrestrictedPolicy(), admitScrapeUrl },
+      }),
+      async () => {
+        const items = await getItemsToScrape(sampleResults, null, {
+          team_id: "team-1",
+          org_id: "org-1",
+          origin: "search",
+        });
+        expect(items.map(i => i.scrapeInput.url)).toEqual([
+          "https://allowed.example/a",
+          "https://blocked.example/n",
+          "https://allowed.example/n",
+        ]);
       },
     );
   });

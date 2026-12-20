@@ -23,7 +23,11 @@ export function getCrawlScope(initialUrl: string): CrawlScope {
   }
 
   if (pathname.endsWith("/")) {
-    return { prefix: pathname, exact: null };
+    const trimmed = pathname.replace(/\/+$/, "");
+    if (trimmed.length === 0) {
+      return { prefix: "/", exact: null };
+    }
+    return { prefix: trimmed + "/", exact: trimmed };
   }
 
   const lastSlash = pathname.lastIndexOf("/");
@@ -43,4 +47,25 @@ export function describeCrawlScope(scope: CrawlScope): string {
   return scope.exact
     ? `${scope.exact} or ${scope.prefix}*`
     : `${scope.prefix}*`;
+}
+
+/** Strips section anchor fragments while preserving hash-based SPA routes. */
+export function stripNonRouteHash(url: string): string {
+  if (!url.includes("#")) {
+    return url;
+  }
+  try {
+    const parsed = new URL(url);
+    if (
+      !parsed.hash ||
+      parsed.hash.length <= 2 ||
+      (!parsed.hash.startsWith("#/") && !parsed.hash.startsWith("#!/"))
+    ) {
+      parsed.hash = "";
+      return parsed.href;
+    }
+    return url;
+  } catch {
+    return url;
+  }
 }

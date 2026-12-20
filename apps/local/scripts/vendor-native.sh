@@ -27,10 +27,9 @@ extract_ver() {
   sed -nE "s/^$1 = \"([^\"]+)\".*/\\1/p; s/^$1 = \\{[^}]*version = \"([^\"]+)\".*/\\1/p" "$workspace_manifest" | head -1
 }
 
-nodesig_ver=$(extract_ver nodesig)
 roxmltree_ver=$(extract_ver roxmltree)
-if [ -z "$nodesig_ver" ] || [ -z "$roxmltree_ver" ]; then
-  echo "vendor-native: failed to read nodesig/roxmltree versions from $workspace_manifest" >&2
+if [ -z "$roxmltree_ver" ]; then
+  echo "vendor-native: failed to read roxmltree version from $workspace_manifest" >&2
   exit 1
 fi
 
@@ -48,10 +47,9 @@ if [ "$has_start" -eq 1 ] || [ "$has_end" -eq 1 ] || [ "$has_path_deps" -eq 1 ];
     echo "vendor-native: missing or unbalanced shared workspace crate markers in Cargo.toml" >&2
     exit 1
   fi
-  if ! awk -v nodesig_ver="$nodesig_ver" -v roxmltree_ver="$roxmltree_ver" '
+  if ! awk -v roxmltree_ver="$roxmltree_ver" '
     /^# --- shared workspace crate / {
       if (in_block || replaced) { exit 2 }
-      print "nodesig = \"" nodesig_ver "\""
       print "roxmltree = \"" roxmltree_ver "\""
       in_block = 1
       next
@@ -80,5 +78,5 @@ if grep -q 'path = "../api/native/crates/' Cargo.toml; then
 fi
 
 # Refresh Cargo.lock so it drops the removed path-dependency entries and keeps
-# the already-locked crates.io versions of nodesig and roxmltree.
+# the already-locked crates.io version of roxmltree.
 cargo metadata --format-version=1 >/dev/null

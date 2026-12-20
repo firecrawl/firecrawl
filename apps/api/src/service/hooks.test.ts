@@ -45,8 +45,8 @@ afterEach(() => {
 });
 
 describe("hookPoints", () => {
-  it("defines all 26 hook points with frozen null-prototype metadata", () => {
-    expect(hookPointNames).toHaveLength(26);
+  it("defines all 27 hook points with frozen null-prototype metadata", () => {
+    expect(hookPointNames).toHaveLength(27);
     expect(Object.isFrozen(hookPointNames)).toBe(true);
     expect(Object.isFrozen(hookPoints)).toBe(true);
     expect(Object.getPrototypeOf(hookPoints)).toBeNull();
@@ -58,7 +58,7 @@ describe("hookPoints", () => {
       expect(Object.isFrozen(spec)).toBe(true);
       byKind[spec.kind]++;
     }
-    expect(byKind).toEqual({ observe: 5, await: 5, transform: 16 });
+    expect(byKind).toEqual({ observe: 6, await: 5, transform: 16 });
 
     expect(hookPoints["process.stop"]).toEqual({
       kind: "await",

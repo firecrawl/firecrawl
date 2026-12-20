@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Rendering Controls Fixture</title>
+  </head>
+  <body>
+    <main>
+      <h1>Rendering Controls Fixture</h1>
+      <p id="viewport-info"></p>
+      <p id="color-scheme-info"></p>
+      <div id="delayed-host"></div>
+
+      <div
+        data-original-tag="iframe"
+        src="https://boards.greenhouse.io/acme"
+        width="800"
+        height="600"
+      >
+        <div>
+          <h2>Embedded Job Board</h2>
+          <p>Content Frame Sentinel</p>
+        </div>
+      </div>
+
+      <div
+        data-original-tag="iframe"
+        id="google_ads_iframe_1"
+        src="https://tpc.googlesyndication.com/safeframe/ad"
+        width="300"
+        height="250"
+      >
+        <div>
+          <p>Sponsored Ad Sentinel</p>
+        </div>
+      </div>
+    </main>
+
+    <div
+      id="onetrust-consent-sdk"
+      style="position: fixed; bottom: 0; left: 0; right: 0"
+    >
+      <p>We use cookies on this site.</p>
+      <button
+        id="onetrust-accept-btn-handler"
+        onclick="document.getElementById('onetrust-consent-sdk').remove()"
+      >
+        Accept All
+      </button>
+    </div>
+
+    <div role="dialog" aria-modal="true" class="newsletter-modal">
+      <p>Newsletter Popup Sentinel</p>
+      <button
+        aria-label="Close"
+        onclick="this.parentElement.remove()"
+      >
+        ×
+      </button>
+    </div>
+
+    <script>
+      document.getElementById("viewport-info").textContent =
+        "VIEWPORT:" + window.innerWidth + "x" + window.innerHeight;
+      var dark =
+        window.matchMedia &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches;
+      document.getElementById("color-scheme-info").textContent =
+        "COLORSCHEME:" + (dark ? "dark" : "light");
+      setTimeout(function () {
+        var el = document.createElement("p");
+        el.id = "delayed-ready";
+        el.textContent = "Delayed Selector Ready";
+        document.getElementById("delayed-host").appendChild(el);
+      }, 300);
+    </script>
+  </body>
+</html>

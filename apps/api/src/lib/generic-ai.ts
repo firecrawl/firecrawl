@@ -3,9 +3,16 @@
 import { config } from "../config";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOllama } from "ollama-ai-provider-v2";
+import { wrapLanguageModel } from "ai";
 import { withUsageTelemetry } from "./ai-usage-telemetry";
-import { UsOnlyUnavailableError } from "../scraper/scrapeURL/error";
+import {
+  LlmNotConfiguredError,
+  UsOnlyUnavailableError,
+} from "../scraper/scrapeURL/error";
+import { contextUsOnly } from "./request-context";
 import { service } from "../service";
+import { checkVendor } from "./vendors";
+import type { VendorId } from "./vendors";
 import type {
   LlmModel,
   LlmModelOptions,
@@ -44,6 +51,32 @@ function usOnlyUnavailable(feature = "The model this request needs") {
   );
 }
 
+function withVendorCheck(
+  model: LlmModel,
+  vendor: VendorId,
+  options: LlmModelOptions | undefined,
+): LlmModel {
+  const check = () =>
+    checkVendor(options?.ctx, vendor, {
+      teamId: options?.teamId,
+      usOnly: options?.teamFlags?.usOnly,
+    });
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      specificationVersion: "v4",
+      wrapGenerate: ({ doGenerate }) => {
+        check();
+        return doGenerate();
+      },
+      wrapStream: ({ doStream }) => {
+        check();
+        return doStream();
+      },
+    },
+  });
+}
+
 /** Built-in LLM providers registered by `coreParts()`. */
 export const coreLlmProviders: ReadonlyArray<LlmProvider> = Object.freeze([
   {
@@ -51,29 +84,27 @@ export const coreLlmProviders: ReadonlyArray<LlmProvider> = Object.freeze([
     enabled: () =>
       Boolean(config.OPENAI_API_KEY?.trim() || config.OPENAI_BASE_URL?.trim()),
     model(modelName, options) {
-      if (
-        options?.ctx?.usOnly === true ||
-        options?.teamFlags?.usOnly === true
-      ) {
+      if (contextUsOnly(options?.ctx, { flags: options?.teamFlags })) {
         throw usOnlyUnavailable(options?.feature);
       }
       const client = getOpenAIClient();
-      return modelName.startsWith("o3-mini")
-        ? client.chat(modelName)
-        : client(modelName);
+      return withVendorCheck(
+        modelName.startsWith("o3-mini")
+          ? client.chat(modelName)
+          : client(modelName),
+        "openai",
+        options,
+      );
     },
   },
   {
     name: "ollama",
     enabled: () => Boolean(config.OLLAMA_BASE_URL?.trim()),
     model(modelName, options) {
-      if (
-        options?.ctx?.usOnly === true ||
-        options?.teamFlags?.usOnly === true
-      ) {
+      if (contextUsOnly(options?.ctx, { flags: options?.teamFlags })) {
         throw usOnlyUnavailable(options?.feature);
       }
-      return getOllamaClient()(modelName);
+      return withVendorCheck(getOllamaClient()(modelName), "ollama", options);
     },
   },
 ]);
@@ -94,12 +125,20 @@ export function getModel(
     provider ?? (config.OLLAMA_BASE_URL?.trim() ? "ollama" : "openai");
   const registered = service.llmProviders.get(providerName);
   if (!registered) {
-    throw new Error(`LLM provider "${providerName}" is not registered`);
+    throw new LlmNotConfiguredError(
+      `LLM provider "${providerName}" is not registered`,
+    );
+  }
+  if (!registered.enabled()) {
+    throw new LlmNotConfiguredError(
+      `LLM provider "${providerName}" is not configured.`,
+    );
   }
   return withUsageTelemetry(
     registered.model(modelName, {
       ctx: options?.ctx,
       teamFlags: options?.teamFlags,
+      teamId: options?.teamId,
       feature: options?.feature,
     }),
   );

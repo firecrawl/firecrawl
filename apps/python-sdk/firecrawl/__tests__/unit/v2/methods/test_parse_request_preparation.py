@@ -88,6 +88,16 @@ class TestParseRequestPreparation:
         payload = json.loads(fields["options"])
         assert "lockdown" not in payload
 
+    def test_prepare_parse_request_rejects_web_bot_auth(self):
+        options = ParseOptions(formats=["markdown"], web_bot_auth=True)
+        with pytest.raises(ValueError, match="do not support webBotAuth"):
+            _prepare_parse_request(
+                b"<html><body><h1>Parse</h1></body></html>",
+                options,
+                filename="upload.html",
+                content_type="text/html",
+            )
+
     def test_prepare_parse_request_strips_min_age(self):
         options = ParseOptions(formats=["markdown"], min_age=1000)
         fields, _ = _prepare_parse_request(
@@ -100,3 +110,40 @@ class TestParseRequestPreparation:
         payload = json.loads(fields["options"])
         assert "minAge" not in payload
         assert "min_age" not in payload
+
+    def test_prepare_parse_request_accepts_parse_rules_contacts_and_links_with_text(self):
+        from firecrawl.v2.types import LinksFormat, ParseRule, ParseRulesFormat
+
+        options = ParseOptions(
+            formats=[
+                ParseRulesFormat(
+                    rules={
+                        "title": "h1",
+                        "items": ParseRule(selector="li", type="list", output="text"),
+                    }
+                ),
+                "emails",
+                "phoneNumbers",
+                LinksFormat(include_text=True),
+            ]
+        )
+        fields, _ = _prepare_parse_request(
+            b"<html><body><h1>Title</h1><ul><li>A</li></ul></body></html>",
+            options,
+            filename="upload.html",
+            content_type="text/html",
+        )
+
+        payload = json.loads(fields["options"])
+        assert payload["formats"] == [
+            {
+                "type": "parse",
+                "rules": {
+                    "title": "h1",
+                    "items": {"selector": "li", "type": "list", "output": "text"},
+                },
+            },
+            "emails",
+            "phoneNumbers",
+            {"type": "links", "includeText": True},
+        ]
