@@ -119,6 +119,7 @@ async function deriveHTMLFromRawHTML(
       "scrape.html.clean",
       {
         url: targetUrl,
+        rawHtml: document.rawHtml,
         includeTags: (meta.options.includeTags ?? [])
           .map(x => x.trim())
           .filter(x => x.length !== 0),
@@ -129,6 +130,10 @@ async function deriveHTMLFromRawHTML(
       },
       toScrapeMeta(meta),
     );
+    if (cleaning.html !== undefined) {
+      document.html = cleaning.html;
+      return document;
+    }
     document.html = await htmlTransform(document.rawHtml, cleaning.url, {
       ...meta.options,
       includeTags: cleaning.includeTags,
