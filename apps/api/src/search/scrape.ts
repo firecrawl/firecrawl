@@ -356,7 +356,9 @@ export async function scrapeSearchResults(
     childLogger.error("Failed to determine job priority", { error });
   });
 
-  logger.info(`Starting ${items.length} concurrent scrapes for search results`);
+  childLogger.info(
+    `Starting ${items.length} concurrent scrapes for search results`,
+  );
 
   const results = await Promise.all(
     items.map(item =>
@@ -371,7 +373,7 @@ export async function scrapeSearchResults(
     ),
   );
 
-  logger.info(
+  childLogger.info(
     `Completed ${results.length} concurrent scrapes for search results`,
   );
 
