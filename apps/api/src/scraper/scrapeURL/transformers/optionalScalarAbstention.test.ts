@@ -489,6 +489,8 @@ describe("isOptionalScalarAbstentionShadowEligible", () => {
       { dpaRestricted: true },
       { trainingRestricted: true },
       { usOnly: true },
+      { disableAiFeatures: true },
+      { trainingExcluded: "partner_tenant" },
       { reservedCapacity: true },
       { safeMode: true },
       { safeModeConfig: { lockdown: true } },
@@ -545,6 +547,26 @@ describe("isOptionalScalarAbstentionShadowEligible", () => {
           teamId: "team-1",
           zeroDataRetention: false,
           dataPolicy: { allowedVendors: ["openai"] },
+        },
+        isZeroDataRetentionActive: false,
+      }),
+    ).toBe(false);
+
+    const aiDisabledPolicy = {
+      region: "any" as const,
+      aiFeaturesDisabled: true,
+    };
+    expect(
+      isOptionalScalarAbstentionShadowEligible({
+        internalOptions: {
+          zeroDataRetention: false,
+          orgId: "org-1",
+          teamFlags: null,
+        },
+        ctx: {
+          teamId: "team-1",
+          zeroDataRetention: false,
+          dataPolicy: aiDisabledPolicy,
         },
         isZeroDataRetentionActive: false,
       }),

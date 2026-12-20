@@ -58,6 +58,7 @@ const runtimeDataPolicySchema = z.object({
   processingRestricted: z.boolean().optional(),
   reservedCapacity: z.boolean().optional(),
   safeMode: z.boolean().optional(),
+  aiFeaturesDisabled: z.boolean().optional(),
   dataRetentionDays: z.unknown().optional(),
   retention: runtimeRetentionSchema.nullable().optional(),
 });
@@ -72,6 +73,8 @@ const runtimeTeamFlagsSchema = z.object({
   trainingRestricted: z.boolean().optional(),
   processingRestricted: z.boolean().optional(),
   usOnly: z.boolean().optional(),
+  disableAiFeatures: z.boolean().optional(),
+  trainingExcluded: z.unknown().optional(),
   reservedCapacity: z.boolean().optional(),
   safeMode: z.boolean().optional(),
   safeModeConfig: z
@@ -147,6 +150,7 @@ function isRestrictedDataPolicy(dataPolicy: unknown): boolean {
     policy.processingRestricted === true ||
     policy.reservedCapacity === true ||
     policy.safeMode === true ||
+    policy.aiFeaturesDisabled === true ||
     hasNonNullValue(policy.dataRetentionDays) ||
     hasNonNullValue(policy.allowedVendors) ||
     hasNonNullValue(policy.allowedSubprocessors) ||
@@ -188,6 +192,8 @@ function isRestrictedTeamFlags(flags: unknown): boolean {
     f.trainingRestricted === true ||
     f.processingRestricted === true ||
     f.usOnly === true ||
+    f.disableAiFeatures === true ||
+    hasNonNullValue(f.trainingExcluded) ||
     f.reservedCapacity === true ||
     f.safeMode === true ||
     f.safeModeConfig?.lockdown === true ||
