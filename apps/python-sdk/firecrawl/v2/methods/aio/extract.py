@@ -122,9 +122,13 @@ async def wait_extract(
         status = await get_extract_status(client, job_id)
         if status.status in ("completed", "failed", "cancelled"):
             return status
-        if timeout is not None and (asyncio.get_event_loop().time() - start_ts) > timeout:
-            return status
-        await asyncio.sleep(max(1, poll_interval))
+        if timeout is not None:
+            remaining = timeout - (asyncio.get_event_loop().time() - start_ts)
+            if remaining <= 0:
+                return status
+            await asyncio.sleep(min(max(1, poll_interval), remaining))
+        else:
+            await asyncio.sleep(max(1, poll_interval))
 
 
 async def extract(

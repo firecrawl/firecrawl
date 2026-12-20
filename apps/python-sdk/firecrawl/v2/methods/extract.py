@@ -149,9 +149,13 @@ def wait_extract(
         status = get_extract_status(client, job_id)
         if status.status in ("completed", "failed", "cancelled"):
             return status
-        if timeout is not None and (time.time() - start_ts) > timeout:
-            return status
-        time.sleep(max(1, poll_interval))
+        if timeout is not None:
+            remaining = timeout - (time.time() - start_ts)
+            if remaining <= 0:
+                return status
+            time.sleep(min(max(1, poll_interval), remaining))
+        else:
+            time.sleep(max(1, poll_interval))
 
 
 def extract(
