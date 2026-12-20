@@ -68,13 +68,27 @@ function prepareAlexandriaPayload(
   return payload;
 }
 
+/**
+ * A fresh request id. The Web Crypto global only exists unflagged from Node 19,
+ * and the package supports Node 18, so fall back to `node:crypto` there.
+ */
+async function newRequestId(): Promise<string> {
+  const webCrypto = (globalThis as { crypto?: { randomUUID?: () => string } })
+    .crypto;
+  if (typeof webCrypto?.randomUUID === "function") {
+    return webCrypto.randomUUID();
+  }
+  const { randomUUID } = await import("node:crypto");
+  return randomUUID();
+}
+
 export async function scrapeAlexandria(
   http: HttpClient,
   calls: AlexandriaCall[],
   opts: AlexandriaOptions = {},
 ): Promise<AlexandriaScrapeData> {
   const payload = prepareAlexandriaPayload(calls, opts);
-  const requestId = opts.requestId ?? crypto.randomUUID();
+  const requestId = opts.requestId ?? (await newRequestId());
   if (!/^[A-Za-z0-9._:-]{1,128}$/.test(requestId))
     throw new Error("Invalid requestId");
   try {
