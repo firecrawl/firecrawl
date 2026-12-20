@@ -939,7 +939,9 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
     for key, value in options_data.items():
         if value is not None:
             if key == "integration":
-                scrape_data["integration"] = (str(value).strip() or None)
+                integration = str(value).strip()
+                if integration:
+                    scrape_data["integration"] = integration
                 continue
             if key == "formats":
                 # Handle formats conversion
