@@ -85,6 +85,13 @@ class TestBatchScrapeRequestPreparation:
         assert data["zeroDataRetention"] is True
         assert data["integration"] == "_unit-test"
 
+    def test_empty_integration_is_omitted(self):
+        for integration in ("", "   "):
+            data = prepare_batch_scrape_request(
+                ["https://example.com"], integration=integration
+            )
+            assert "integration" not in data
+
     def test_string_webhook_is_passed_verbatim(self):
         data = prepare_batch_scrape_request(["https://example.com"], webhook="https://hook.simple")
         assert data["webhook"] == "https://hook.simple"
