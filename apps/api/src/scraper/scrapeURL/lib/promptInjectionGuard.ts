@@ -134,7 +134,7 @@ async function classifyChunk(
       // The classifier needs some reasoning; sampling settings apply only without it.
       temperature: modelId === OPENAI_MODEL ? undefined : 0,
       providerOptions: {
-        openai: openaiProviderOptions(modelId, zeroDataRetention, "medium"),
+        openai: openaiProviderOptions(modelId, zeroDataRetention, "low"),
       },
       telemetry: aiTelemetry({
         isEnabled: !zeroDataRetention,
@@ -156,13 +156,6 @@ async function classifyChunk(
       result.object.isInjection ? "injection" : "clean",
     );
 
-    logger.warn("DEBUG guard verdict", {
-      modelId,
-      isInjection: result.object.isInjection,
-      reason: result.object.reason,
-      contentChars: content.length,
-      contentHead: content.slice(0, 1500),
-    });
     if (result.object.isInjection) {
       logger.warn(
         "Prompt injection detected in scraped content; blocking the scrape",
@@ -194,7 +187,7 @@ async function classifyChunk(
 
     // Deliberately fail-open so a guard outage doesn't take down the whole scrape.
     logger.warn(
-      "Prompt injection guard call failed; proceeding without a guard verdict (fail-open) DEBUG",
+      "Prompt injection guard call failed; proceeding without a guard verdict (fail-open)",
       { error },
     );
     return false;
