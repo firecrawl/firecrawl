@@ -32,6 +32,7 @@ import { search } from "./index";
 
 const logger = createLogger({ silent: true });
 const loggerErrorSpy = vi.spyOn(logger, "error");
+const loggerWarnSpy = vi.spyOn(logger, "warn");
 
 const result = (url: string) => ({ url, title: url, description: "" });
 
@@ -531,6 +532,20 @@ describe("Tensorust public job snapshots", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each(["site:example.com analyst", "analyst OR engineer", '"analyst"'])(
+    "rejects search syntax before forwarding a job query: %s",
+    async query => {
+      config.ENABLE_TENSORUST_JOBS = true;
+      const fetch = vi.fn();
+      vi.stubGlobal("fetch", fetch);
+      await expect(search({ ...input, query })).rejects.toBeInstanceOf(
+        SearchModeUnavailableError,
+      );
+      expect(fetch).not.toHaveBeenCalled();
+      expect(mocks.ddgSearch).not.toHaveBeenCalled();
+    },
+  );
+
   it("performs one free lookup with stable, deduplicated job links", async () => {
     config.ENABLE_TENSORUST_JOBS = true;
     const job = {
@@ -604,6 +619,10 @@ describe("Tensorust public job snapshots", () => {
       await expect(search(input)).rejects.toBeInstanceOf(
         SearchModeUnavailableError,
       );
+      expect(loggerWarnSpy).toHaveBeenCalledWith(
+        "Tensorust returned an unusable job sample",
+        { status: 200, issueCount: expect.any(Number) },
+      );
       expect(mocks.ddgSearch).not.toHaveBeenCalled();
     },
   );
@@ -636,6 +655,10 @@ describe("Tensorust public job snapshots", () => {
       SearchModeUnavailableError,
     );
     expect(cancel).toHaveBeenCalledOnce();
+    expect(loggerWarnSpy).toHaveBeenCalledWith(
+      "Tensorust returned an unsuccessful response",
+      { status: 429 },
+    );
     expect(fetch).toHaveBeenCalledOnce();
     expect(mocks.ddgSearch).not.toHaveBeenCalled();
   });

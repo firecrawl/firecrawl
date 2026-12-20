@@ -2,6 +2,7 @@ import { z } from "zod";
 import { checkVendor } from "../../lib/vendors";
 import type { SearchQuery } from "../../service/search-providers";
 import { SearchModeUnavailableError } from "../../scraper/scrapeURL/error";
+import { usesSearchSyntax } from "../operators";
 
 const text = z.string().trim().max(300);
 const sample = z.object({
@@ -35,6 +36,7 @@ export async function tensorustJobs(query: SearchQuery) {
     !keywords ||
     location.length > 100 ||
     keywords.length > 100 ||
+    usesSearchSyntax(keywords) ||
     query.ctx?.zeroDataRetention ||
     query.usOnly ||
     query.enterprise?.some(mode => mode !== "default") ||
@@ -69,7 +71,18 @@ export async function tensorustJobs(query: SearchQuery) {
     });
     throw new SearchModeUnavailableError("Public jobs unavailable.");
   }
-  const { jobs } = sample.parse(await response.json());
+  const parsed = sample.safeParse(await response.json());
+  if (!parsed.success) {
+    // Never log the returned records, validation input or search terms.
+    query.logger?.warn("Tensorust returned an unusable job sample", {
+      status: response.status,
+      issueCount: parsed.error.issues.length,
+    });
+    throw new SearchModeUnavailableError(
+      "No reliable public job sample is available.",
+    );
+  }
+  const { jobs } = parsed.data;
   const unique = new Map(jobs.map(job => [job.jobId, job]));
   return {
     web: Array.from(unique.values())
