@@ -44,6 +44,7 @@ import {
   scrapeOptions,
 } from "../../../controllers/v2/types";
 import { CostTracking } from "../../../lib/cost-tracking";
+import { withZeroDataRetention } from "../../../lib/otel-tracer";
 import { modelPrices } from "../../../lib/model-prices";
 import { AbortManager, AbortManagerThrownError } from "../lib/abortManager";
 import { createService, replaceService } from "../../../service/service";
@@ -664,8 +665,28 @@ describe("performQuery freeform", () => {
 function zdrMeta(formats: Array<TestFormatInput>): Meta {
   const meta = makeMeta(formats);
   meta.internalOptions.zeroDataRetention = true;
-  meta.ctx = { teamId: "test-team", zeroDataRetention: true };
   return meta;
+}
+
+type ZdrSource = "internalOptions" | "ctx" | "active";
+
+const ZDR_SOURCES: Array<ZdrSource> = ["internalOptions", "ctx", "active"];
+
+function metaWithZdrFrom(
+  source: ZdrSource,
+  formats: Array<TestFormatInput>,
+): Meta {
+  const meta = makeMeta(formats);
+  if (source === "internalOptions") {
+    meta.internalOptions.zeroDataRetention = true;
+  } else if (source === "ctx") {
+    meta.ctx = { teamId: "test-team", zeroDataRetention: true };
+  }
+  return meta;
+}
+
+function runWithZdrFrom<T>(source: ZdrSource, fn: () => Promise<T>) {
+  return source === "active" ? withZeroDataRetention(true, fn) : fn();
 }
 
 function providersUsed(): Array<string | undefined> {
@@ -691,6 +712,38 @@ describe("zero data retention routing", () => {
     expect(doc.answer).toBe("from openai");
     expect(doc.warning).toBeUndefined();
   });
+
+  it.each(ZDR_SOURCES)(
+    "routes freeform and directQuote away from Gemini when ZDR comes from %s",
+    async source => {
+      respond("from openai");
+      respond("[0]");
+      const freeformDoc = makeDocument("hello world.");
+      await runWithZdrFrom(source, () =>
+        performQuery(
+          metaWithZdrFrom(source, [{ type: "query", prompt: "hi" }]),
+          freeformDoc,
+        ),
+      );
+      const highlights = await runWithZdrFrom(source, () =>
+        performDirectQuoteQuery(
+          metaWithZdrFrom(source, []),
+          makeDocument("hello world."),
+          "what does it say?",
+          "hello world.",
+          "highlights",
+        ),
+      );
+
+      expect(providersUsed()).toEqual(["openai", "openai"]);
+      expect(calls().map(args => args.telemetry?.isEnabled)).toEqual([
+        false,
+        false,
+      ]);
+      expect(freeformDoc.answer).toBe("from openai");
+      expect(highlights).toBe("hello world.");
+    },
+  );
 
   it.each(["query", "highlights"] as const)(
     "never falls back to Gemini in directQuote %s when every allowed model fails",
@@ -757,6 +810,18 @@ describe("zero data retention routing", () => {
     expect(mocks.getModel).not.toHaveBeenCalled();
     expect(mocks.generateText).not.toHaveBeenCalled();
     expect(doc.answer).toBeUndefined();
+    expect(doc.warning).toContain(
+      "Query mode is not supported with zero data retention.",
+    );
+  });
+
+  it("keeps the unsupported warning when no LLM provider is enabled", async () => {
+    useCoreProvidersOnly({ openai: false, ollama: false });
+
+    const doc = makeDocument("hello");
+    await performQuery(zdrMeta([{ type: "query", prompt: "hi" }]), doc);
+
+    expect(mocks.getModel).not.toHaveBeenCalled();
     expect(doc.warning).toContain(
       "Query mode is not supported with zero data retention.",
     );

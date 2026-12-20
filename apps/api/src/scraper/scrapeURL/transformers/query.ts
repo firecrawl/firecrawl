@@ -45,27 +45,31 @@ function isZeroDataRetention(meta: Meta): boolean {
   );
 }
 
+function allowedQueryProviders(zeroDataRetention: boolean): Array<string> {
+  return queryProviders(service.llmProviders).filter(
+    provider => !zeroDataRetention || !NON_ZDR_QUERY_PROVIDERS.has(provider),
+  );
+}
+
 function buildQueryModelChain(
   purpose: QueryPurpose,
   zeroDataRetention: boolean,
 ) {
-  const providers = queryProviders(service.llmProviders);
-  if (providers.length === 0 && purpose === "query") {
+  if (
+    purpose === "query" &&
+    queryProviders(service.llmProviders).length === 0
+  ) {
     throw new LlmNotConfiguredError(
       "Query requires a configured LLM provider.",
     );
   }
-  return providers
-    .filter(
-      provider => !zeroDataRetention || !NON_ZDR_QUERY_PROVIDERS.has(provider),
-    )
-    .map(provider => ({
-      name:
-        provider === "vertex" || provider === "google"
-          ? QUERY_GEMINI_MODEL
-          : config.MODEL_NAME?.trim() || "gpt-4o-mini",
-      provider,
-    }));
+  return allowedQueryProviders(zeroDataRetention).map(provider => ({
+    name:
+      provider === "vertex" || provider === "google"
+        ? QUERY_GEMINI_MODEL
+        : config.MODEL_NAME?.trim() || "gpt-4o-mini",
+    provider,
+  }));
 }
 
 // o200k_base, which gpt-4o-mini uses; a close enough estimate for Gemini to
@@ -437,10 +441,7 @@ export async function performQuery(
     return document;
   }
 
-  if (
-    isZeroDataRetention(meta) &&
-    buildQueryModelChain("query", true).length === 0
-  ) {
+  if (isZeroDataRetention(meta) && allowedQueryProviders(true).length === 0) {
     document.warning =
       "Query mode is not supported with zero data retention." +
       (document.warning ? " " + document.warning : "");
