@@ -100,10 +100,11 @@ const O200K_TOKENIZER_MODEL = "gpt-4o";
 export function openaiProviderOptions(
   modelId: string,
   zeroDataRetention: boolean,
+  reasoningEffort: "none" | "low" = "none",
 ) {
   return {
     strictJsonSchema: true,
-    ...(modelId === OPENAI_MODEL && { reasoningEffort: "none" }),
+    ...(modelId === OPENAI_MODEL && { reasoningEffort }),
     ...(zeroDataRetention && { store: false }),
   };
 }

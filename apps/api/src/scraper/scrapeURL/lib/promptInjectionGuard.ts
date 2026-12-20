@@ -131,9 +131,10 @@ async function classifyChunk(
       schema: injectionGuardSchema,
       system: buildGuardSystemPrompt(tagName),
       prompt: `<${tagName}>\n${content}\n</${tagName}>\n\nClassify the content between the ${tagName} tags above per your instructions.`,
-      temperature: 0,
+      // The classifier needs some reasoning; sampling settings apply only without it.
+      temperature: modelId === OPENAI_MODEL ? undefined : 0,
       providerOptions: {
-        openai: openaiProviderOptions(modelId, zeroDataRetention),
+        openai: openaiProviderOptions(modelId, zeroDataRetention, "low"),
       },
       telemetry: aiTelemetry({
         isEnabled: !zeroDataRetention,
