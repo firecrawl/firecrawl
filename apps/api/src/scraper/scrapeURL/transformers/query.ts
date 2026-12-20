@@ -10,7 +10,12 @@ import { contextUsOnly } from "../../../lib/request-context";
 import { service } from "../../../service";
 import { queryProviders } from "../../../service/llm-providers";
 import { LlmNotConfiguredError } from "../error";
-import { calculateCost, modelPriceByName, OPENAI_MODEL } from "./llmExtract";
+import {
+  calculateCost,
+  modelPriceByName,
+  OPENAI_MODEL,
+  openaiProviderOptions,
+} from "./llmExtract";
 import {
   parseMarkdownToSentences,
   assembleAnswer,
@@ -35,12 +40,7 @@ function queryProviderOptions(
     // The Vertex provider falls back to the "google" key, so this covers both.
     return { google: { thinkingConfig: { thinkingLevel: "minimal" } } };
   }
-  return {
-    openai: {
-      ...(modelName === OPENAI_MODEL && { reasoningEffort: "none" }),
-      ...(zeroDataRetention && { store: false }),
-    },
-  };
+  return { openai: openaiProviderOptions(modelName, zeroDataRetention) };
 }
 
 // Only these providers may serve zero data retention requests.

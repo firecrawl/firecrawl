@@ -134,7 +134,7 @@ async function classifyChunk(
       // The classifier needs some reasoning; sampling settings apply only without it.
       temperature: modelId === OPENAI_MODEL ? undefined : 0,
       providerOptions: {
-        openai: openaiProviderOptions(modelId, zeroDataRetention, "low"),
+        openai: openaiProviderOptions(modelId, zeroDataRetention, "medium"),
       },
       telemetry: aiTelemetry({
         isEnabled: !zeroDataRetention,

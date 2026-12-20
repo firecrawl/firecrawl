@@ -698,7 +698,11 @@ describe("zero data retention routing", () => {
     expect(providersUsed()).toEqual(["openai"]);
     expect(modelIdOf(calls()[0].model)).toBe("gpt-6-luna");
     expect(calls()[0].providerOptions).toEqual({
-      openai: { reasoningEffort: "none", store: false },
+      openai: {
+        strictJsonSchema: true,
+        reasoningEffort: "none",
+        store: false,
+      },
     });
     expect(calls()[0].telemetry).toEqual({
       isEnabled: false,

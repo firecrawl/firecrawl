@@ -19051,7 +19051,8 @@ export const modelPrices = {
     supports_native_streaming: true,
     supports_reasoning: true,
   },
-  // max_input_tokens is the standard-rate tier; longer prompts cost 2x input.
+  // max_input_tokens is capped at the standard-rate tier (272k); the 2x rate
+  // above it is not modeled.
   "gpt-6-luna": {
     max_tokens: 128_000,
     max_input_tokens: 272_000,
@@ -19059,6 +19060,28 @@ export const modelPrices = {
     input_cost_per_token: 1e-7,
     output_cost_per_token: 5e-7,
     cache_read_input_token_cost: 1e-8,
+    litellm_provider: "openai",
+    mode: "chat",
+    supported_endpoints: ["/v1/chat/completions", "/v1/batch", "/v1/responses"],
+    supported_modalities: ["text", "image"],
+    supported_output_modalities: ["text"],
+    supports_function_calling: true,
+    supports_parallel_function_calling: true,
+    supports_response_schema: true,
+    supports_vision: true,
+    supports_prompt_caching: true,
+    supports_system_messages: true,
+    supports_tool_choice: true,
+    supports_native_streaming: true,
+    supports_reasoning: true,
+  },
+  "gpt-5.6-luna": {
+    max_tokens: 128_000,
+    max_input_tokens: 272_000,
+    max_output_tokens: 128_000,
+    input_cost_per_token: 2e-7,
+    output_cost_per_token: 1.2e-6,
+    cache_read_input_token_cost: 2e-8,
     litellm_provider: "openai",
     mode: "chat",
     supported_endpoints: ["/v1/chat/completions", "/v1/batch", "/v1/responses"],
