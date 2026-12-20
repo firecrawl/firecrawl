@@ -176,7 +176,8 @@ export async function waitForBatchCompletion(
   pollInterval = 2,
   timeout?: number,
 ): Promise<BatchScrapeJob> {
-  const start = Date.now();
+  const interval = Math.max(1, Number.isFinite(pollInterval) ? pollInterval : 2) * 1000;
+  const deadline = timeout != null && !Number.isNaN(timeout) ? Date.now() + timeout * 1000 : Infinity;
 
   while (true) {
     try {
@@ -208,13 +209,10 @@ export async function waitForBatchCompletion(
       // Otherwise, retry after delay - error might be transient (network issue, timeout, 5xx, etc.)
     }
 
-    const interval = Math.max(1000, pollInterval * 1000);
-    if (timeout != null) {
-      const remaining = timeout * 1000 - (Date.now() - start);
-      if (remaining <= 0) throw new JobTimeoutError(jobId, timeout, "batch");
-      await new Promise(r => setTimeout(r, Math.min(interval, remaining)));
-    } else {
-      await new Promise(r => setTimeout(r, interval));
+    const delay = Math.min(interval, deadline - Date.now());
+    if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay));
+    if (timeout != null && Date.now() >= deadline) {
+      throw new JobTimeoutError(jobId, timeout, "batch");
     }
   }
 }

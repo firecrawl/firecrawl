@@ -89,30 +89,36 @@ describe("v2 waiters page through results once the job ends", () => {
   });
 });
 
-describe("v2 waiters stop at the wait timeout", () => {
-  afterEach(() => vi.useRealTimers());
+describe.each([
+  { kind: "batch/scrape", wait: waitForBatchCompletion },
+  { kind: "crawl", wait: waitForCrawlCompletion },
+])("$kind waiter", ({ kind, wait }) => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
-  test("batch: the last poll is not followed by a full interval sleep", async () => {
+  test("stops at the deadline without another poll", async () => {
     vi.useFakeTimers();
-    const get = vi.fn(async () => running("batch/scrape"));
-    let error: unknown;
-    const job = waitForBatchCompletion({ get } as any, "job", 30, 2).catch((e) => {
-      error = e;
-    });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(error).toBeInstanceOf(JobTimeoutError);
+    const get = vi.fn(async () => running(kind));
+    const onError = vi.fn();
+    const job = wait({ get } as any, "job", 30, 2).catch(onError);
+
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(onError).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onError).toHaveBeenCalledWith(expect.any(JobTimeoutError));
+    expect(get).toHaveBeenCalledTimes(1);
     await job;
   });
 
-  test("crawl: the last poll is not followed by a full interval sleep", async () => {
+  test("keeps the poll interval when the timeout is NaN", async () => {
     vi.useFakeTimers();
-    const get = vi.fn(async () => running("crawl"));
-    let error: unknown;
-    const job = waitForCrawlCompletion({ get } as any, "job", 30, 2).catch((e) => {
-      error = e;
-    });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(error).toBeInstanceOf(JobTimeoutError);
-    await job;
+    const { http, get } = makeHttp(kind);
+    const job = wait(http, "job", 2, NaN);
+
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(get).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await job).status).toBe("completed");
   });
 });
