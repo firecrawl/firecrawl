@@ -332,7 +332,7 @@ def wait_for_batch_completion(
             return status_job
         
         # Check timeout
-        if timeout and (time.monotonic() - start_time) > timeout:
+        if timeout is not None and (time.monotonic() - start_time) >= timeout:
             raise TimeoutError(f"Batch scrape job {job_id} did not complete within {timeout} seconds")
         
         # Wait before next poll
