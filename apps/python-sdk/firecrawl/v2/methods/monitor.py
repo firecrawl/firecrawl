@@ -176,6 +176,14 @@ def list_monitor_checks(
     return [MonitorCheck(**item) for item in data or []]
 
 
+def _limit_first_page(detail: MonitorCheckDetail, config: PaginationConfig) -> None:
+    limit = config.max_results
+    if config.auto_paginate and limit is not None and len(detail.pages) > limit:
+        detail.pages = detail.pages[:limit]
+        # Following the server's next URL would skip the rest of this page.
+        detail.next = None
+
+
 def get_monitor_check(
     client: HttpClient,
     monitor_id: str,
@@ -196,6 +204,8 @@ def get_monitor_check(
     suffix = f"?{'&'.join(params)}" if params else ""
     data = _monitor_check_data_or_error(client.get(f"/v2/monitor/{monitor_id}/checks/{check_id}{suffix}"), "get monitor check")
     detail = MonitorCheckDetail(**data)
+    if pagination_config is not None:
+        _limit_first_page(detail, pagination_config)
 
     auto_paginate = pagination_config.auto_paginate if pagination_config else True
     if auto_paginate and detail.next and not (
