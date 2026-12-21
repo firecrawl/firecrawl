@@ -11,14 +11,18 @@ import { scrapePDFWithParsePDF } from "../pdfParse";
 /**
  * Minimal valid PDF: one Helvetica text line per entry of each page's `lines`.
  * ASCII only, so xref offsets can be computed from string lengths. No fixtures
- * checked into the repo.
+ * checked into the repo. The font declares WinAnsiEncoding so an ASCII
+ * apostrophe stays one: the standard encoding reads it as a curly quote.
  */
 function makePdf(pages: Array<Array<string>>): Buffer {
   const kids = pages.map((_, i) => `${4 + i * 2} 0 R`).join(" ");
   const objects: Array<[number, string]> = [
     [1, "<< /Type /Catalog /Pages 2 0 R >>"],
     [2, `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`],
-    [3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"],
+    [
+      3,
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    ],
   ];
   pages.forEach((lines, i) => {
     const pageId = 4 + i * 2;
@@ -156,6 +160,34 @@ describe("scrapePDFWithParsePDF", () => {
       "pdfParse succeeded",
       expect.objectContaining({ numPages: pages.length }),
     );
+  });
+
+  // Regression: the markdown used to be the HTML-escaped copy of the text, so
+  // a caller got "&amp;" for "&" with no HTML-to-markdown pass to undo it.
+  it("returns the text's own characters as markdown and escapes only the html", async () => {
+    const line = `Tom's "quick" notes & drafts: 3 < 4 and 5 > 2`;
+    const filePath = path.join(dir, "characters.pdf");
+    writeFileSync(filePath, makePdf([[line]]));
+
+    const { meta } = makeMeta();
+    const result = await scrapePDFWithParsePDF(meta, filePath);
+
+    expect(result.markdown).toContain(line);
+    expect(result.html).toContain(
+      "Tom&#39;s &quot;quick&quot; notes &amp; drafts: 3 &lt; 4 and 5 &gt; 2",
+    );
+  });
+
+  it("leaves text that already reads as an HTML entity alone", async () => {
+    const line = "Write &amp; to show an ampersand";
+    const filePath = path.join(dir, "literal-entity.pdf");
+    writeFileSync(filePath, makePdf([[line]]));
+
+    const { meta } = makeMeta();
+    const result = await scrapePDFWithParsePDF(meta, filePath);
+
+    expect(result.markdown).toContain(line);
+    expect(result.html).toContain("Write &amp;amp; to show an ampersand");
   });
 
   it("rethrows and logs when the file is not a PDF", async () => {
