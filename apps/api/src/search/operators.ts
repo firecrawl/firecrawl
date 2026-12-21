@@ -38,6 +38,7 @@ const emptyOperators = (): QueryOperators => ({
 function normalizeSite(value: string): string {
   const site = value
     .replace(/^[a-z]+:\/\//, "")
+    .replace(/[?#].*$/, "")
     .replace(/^\.+(?=.)/, "")
     .replace(/\/+$/, "");
   const slash = site.indexOf("/");
@@ -172,7 +173,7 @@ export function siteHostnames(sites: Array<string>): Array<string> {
   return [...hosts];
 }
 
-function matchesSite(url: URL, site: string): boolean {
+function matchesSite(url: URL, site: string, matchSitePath = true): boolean {
   const slash = site.indexOf("/");
   const host = slash === -1 ? site : site.slice(0, slash);
   const path = slash === -1 ? "" : site.slice(slash);
@@ -180,7 +181,7 @@ function matchesSite(url: URL, site: string): boolean {
   if (hostname !== host && !hostname.endsWith("." + host)) {
     return false;
   }
-  return !path || url.pathname.toLowerCase().startsWith(path);
+  return !matchSitePath || !path || url.pathname.toLowerCase().startsWith(path);
 }
 
 /** True when the URL's host is, or is under, an included domain and no excluded one. */
@@ -220,8 +221,10 @@ function inUrl(url: string, term: string): boolean {
 export function matchesQueryOperators(
   result: { url?: string | null; title?: string | null },
   plan: OperatorPlan,
+  options?: { matchSitePath?: boolean },
 ): boolean {
   const { operators, relaxed } = plan;
+  const matchSitePath = options?.matchSitePath ?? true;
   const filtersSites =
     operators.sites.length > 0 || operators.excludedSites.length > 0;
   if (!filtersSites && !relaxed) {
@@ -242,7 +245,7 @@ export function matchesQueryOperators(
   }
   if (
     operators.sites.length > 0 &&
-    !operators.sites.some(site => matchesSite(parsed, site))
+    !operators.sites.some(site => matchesSite(parsed, site, matchSitePath))
   ) {
     return false;
   }
@@ -257,5 +260,26 @@ export function matchesQueryOperators(
     !operators.excludedInurl.some(term => inUrl(url, term)) &&
     operators.intitle.every(term => title.includes(term)) &&
     !operators.excludedIntitle.some(term => title.includes(term))
+  );
+}
+
+/**
+ * Filters results against `plan`. When positive `site:host/path` constraints
+ * eliminate every result, falls back to matching those `site:` hosts without
+ * the path prefix while keeping `-site:`, `inurl:`, and `intitle:` strict.
+ */
+export function filterQueryOperatorMatches<
+  T extends { url?: string | null; title?: string | null },
+>(results: Array<T>, plan: OperatorPlan): Array<T> {
+  const kept = results.filter(result => matchesQueryOperators(result, plan));
+  if (
+    kept.length > 0 ||
+    results.length === 0 ||
+    !plan.operators.sites.some(site => site.includes("/"))
+  ) {
+    return kept;
+  }
+  return results.filter(result =>
+    matchesQueryOperators(result, plan, { matchSitePath: false }),
   );
 }
