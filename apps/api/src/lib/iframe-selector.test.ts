@@ -43,6 +43,7 @@ describe("transformIframeSelector", () => {
     ["div:has(> iframe)", `div:has(> ${DIV})`],
     ["div:is(p, iframe)", `div:is(p, ${DIV})`],
     ["div:where(iframe.a,iframe.b)", `div:where(${DIV}.a,${DIV}.b)`],
+    ["div:matches(iframe)", `div:matches(${DIV})`],
   ])(
     "rewrites iframe inside the functional pseudo-class in %s",
     (selector, expected) => {
@@ -62,6 +63,9 @@ describe("transformIframeSelector", () => {
     'div[data-name="the iframe, again"]',
     "p:contains(iframe)",
     "p:contains(an iframe)",
+    'p:contains("a) iframe b")',
+    "p:contains('a) iframe b')",
+    'p:contains( "a) iframe b" )',
   ])("leaves %s alone", selector => {
     expect(transformIframeSelector(selector)).toBe(selector);
   });
