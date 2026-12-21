@@ -23,9 +23,12 @@ describe("scrapeAlexandria generated requestId", () => {
   });
 
   test("generates a UUID when the Web Crypto global is available", async () => {
+    const randomUUID = vi.fn(() => "00000000-0000-4000-8000-000000000001");
+    vi.stubGlobal("crypto", { randomUUID });
     const { http, post } = makeHttp();
     const result = await scrapeAlexandria(http, calls);
-    expect(result.requestId).toMatch(UUID);
+    expect(randomUUID).toHaveBeenCalledOnce();
+    expect(result.requestId).toBe("00000000-0000-4000-8000-000000000001");
     expect(post.mock.calls[0][2].headers["x-request-id"]).toBe(result.requestId);
   });
 
