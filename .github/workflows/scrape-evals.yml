@@ -2,7 +2,7 @@ name: Scrape Evals
 on:
   issue_comment:
     types: [created]
-  pull_request:
+  pull_request_target:
     types: [opened]
 
 permissions: {}
@@ -13,20 +13,20 @@ jobs:
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request != null &&
        contains(github.event.comment.body, '#scrape-quality-eval')) ||
-      (github.event_name == 'pull_request' &&
+      (github.event_name == 'pull_request_target' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
        (contains(github.event.pull_request.body, '#scrape-quality-eval') ||
         contains(github.event.pull_request.title, '#scrape-quality-eval')))
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
+      id-token: write
     steps:
       - name: Create evals App token
         id: app_token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ secrets.SCRAPE_EVALS_APP_CLIENT_ID }}
-          private-key: ${{ secrets.SCRAPE_EVALS_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.SCRAPE_EVALS_APP_CLIENT_ID }}
           repositories: scrape-evals
           permission-contents: write
           permission-members: read
@@ -57,7 +57,7 @@ jobs:
           github-token: ${{ steps.app_token.outputs.token }}
           script: |
             let pr = context.payload.pull_request;
-            if (context.eventName !== 'pull_request') {
+            if (context.eventName !== 'pull_request_target') {
               const res = await fetch(
                 `${process.env.GITHUB_API_URL}/repos/${context.repo.owner}/${context.repo.repo}/pulls/${context.issue.number}`,
                 {
@@ -96,20 +96,20 @@ jobs:
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request != null &&
        contains(github.event.comment.body, '#scrape-ocr-eval')) ||
-      (github.event_name == 'pull_request' &&
+      (github.event_name == 'pull_request_target' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
        (contains(github.event.pull_request.body, '#scrape-ocr-eval') ||
         contains(github.event.pull_request.title, '#scrape-ocr-eval')))
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
+      id-token: write
     steps:
       - name: Create evals App token
         id: app_token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ secrets.SCRAPE_EVALS_APP_CLIENT_ID }}
-          private-key: ${{ secrets.SCRAPE_EVALS_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.SCRAPE_EVALS_APP_CLIENT_ID }}
           repositories: scrape-evals
           permission-contents: write
           permission-members: read
@@ -140,7 +140,7 @@ jobs:
           github-token: ${{ steps.app_token.outputs.token }}
           script: |
             let pr = context.payload.pull_request;
-            if (context.eventName !== 'pull_request') {
+            if (context.eventName !== 'pull_request_target') {
               const res = await fetch(
                 `${process.env.GITHUB_API_URL}/repos/${context.repo.owner}/${context.repo.repo}/pulls/${context.issue.number}`,
                 {
