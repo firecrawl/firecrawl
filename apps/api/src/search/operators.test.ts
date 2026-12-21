@@ -279,18 +279,34 @@ describe("filterQueryOperatorMatches", () => {
 
   it("keeps -site: path exclusions and inurl:/intitle: strict during host fallback", () => {
     const plan = planOperatorQuery(
-      "inurl:delete site:docs.example/v26/objects -site:docs.example/legacy",
+      "inurl:delete intitle:cascade site:docs.example/v26/objects -site:docs.example/legacy",
     );
     const kept = filterQueryOperatorMatches(
       [
-        { url: "https://docs.example/v21/objects/delete" },
-        { url: "https://docs.example/legacy/delete" },
-        { url: "https://docs.example/v21/objects/create" },
+        {
+          url: "https://docs.example/v21/objects/delete",
+          title: "Cascade Delete Object Record",
+        },
+        {
+          url: "https://docs.example/v21/objects/delete",
+          title: "Soft Delete Object Record",
+        },
+        {
+          url: "https://docs.example/legacy/delete",
+          title: "Cascade Delete Legacy Record",
+        },
+        {
+          url: "https://docs.example/v21/objects/create",
+          title: "Cascade Create Object Record",
+        },
       ],
       plan,
     );
-    expect(kept.map(x => x.url)).toEqual([
-      "https://docs.example/v21/objects/delete",
+    expect(kept.map(x => [x.url, x.title])).toEqual([
+      [
+        "https://docs.example/v21/objects/delete",
+        "Cascade Delete Object Record",
+      ],
     ]);
   });
 });
