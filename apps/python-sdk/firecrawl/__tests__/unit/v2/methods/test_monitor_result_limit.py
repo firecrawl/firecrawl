@@ -18,6 +18,7 @@ NEXT = "/v2/monitor/m/checks/c?skip=2"
         ({"max_results": 1}, NEXT, ["a"], None),
         ({"max_results": 1}, None, ["a"], None),
         ({"max_results": 2}, NEXT, ["a", "b"], NEXT),
+        ({"max_results": 3}, NEXT, ["a", "b"], NEXT),
         ({"auto_paginate": False, "max_results": 1}, NEXT, ["a", "b"], NEXT),
     ],
 )
