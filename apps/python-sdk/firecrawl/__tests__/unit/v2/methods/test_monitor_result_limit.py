@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
@@ -104,3 +104,7 @@ async def test_monitor_first_page_limit_fetches_continuation_when_capacity_remai
     assert [page.id for page in detail.pages] == ["a", "b", "c"]
     assert detail.next is None
     assert client.get.call_count == 2
+    assert client.get.call_args_list == [
+        call("/v2/monitor/m/checks/c"),
+        call(NEXT),
+    ]
