@@ -3,8 +3,8 @@ version: '3.8'
 services:
   html-to-markdown:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: go-html-to-md-service/Dockerfile
     container_name: html-to-markdown-service
     ports:
       - "8080:8080"
@@ -17,4 +17,3 @@ services:
       timeout: 3s
       retries: 3
       start_period: 5s
-
