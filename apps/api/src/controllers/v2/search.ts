@@ -39,6 +39,7 @@ import {
   readAgentInterop,
   readBooleanField,
   readOptionalBooleanField,
+  readSearchHighlightsOption,
 } from "./agent-interop";
 
 const IMAGE_SEARCH_US_ONLY_MESSAGE =
@@ -339,6 +340,7 @@ async function searchControllerInner(
         query: planned.query,
         limit: planned.limit,
         tbs: req.body.tbs,
+        date: req.body.date,
         filter: req.body.filter,
         lang: req.body.lang,
         country: req.body.country,
@@ -350,7 +352,7 @@ async function searchControllerInner(
         excludeDomains: req.body.excludeDomains,
         enterprise: enterpriseModes,
         scrapeOptions: req.body.scrapeOptions,
-        highlights: readOptionalBooleanField(req.body, "highlights"),
+        highlights: readSearchHighlightsOption(req.body),
         timeout: req.body.timeout,
       },
       searchContext,

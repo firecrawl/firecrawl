@@ -19,6 +19,7 @@ import {
 import type {
   Document,
   ScrapeOptions,
+  SearchDateRange,
   TeamFlags,
 } from "../controllers/v2/types";
 import {
@@ -27,7 +28,7 @@ import {
   mergeScrapedContent,
 } from "./scrape";
 import {
-  matchesQueryOperators,
+  filterQueryOperatorMatches,
   planOperatorQuery,
   siteHostnames,
 } from "./operators";
@@ -44,6 +45,7 @@ interface SearchOptions {
   query: string;
   limit: number;
   tbs?: string;
+  date?: SearchDateRange;
   filter?: string;
   lang?: string;
   country?: string;
@@ -55,7 +57,7 @@ interface SearchOptions {
   excludeDomains?: Array<string>;
   enterprise?: Array<"default" | "anon" | "zdr">;
   scrapeOptions?: ScrapeOptions;
-  highlights?: boolean;
+  highlights?: boolean | { maxCharacters?: number };
   domainTools?: boolean;
   toolDetail?: "compact" | "summary" | "full";
   inferToolQuery?: boolean;
@@ -142,6 +144,7 @@ function buildSearchRequestFallback(
     query: options.query,
     limit: options.limit,
     tbs: options.tbs,
+    date: options.date,
     filter: options.filter,
     sources: options.sources,
     categories: fallbackCategories,
@@ -309,12 +312,13 @@ export async function executeSearch(
   >(
     results: Array<T> | undefined,
   ): Array<T> | undefined => {
-    const kept = results?.filter(result =>
-      matchesQueryOperators(result, operatorPlan),
-    );
-    return kept?.length === results?.length
+    if (!results) {
+      return results;
+    }
+    const kept = filterQueryOperatorMatches(results, operatorPlan);
+    return kept.length === results.length
       ? results
-      : kept?.map((result, index) => ({ ...result, position: index + 1 }));
+      : kept.map((result, index) => ({ ...result, position: index + 1 }));
   };
   searchResponse.web = keepOperatorMatches(searchResponse.web);
   searchResponse.news = keepOperatorMatches(searchResponse.news);
@@ -598,6 +602,15 @@ export async function executeSearch(
     totalResultsCount += searchResponse.news.length;
   }
 
+  let papersCount = 0;
+  if (searchResponse.papers && searchResponse.papers.length > 0) {
+    if (searchResponse.papers.length > limit) {
+      searchResponse.papers = searchResponse.papers.slice(0, limit);
+    }
+    papersCount = searchResponse.papers.length;
+    totalResultsCount += papersCount;
+  }
+
   const nonBillableResultsCount =
     typeof searchState.nonBillableResultsCount === "number" &&
     Number.isFinite(searchState.nonBillableResultsCount) &&
@@ -606,7 +619,7 @@ export async function executeSearch(
       : 0;
   const billableResultsCount = Math.max(
     0,
-    totalResultsCount - nonBillableResultsCount,
+    totalResultsCount - papersCount - nonBillableResultsCount,
   );
   let scrapedDocuments: Array<Document> = [];
 

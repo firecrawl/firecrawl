@@ -27,6 +27,45 @@ const rawIncludeSubdomainsSchema = z.object({
   includeSubdomains: z.boolean(),
 });
 
+const rawRequestRecordSchema = z.looseObject({});
+
+// Inherited from the crawl options schema, but /map never applies them.
+const IGNORED_CRAWL_OPTIONS = [
+  "includePaths",
+  "excludePaths",
+  "regexOnFullURL",
+  "crawlEntireDomain",
+  "deduplicateSimilarURLs",
+  "delay",
+  "ignoreRobotsTxt",
+] as const;
+
+export function getIgnoredMapCrawlOptions(
+  rawBody: unknown,
+): ReadonlyArray<string> | undefined {
+  if (
+    typeof rawBody !== "object" ||
+    rawBody === null ||
+    Array.isArray(rawBody)
+  ) {
+    return undefined;
+  }
+  const parsed = rawRequestRecordSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return undefined;
+  }
+  const sent = IGNORED_CRAWL_OPTIONS.filter(
+    key => Object.hasOwn(rawBody, key) && parsed.data[key] !== undefined,
+  );
+  return sent.length > 0 ? sent : undefined;
+}
+
+export function formatIgnoredMapCrawlOptionsWarning(
+  ignoredCrawlOptions: ReadonlyArray<string>,
+): string {
+  return `These parameters only apply to /crawl and have no effect on /map, so remove them from the request: ${ignoredCrawlOptions.join(", ")}.`;
+}
+
 export async function mapController(
   req: RequestWithAuth<DefaultRequestParams, MapResponse, MapRequest>,
   res: Response<MapResponse | ResponsePayload>,
@@ -47,8 +86,18 @@ export async function mapController(
   const controllerStartTime = new Date().getTime();
 
   const originalRequest = req.rawRequestBody ?? req.body;
+  const rawRequestForIgnored =
+    req.rawRequestBody !== undefined
+      ? req.rawRequestBody
+      : !req.ctx
+        ? req.body
+        : undefined;
   const includeSubdomainsExplicit =
     rawIncludeSubdomainsSchema.safeParse(originalRequest).success;
+  const ignoredCrawlOptions = getIgnoredMapCrawlOptions(rawRequestForIgnored);
+  const ignoredCrawlOptionsWarning = ignoredCrawlOptions
+    ? formatIgnoredMapCrawlOptionsWarning(ignoredCrawlOptions)
+    : undefined;
   if (!req.ctx) {
     req.body = getV2RequestSchemas().map.parse(req.body);
   }
@@ -183,6 +232,7 @@ export async function mapController(
         limit: req.body.limit,
         timeout: req.body.timeout,
         location: req.body.location,
+        ...(ignoredCrawlOptions && { ignoredCrawlOptions }),
       },
       timeTakenMs: Date.now() - middlewareStartTime,
       state: result.state,
@@ -205,8 +255,9 @@ export async function mapController(
     linksCount: result.mapResults.length,
   });
 
-  // Check if we should warn about base domain
-  let warning: string | undefined;
+  const warnings: Array<string> = ignoredCrawlOptionsWarning
+    ? [ignoredCrawlOptionsWarning]
+    : [];
   // Only show warning if results <= 1 AND user didn't explicitly request limit=1 AND URL is not base domain
   if (
     result.mapResults.length <= 1 &&
@@ -215,7 +266,9 @@ export async function mapController(
   ) {
     const baseDomain = extractBaseDomain(req.body.url);
     if (baseDomain) {
-      warning = `Only ${result.mapResults.length} result(s) found. For broader coverage, try mapping the base domain: ${baseDomain}`;
+      warnings.push(
+        `Only ${result.mapResults.length} result(s) found. For broader coverage, try mapping the base domain: ${baseDomain}`,
+      );
     }
   }
 
@@ -223,7 +276,7 @@ export async function mapController(
     success: true as const,
     id: result.job_id,
     links: result.mapResults,
-    ...(warning && { warning }),
+    ...(warnings.length > 0 && { warning: warnings.join(" ") }),
   });
 
   return res.status(200).json(response);

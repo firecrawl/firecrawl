@@ -33,7 +33,9 @@ overrides:
   "esbuild@>=0.17.0 <0.28.1": "0.28.1"
   "svgo@>=4.0.0 <4.1.0": "4.1.0"
   # GHSA-wq5f-xc86-pv6w: fixed in 0.35.5.
-  "sharp@<0.35.5": "0.35.5"
+  # GHSA-rfgr-cjwv-66j6: sharp 0.35.6 requires semver ^7.8.6 (patched).
+  # Exact 0.35.6 pin; cannot resolve to 0.36+ or 1.x.
+  "sharp@<0.35.6": "0.35.6"
   # GHSA-ch52-4w7c-c8xp: pin the 4.x line only. Exact 4.3.0 cannot
   # resolve to 5.x.
   "http-cache-semantics@>=4.0.0 <5.0.0": "4.3.0"

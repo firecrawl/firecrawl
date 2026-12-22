@@ -81,6 +81,10 @@ def _transform_array(arr: List[Any], result_type: Type[T]) -> List[Union[T, Docu
                 "html" in item or
                 "rawHtml" in item or
                 "links" in item or
+                "linksWithText" in item or
+                "emails" in item or
+                "phoneNumbers" in item or
+                "parsed" in item or
                 "screenshot" in item or
                 "changeTracking" in item or
                 "summary" in item or
@@ -152,6 +156,23 @@ def _validate_search_request(request: SearchRequest) -> SearchRequest:
 
     if request.scrape_options is not None:
         validate_scrape_options(request.scrape_options)
+        raw_formats = request.scrape_options.formats
+        format_items = (
+            raw_formats.formats
+            if hasattr(raw_formats, "formats")
+            else raw_formats
+        )
+        if isinstance(format_items, list):
+            for fmt in format_items:
+                fmt_type = (
+                    fmt
+                    if isinstance(fmt, str)
+                    else fmt.get("type")
+                    if isinstance(fmt, dict)
+                    else getattr(fmt, "type", None)
+                )
+                if fmt_type == "network":
+                    raise ValueError("The network format is not supported for search")
 
     return request
 

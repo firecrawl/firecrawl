@@ -132,6 +132,260 @@ macro_rules! insert_meta_property {
   };
 }
 
+const MAX_METADATA_HEADINGS: usize = 500;
+const MAX_METADATA_HEADING_CHARS: usize = 1_000;
+const MAX_METADATA_ALTERNATES: usize = 500;
+const MAX_JSON_LD_ITEMS: usize = 50;
+const MAX_JSON_LD_BLOCK_BYTES: usize = 256 * 1024;
+const MAX_JSON_LD_TOTAL_BYTES: usize = 256 * 1024;
+
+const RESERVED_STRUCTURED_METADATA_KEYS: [&str; 5] =
+  ["canonicalUrl", "author", "alternates", "headings", "jsonLd"];
+
+fn has_rel_token(rel: &str, expected: &str) -> bool {
+  rel
+    .split_whitespace()
+    .any(|token| token.eq_ignore_ascii_case(expected))
+}
+
+fn extract_canonical_url(document: &NodeRef) -> Option<String> {
+  let links = document.select("link[rel][href]").ok()?;
+  for link in links {
+    let attrs = link.attributes.borrow();
+    let Some(rel) = attrs.get("rel") else {
+      continue;
+    };
+    if !has_rel_token(rel, "canonical") {
+      continue;
+    }
+    if let Some(href) = attrs.get("href").map(str::trim).filter(|s| !s.is_empty()) {
+      return Some(href.to_string());
+    }
+  }
+  None
+}
+
+fn extract_author(document: &NodeRef) -> Option<String> {
+  const AUTHOR_SELECTORS: [&str; 7] = [
+    "meta[name=\"author\" i]",
+    "meta[property=\"article:author\" i]",
+    "meta[name=\"article:author\" i]",
+    "meta[property=\"og:author\" i]",
+    "meta[name=\"og:author\" i]",
+    "meta[property=\"book:author\" i]",
+    "meta[itemprop=\"author\" i]",
+  ];
+
+  for selector in AUTHOR_SELECTORS {
+    let Ok(matches) = document.select(selector) else {
+      continue;
+    };
+    for node in matches {
+      let attrs = node.attributes.borrow();
+      if let Some(content) = attrs
+        .get("content")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      {
+        return Some(content.to_string());
+      }
+    }
+  }
+
+  None
+}
+
+fn extract_alternates(document: &NodeRef) -> Vec<Value> {
+  let mut alternates = Vec::new();
+  let Ok(links) = document.select("link[rel][href]") else {
+    return alternates;
+  };
+
+  for link in links {
+    if alternates.len() >= MAX_METADATA_ALTERNATES {
+      break;
+    }
+    let attrs = link.attributes.borrow();
+    let Some(rel) = attrs.get("rel") else {
+      continue;
+    };
+    if !has_rel_token(rel, "alternate") {
+      continue;
+    }
+    let Some(href) = attrs.get("href").map(str::trim).filter(|s| !s.is_empty()) else {
+      continue;
+    };
+
+    let mut entry = serde_json::Map::new();
+    entry.insert("href".to_string(), Value::String(href.to_string()));
+
+    if let Some(hreflang) = attrs
+      .get("hreflang")
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      entry.insert("hreflang".to_string(), Value::String(hreflang.to_string()));
+    }
+    if let Some(mime_type) = attrs.get("type").map(str::trim).filter(|s| !s.is_empty()) {
+      entry.insert("type".to_string(), Value::String(mime_type.to_string()));
+    }
+    if let Some(title) = attrs.get("title").map(str::trim).filter(|s| !s.is_empty()) {
+      entry.insert("title".to_string(), Value::String(title.to_string()));
+    }
+
+    alternates.push(Value::Object(entry));
+  }
+
+  alternates
+}
+
+fn extract_heading_text(root: &NodeRef) -> String {
+  let mut out = String::new();
+  let mut char_count = 0usize;
+  let mut pending_space = false;
+  let mut stack: Vec<NodeRef> = root.children().collect();
+  stack.reverse();
+
+  while let Some(node) = stack.pop() {
+    if char_count >= MAX_METADATA_HEADING_CHARS {
+      break;
+    }
+    if let Some(text) = node.as_text() {
+      for ch in text.borrow().chars() {
+        if ch.is_whitespace() {
+          if char_count > 0 {
+            pending_space = true;
+          }
+          continue;
+        }
+        if pending_space {
+          if char_count + 1 >= MAX_METADATA_HEADING_CHARS {
+            return out;
+          }
+          out.push(' ');
+          char_count += 1;
+          pending_space = false;
+        }
+        if char_count >= MAX_METADATA_HEADING_CHARS {
+          return out;
+        }
+        out.push(ch);
+        char_count += 1;
+      }
+      continue;
+    }
+    if let Some(el) = node.as_element() {
+      let tag = el.name.local.as_ref();
+      if tag.eq_ignore_ascii_case("script")
+        || tag.eq_ignore_ascii_case("style")
+        || tag.eq_ignore_ascii_case("noscript")
+        || tag.eq_ignore_ascii_case("template")
+      {
+        continue;
+      }
+      let children: Vec<NodeRef> = node.children().collect();
+      for child in children.into_iter().rev() {
+        stack.push(child);
+      }
+    }
+  }
+
+  out
+}
+
+fn extract_headings(document: &NodeRef) -> Vec<Value> {
+  let mut headings = Vec::new();
+  let Ok(nodes) = document.select("h1, h2, h3, h4, h5, h6") else {
+    return headings;
+  };
+
+  for heading in nodes {
+    if headings.len() >= MAX_METADATA_HEADINGS {
+      break;
+    }
+    let level: u64 = match heading.name.local.as_ref() {
+      "h1" | "H1" => 1,
+      "h2" | "H2" => 2,
+      "h3" | "H3" => 3,
+      "h4" | "H4" => 4,
+      "h5" | "H5" => 5,
+      "h6" | "H6" => 6,
+      _ => continue,
+    };
+    let text = extract_heading_text(heading.as_node());
+    if text.is_empty() {
+      continue;
+    }
+
+    let mut entry = serde_json::Map::new();
+    entry.insert("level".to_string(), Value::Number(level.into()));
+    entry.insert("text".to_string(), Value::String(text));
+    headings.push(Value::Object(entry));
+  }
+
+  headings
+}
+
+fn extract_json_ld(document: &NodeRef) -> Vec<Value> {
+  let mut results = Vec::new();
+  let mut total_bytes = 0usize;
+  let Ok(scripts) = document.select("script[type]") else {
+    return results;
+  };
+
+  for script in scripts {
+    if results.len() >= MAX_JSON_LD_ITEMS || total_bytes >= MAX_JSON_LD_TOTAL_BYTES {
+      break;
+    }
+    let is_json_ld = script
+      .attributes
+      .borrow()
+      .get("type")
+      .and_then(|t| t.split(';').next())
+      .map(str::trim)
+      .is_some_and(|t| t.eq_ignore_ascii_case("application/ld+json"));
+    if !is_json_ld {
+      continue;
+    }
+
+    let raw = script.text_contents();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_JSON_LD_BLOCK_BYTES {
+      continue;
+    }
+
+    let Ok(parsed) = serde_json::from_str::<Value>(trimmed) else {
+      continue;
+    };
+
+    let candidates: Vec<Value> = match parsed {
+      Value::Object(_) => vec![parsed],
+      Value::Array(items) => items
+        .into_iter()
+        .filter(|item| matches!(item, Value::Object(_)))
+        .collect(),
+      _ => continue,
+    };
+
+    for candidate in candidates {
+      if results.len() >= MAX_JSON_LD_ITEMS {
+        break;
+      }
+      let Ok(serialized) = serde_json::to_string(&candidate) else {
+        continue;
+      };
+      let size = serialized.len();
+      if total_bytes.saturating_add(size) > MAX_JSON_LD_TOTAL_BYTES {
+        continue;
+      }
+      total_bytes = total_bytes.saturating_add(size);
+      results.push(candidate);
+    }
+  }
+
+  results
+}
+
 /// Extract metadata from an HTML document.
 pub fn extract_metadata(
   html: &str,
@@ -246,6 +500,9 @@ pub fn extract_metadata_from_document(
       .or_else(|| attrs.get("property"))
       .or_else(|| attrs.get("itemprop"))
     {
+      if RESERVED_STRUCTURED_METADATA_KEYS.contains(&name) {
+        continue;
+      }
       if let Some(content) = attrs.get("content") {
         if let Some(v) = out.get(name) {
           match v {
@@ -306,6 +563,29 @@ pub fn extract_metadata_from_document(
     if let Some(title) = fallback_title {
       out.insert("title".to_string(), Value::String(title));
     }
+  }
+
+  if let Some(canonical_url) = extract_canonical_url(document) {
+    out.insert("canonicalUrl".to_string(), Value::String(canonical_url));
+  }
+
+  if let Some(author) = extract_author(document) {
+    out.insert("author".to_string(), Value::String(author));
+  }
+
+  let alternates = extract_alternates(document);
+  if !alternates.is_empty() {
+    out.insert("alternates".to_string(), Value::Array(alternates));
+  }
+
+  let headings = extract_headings(document);
+  if !headings.is_empty() {
+    out.insert("headings".to_string(), Value::Array(headings));
+  }
+
+  let json_ld = extract_json_ld(document);
+  if !json_ld.is_empty() {
+    out.insert("jsonLd".to_string(), Value::Array(json_ld));
   }
 
   Ok(out)
@@ -451,6 +731,77 @@ static CODE_ANCESTORS: LazyLock<Option<Selectors>> =
 
 static HEADING_ANCESTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile("h1, h2, h3, h4, h5, h6").ok());
+
+// Image galleries and lightboxes wrap content images in buttons; an alt text marks a content image.
+fn wraps_described_image(btn: &NodeRef) -> bool {
+  btn.select("img[alt]").is_ok_and(|mut imgs| {
+    imgs.any(|img| {
+      img
+        .attributes
+        .borrow()
+        .get("alt")
+        .is_some_and(|alt| !alt.trim().is_empty())
+    })
+  })
+}
+
+static PROTECTED_CONTENT_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
+  Selectors::compile("main, article, [role=\"main\" i], .entry-content, .post-body").ok()
+});
+
+static PROTECTED_PAGE_SELECTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile("main, [role=\"main\" i], .entry-content, .post-body").ok());
+
+static MATH_OR_CODE_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
+  Selectors::compile(
+    "pre, code, math, .katex, .MathJax, [class*=\"katex\" i], [class*=\"mathjax\" i], [class*=\"mjx\" i]",
+  )
+  .ok()
+});
+
+static BOILERPLATE_SECTION_PROTECTED: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile("h1, article, main, pre, table, [role=\"main\" i]").ok());
+
+static EXCLUDE_ALWAYS_CHROME_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
+  Selectors::compile(concat!(
+    "tool-tip, [role=\"alertdialog\" i], [role=\"tooltip\" i], [role=\"search\" i], ",
+    "[role=\"menu\" i], [role=\"menubar\" i], [role=\"toolbar\" i], ",
+    "#onetrust-consent-sdk, #onetrust-banner-sdk, #CybotCookiebotDialog, ",
+    "#truste-consent-track, #consent_blackbar, #osano-cm-window, ",
+    ".cky-consent-container, .cky-modal, .cky-preference-center, ",
+    "[id*=\"cookie-consent\" i], [id*=\"cookie-banner\" i], ",
+    "[id*=\"cookie-notice\" i], [id*=\"cookie-modal\" i], ",
+    "[class*=\"cookie-consent\" i], [class*=\"cookie-banner\" i], ",
+    "[class*=\"cookie-notice\" i], [class*=\"cookie-modal\" i], ",
+    "[class*=\"consent-banner\" i], [class*=\"awsccc-\"]",
+  ))
+  .ok()
+});
+
+static EXTRA_NON_MAIN_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
+  Selectors::compile(concat!(
+    "[id*=\"sidebar\" i], .popover, .s-popover, .tooltip, ",
+    "[class*=\"billboard\" i], .crayons-bb, ",
+    ".social-share, .share-buttons, .article-share, .post-share, ",
+    ".pagination, .pager, .newsletter, .subscribe-box, .signup-prompt, ",
+    "[class*=\"signedOutBanner\" i], [class*=\"copy-feedback\" i], ",
+    ".js-bottom-notice, .js-post-menu, .post-menu, .js-voting-container, ",
+    "[data-testid=\"issue-viewer-metadata-container\"], [data-testid=\"headerSignUpButton\"], ",
+    ".comment-respond, #respond, .toc, #toc, ",
+    "devsite-feedback, devsite-page-rating, .devsite-content-data, ",
+    "awsdocs-page-header-container, awsdocs-thumb-feedback",
+  ))
+  .ok()
+});
+
+static CARD_LIST_CHROME_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
+  Selectors::compile(concat!(
+    ".related-posts, .related-articles, .related-content, ",
+    ".recommended-posts, .popular-posts, #related-posts, .PopularPosts, ",
+    ".comments-area, #substack-comments, #wpdcom, article section#comments",
+  ))
+  .ok()
+});
 
 const PERMALINK_CLASSES: [&str; 9] = [
   "headerlink",
@@ -925,7 +1276,10 @@ fn classify_element_skip(
   if !in_main_content_root {
     let is_always_non_main_class = ALWAYS_NON_MAIN_CLASS_SELECTOR_LIST
       .as_ref()
-      .is_some_and(|s| s.matches(el_ref));
+      .is_some_and(|s| s.matches(el_ref))
+      || EXCLUDE_ALWAYS_CHROME_SELECTORS
+        .as_ref()
+        .is_some_and(|s| s.matches(el_ref));
     let is_structural_chrome = matches!(tag, "footer" | "nav" | "aside")
       || (tag == "header" && !(preserve_section_headers && in_content_ancestor))
       || is_chrome_attr
@@ -1068,6 +1422,783 @@ fn substantive_text_chars(
   }
 
   total
+}
+
+fn select_all(node: &NodeRef, selector: &str) -> Vec<NodeDataRef<ElementData>> {
+  node.select(selector).into_iter().flatten().collect()
+}
+
+fn has_ancestor_tag(node: &NodeRef, tag_name: &str) -> bool {
+  node
+    .ancestors()
+    .elements()
+    .any(|el| el.name.local.as_ref().eq_ignore_ascii_case(tag_name))
+}
+
+fn has_class_matching(el: &ElementData, exact: &[&str], substr: &[&str]) -> bool {
+  el.attributes.borrow().get("class").is_some_and(|cls| {
+    cls.split_whitespace().any(|tok| {
+      let lower = tok.to_ascii_lowercase();
+      exact.contains(&lower.as_str()) || substr.iter().any(|s| lower.contains(s))
+    })
+  })
+}
+
+fn lang_from_url(url: &Url) -> String {
+  let filename = url
+    .path()
+    .rsplit('/')
+    .next()
+    .unwrap_or("")
+    .to_ascii_lowercase();
+  if filename == "dockerfile" || filename.starts_with("dockerfile.") {
+    return "dockerfile".to_string();
+  }
+  let ext = filename.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+  match ext {
+    "rs" => "rust",
+    "py" => "python",
+    "ts" | "mts" | "cts" => "typescript",
+    "js" | "mjs" | "cjs" => "javascript",
+    "kt" | "kts" => "kotlin",
+    "c" | "h" => "c",
+    "cc" | "cpp" | "cxx" | "hpp" | "hh" => "cpp",
+    "cs" => "csharp",
+    "rb" => "ruby",
+    "sh" | "bash" | "zsh" => "bash",
+    "json" | "jsonc" => "json",
+    "yaml" | "yml" => "yaml",
+    "xml" | "plist" => "xml",
+    "html" | "htm" => "html",
+    "proto" => "protobuf",
+    "tf" | "hcl" => "hcl",
+    e if matches!(
+      e,
+      "tsx"
+        | "jsx"
+        | "go"
+        | "java"
+        | "swift"
+        | "php"
+        | "toml"
+        | "css"
+        | "scss"
+        | "sql"
+        | "dockerfile"
+    ) =>
+    {
+      return e.to_string();
+    }
+    _ => "",
+  }
+  .to_string()
+}
+
+fn el_lang(el: &ElementData) -> Option<String> {
+  let attrs = el.attributes.borrow();
+  let mut parts = attrs.get("class")?.split_whitespace();
+  while let Some(part) = parts.next() {
+    let lower = part.to_ascii_lowercase();
+    let candidate = if lower == "brush:" {
+      parts.next().map(|next| next.to_ascii_lowercase())
+    } else {
+      ["language-", "lang-", "brush:"]
+        .iter()
+        .find_map(|prefix| lower.strip_prefix(prefix).map(str::to_string))
+    };
+    if let Some(raw) = candidate {
+      let lang = raw.trim_matches(';');
+      if !lang.is_empty()
+        && lang
+          .chars()
+          .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+      {
+        return Some(lang.to_string());
+      }
+    }
+  }
+  None
+}
+
+fn replace_with_pre(target: &NodeRef, code_text: &str, lang: &str) -> Option<NodeRef> {
+  if code_text.trim().is_empty() {
+    return None;
+  }
+  let clean_lang: String = lang
+    .chars()
+    .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+    .collect();
+  let html = if clean_lang.is_empty() {
+    "<pre><code></code></pre>".to_string()
+  } else {
+    format!("<pre><code class=\"language-{clean_lang}\"></code></pre>")
+  };
+  let frag = parse_html().one(html.as_str()).document_node;
+  let pre = frag.select_first("pre").ok()?.as_node().clone();
+  let code = pre.select_first("code").ok()?.as_node().clone();
+  code.append(NodeRef::new_text(code_text.replace('\u{00a0}', " ")));
+  pre.detach();
+  target.insert_before(pre.clone());
+  target.detach();
+  Some(pre)
+}
+
+fn direct_child_tds(tr: &NodeRef) -> Vec<NodeDataRef<ElementData>> {
+  tr.children()
+    .filter_map(|c| c.into_element_ref())
+    .filter(|e| e.name.local.as_ref().eq_ignore_ascii_case("td"))
+    .collect()
+}
+
+fn strip_line_numbers_class(el: &ElementData) {
+  let new_class = el.attributes.borrow().get("class").and_then(|cls| {
+    let has_match = cls
+      .split_whitespace()
+      .any(|p| p.to_ascii_lowercase().contains("line-numbers"));
+    has_match.then(|| {
+      cls
+        .split_whitespace()
+        .filter(|p| !p.to_ascii_lowercase().contains("line-numbers"))
+        .collect::<Vec<_>>()
+        .join(" ")
+    })
+  });
+  if let Some(new_cls) = new_class {
+    el.attributes.borrow_mut().insert("class", new_cls);
+  }
+}
+
+fn normalize_code_blocks(document: &NodeRef, url: &Url) -> Vec<NodeRef> {
+  const GUTTER_EXACT: &[&str] = &[
+    "gutter",
+    "linenos",
+    "blob-num",
+    "hljs-ln-numbers",
+    "hljs-ln-n",
+  ];
+  const GUTTER_SUBSTR: &[&str] = &["linenum", "line-num", "line-gutter"];
+  const CODE_EXACT: &[&str] = &[
+    "code",
+    "source",
+    "blob-code",
+    "blob-code-inner",
+    "js-file-line",
+    "hljs-ln-code",
+  ];
+  const CODE_SUBSTR: &[&str] = &["linecontents", "line-content"];
+
+  let origins = select_all(document, "pre.enlighter-origin, pre.EnlighterJSRAW");
+  if !origins.is_empty() {
+    for origin in origins {
+      let mut attrs = origin.attributes.borrow_mut();
+      attrs.remove("hidden");
+      if attrs.get("style").is_some_and(has_hidden_inline_style) {
+        attrs.remove("style");
+      }
+      let lang = attrs
+        .get("data-enlighter-language")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && !matches!(s.as_str(), "generic" | "null" | "raw"));
+      if let Some(l) = lang {
+        let existing = attrs.get("class").unwrap_or("").to_string();
+        if !existing.contains("language-") {
+          attrs.insert("class", format!("{existing} language-{l}"));
+        }
+      }
+    }
+    for d in select_all(document, ".enlighter-default") {
+      d.as_node().detach();
+    }
+  }
+
+  // Strip `line-numbers` tokens from <pre> and <code> because Go's RobustCodeBlock
+  // treats any class containing "line-numbers" as a gutter and drops the block.
+  for pre in select_all(document, "pre") {
+    let node = pre.as_node();
+    for j in select_all(
+      node,
+      ".line-numbers-rows, button, svg, [role=\"button\"], [class*=\"copy-btn\" i], [class*=\"copy-button\" i], .highlight__panel",
+    ) {
+      j.as_node().detach();
+    }
+    strip_line_numbers_class(&pre);
+    for code in node.select("code").into_iter().flatten() {
+      strip_line_numbers_class(&code);
+    }
+  }
+
+  let mut viewer_pres = Vec::new();
+  for ta in select_all(
+    document,
+    "textarea#read-only-cursor-text-area, textarea[data-testid=\"read-only-cursor-text-area\"]",
+  ) {
+    if let Some(pre) = replace_with_pre(
+      ta.as_node(),
+      &ta.as_node().text_contents(),
+      &lang_from_url(url),
+    ) {
+      viewer_pres.push(pre);
+    }
+  }
+
+  for tbl in select_all(document, "table") {
+    let tbl_node = tbl.as_node();
+    if has_ancestor_tag(tbl_node, "pre")
+      || tbl_node.parent().is_none()
+      || tbl_node
+        .select("th")
+        .is_ok_and(|mut it| it.next().is_some())
+    {
+      continue;
+    }
+
+    let trs: Vec<_> = tbl_node
+      .select("tr")
+      .into_iter()
+      .flatten()
+      .filter(|tr| {
+        tr.as_node()
+          .ancestors()
+          .find(|p| {
+            p == tbl_node
+              || p
+                .as_element()
+                .is_some_and(|el| el.name.local.as_ref().eq_ignore_ascii_case("table"))
+          })
+          .as_ref()
+          == Some(tbl_node)
+      })
+      .collect();
+    if trs.is_empty() {
+      continue;
+    }
+
+    let mut lang = el_lang(&tbl)
+      .or_else(|| {
+        tbl_node
+          .parent()
+          .and_then(|p| p.into_element_ref())
+          .and_then(|p| el_lang(&p))
+      })
+      .unwrap_or_default();
+
+    if trs.len() == 1 {
+      let tds = direct_child_tds(trs[0].as_node());
+      if tds.len() == 2
+        && has_class_matching(&tds[0], GUTTER_EXACT, GUTTER_SUBSTR)
+        && (has_class_matching(&tds[1], CODE_EXACT, CODE_SUBSTR)
+          || tds[1]
+            .as_node()
+            .select("pre, .line")
+            .is_ok_and(|mut it| it.next().is_some()))
+      {
+        let code_text = if let Ok(pre_el) = tds[1].as_node().select_first("pre") {
+          if lang.is_empty() {
+            lang = el_lang(&pre_el)
+              .or_else(|| {
+                pre_el
+                  .as_node()
+                  .select_first("code")
+                  .ok()
+                  .and_then(|c| el_lang(&c))
+              })
+              .unwrap_or_default();
+          }
+          pre_el.as_node().text_contents()
+        } else {
+          let lines: Vec<String> = tds[1]
+            .as_node()
+            .select(".line")
+            .into_iter()
+            .flatten()
+            .map(|l| l.as_node().text_contents().replace('\r', ""))
+            .collect();
+          if lines.is_empty() {
+            tds[1].as_node().text_contents()
+          } else {
+            lines.join("\n")
+          }
+        };
+        if lang.is_empty() {
+          lang = lang_from_url(url);
+        }
+        replace_with_pre(tbl_node, &code_text, &lang);
+      }
+      continue;
+    }
+
+    let mut matched_rows = 0usize;
+    let mut lines = Vec::with_capacity(trs.len());
+    for tr in &trs {
+      let tds = direct_child_tds(tr.as_node());
+      if tds.len() != 2 {
+        continue;
+      }
+      let has_line_attr = tds[0].attributes.borrow().get("data-line-number").is_some();
+      if (has_line_attr || has_class_matching(&tds[0], GUTTER_EXACT, GUTTER_SUBSTR))
+        && (has_line_attr || has_class_matching(&tds[1], CODE_EXACT, CODE_SUBSTR))
+      {
+        matched_rows += 1;
+        let raw = tds[1].as_node().text_contents().replace('\r', "");
+        let line = raw.strip_prefix('\n').unwrap_or(&raw);
+        lines.push(line.strip_suffix('\n').unwrap_or(line).to_string());
+      }
+    }
+
+    if matched_rows >= 2 && matched_rows == trs.len() {
+      if lang.is_empty() {
+        lang = lang_from_url(url);
+      }
+      replace_with_pre(tbl_node, &lines.join("\n"), &lang);
+    }
+  }
+
+  viewer_pres
+}
+
+fn non_ws_len(node: &NodeRef) -> usize {
+  node
+    .descendants()
+    .text_nodes()
+    .map(|t| t.borrow().chars().filter(|c| !c.is_whitespace()).count())
+    .sum()
+}
+
+fn has_non_ws_text(node: &NodeRef) -> bool {
+  node
+    .descendants()
+    .text_nodes()
+    .any(|t| t.borrow().chars().any(|c| !c.is_whitespace()))
+}
+
+fn body_non_ws_len(document: &NodeRef) -> usize {
+  document
+    .select_first("body")
+    .ok()
+    .map_or(0, |b| non_ws_len(b.as_node()))
+}
+
+fn has_math_or_diagram_ancestor(node: &NodeRef) -> bool {
+  const SUBSTRS: &[&str] = &["katex", "mathjax", "mjx", "mermaid", "diagram", "chart"];
+  node.ancestors().elements().any(|el| {
+    let tag = el.name.local.as_ref();
+    tag.eq_ignore_ascii_case("math")
+      || tag.eq_ignore_ascii_case("mjx-container")
+      || tag.eq_ignore_ascii_case("figure")
+      || has_class_matching(&el, &[], SUBSTRS)
+  })
+}
+
+fn is_collapsible_or_tabpanel(node: &NodeRef) -> bool {
+  node.inclusive_ancestors().elements().any(|el| {
+    let tag = el.name.local.as_ref();
+    tag.eq_ignore_ascii_case("details")
+      || tag.ends_with("-tabs")
+      || tag.contains("expandable")
+      || el.attributes.borrow().get("tab-id").is_some()
+      || el
+        .attributes
+        .borrow()
+        .get("role")
+        .is_some_and(|r| r.eq_ignore_ascii_case("tabpanel"))
+      || has_class_matching(
+        &el,
+        &["tabs"],
+        &["-tabs", "tabs-", "tab-content", "tabpanel", "collapsible"],
+      )
+  })
+}
+
+fn is_sidebar_layout_class(class_str: &str) -> bool {
+  const UTILITY_PREFIXES: &[&str] = &[
+    "bg-", "text-", "border-", "ring-", "fill-", "stroke-", "shadow-", "from-", "to-", "via-",
+    "has-", "with-",
+  ];
+  class_str
+    .split_whitespace()
+    .map(str::to_ascii_lowercase)
+    .any(|lower| {
+      lower.contains("sidebar")
+        && !lower.contains(':')
+        && !UTILITY_PREFIXES.iter().any(|p| lower.starts_with(p))
+        && !lower.contains("-with-sidebar")
+        && !lower.contains("has-sidebar")
+    })
+}
+
+fn is_boilerplate_section_heading(text: &str) -> bool {
+  const HEADINGS: &[&str] = &[
+    "related posts",
+    "related articles",
+    "related guides",
+    "related courses",
+    "related tools",
+    "related questions",
+    "related topics",
+    "related reading",
+    "recommended posts",
+    "recommended articles",
+    "recommended reading",
+    "you might also like",
+    "you may also like",
+    "you might also like this video",
+    "popular posts",
+    "recent posts",
+    "featured tool",
+    "did this page help you",
+    "was this page helpful",
+    "leave a reply",
+    "leave a comment",
+    "top comments (0)",
+    "explore related questions",
+    "subscribe to our newsletter",
+    "sign up for our newsletter",
+    "share this article",
+    "share this post",
+    "recently added to this guide",
+  ];
+  let clean = normalize_whitespace_lower(text);
+  HEADINGS.contains(&clean.trim_end_matches([':', '?', '!']))
+}
+
+fn is_protected_el(el: &NodeDataRef<ElementData>, page_only: bool) -> bool {
+  has_ancestor_matching(el, &MAIN_CONTENT_ROOT_SELECTORS)
+    || matches_self_or_descendant(el, &FORCE_INCLUDE_SELECTORS)
+    || matches_self_or_descendant(
+      el,
+      if page_only {
+        &PROTECTED_PAGE_SELECTORS
+      } else {
+        &PROTECTED_CONTENT_SELECTORS
+      },
+    )
+}
+
+fn detach_where(
+  document: &NodeRef,
+  selector: &str,
+  mut keep: impl FnMut(&NodeDataRef<ElementData>) -> bool,
+) {
+  for el in select_all(document, selector) {
+    if el.as_node().parent().is_some() && !keep(&el) {
+      el.as_node().detach();
+    }
+  }
+}
+
+fn detach_compiled(
+  document: &NodeRef,
+  selectors: &LazyLock<Option<Selectors>>,
+  mut keep: impl FnMut(&NodeDataRef<ElementData>) -> bool,
+) {
+  let Some(sel) = selectors.as_ref() else {
+    return;
+  };
+  let matches: Vec<_> = document
+    .descendants()
+    .elements()
+    .filter(|el| sel.matches(el))
+    .collect();
+  for el in matches {
+    if el.as_node().parent().is_some() && !keep(&el) {
+      el.as_node().detach();
+    }
+  }
+}
+
+fn has_outside_force_include(body: &NodeRef, target: &NodeRef) -> bool {
+  FORCE_INCLUDE_SELECTORS.as_ref().is_some_and(|s| {
+    body
+      .inclusive_descendants()
+      .elements()
+      .any(|el| s.matches(&el) && !el.as_node().inclusive_ancestors().any(|a| a == *target))
+  })
+}
+
+fn external_h1(body: &NodeRef, target: &NodeRef, min_len: usize) -> (bool, Option<NodeRef>) {
+  let target_has_h1 = target
+    .select("h1")
+    .into_iter()
+    .flatten()
+    .any(|h| non_ws_len(h.as_node()) >= min_len);
+  let outside = body
+    .select("h1")
+    .into_iter()
+    .flatten()
+    .map(|h| h.as_node().clone())
+    .find(|h| {
+      !h.inclusive_ancestors().any(|a| a == *target) && (min_len..=250).contains(&non_ws_len(h))
+    });
+  (target_has_h1, outside)
+}
+
+fn replace_body_contents(body_node: &NodeRef, heading: Option<NodeRef>, content: NodeRef) {
+  // Appending an ancestor of body under body makes the tree cyclic and later traversals never end.
+  if body_node.inclusive_ancestors().any(|a| a == content) {
+    return;
+  }
+  if let Some(ref h) = heading {
+    h.detach();
+  }
+  content.detach();
+  while let Some(child) = body_node.first_child() {
+    child.detach();
+  }
+  if let Some(h) = heading {
+    body_node.append(h);
+  }
+  body_node.append(content);
+}
+
+fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
+  let Ok(body) = document.select_first("body") else {
+    return;
+  };
+  let body_node = body.as_node();
+  if MAIN_CONTENT_ROOT_SELECTORS.as_ref().is_some_and(|s| {
+    body_node
+      .inclusive_descendants()
+      .elements()
+      .any(|el| s.matches(&el))
+  }) {
+    return;
+  }
+
+  let body_len = non_ws_len(body_node);
+  if body_len == 0 {
+    return;
+  }
+
+  let mut scoped_to_main = false;
+  let main_candidate = ["main", "[role=\"main\" i]"]
+    .iter()
+    .flat_map(|sel| {
+      body_node
+        .select(sel)
+        .into_iter()
+        .flatten()
+        .filter(move |m| *sel != "main" || !has_ancestor_tag(m.as_node(), "main"))
+        .map(|m| {
+          let len = non_ws_len(m.as_node());
+          (m.as_node().clone(), len)
+        })
+    })
+    .filter(|(_, len)| *len >= 150 && (*len * 100 >= body_len * 25 || *len >= 1000))
+    .max_by_key(|(_, len)| *len);
+
+  if let Some((main_node, _)) = main_candidate {
+    if main_node != *body_node && !has_outside_force_include(body_node, &main_node) {
+      let (has_h1, outside_h1) = external_h1(body_node, &main_node, 2);
+      replace_body_contents(body_node, if has_h1 { None } else { outside_h1 }, main_node);
+      scoped_to_main = true;
+    }
+  }
+
+  let root_len = non_ws_len(body_node);
+  if root_len == 0 {
+    return;
+  }
+
+  if let Some(pre_node) = viewer_pres
+    .iter()
+    .find(|p| p.inclusive_ancestors().any(|a| a == *body_node))
+  {
+    let pre_len = non_ws_len(pre_node);
+    if pre_len >= 300
+      && pre_len * 100 >= root_len * 30
+      && !has_outside_force_include(body_node, pre_node)
+    {
+      let (_, h1_node) = external_h1(body_node, pre_node, 1);
+      replace_body_contents(body_node, h1_node, pre_node.clone());
+      return;
+    }
+  }
+
+  let top_articles: Vec<_> = body_node
+    .select("article")
+    .into_iter()
+    .flatten()
+    .filter(|a| !has_ancestor_tag(a.as_node(), "article"))
+    .collect();
+  if top_articles.len() == 1 {
+    let art_node = top_articles[0].as_node().clone();
+    let art_len = non_ws_len(&art_node);
+    let min_pct = if scoped_to_main { 25 } else { 35 };
+    let dominant = art_len >= 300
+      && (art_len * 100 >= root_len * min_pct || (scoped_to_main && art_len >= 1000));
+    if dominant && !has_outside_force_include(body_node, &art_node) {
+      let (has_h1, outside_h1) = external_h1(body_node, &art_node, 2);
+      replace_body_contents(body_node, if has_h1 { None } else { outside_h1 }, art_node);
+    }
+  }
+}
+
+fn clean_relative_time_and_boilerplate_sections(document: &NodeRef, prune_sections: bool) {
+  // Serialized Shadow DOM places <span part="root"> beside light-DOM fallback text, doubling dates.
+  for rt in select_all(document, "relative-time") {
+    let node = rt.as_node();
+    let has_direct_text = node
+      .children()
+      .any(|c| c.as_text().is_some_and(|t| !t.borrow().trim().is_empty()));
+    if has_direct_text {
+      for r in select_all(node, "span[part=\"root\"]") {
+        r.as_node().detach();
+      }
+    }
+  }
+
+  if !prune_sections {
+    return;
+  }
+  let root_len = body_non_ws_len(document);
+  if root_len < 150 {
+    return;
+  }
+
+  for el in select_all(document, "section, div") {
+    let node = el.as_node();
+    if node.parent().is_none() {
+      continue;
+    }
+    let lead_text = node
+      .children()
+      .filter_map(|c| c.into_element_ref())
+      .find(|c| has_non_ws_text(c.as_node()))
+      .map(|c| {
+        if matches!(
+          c.name.local.as_ref(),
+          "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "header"
+        ) {
+          c.as_node().text_contents()
+        } else {
+          c.as_node()
+            .select_first("h2, h3, h4, h5, h6")
+            .ok()
+            .map(|h| h.as_node().text_contents())
+            .unwrap_or_default()
+        }
+      })
+      .unwrap_or_default();
+    let trimmed = lead_text.trim();
+    if trimmed.is_empty() || trimmed.len() > 80 || !is_boilerplate_section_heading(trimmed) {
+      continue;
+    }
+    if has_ancestor_matching(&el, &MAIN_CONTENT_ROOT_SELECTORS)
+      || matches_self_or_descendant(&el, &FORCE_INCLUDE_SELECTORS)
+      || matches_self_or_descendant(&el, &BOILERPLATE_SECTION_PROTECTED)
+    {
+      continue;
+    }
+    let el_len = non_ws_len(node);
+    if el_len > 0 && el_len * 100 < root_len * 65 {
+      node.detach();
+    }
+  }
+}
+
+fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
+  detach_compiled(document, &EXCLUDE_ALWAYS_CHROME_SELECTORS, |el| {
+    has_ancestor_tag(el.as_node(), "pre") || is_protected_el(el, false)
+  });
+
+  detach_where(document, "svg", |svg| {
+    let node = svg.as_node();
+    has_ancestor_tag(node, "pre")
+      || has_math_or_diagram_ancestor(node)
+      || is_protected_el(svg, false)
+      || (!has_ancestor_tag(node, "a")
+        && !has_ancestor_tag(node, "button")
+        && svg
+          .attributes
+          .borrow()
+          .get("aria-hidden")
+          .is_none_or(|v| !v.eq_ignore_ascii_case("true"))
+        && node.select("text").is_ok_and(|mut it| it.next().is_some()))
+  });
+
+  detach_where(document, "[hidden], [style]", |el| {
+    let is_hidden = {
+      let attrs = el.attributes.borrow();
+      attrs.get("hidden").is_some() || attrs.get("style").is_some_and(has_hidden_inline_style)
+    };
+    !is_hidden
+      || has_ancestor_matching(el, &CODE_ANCESTORS)
+      || has_ancestor_tag(el.as_node(), "math")
+      || is_collapsible_or_tabpanel(el.as_node())
+      || is_protected_el(el, false)
+      || matches_self_or_descendant(el, &MATH_OR_CODE_SELECTORS)
+  });
+
+  detach_where(document, "[aria-hidden=\"true\" i]", |el| {
+    let node = el.as_node();
+    has_ancestor_matching(el, &CODE_ANCESTORS)
+      || has_ancestor_tag(node, "math")
+      || is_collapsible_or_tabpanel(node)
+      || is_protected_el(el, false)
+      || matches_self_or_descendant(el, &MATH_OR_CODE_SELECTORS)
+  });
+
+  detach_where(document, "select, input, textarea", |el| {
+    has_ancestor_tag(el.as_node(), "pre") || has_ancestor_matching(el, &MAIN_CONTENT_ROOT_SELECTORS)
+  });
+
+  detach_where(document, "button", |btn| {
+    let node = btn.as_node();
+    let btn_len = non_ws_len(node);
+    let is_heading_only_button = btn_len > 0
+      && HEADING_ANCESTORS.as_ref().is_some_and(|s| {
+        node
+          .ancestors()
+          .elements()
+          .find(|a| s.matches(a))
+          .is_some_and(|h| non_ws_len(h.as_node()) == btn_len)
+      });
+    has_ancestor_tag(node, "pre")
+      || has_ancestor_matching(btn, &MAIN_CONTENT_ROOT_SELECTORS)
+      || matches_self_or_descendant(btn, &FORCE_INCLUDE_SELECTORS)
+      || matches_self_or_descendant(btn, &HEADING_ANCESTORS)
+      || is_heading_only_button
+      || btn_len > 150
+      || wraps_described_image(node)
+  });
+
+  let body_total_len = body_non_ws_len(document);
+  detach_where(document, "form", |form| {
+    let node = form.as_node();
+    is_protected_el(form, false)
+      || node.select("h1").is_ok_and(|mut it| it.next().is_some())
+      || (body_total_len > 0 && non_ws_len(node) * 100 >= body_total_len * 35)
+  });
+
+  if !class_rules {
+    return;
+  }
+
+  let body_len = body_non_ws_len(document);
+  let over_size_guard = |node: &NodeRef| body_len >= 400 && non_ws_len(node) * 100 >= body_len * 40;
+
+  for (selectors, page_only) in [
+    (&EXTRA_NON_MAIN_SELECTORS, false),
+    (&CARD_LIST_CHROME_SELECTORS, true),
+  ] {
+    detach_compiled(document, selectors, |el| {
+      has_ancestor_tag(el.as_node(), "pre")
+        || is_protected_el(el, page_only)
+        || over_size_guard(el.as_node())
+    });
+  }
+
+  detach_where(document, "[class*=\"sidebar\" i]", |el| {
+    let is_sidebar = el
+      .attributes
+      .borrow()
+      .get("class")
+      .is_some_and(is_sidebar_layout_class);
+    !is_sidebar
+      || has_ancestor_matching(el, &CODE_ANCESTORS)
+      || is_protected_el(el, false)
+      || over_size_guard(el.as_node())
+  });
 }
 
 /// Transform and clean HTML content based on provided options.
@@ -1218,7 +2349,11 @@ fn transform_document_with(
     }
   }
 
+  let viewer_pres = normalize_code_blocks(&document, &url);
+
   if opts.only_main_content {
+    strip_chrome_and_hidden_dom(&document, class_rules);
+
     let extra_excludes: &[&str] = if class_rules {
       &[]
     } else {
@@ -1275,6 +2410,12 @@ fn transform_document_with(
     if opts.strip_permalinks_and_boilerplate {
       strip_heading_permalinks_and_boilerplate(&document)?;
     }
+
+    if class_rules && opts.include_tags.is_empty() {
+      scope_to_main_content(&document, &viewer_pres);
+    }
+
+    clean_relative_time_and_boilerplate_sections(&document, class_rules);
   }
 
   // Resolve images, including lazy-loaded ones. Many sites ship a tiny
@@ -1654,53 +2795,236 @@ pub fn extract_images(
   Ok(filtered_images)
 }
 
-/// The synchronous body of `post_process_markdown`.
-pub fn post_process_markdown_text(markdown: &str) -> String {
-  let mut link_open_count = 0usize;
-  let mut trailing_backslashes = 0usize;
-  let mut out = String::with_capacity(markdown.len());
-  let mut chars = markdown.chars().peekable();
+fn parse_fence_line(line: &str) -> Option<(u8, usize, &str)> {
+  let trimmed = line.trim_start_matches([' ', '\t']);
+  let ch = *trimmed.as_bytes().first()?;
+  if ch != b'`' && ch != b'~' {
+    return None;
+  }
+  let count = trimmed.bytes().take_while(|&b| b == ch).count();
+  (count >= 3).then(|| (ch, count, &trimmed[count..]))
+}
 
-  while let Some(ch) = chars.next() {
-    match ch {
-      '[' => {
-        link_open_count += 1;
+fn byte_run_len(bytes: &[u8], start: usize, target: u8) -> usize {
+  bytes[start..].iter().take_while(|&&b| b == target).count()
+}
+
+fn find_code_span_end(
+  bytes: &[u8],
+  start: usize,
+  failed_ticks: &mut HashSet<usize>,
+) -> Option<usize> {
+  let ticks = byte_run_len(bytes, start, b'`');
+  if failed_ticks.contains(&ticks) {
+    return None;
+  }
+  let mut j = start + ticks;
+  while j < bytes.len() {
+    if bytes[j] == b'`' {
+      let run = byte_run_len(bytes, j, b'`');
+      if run == ticks {
+        return Some(j + run);
       }
-      ']' => {
-        link_open_count = link_open_count.saturating_sub(1);
+      j += run;
+    } else {
+      j += 1;
+    }
+  }
+  failed_ticks.insert(ticks);
+  None
+}
+
+fn match_link_delimiters(input: &str) -> HashMap<usize, usize> {
+  let bytes = input.as_bytes();
+  let mut pairs = HashMap::new();
+  let mut bracket_stack = Vec::new();
+  let mut paren_stack = Vec::new();
+  let mut failed_ticks = HashSet::new();
+  let mut i = 0;
+
+  while i < bytes.len() {
+    match bytes[i] {
+      b'\\' if i + 1 < bytes.len() => {
+        i += 2;
+        continue;
       }
+      b'`' => {
+        if let Some(end) = find_code_span_end(bytes, i, &mut failed_ticks) {
+          pairs.insert(i, end);
+          i = end;
+        } else {
+          i += byte_run_len(bytes, i, b'`');
+        }
+        continue;
+      }
+      b'[' => bracket_stack.push(i),
+      b']' => {
+        if let Some(open) = bracket_stack.pop() {
+          pairs.insert(open, i);
+        }
+      }
+      b'(' => paren_stack.push(i),
+      b')' => {
+        if let Some(open) = paren_stack.pop() {
+          pairs.insert(open, i + 1);
+        }
+      }
+      b'\n' => paren_stack.clear(),
       _ => {}
     }
+    i += 1;
+  }
 
-    let inside_link_content = link_open_count > 0;
-    if inside_link_content && ch == '\r' && chars.peek() == Some(&'\n') {
+  pairs
+}
+
+fn is_noise_fragment_link(label: &str, dest: &str) -> bool {
+  if !dest.contains('#') {
+    return false;
+  }
+  let trimmed = label.trim();
+  trimmed.is_empty()
+    || matches!(
+      trimmed,
+      "#" | "¶" | "§" | "🔗" | "Permalink" | "Direct link to heading"
+    )
+    || trimmed.eq_ignore_ascii_case("skip to content")
+    || trimmed.eq_ignore_ascii_case("skip to main content")
+    || trimmed.eq_ignore_ascii_case("skip navigation")
+    || trimmed.eq_ignore_ascii_case("skip to main")
+}
+
+fn escape_link_label(label: &str, out: &mut String) {
+  if !label.contains('\n') {
+    out.push_str(label);
+    return;
+  }
+  let mut trailing_backslashes = 0usize;
+  let mut chars = label.chars().peekable();
+  while let Some(ch) = chars.next() {
+    if ch == '\r' && chars.peek() == Some(&'\n') {
       chars.next();
       if trailing_backslashes.is_multiple_of(2) {
         out.push('\\');
       }
-      out.push('\r');
-      out.push('\n');
+      out.push_str("\r\n");
       trailing_backslashes = 0;
       continue;
     }
-
-    if inside_link_content && ch == '\n' {
-      if trailing_backslashes.is_multiple_of(2) {
-        out.push('\\');
-      }
-      out.push('\n');
-    } else {
-      out.push(ch);
+    if ch == '\n' && trailing_backslashes.is_multiple_of(2) {
+      out.push('\\');
     }
-
-    if ch == '\\' {
-      trailing_backslashes += 1;
+    out.push(ch);
+    trailing_backslashes = if ch == '\\' {
+      trailing_backslashes + 1
     } else {
-      trailing_backslashes = 0;
-    }
+      0
+    };
+  }
+}
+
+fn process_prose_segment(input: &str, out: &mut String) {
+  if !input.contains(')') {
+    out.push_str(input);
+    return;
   }
 
-  remove_skip_to_content_links(&out)
+  let pairs = match_link_delimiters(input);
+  let bytes = input.as_bytes();
+  let mut plain_start = 0usize;
+  let mut i = 0usize;
+
+  let flush_plain = |out: &mut String, start: usize, end: usize| {
+    if start < end {
+      let chunk = &input[start..end];
+      if chunk.contains("](#") {
+        out.push_str(&remove_skip_to_content_links(chunk));
+      } else {
+        out.push_str(chunk);
+      }
+    }
+  };
+
+  while i < bytes.len() {
+    if bytes[i] == b'`' {
+      if let Some(&end) = pairs.get(&i) {
+        flush_plain(out, plain_start, i);
+        out.push_str(&input[i..end]);
+        i = end;
+        plain_start = i;
+        continue;
+      }
+    }
+
+    let is_img = bytes[i] == b'!' && bytes.get(i + 1) == Some(&b'[');
+    if is_img || bytes[i] == b'[' {
+      let open_b = i + usize::from(is_img);
+      if let Some(&close_b) = pairs.get(&open_b) {
+        if bytes.get(close_b + 1) == Some(&b'(') {
+          if let Some(&end_p) = pairs.get(&(close_b + 1)) {
+            flush_plain(out, plain_start, i);
+            if is_img {
+              out.push_str(&input[i..end_p]);
+            } else {
+              let label = &input[open_b + 1..close_b];
+              let dest = &input[close_b + 2..end_p - 1];
+              if !is_noise_fragment_link(label, dest) {
+                out.push('[');
+                escape_link_label(label, out);
+                out.push_str(&input[close_b..end_p]);
+              }
+            }
+            i = end_p;
+            plain_start = i;
+            continue;
+          }
+        }
+      }
+    }
+
+    i += 1;
+  }
+
+  flush_plain(out, plain_start, bytes.len());
+}
+
+/// The synchronous body of `post_process_markdown`.
+pub fn post_process_markdown_text(markdown: &str) -> String {
+  let mut out = String::with_capacity(markdown.len());
+  let mut prose_start = 0usize;
+  let mut pos = 0usize;
+  let mut active_fence: Option<(u8, usize)> = None;
+
+  for segment in markdown.split_inclusive('\n') {
+    let line_no_nl = segment.trim_end_matches(['\r', '\n']);
+    let next_pos = pos + segment.len();
+
+    if let Some((f_char, f_len)) = active_fence {
+      out.push_str(segment);
+      if let Some((c, n, rest)) = parse_fence_line(line_no_nl) {
+        if c == f_char && n >= f_len && rest.trim().is_empty() {
+          active_fence = None;
+          prose_start = next_pos;
+        }
+      }
+    } else if let Some((c, n, rest)) = parse_fence_line(line_no_nl) {
+      if !(c == b'`' && rest.contains('`')) {
+        if prose_start < pos {
+          process_prose_segment(&markdown[prose_start..pos], &mut out);
+        }
+        active_fence = Some((c, n));
+        out.push_str(segment);
+      }
+    }
+
+    pos = next_pos;
+  }
+
+  if active_fence.is_none() && prose_start < markdown.len() {
+    process_prose_segment(&markdown[prose_start..], &mut out);
+  }
+
+  out
 }
 
 fn remove_skip_to_content_links(input: &str) -> String {
@@ -1759,15 +3083,16 @@ mod tests {
     transform_with_options(html, only_main_content, preserve_section_headers, false)
   }
 
-  fn transform_with_options(
+  fn transform_with_url(
     html: &str,
+    url: &str,
     only_main_content: bool,
     preserve_section_headers: bool,
     strip_permalinks_and_boilerplate: bool,
   ) -> String {
     transform_html(TransformHtmlOptions {
       html: html.to_string(),
-      url: "https://example.com".to_string(),
+      url: url.to_string(),
       include_tags: Vec::new(),
       exclude_tags: Vec::new(),
       only_main_content,
@@ -1775,6 +3100,21 @@ mod tests {
       strip_permalinks_and_boilerplate,
     })
     .expect("transform_html should succeed")
+  }
+
+  fn transform_with_options(
+    html: &str,
+    only_main_content: bool,
+    preserve_section_headers: bool,
+    strip_permalinks_and_boilerplate: bool,
+  ) -> String {
+    transform_with_url(
+      html,
+      "https://example.com",
+      only_main_content,
+      preserve_section_headers,
+      strip_permalinks_and_boilerplate,
+    )
   }
 
   #[test]
@@ -2362,5 +3702,359 @@ mod tests {
     assert!(!included.contains("<template"));
     assert!(!included.contains("settings"));
     assert!(!included.contains("Inert template markup"));
+  }
+
+  #[test]
+  fn post_process_preserves_code_brackets_and_drops_only_fragment_noise_links() {
+    let md = concat!(
+      "[Skip to content](https://example.com/page#main)\n\n",
+      "## API [#](https://example.com/page#api)\n\n",
+      "Intro [multi\nline](https://example.com), `[a\nb]`, operator[](size_t i), ",
+      "[Permalink](https://example.com/p), [`foo`](https://example.com/foo), and ![icon](https://example.com/i.png).\n\n",
+      "```json\n{\n  \"items\": [\n    \"one\",\n    \"two\"\n  ]\n}\n```\n\n",
+      "1. Nested:\n\n    ```json\n    {\n      \"nested\": [\n        \"a\",\n        \"b\"\n      ]\n    }\n    ```\n",
+    );
+    let out = post_process_markdown_text(md);
+    assert!(!out.contains("Skip to content"));
+    assert!(!out.contains("[#]"));
+    assert!(out.contains("[multi\\\nline](https://example.com)"));
+    assert!(out.contains("operator[](size_t i)"));
+    assert!(out.contains("[Permalink](https://example.com/p)"));
+    assert!(out.contains("[`foo`](https://example.com/foo)"));
+    assert!(out.contains("![icon](https://example.com/i.png)"));
+    assert!(out.contains("```json\n{\n  \"items\": [\n    \"one\",\n    \"two\"\n  ]\n}\n```"));
+    assert!(out.contains("    ```json\n    {\n      \"nested\": [\n        \"a\",\n        \"b\"\n      ]\n    }\n    ```"));
+    assert!(!out.contains("\"one\",\\"));
+    assert!(!out.contains("\"a\",\\"));
+  }
+
+  #[test]
+  fn normalizes_code_tables_prism_enlighter_and_blob_viewer() {
+    let cases = [
+      (
+        r#"<html><body><table class="FileContents">
+          <tr><td class="FileContents-lineNum" data-line-number="1"></td><td class="FileContents-lineContents"><span>void</span> <span>Foo()</span> {</td></tr>
+          <tr><td class="FileContents-lineNum" data-line-number="2"></td><td class="FileContents-lineContents">  return;</td></tr>
+          <tr><td class="FileContents-lineNum" data-line-number="3"></td><td class="FileContents-lineContents">}</td></tr>
+        </table></body></html>"#,
+        "https://example.googlesource.com/src/foo.cc",
+        "<pre><code class=\"language-cpp\">void Foo() {\n  return;\n}</code></pre>",
+        "<table",
+      ),
+      (
+        r#"<html><body><table class="brush: js; toolbar: false;"><tr>
+          <td class="gutter"><div class="line">01</div><div class="line">02</div></td>
+          <td class="code"><div class="line">let x = 1;</div><div class="line">&nbsp;&nbsp;return x;</div></td>
+        </tr></table></body></html>"#,
+        "https://example.com/post",
+        "<pre><code class=\"language-js\">let x = 1;\n  return x;</code></pre>",
+        "<table",
+      ),
+      (
+        r#"<html><body><table>
+          <tr><td class="code-block-line-gutter">1</td><td class="code">const a = 1;</td></tr>
+          <tr><td class="code-block-line-gutter">2</td><td class="code">const b = 2;</td></tr>
+        </table></body></html>"#,
+        "https://example.com/app.ts",
+        "<pre><code class=\"language-typescript\">const a = 1;\nconst b = 2;</code></pre>",
+        "<table",
+      ),
+      (
+        r#"<html><body><pre class="has-line-numbers language-ts"><button>Copy</button><code class="line-numbers">const a = 1;</code><span class="line-numbers-rows"><span></span></span></pre></body></html>"#,
+        "https://example.com/guide",
+        "class=\"language-ts\"",
+        "line-numbers",
+      ),
+      (
+        r#"<html><body><pre class="EnlighterJSRAW" style="display: none" data-enlighter-language="python">def greet():
+    return "hi"</pre><div class="enlighter-default"><span>def greet():</span></div></body></html>"#,
+        "https://example.com/py",
+        "language-python",
+        "display: none",
+      ),
+      (
+        r#"<html><body><textarea id="read-only-cursor-text-area">FROM alpine:3.20</textarea></body></html>"#,
+        "https://github.com/org/repo/blob/main/Dockerfile",
+        "<pre><code class=\"language-dockerfile\">FROM alpine:3.20</code></pre>",
+        "<textarea",
+      ),
+    ];
+    for (html, url, expected, absent) in cases {
+      let out = transform_with_url(html, url, true, false, false);
+      assert!(out.contains(expected), "expected {expected:?} in {out:?}");
+      assert!(!out.contains(absent), "unexpected {absent:?} in {out:?}");
+    }
+
+    let data_table = "<html><body><table><tr><td>Key</td><td>Value</td></tr><tr><td>A</td><td>1</td></tr></table></body></html>";
+    assert!(transform(data_table, true).contains("<table"));
+
+    let partial = r#"<html><body><table>
+      <tr><td data-line-number="1"></td><td class="code">a();</td></tr>
+      <tr><td data-line-number="2"></td><td class="code">b();</td></tr>
+      <tr><td colspan="2">kept summary row</td></tr>
+    </table></body></html>"#;
+    let out_partial = transform(partial, true);
+    assert!(out_partial.contains("<table") && out_partial.contains("kept summary row"));
+  }
+
+  #[test]
+  fn strips_chrome_hidden_dom_controls_and_boilerplate_while_keeping_tabs_diagrams_and_math() {
+    let html = r##"<html><body>
+      <div id="onetrust-consent-sdk" role="dialog">Cookie Preferences</div>
+      <div role="SEARCH"><input type="text" value="q" /><button>Go</button></div>
+      <h2><button>FAQ Accordion Heading</button></h2>
+      <h2>Section <button>Copy</button></h2>
+      <div hidden>Hidden banner</div>
+      <div style="display: none">Inline hidden banner</div>
+      <div aria-hidden="true">Aria hidden banner</div>
+      <form><p>Subscribe</p><input type="email" /></form>
+      <div class="newsletter"><p>Weekly digest</p></div>
+      <div class="docs-sidebar"><p>Sidebar links</p></div>
+      <div class="bg-token-sidebar-surface-primary"><p>Tailwind sidebar token kept</p></div>
+      <div class="related-posts"><article><h3>Recommended Card</h3></article></div>
+      <section><h2>Related Posts</h2><a href="/other">Other</a></section>
+      <p>Primary guide text with enough words to exceed the minimum length threshold for boilerplate section pruning cleanly on pages without a main landmark.</p>
+      <details><div style="display: none"><p>Hidden flag details.</p></div></details>
+      <div role="tabpanel" hidden><p>Inactive tab panel.</p></div>
+      <div role="tabpanel" aria-hidden="true"><p>Aria-hidden tab panel.</p></div>
+      <div class="tabs" hidden><p>Class tab container.</p></div>
+      <div style="display: none"><code>hidden_code_snippet()</code></div>
+      <svg><text>Request Flow</text></svg>
+      <mjx-container><svg><path d="M0 0"></path></svg></mjx-container>
+      <a href="#top"><svg><title>icon-noise</title></svg>Top</a>
+      <pre class="EnlighterJSRAW" style="display: none" data-enlighter-language="python">def kept(): pass</pre>
+      <div class="enlighter-default"><span>dup</span></div>
+      <p>Updated <relative-time datetime="2026-01-01"><span part="root">on Jan 1, 2026</span>on Jan 1, 2026</relative-time>.</p>
+    </body></html>"##;
+    let out = transform(html, true);
+    for keep in [
+      "Primary guide text",
+      "FAQ Accordion Heading",
+      "Tailwind sidebar token kept",
+      "Hidden flag details.",
+      "Inactive tab panel.",
+      "Aria-hidden tab panel.",
+      "Class tab container.",
+      "hidden_code_snippet()",
+      "Request Flow",
+      "<mjx-container><svg>",
+      "def kept(): pass",
+    ] {
+      assert!(out.contains(keep), "expected {keep:?} in {out:?}");
+    }
+    for drop in [
+      "Cookie Preferences",
+      "Hidden banner",
+      "Inline hidden banner",
+      "Aria hidden banner",
+      "Subscribe",
+      "Weekly digest",
+      "Sidebar links",
+      "Recommended Card",
+      "Related Posts",
+      "icon-noise",
+      "<input",
+      "Go</button>",
+      "Copy</button>",
+    ] {
+      assert!(!out.contains(drop), "unexpected {drop:?} in {out:?}");
+    }
+    assert_eq!(out.matches("on Jan 1, 2026").count(), 1);
+
+    let gallery = r#"<html><body><main><div><button><img alt="Front photo" src="https://cdn.example.com/front.jpg"></button><button><img alt="" src="https://cdn.example.com/icon.svg">Close</button></div><p>Item details for this product.</p></main></body></html>"#;
+    let gallery_out = transform(gallery, true);
+    assert!(
+      gallery_out.contains("front.jpg"),
+      "expected gallery image in {gallery_out:?}"
+    );
+    assert!(
+      !gallery_out.contains("icon.svg"),
+      "unexpected icon button in {gallery_out:?}"
+    );
+
+    let form_page = "<html><body><h2>Contact</h2><form><p>Fill out your name, email, and company details to contact support.</p></form></body></html>";
+    assert!(transform(form_page, true).contains("Fill out your name"));
+  }
+
+  #[test]
+  fn scopes_to_main_dominant_article_or_code_viewer_and_respects_guards() {
+    let long_prose = "Detailed technical documentation paragraph covering request handling and structured extraction. ".repeat(5);
+    let article_page = format!(
+      "<html><body><h1></h1><h1>Guide Title</h1><div class=\"promo\">Promo chrome</div><article><p>{long_prose}</p></article></body></html>"
+    );
+    let out_art = transform(&article_page, true);
+    assert!(out_art.contains("<h1>Guide Title</h1>"));
+    assert!(out_art.contains("Detailed technical documentation"));
+    assert!(!out_art.contains("Promo chrome"));
+
+    let code = "fn item() { println!(\"hello\"); }\n".repeat(15);
+    let viewer_page = format!(
+      "<html><body><h1>main.rs</h1><div class=\"repo-chrome\">Blame History</div><textarea id=\"read-only-cursor-text-area\">{code}</textarea></body></html>"
+    );
+    let out_viewer = transform_with_url(
+      &viewer_page,
+      "https://github.com/org/repo/blob/main/src/main.rs",
+      true,
+      false,
+      false,
+    );
+    assert!(out_viewer.contains("<h1>main.rs</h1>"));
+    assert!(out_viewer.contains("language-rust"));
+    assert!(!out_viewer.contains("Blame History"));
+
+    let role_main_wins = format!(
+      "<html><body><div class=\"brand\"><h1>Site</h1></div><main><p>Small shell widget text that still crosses one hundred and fifty non whitespace characters for testing selection against role main containers.</p></main><div role=\"main\"><h1>Main Guide</h1><p>{long_prose}</p></div></body></html>"
+    );
+    let out_role_main = transform(&role_main_wins, true);
+    assert!(out_role_main.contains("<h1>Main Guide</h1>"));
+    assert!(!out_role_main.contains("Site"));
+
+    let forced_outside = format!(
+      "<html><body id=\"main\"><main><p>{long_prose}</p></main><div><p>Force included sibling</p></div></body></html>"
+    );
+    assert!(transform(&forced_outside, true).contains("Force included sibling"));
+
+    let role_main_on_html = format!(
+      "<html role=\"main\"><head><title>T</title></head><body><div><p>{long_prose}</p></div></body></html>"
+    );
+    assert!(transform(&role_main_on_html, true).contains("Detailed technical documentation"));
+
+    let cookie_heavy = format!(
+      "<html><body><div id=\"onetrust-consent-sdk\"><p>{}</p></div><main><p>{long_prose}</p></main></body></html>",
+      "Cookie consent preference details for third party vendors. ".repeat(60),
+    );
+    let res = checked(&cookie_heavy, false);
+    assert!(!res.main_content_misfired);
+    assert!(!res.html.contains("Cookie consent preference"));
+  }
+
+  #[test]
+  fn extract_metadata_extracts_canonical_author_alternates_headings_and_json_ld() {
+    let html = r#"
+      <html lang="en">
+        <head>
+          <title>Article Title</title>
+          <link rel="canonical" href="/articles/rust-guide">
+          <link rel="alternate" href="/fr/articles/rust-guide" hreflang="fr" title="French">
+          <link rel="alternate" href="/rss.xml" type="application/rss+xml" title="RSS Feed">
+          <link rel="alternate" href="">
+          <meta property="article:author" content="Ada Lovelace">
+          <script type="application/ld+json">
+            {"@context":"https://schema.org","@type":"Article","headline":"Rust Guide"}
+          </script>
+          <script type="application/ld+json; charset=utf-8">
+            [{"@type":"BreadcrumbList","itemListElement":[]}, "ignored-primitive", {"@type":"Organization","name":"Firecrawl"}]
+          </script>
+          <script type="application/ld+json">
+            { malformed json that should be ignored
+          </script>
+        </head>
+        <body>
+          <header><h1>  Main   Title  </h1></header>
+          <main>
+            <h2>Section <span>One</span><script>ignore()</script></h2>
+            <h3>   </h3>
+            <h4>Sub <em>heading</em></h4>
+          </main>
+          <footer><h6>Footer Note</h6></footer>
+        </body>
+      </html>
+    "#;
+
+    let meta = extract_metadata(html).expect("extract_metadata succeeds");
+    assert_eq!(
+      meta.get("canonicalUrl"),
+      Some(&Value::String("/articles/rust-guide".to_string()))
+    );
+    assert_eq!(
+      meta.get("author"),
+      Some(&Value::String("Ada Lovelace".to_string()))
+    );
+
+    let alternates = meta
+      .get("alternates")
+      .and_then(Value::as_array)
+      .expect("alternates array");
+    assert_eq!(alternates.len(), 2);
+    assert_eq!(
+      alternates[0],
+      serde_json::json!({
+        "href": "/fr/articles/rust-guide",
+        "hreflang": "fr",
+        "title": "French"
+      })
+    );
+    assert_eq!(
+      alternates[1],
+      serde_json::json!({
+        "href": "/rss.xml",
+        "type": "application/rss+xml",
+        "title": "RSS Feed"
+      })
+    );
+
+    let headings = meta
+      .get("headings")
+      .and_then(Value::as_array)
+      .expect("headings array");
+    assert_eq!(
+      headings,
+      &vec![
+        serde_json::json!({ "level": 1, "text": "Main Title" }),
+        serde_json::json!({ "level": 2, "text": "Section One" }),
+        serde_json::json!({ "level": 4, "text": "Sub heading" }),
+        serde_json::json!({ "level": 6, "text": "Footer Note" }),
+      ]
+    );
+
+    let json_ld = meta
+      .get("jsonLd")
+      .and_then(Value::as_array)
+      .expect("jsonLd array");
+    assert_eq!(json_ld.len(), 3);
+    assert_eq!(json_ld[0]["@type"], "Article");
+    assert_eq!(json_ld[1]["@type"], "BreadcrumbList");
+    assert_eq!(json_ld[2]["@type"], "Organization");
+  }
+
+  #[test]
+  fn extract_metadata_caps_headings_and_json_ld_and_omits_empty() {
+    let empty =
+      extract_metadata("<html><head><title>Plain</title></head><body><p>Hello</p></body></html>")
+        .expect("extract_metadata succeeds");
+    assert!(!empty.contains_key("canonicalUrl"));
+    assert!(!empty.contains_key("author"));
+    assert!(!empty.contains_key("alternates"));
+    assert!(!empty.contains_key("headings"));
+    assert!(!empty.contains_key("jsonLd"));
+
+    let long_heading = "é".repeat(1500);
+    let mut many_headings = format!("<h1>{long_heading}</h1>");
+    for i in 0..520 {
+      many_headings.push_str(&format!("<h2>Heading {i}</h2>"));
+    }
+    let capped = extract_metadata(&format!("<html><body>{many_headings}</body></html>"))
+      .expect("extract_metadata succeeds");
+    let headings = capped
+      .get("headings")
+      .and_then(Value::as_array)
+      .expect("headings array");
+    assert_eq!(headings.len(), 500);
+    assert_eq!(
+      headings[0]["text"].as_str().expect("text").chars().count(),
+      1000
+    );
+
+    let huge_payload = "x".repeat(300 * 1024);
+    let huge_ld = format!(
+      r#"<html><head><script type="application/ld+json">{{"big":"{huge_payload}"}}</script><script type="application/ld+json">{{"@type":"WebPage"}}</script></head></html>"#
+    );
+    let ld_meta = extract_metadata(&huge_ld).expect("extract_metadata succeeds");
+    let json_ld = ld_meta
+      .get("jsonLd")
+      .and_then(Value::as_array)
+      .expect("jsonLd array");
+    assert_eq!(json_ld.len(), 1);
+    assert_eq!(json_ld[0]["@type"], "WebPage");
   }
 }

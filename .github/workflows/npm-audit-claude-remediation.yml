@@ -90,7 +90,7 @@ jobs:
       - name: Run Claude remediation
         id: claude
         if: ${{ steps.scan.outputs.has_uncovered == 'true' }}
-        uses: anthropics/claude-code-action@2cc1ac1331eac7a6a96d716dd204dd2888d0fcd2 # v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           anthropic_api_key: ${{ secrets.NPM_AUDIT_CLAUDE_ANTHROPIC_API_KEY }}
           additional_permissions: |

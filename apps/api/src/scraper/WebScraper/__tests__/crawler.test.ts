@@ -37,6 +37,7 @@ describe("WebCrawler", () => {
     mockRobotsParser.mockReturnValue({
       isAllowed: vi.fn().mockReturnValue(true),
       isDisallowed: vi.fn().mockReturnValue(false),
+      isExplicitlyDisallowed: vi.fn().mockReturnValue(false),
       getMatchingLineNumber: vi.fn().mockReturnValue(0),
       getCrawlDelay: vi.fn().mockReturnValue(0),
       getSitemaps: vi.fn().mockReturnValue([]),

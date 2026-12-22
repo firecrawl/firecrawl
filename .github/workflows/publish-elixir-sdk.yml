@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Elixir
-        uses: erlef/setup-beam@ee09b1e59bb240681c382eb1f0abc6a04af72764 # v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: '1.17'
           otp-version: '27'
@@ -73,7 +73,7 @@ jobs:
       - name: Create regen App token
         id: app_token
         if: steps.app_creds.outputs.available == 'true'
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.ELIXIR_REGEN_APP_CLIENT_ID }}
           private-key: ${{ secrets.ELIXIR_REGEN_APP_PRIVATE_KEY }}
@@ -219,7 +219,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Elixir
-        uses: erlef/setup-beam@ee09b1e59bb240681c382eb1f0abc6a04af72764 # v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: '1.17'
           otp-version: '27'

@@ -79,6 +79,7 @@ export interface MapFinishedOptions {
     country?: string;
     languages?: Array<string>;
   };
+  ignoredCrawlOptions?: ReadonlyArray<string>;
 }
 
 /** Context shared across scrape-stage hooks for one scrape execution. */
@@ -114,9 +115,18 @@ export interface ScrapePlan {
  */
 export interface HtmlCleaning {
   url: string;
+  /** Input-only raw HTML fetched for the document; mutating this field has no effect. */
+  readonly rawHtml?: string;
   includeTags: Array<string>;
   excludeTags: Array<string>;
   onlyMainContent: boolean;
+  /**
+   * Optional pre-cleaned HTML produced by a hook handler. When set, the
+   * pipeline uses this HTML directly instead of running the default HTML
+   * transformer (bypassing default tag filtering, `includeFrames` filtering,
+   * and relative URL resolution).
+   */
+  html?: string;
 }
 
 /** Ordered list of candidate scrape engines to attempt. */
