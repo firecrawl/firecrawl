@@ -10,7 +10,10 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-const maxColspan = 1000
+const (
+	maxColspan = 1000
+	maxRowspan = 65534
+)
 
 type tableGrid struct {
 	rows           [][]*goquery.Selection
@@ -25,7 +28,7 @@ func expandTableSpans(doc *goquery.Selection) {
 	budget := expansionBudget{nodes: 1 << 16, bytes: 4 << 20}
 	tables := doc.Find("td[colspan], th[colspan], td[rowspan], th[rowspan]").Closest("table")
 	for _, table := range tables.EachIter() {
-		if table.Find("table").Length() != 0 || table.ParentsFiltered("pre, code").Length() != 0 {
+		if table.ParentsFiltered("table, pre, code").Length() != 0 || table.Find("table").Length() != 0 {
 			continue
 		}
 		remaining := budget
@@ -36,12 +39,9 @@ func expandTableSpans(doc *goquery.Selection) {
 	}
 }
 
-func span(cell *goquery.Selection, name string) int {
+func span(cell *goquery.Selection, name string, limit int) (int, bool) {
 	n, err := strconv.ParseUint(strings.TrimSpace(cell.AttrOr(name, "1")), 10, 16)
-	if err != nil {
-		return 1
-	}
-	return int(n)
+	return int(n), err == nil && int(n) <= limit
 }
 
 func (b *expansionBudget) reserve(cell *goquery.Selection, copies int) bool {
@@ -102,13 +102,16 @@ func layoutTable(table *goquery.Selection, budget *expansionBudget) *tableGrid {
 				for x < len(grid.rows[y]) && grid.rows[y][x] != nil {
 					x++
 				}
-				w := max(1, span(cell, "colspan"))
-				h := span(cell, "rowspan")
+				w, validWidth := span(cell, "colspan", maxColspan)
+				h, validHeight := span(cell, "rowspan", maxRowspan)
+				if !validWidth || w == 0 || !validHeight {
+					return nil
+				}
 				if h == 0 || h > rows.Length()-i {
 					h = rows.Length() - i
 				}
 				grid.width = max(grid.width, x+w)
-				if w > maxColspan || !budget.reserve(cell, w*h) || grid.width > budget.nodes/height {
+				if !budget.reserve(cell, w*h) || grid.width > budget.nodes/height {
 					return nil
 				}
 				if !grid.place(cell, x, y, w, h) {
@@ -152,14 +155,15 @@ func appendContents(dst *html.Node, cell *goquery.Selection) {
 }
 
 func (grid *tableGrid) replace(table *goquery.Selection) {
-	for _, code := range table.Find("pre, code").Not("pre code, code code").EachIter() {
+	groups := table.ChildrenFiltered("thead, tbody, tfoot, tr")
+	for _, code := range groups.Find("pre, code").Not("pre code, code code").EachIter() {
 		for node := range code.Get(0).Descendants() {
 			if node.Type == html.TextNode {
 				node.Data = strings.ReplaceAll(node.Data, "|", `\|`)
 			}
 		}
 	}
-	table.Empty()
+	groups.Remove()
 	if grid.headers > 0 {
 		header := element(element(table.Get(0), atom.Thead), atom.Tr)
 		for x := range grid.width {
