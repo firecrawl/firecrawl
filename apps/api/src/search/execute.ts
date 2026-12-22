@@ -28,7 +28,7 @@ import {
   mergeScrapedContent,
 } from "./scrape";
 import {
-  matchesQueryOperators,
+  filterQueryOperatorMatches,
   planOperatorQuery,
   siteHostnames,
 } from "./operators";
@@ -312,12 +312,13 @@ export async function executeSearch(
   >(
     results: Array<T> | undefined,
   ): Array<T> | undefined => {
-    const kept = results?.filter(result =>
-      matchesQueryOperators(result, operatorPlan),
-    );
-    return kept?.length === results?.length
+    if (!results) {
+      return results;
+    }
+    const kept = filterQueryOperatorMatches(results, operatorPlan);
+    return kept.length === results.length
       ? results
-      : kept?.map((result, index) => ({ ...result, position: index + 1 }));
+      : kept.map((result, index) => ({ ...result, position: index + 1 }));
   };
   searchResponse.web = keepOperatorMatches(searchResponse.web);
   searchResponse.news = keepOperatorMatches(searchResponse.news);

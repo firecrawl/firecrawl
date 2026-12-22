@@ -42,11 +42,14 @@ export async function scrapePDFWithParsePDF(
       return runPdfParseIsolated(bytes, { max }, meta.abort?.scrapeTimeout());
     });
     const durationMs = Date.now() - startedAt;
-    const escaped = escapeHtml(result.text);
+    // pdf-parse returns plain text. Escape only the HTML copy: the markdown
+    // is returned to the caller as it is, and no HTML-to-markdown pass runs
+    // on it that would decode the entities.
+    const markdown = result.text;
 
     const logFields: LogMeta = {
       durationMs,
-      markdownLength: escaped.length,
+      markdownLength: markdown.length,
       numPages: result.numpages,
     };
     if (result.numpages > max) {
@@ -55,8 +58,8 @@ export async function scrapePDFWithParsePDF(
     meta.logger.info("pdfParse succeeded", logFields);
 
     return {
-      markdown: escaped,
-      html: escaped,
+      markdown,
+      html: escapeHtml(markdown),
       pagesProcessed: Math.min(result.numpages, max),
       pageCount: result.numpages,
     };

@@ -222,6 +222,40 @@ describe("executeSearch query operators", () => {
     );
   });
 
+  it("falls back to host-only matching when site:host/path eliminates all web results", async () => {
+    mocks.search.mockResolvedValue({
+      web: [
+        web(
+          "https://developer.veevavault.com/vault-api/api-reference/21.2/vault-objects/cascade-delete-object-record",
+          "Cascade Delete Object Record",
+        ),
+        web(
+          "https://other.example/vault-api/api-reference/26.1/vault-objects/cascade-delete-object-record",
+          "Off-host copy",
+        ),
+      ],
+    });
+
+    const result = await executeSearch(
+      {
+        ...options([]),
+        query:
+          "site:developer.veevavault.com/vault-api/api-reference/26.1/vault-objects/cascade-delete-object-record POST",
+      },
+      context,
+      logger,
+    );
+
+    expect(result.response.web?.map(x => [x.position, x.url])).toEqual([
+      [
+        1,
+        "https://developer.veevavault.com/vault-api/api-reference/21.2/vault-objects/cascade-delete-object-record",
+      ],
+    ]);
+    expect(result.totalResultsCount).toBe(1);
+    expect(result.billableResultsCount).toBe(1);
+  });
+
   it("forwards a custom date range tbs to the web provider unchanged", async () => {
     mocks.search.mockResolvedValue({ web: [] });
     const tbs = "cdr:1,cd_min:1/1/2024,cd_max:1/31/2024";

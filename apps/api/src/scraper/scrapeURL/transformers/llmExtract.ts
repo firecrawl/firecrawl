@@ -53,6 +53,10 @@ import {
   prepareOptionalScalarAbstentionSchema,
   stripSyntheticOptionalScalarNulls,
 } from "./optionalScalarAbstention";
+import {
+  JSON_GROUNDING_SYSTEM_PROMPT,
+  jsonGroundingPromptEnabled,
+} from "./jsonGroundingPrompt";
 
 export type ModelPriceEntry = {
   litellm_provider: string;
@@ -1282,11 +1286,11 @@ const SHADOW_ABSTENTION_FEATURE = "optional_abstention_shadow";
 const shadowSilentLogger = createLogger({ silent: true });
 
 function buildAbstentionJsonOptions(
-  jsonFormat: JsonFormatWithOptions,
+  jsonOptions: GenerateCompletionsOptions["options"],
   wireSchema: JsonObject,
 ): GenerateCompletionsOptions["options"] {
   return {
-    ...jsonFormat,
+    ...jsonOptions,
     schema: wireSchema,
   };
 }
@@ -1371,10 +1375,19 @@ export async function performLLMExtract(
       feature: "JSON format",
     });
 
+    // A feature that runs its own prompt through the json format keeps it as is.
+    const groundingPrompt =
+      meta.internalOptions.llmTelemetry === undefined &&
+      jsonGroundingPromptEnabled(meta.internalOptions.teamId);
+    const groundingPromptLabel = groundingPrompt ? "on" : "off";
+    const jsonOptions: GenerateCompletionsOptions["options"] = groundingPrompt
+      ? { ...jsonFormat, systemPrompt: JSON_GROUNDING_SYSTEM_PROMPT }
+      : jsonFormat;
+
     const effectiveOptions: GenerateCompletionsOptions["options"] =
       enforceAbstention
-        ? buildAbstentionJsonOptions(jsonFormat, preparedAbstention.wireSchema)
-        : jsonFormat;
+        ? buildAbstentionJsonOptions(jsonOptions, preparedAbstention.wireSchema)
+        : jsonOptions;
 
     const generationOptions: GenerateCompletionsOptions = {
       logger: meta.logger.child({
@@ -1396,7 +1409,10 @@ export async function performLLMExtract(
         teamId: meta.internalOptions.teamId,
         functionId: llmFunctionId,
         scrapeId: meta.id,
-        telemetry: meta.internalOptions.llmTelemetry?.metadata,
+        telemetry: {
+          ...meta.internalOptions.llmTelemetry?.metadata,
+          jsonGroundingPrompt: groundingPromptLabel,
+        },
       },
       zeroDataRetention: meta.internalOptions.zeroDataRetention,
       teamFlags,
@@ -1451,7 +1467,7 @@ export async function performLLMExtract(
         const shadowGenerationOptions: GenerateCompletionsOptions = {
           logger: shadowSilentLogger,
           options: buildAbstentionJsonOptions(
-            jsonFormat,
+            jsonOptions,
             preparedAbstention.wireSchema,
           ),
           markdown: document.markdown,
@@ -1470,6 +1486,7 @@ export async function performLLMExtract(
             functionId: SHADOW_ABSTENTION_FUNCTION_ID,
             telemetry: {
               feature: SHADOW_ABSTENTION_FEATURE,
+              jsonGroundingPrompt: groundingPromptLabel,
             },
           },
           zeroDataRetention: false,

@@ -16,6 +16,7 @@ import {
   assembleAnswer,
 } from "../../../lib/highlight-spans";
 import { aiTelemetry } from "../../../lib/ai-telemetry";
+import { isZeroDataRetentionActive } from "../../../lib/otel-tracer";
 
 const PROMPT_TAGS = /(<\/?)(query|page|lines)([\s>])/gi;
 function escapePromptTags(text: string): string {
@@ -33,14 +34,36 @@ const QUERY_PROVIDER_OPTIONS = {
   },
 };
 
-function buildQueryModelChain(purpose: QueryPurpose) {
-  const providers = queryProviders(service.llmProviders);
-  if (providers.length === 0 && purpose === "query") {
+// Only these providers may serve zero data retention requests.
+const ZDR_QUERY_PROVIDERS = new Set(["openai", "ollama"]);
+
+function isZeroDataRetention(meta: Meta): boolean {
+  return (
+    meta.internalOptions.zeroDataRetention === true ||
+    meta.ctx?.zeroDataRetention === true ||
+    isZeroDataRetentionActive()
+  );
+}
+
+function allowedQueryProviders(zeroDataRetention: boolean): Array<string> {
+  return queryProviders(service.llmProviders).filter(
+    provider => !zeroDataRetention || ZDR_QUERY_PROVIDERS.has(provider),
+  );
+}
+
+function buildQueryModelChain(
+  purpose: QueryPurpose,
+  zeroDataRetention: boolean,
+) {
+  if (
+    purpose === "query" &&
+    queryProviders(service.llmProviders).length === 0
+  ) {
     throw new LlmNotConfiguredError(
       "Query requires a configured LLM provider.",
     );
   }
-  return providers.map(provider => ({
+  return allowedQueryProviders(zeroDataRetention).map(provider => ({
     name:
       provider === "vertex" || provider === "google"
         ? QUERY_GEMINI_MODEL
@@ -211,7 +234,8 @@ ${escapePromptTags(indexedLines)}
     return cached;
   };
 
-  const modelChain = buildQueryModelChain(purpose);
+  const zeroDataRetention = isZeroDataRetention(meta);
+  const modelChain = buildQueryModelChain(purpose, zeroDataRetention);
 
   for (const { name, provider } of modelChain) {
     meta.abort.throwIfAborted();
@@ -227,7 +251,7 @@ ${escapePromptTags(indexedLines)}
         abortSignal: meta.abort.asSignal(),
         providerOptions: QUERY_PROVIDER_OPTIONS,
         telemetry: aiTelemetry({
-          isEnabled: true,
+          isEnabled: !zeroDataRetention,
           functionId:
             purpose === "highlights"
               ? "performQuery/highlights"
@@ -338,7 +362,8 @@ ${escapePromptTags(fitted.text)}
     return cached;
   };
 
-  const modelChain = buildQueryModelChain("query");
+  const zeroDataRetention = isZeroDataRetention(meta);
+  const modelChain = buildQueryModelChain("query", zeroDataRetention);
 
   for (const { name, provider } of modelChain) {
     meta.abort.throwIfAborted();
@@ -354,7 +379,7 @@ ${escapePromptTags(fitted.text)}
         abortSignal: meta.abort.asSignal(),
         providerOptions: QUERY_PROVIDER_OPTIONS,
         telemetry: aiTelemetry({
-          isEnabled: true,
+          isEnabled: !zeroDataRetention,
           functionId: "performQuery/freeform",
           metadata: {
             scrapeId: meta.id,
@@ -416,7 +441,7 @@ export async function performQuery(
     return document;
   }
 
-  if (meta.internalOptions.zeroDataRetention) {
+  if (isZeroDataRetention(meta) && allowedQueryProviders(true).length === 0) {
     document.warning =
       "Query mode is not supported with zero data retention." +
       (document.warning ? " " + document.warning : "");
