@@ -9,8 +9,11 @@ import {
   SdkError,
 } from "../types";
 import { HttpClient } from "../utils/httpClient";
-import { ensureValidScrapeOptions } from "../utils/validation";
-import { fetchAllPages } from "../utils/pagination";
+import {
+  ensureNoUnreadWaitLimit,
+  ensureValidScrapeOptions,
+} from "../utils/validation";
+import { fetchAllPages, followPages } from "../utils/pagination";
 import {
   normalizeAxiosError,
   throwForBadResponse,
@@ -177,10 +180,14 @@ export async function waitForBatchCompletion(
 
   while (true) {
     try {
-      const status = await getBatchScrapeStatus(http, jobId);
+      const status = await getBatchScrapeStatus(http, jobId, {
+        autoPaginate: false,
+      });
 
       if (["completed", "failed", "cancelled"].includes(status.status)) {
-        return status;
+        if (!status.next) return status;
+        const { docs, next } = await followPages(http, status.next, status.data);
+        return { ...status, next, data: docs };
       }
     } catch (err: any) {
       // Don't retry on permanent errors (4xx) - re-throw immediately with jobId context
@@ -214,6 +221,7 @@ export async function batchScrape(
   urls: string[],
   opts: BatchScrapeOptions & { pollInterval?: number; timeout?: number } = {},
 ): Promise<BatchScrapeJob> {
+  ensureNoUnreadWaitLimit(opts, "batchScrape");
   const start = await startBatchScrape(http, urls, opts);
   return waitForBatchCompletion(
     http,

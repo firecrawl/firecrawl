@@ -1,10 +1,13 @@
 export { hasFormatOfType, includesFormat } from "../lib/format-utils";
 export {
+  contextAllowedVendors,
+  contextUsOnly,
   crawlContext,
   jobContext,
   requestContext,
   storedZeroDataRetention,
 } from "../lib/request-context";
+export { VENDORS, type Vendor } from "../lib/vendor-registry";
 export { normalizeUrl, normalizeUrlOnlyHostname } from "../lib/canonical-url";
 export { isValidUuid } from "../lib/owner-id";
 export { parseApi } from "../lib/parseApi";

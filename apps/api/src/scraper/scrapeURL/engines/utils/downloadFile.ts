@@ -182,13 +182,20 @@ function mapUndiciError(
   }
 }
 
+export function fileSizeLimitReason(maxSize: number): string {
+  const mib = maxSize / (1024 * 1024);
+  return `File exceeds size limit of ${Number.isInteger(mib) ? mib : mib.toFixed(1)} MiB`;
+}
+
 function createSizeLimiter(maxSize: number) {
   let bytesRead = 0;
   return new NodeTransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       bytesRead += chunk.byteLength;
       if (bytesRead > maxSize) {
-        controller.error(new UnsupportedFileError("File exceeds size limit"));
+        controller.error(
+          new UnsupportedFileError(fileSizeLimitReason(maxSize)),
+        );
         return;
       }
       controller.enqueue(chunk);
@@ -203,7 +210,7 @@ function checkContentLength(response: UndiciResponse, maxSize: number) {
   }
   const declared = Number(header);
   if (Number.isFinite(declared) && declared > maxSize) {
-    throw new UnsupportedFileError("File exceeds size limit");
+    throw new UnsupportedFileError(fileSizeLimitReason(maxSize));
   }
 }
 
@@ -251,7 +258,7 @@ export async function fetchFileToBuffer(
       bytesRead += chunk.byteLength;
       if (bytesRead > maxSize) {
         await reader.cancel().catch(() => {});
-        throw new UnsupportedFileError("File exceeds size limit");
+        throw new UnsupportedFileError(fileSizeLimitReason(maxSize));
       }
       chunks.push(chunk);
     }

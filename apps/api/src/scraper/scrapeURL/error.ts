@@ -20,6 +20,31 @@ export class EngineError extends Error {
   }
 }
 
+export class LlmNotConfiguredError extends TransportableError {
+  static readonly codes: ReadonlyArray<ErrorCode> = ["LLM_NOT_CONFIGURED"];
+
+  constructor(message: string) {
+    super("LLM_NOT_CONFIGURED", message);
+  }
+
+  get httpStatus(): number {
+    return 400;
+  }
+
+  get propagateFromExtraction(): boolean {
+    return true;
+  }
+
+  static deserialize(
+    _: ErrorCode,
+    data: ReturnType<typeof this.prototype.serialize>,
+  ) {
+    const error = new LlmNotConfiguredError(data.message);
+    error.stack = data.stack;
+    return error;
+  }
+}
+
 /** A route the team's US-only restriction rules out, because no US-based vendor serves it. */
 export class UsOnlyUnavailableError extends TransportableError {
   static readonly codes: ReadonlyArray<ErrorCode> = ["US_ONLY_UNAVAILABLE"];
@@ -45,6 +70,42 @@ export class UsOnlyUnavailableError extends TransportableError {
     data: ReturnType<typeof this.prototype.serialize>,
   ) {
     const x = new UsOnlyUnavailableError(data.message);
+    x.stack = data.stack;
+    return x;
+  }
+}
+
+/** A search whose enterprise modes no enabled search provider declares support for. */
+export class SearchModeUnavailableError extends TransportableError {
+  static readonly codes: ReadonlyArray<ErrorCode> = ["SEARCH_MODE_UNAVAILABLE"];
+
+  constructor(
+    message = "Search with this data retention mode is temporarily unavailable.",
+  ) {
+    super("SEARCH_MODE_UNAVAILABLE", message);
+  }
+
+  get endsEngineLoop(): boolean {
+    return true;
+  }
+
+  get propagateFromExtraction(): boolean {
+    return true;
+  }
+
+  get httpStatus(): number {
+    return 503;
+  }
+
+  get retryAfterSeconds(): number {
+    return 60;
+  }
+
+  static deserialize(
+    _: ErrorCode,
+    data: ReturnType<typeof this.prototype.serialize>,
+  ) {
+    const x = new SearchModeUnavailableError(data.message);
     x.stack = data.stack;
     return x;
   }
@@ -246,6 +307,13 @@ export class ExchangeRefusedError extends TransportableError {
   }
 }
 
+function isProxyErrorCode(errorCode: string): boolean {
+  return (
+    errorCode === "ERR_TUNNEL_CONNECTION_FAILED" ||
+    errorCode === "ERR_PROXY_CONNECTION_FAILED"
+  );
+}
+
 export class SiteError extends TransportableError {
   static readonly codes: ReadonlyArray<ErrorCode> = ["SCRAPE_SITE_ERROR"];
 
@@ -293,9 +361,7 @@ export class SiteError extends TransportableError {
       ],
     ]);
 
-    const isProxyError =
-      errorCode === "ERR_TUNNEL_CONNECTION_FAILED" ||
-      errorCode === "ERR_PROXY_CONNECTION_FAILED";
+    const isProxyError = isProxyErrorCode(errorCode);
 
     const explanation =
       errorExplanations.get(errorCode) ||
@@ -309,6 +375,11 @@ export class SiteError extends TransportableError {
       "SCRAPE_SITE_ERROR",
       `The URL failed to load in the browser with error code "${errorCode}". ${explanation} ${followUp}`,
     );
+  }
+
+  /** True when the proxy failed, not the site. */
+  get isProxyError(): boolean {
+    return isProxyErrorCode(this.errorCode);
   }
 
   serialize() {
@@ -475,10 +546,21 @@ export class UnsupportedFileError extends TransportableError {
     return true;
   }
 
+  // A size refusal is final for this file, so callers should not retry it.
+  get httpStatus(): number | undefined {
+    return this.isSizeLimit ? 422 : undefined;
+  }
+
+  private get isSizeLimit(): boolean {
+    return this.reason.startsWith("File exceeds size limit");
+  }
+
   constructor(public reason: string) {
     super(
       "SCRAPE_UNSUPPORTED_FILE_ERROR",
-      `The URL returned a file type that Firecrawl cannot process: ${reason}. Firecrawl supports HTML web pages, PDFs, and common document formats. Raster images (PNG, JPEG, JPEG 2000, TIFF, GIF, BMP, WebP, AVIF) are OCR'd when the parsers option includes "image" (the default), where image parsing is available. Other binary files like videos, executables, archives, and other image formats are not supported. If you expected this URL to return a web page, the server may be misconfigured or returning the wrong content type.`,
+      reason.startsWith("File exceeds size limit")
+        ? `The file at this URL is too large for Firecrawl to process: ${reason}.`
+        : `The URL returned a file type that Firecrawl cannot process: ${reason}. Firecrawl supports HTML web pages, PDFs, and common document formats. Raster images (PNG, JPEG, JPEG 2000, TIFF, GIF, BMP, WebP, AVIF) are OCR'd when the parsers option includes "image" (the default), where image parsing is available. Other binary files like videos, executables, archives, and other image formats are not supported. If you expected this URL to return a web page, the server may be misconfigured or returning the wrong content type.`,
     );
   }
 
@@ -494,6 +576,48 @@ export class UnsupportedFileError extends TransportableError {
     data: ReturnType<typeof this.prototype.serialize>,
   ) {
     const x = new UnsupportedFileError(data.reason);
+    x.stack = data.stack;
+    return x;
+  }
+}
+
+export class MarkdownNotAvailableError extends TransportableError {
+  static readonly codes: ReadonlyArray<ErrorCode> = [
+    "SCRAPE_MARKDOWN_NOT_AVAILABLE",
+  ];
+
+  get endsEngineLoop(): boolean {
+    return true;
+  }
+
+  get httpStatus(): number {
+    return 422;
+  }
+
+  constructor(public contentType?: string) {
+    const received = contentType
+      ? ` (received Content-Type: ${contentType})`
+      : "";
+    super(
+      "SCRAPE_MARKDOWN_NOT_AVAILABLE",
+      `The site did not publish Markdown directly${received}, and sourcePreference only allows "markdown-direct". Include "html-conversion" in sourcePreference to allow HTML-to-Markdown conversion as a fallback.`,
+    );
+  }
+
+  serialize() {
+    return {
+      ...super.serialize(),
+      contentType: this.contentType,
+    };
+  }
+
+  static deserialize(
+    _: ErrorCode,
+    data: ReturnType<typeof this.prototype.serialize>,
+  ) {
+    const x = new MarkdownNotAvailableError(
+      typeof data.contentType === "string" ? data.contentType : undefined,
+    );
     x.stack = data.stack;
     return x;
   }

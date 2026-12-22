@@ -15,6 +15,8 @@ vi.mock("./scrape", () => ({
 
 import { createLogger } from "winston";
 import type { CategoryOption } from "../lib/search-query-builder";
+import { coreParts, createService, defaultModules } from "../service";
+import { withService } from "../service/testing";
 import { executeSearch } from "./execute";
 
 const logger = createLogger({ silent: true });
@@ -220,6 +222,40 @@ describe("executeSearch query operators", () => {
     );
   });
 
+  it("falls back to host-only matching when site:host/path eliminates all web results", async () => {
+    mocks.search.mockResolvedValue({
+      web: [
+        web(
+          "https://developer.veevavault.com/vault-api/api-reference/21.2/vault-objects/cascade-delete-object-record",
+          "Cascade Delete Object Record",
+        ),
+        web(
+          "https://other.example/vault-api/api-reference/26.1/vault-objects/cascade-delete-object-record",
+          "Off-host copy",
+        ),
+      ],
+    });
+
+    const result = await executeSearch(
+      {
+        ...options([]),
+        query:
+          "site:developer.veevavault.com/vault-api/api-reference/26.1/vault-objects/cascade-delete-object-record POST",
+      },
+      context,
+      logger,
+    );
+
+    expect(result.response.web?.map(x => [x.position, x.url])).toEqual([
+      [
+        1,
+        "https://developer.veevavault.com/vault-api/api-reference/21.2/vault-objects/cascade-delete-object-record",
+      ],
+    ]);
+    expect(result.totalResultsCount).toBe(1);
+    expect(result.billableResultsCount).toBe(1);
+  });
+
   it("forwards a custom date range tbs to the web provider unchanged", async () => {
     mocks.search.mockResolvedValue({ web: [] });
     const tbs = "cdr:1,cd_min:1/1/2024,cd_max:1/31/2024";
@@ -265,5 +301,175 @@ describe("executeSearch team plan class", () => {
 
     expect(mocks.search).toHaveBeenCalledTimes(1);
     expect(mocks.search.mock.calls[0][0].teamPlanClass).toBeUndefined();
+  });
+});
+
+describe("executeSearch request context", () => {
+  const webResult = {
+    url: "https://example.com/",
+    title: "Example",
+    description: "An example page.",
+  };
+
+  it("passes the request's context on the web search call", async () => {
+    mocks.search.mockResolvedValue({ web: [webResult] });
+    const ctx = { teamId: "team-1", zeroDataRetention: false };
+
+    await executeSearch(options([]), { ...context, ctx }, logger);
+
+    expect(mocks.search).toHaveBeenCalledTimes(1);
+    expect(mocks.search).toHaveBeenCalledWith(expect.objectContaining({ ctx }));
+  });
+
+  it("passes none when the caller has none", async () => {
+    mocks.search.mockResolvedValue({ web: [webResult] });
+
+    await executeSearch(options([]), context, logger);
+
+    expect(mocks.search).toHaveBeenCalledTimes(1);
+    expect(mocks.search.mock.calls[0][0].ctx).toBeUndefined();
+  });
+});
+
+describe("executeSearch combined domain filters and papers results", () => {
+  it("forwards both includeDomains and excludeDomains to the search provider", async () => {
+    mocks.search.mockResolvedValue({ web: [] });
+
+    await executeSearch(
+      {
+        ...options([]),
+        query: "api docs",
+        includeDomains: ["example.com"],
+        excludeDomains: ["blog.example.com"],
+      },
+      context,
+      logger,
+    );
+
+    expect(mocks.search).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: "api docs site:example.com -site:blog.example.com",
+        includeDomains: ["example.com"],
+        excludeDomains: ["blog.example.com"],
+      }),
+    );
+  });
+
+  it("counts papers in totalResultsCount and resultCountsBySource without billing them", async () => {
+    mocks.search.mockResolvedValue({
+      web: [web("https://example.com/a", "A")],
+    });
+
+    const service = createService(
+      {
+        modules: defaultModules(),
+        extensions: [
+          {
+            name: "test-papers",
+            hooks: {
+              "search.results": (hits, info) => {
+                if (info.response) {
+                  info.response.papers = [
+                    {
+                      paperId: "1",
+                      primaryId: "arxiv:2105.05233",
+                      title: "Paper 1",
+                      abstract: "Abstract 1",
+                      score: 0.9,
+                    },
+                    {
+                      paperId: "2",
+                      primaryId: "arxiv:2105.05234",
+                      title: "Paper 2",
+                      abstract: "Abstract 2",
+                      score: 0.8,
+                    },
+                    {
+                      paperId: "3",
+                      primaryId: "arxiv:2105.05235",
+                      title: "Paper 3",
+                      abstract: "Abstract 3",
+                      score: 0.7,
+                    },
+                  ];
+                }
+                return hits;
+              },
+            },
+          },
+        ],
+      },
+      coreParts(),
+    );
+
+    await withService(service, async () => {
+      const result = await executeSearch(
+        {
+          ...options([]),
+          limit: 2,
+          sources: [{ type: "web" }, { type: "papers" }],
+        },
+        context,
+        logger,
+      );
+
+      expect(result.response.web).toHaveLength(1);
+      expect(result.response.papers).toHaveLength(2);
+      expect(result.totalResultsCount).toBe(3);
+      expect(result.billableResultsCount).toBe(1);
+      expect(result.resultCountsBySource).toEqual({
+        web: 1,
+        images: 0,
+        news: 0,
+        papers: 2,
+      });
+    });
+  });
+
+  it("skips web search and bills 0 credits when only papers source is requested", async () => {
+    const service = createService(
+      {
+        modules: defaultModules(),
+        extensions: [
+          {
+            name: "test-papers-only",
+            hooks: {
+              "search.results": (hits, info) => {
+                if (info.response) {
+                  info.response.papers = [
+                    {
+                      paperId: "1",
+                      primaryId: "arxiv:2105.05233",
+                      title: "Paper 1",
+                      abstract: "Abstract 1",
+                      score: 0.9,
+                    },
+                  ];
+                }
+                return hits;
+              },
+            },
+          },
+        ],
+      },
+      coreParts(),
+    );
+
+    await withService(service, async () => {
+      const result = await executeSearch(
+        {
+          ...options([]),
+          sources: [{ type: "papers" }],
+        },
+        context,
+        logger,
+      );
+
+      expect(mocks.search).not.toHaveBeenCalled();
+      expect(result.response.papers).toHaveLength(1);
+      expect(result.totalResultsCount).toBe(1);
+      expect(result.billableResultsCount).toBe(0);
+      expect(result.resultCountsBySource.papers).toBe(1);
+    });
   });
 });

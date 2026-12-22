@@ -1,6 +1,8 @@
 import "dotenv/config";
 import { config } from "../config";
-import { shutdownTracing } from "../otel";
+import { shutdownLogs, shutdownTracing } from "../otel";
+import { recordError } from "../lib/otel-errors";
+import { withZeroDataRetention } from "../lib/otel-tracer";
 import { logger as _logger } from "../lib/logger";
 import { configDotenv } from "dotenv";
 import Express from "express";
@@ -139,33 +141,44 @@ const crawlFinishWorker = async () => {
 
     clearInterval(lockRenewInterval);
 
-    if (processResult.ok) {
-      if (
-        !(await crawlFinishedQueue.jobFinish(
-          job.id,
-          jobLock,
-          processResult.data,
-          logger,
-        ))
-      ) {
-        logger.warn("Could not update job status");
+    const zeroDataRetention = storedZeroDataRetention(jobData) === true;
+
+    await withZeroDataRetention(zeroDataRetention, async () => {
+      if (processResult.ok) {
+        if (
+          !(await crawlFinishedQueue.jobFinish(
+            job.id,
+            jobLock,
+            processResult.data,
+            logger,
+          ))
+        ) {
+          logger.warn("Could not update job status");
+        }
+      } else {
+        recordError(processResult.error, {
+          source: "worker",
+          worker: "queue-worker",
+          jobId: job.id,
+          crawlId: job.groupId ?? undefined,
+          zdr: zeroDataRetention,
+        });
+        if (
+          !(await crawlFinishedQueue.jobFail(
+            job.id,
+            jobLock,
+            processResult.error instanceof Error
+              ? processResult.error.message
+              : typeof processResult.error === "string"
+                ? processResult.error
+                : JSON.stringify(processResult.error),
+            logger,
+          ))
+        ) {
+          logger.warn("Could not update job status");
+        }
       }
-    } else {
-      if (
-        !(await crawlFinishedQueue.jobFail(
-          job.id,
-          jobLock,
-          processResult.error instanceof Error
-            ? processResult.error.message
-            : typeof processResult.error === "string"
-              ? processResult.error
-              : JSON.stringify(processResult.error),
-          logger,
-        ))
-      ) {
-        logger.warn("Could not update job status");
-      }
-    }
+    });
   }
 };
 
@@ -228,8 +241,15 @@ export async function start() {
     isShuttingDown = true;
   });
 
-  await service.modules.blocklist.init().catch((error: unknown) => {
+  await service.modules.blocklist.init().catch(async (error: unknown) => {
+    recordError(error, {
+      source: "worker",
+      worker: "queue-worker",
+      zdr: true,
+      severity: "fatal",
+    });
     _logger.error("Failed to initialize blocklist", { error });
+    await Promise.all([shutdownTracing(2000), shutdownLogs(2000)]);
     process.exit(1);
   });
 
@@ -239,7 +259,7 @@ export async function start() {
 
   _logger.info("All jobs finished. Shutting down...");
   await runProcessStop("queue-worker");
-  await shutdownTracing();
+  await Promise.all([shutdownTracing(), shutdownLogs()]);
   process.exit(0);
 }
 

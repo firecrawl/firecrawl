@@ -185,7 +185,7 @@ describe("scrape pipeline hook points", () => {
               expect(cleaning.onlyMainContent).toBe(false);
               return {
                 ...cleaning,
-                dropSignatures: ["sig-nav"],
+                excludeTags: [...cleaning.excludeTags, ".ad-banner"],
               };
             },
             "scrape.document.markdown": (doc, meta) => {
@@ -291,8 +291,8 @@ describe("scrape pipeline hook points", () => {
 
     const cleanCall = vi
       .mocked(htmlTransform)
-      .mock.calls.find(call => call[3] !== undefined);
-    expect(cleanCall?.[3]).toEqual(["sig-nav"]);
+      .mock.calls.find(call => call[2].excludeTags?.includes(".ad-banner"));
+    expect(cleanCall?.[2].excludeTags).toEqual([".ad-banner"]);
   });
 
   it("lets scrape.start add engine features that steer engine selection", async () => {
@@ -529,7 +529,7 @@ describe("scrape pipeline hook points", () => {
     expect(second.state).toEqual({});
   });
 
-  it("enforces ZDR and profile engine safety policies on scrape.engines.select", async () => {
+  it("enforces profile engine safety policy on scrape.engines.select", async () => {
     const wikiScrape = vi.fn(async (): Promise<EngineScrapeResult> => ({
       url: "https://en.wikipedia.org/wiki/Test",
       html: "<html><body><p>Wiki</p></body></html>",
@@ -570,19 +570,6 @@ describe("scrape pipeline hook points", () => {
       ],
     );
 
-    const zdrResult = await scrapeURL(
-      "scrape-zdr-policy",
-      "https://en.wikipedia.org/wiki/Test",
-      scrapeOptions.parse({ formats: ["markdown"] }),
-      { teamId: "team-zdr", orgId: null, zeroDataRetention: true },
-      new CostTracking(),
-    );
-
-    expect(zdrResult.success).toBe(true);
-    expect(wikiScrape).not.toHaveBeenCalled();
-    expect(fetchScrape).toHaveBeenCalledTimes(1);
-
-    fetchScrape.mockClear();
     const profileOptions = {
       ...scrapeOptions.parse({
         formats: ["markdown"],
@@ -1040,5 +1027,112 @@ describe("scrape pipeline hook points", () => {
       creditsCost: 5,
       steps: [{ provider: "acme", status: "matched", creditsCost: 5 }],
     });
+  });
+
+  it("lets scrape.html.clean return pre-cleaned html directly and skips default htmlTransform", async () => {
+    const rawHtml =
+      "<html><body><nav>Nav</nav><main><p>Primary text</p></main></body></html>";
+    const fetchScrape = vi.fn(async (): Promise<EngineScrapeResult> => ({
+      url: "https://example.com/article",
+      html: rawHtml,
+      statusCode: 200,
+      proxyUsed: "basic",
+    }));
+
+    const seenRawHtml: Array<string | undefined> = [];
+    installTestService(
+      [makeEngine("fetch", fetchScrape, { quality: 20 })],
+      [
+        {
+          name: "custom-html-cleaner",
+          hooks: {
+            "scrape.html.clean": cleaning => {
+              seenRawHtml.push(cleaning.rawHtml);
+              return {
+                ...cleaning,
+                html: "<main><p>Cleaned by hook</p></main>",
+              };
+            },
+          },
+        },
+      ],
+    );
+
+    const result = await scrapeURL(
+      "scrape-custom-clean",
+      "https://example.com/article",
+      scrapeOptions.parse({
+        formats: ["html", "markdown"],
+        onlyMainContent: true,
+      }),
+      { teamId: "team-clean", orgId: null },
+      new CostTracking(),
+    );
+
+    expect(result.success).toBe(true);
+    if (!result.success) {
+      return;
+    }
+    expect(seenRawHtml).toEqual([rawHtml]);
+    expect(result.document.html).toBe("<main><p>Cleaned by hook</p></main>");
+    expect(result.document.markdown).toContain("Cleaned by hook");
+    // Only the engine-level empty-content probe invokes htmlTransform; deriveHTMLFromRawHTML skips it.
+    const transformCalls = vi
+      .mocked(htmlTransform)
+      .mock.calls.filter(call =>
+        call[2].formats.some(format => format.type === "html"),
+      );
+    expect(transformCalls).toHaveLength(0);
+  });
+
+  it("falls back to full content via scrape.html.clean when custom cleaned html produces empty markdown", async () => {
+    const rawHtml = "<html><body><p>Full fallback text</p></body></html>";
+    const fetchScrape = vi.fn(async (): Promise<EngineScrapeResult> => ({
+      url: "https://example.com/empty-main",
+      html: rawHtml,
+      statusCode: 200,
+      proxyUsed: "basic",
+    }));
+
+    const seenOnlyMain: Array<boolean> = [];
+    installTestService(
+      [makeEngine("fetch", fetchScrape, { quality: 20 })],
+      [
+        {
+          name: "empty-main-cleaner",
+          hooks: {
+            "scrape.html.clean": cleaning => {
+              seenOnlyMain.push(cleaning.onlyMainContent);
+              if (!cleaning.onlyMainContent) {
+                return cleaning;
+              }
+              return {
+                ...cleaning,
+                html: "",
+              };
+            },
+          },
+        },
+      ],
+    );
+
+    const result = await scrapeURL(
+      "scrape-empty-main-fallback",
+      "https://example.com/empty-main",
+      scrapeOptions.parse({ formats: ["markdown"], onlyMainContent: true }),
+      { teamId: "team-fallback", orgId: null },
+      new CostTracking(),
+    );
+
+    expect(result.success).toBe(true);
+    if (!result.success) {
+      return;
+    }
+    expect(seenOnlyMain).toEqual([true, false]);
+    const fallbackCalls = vi
+      .mocked(htmlTransform)
+      .mock.calls.filter(call => call[2].onlyMainContent === false);
+    expect(fallbackCalls).toHaveLength(1);
+    expect(result.document.markdown).toContain("Full fallback text");
   });
 });

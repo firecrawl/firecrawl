@@ -1,7 +1,9 @@
 import type { Logger } from "winston";
 import { config } from "../../config";
 import { withZeroDataRetention } from "../../lib/otel-tracer";
-import { shutdownTracing } from "../../otel";
+import { recordError } from "../../lib/otel-errors";
+import { classifyRequestOutcome, isTransportableError } from "../../lib/error";
+import { shutdownLogs, shutdownTracing } from "../../otel";
 import { logger as _logger } from "../../lib/logger";
 import { jobDurationSeconds } from "../../lib/job-metrics";
 import { storedZeroDataRetention } from "../../lib/request-context";
@@ -71,10 +73,17 @@ export async function runNuqWorker(options: {
     initializeEngineForcing();
     await options.beforeStart?.();
   } catch (error: unknown) {
+    recordError(error, {
+      source: "worker",
+      worker: options.serviceName,
+      zdr: true,
+      severity: "fatal",
+    });
     _logger.error("Failed to initialize NuQ worker", {
       module: options.serviceName,
       error,
     });
+    await Promise.all([shutdownTracing(2000), shutdownLogs(2000)]);
     process.exit(1);
   }
 
@@ -216,6 +225,24 @@ export async function runNuqWorker(options: {
         }
       } else {
         endJobTimer({ status: "failed" });
+        const underlying =
+          processResult.error instanceof Error &&
+          processResult.error.cause !== undefined
+            ? processResult.error.cause
+            : processResult.error;
+        const isExpectedOutcome =
+          isTransportableError(underlying) &&
+          classifyRequestOutcome(500, underlying.code) !== "platform_error";
+        if (!isExpectedOutcome) {
+          recordError(underlying, {
+            source: "worker",
+            worker: options.serviceName,
+            jobId: job.id,
+            scrapeId: job.id,
+            teamId: job.data.team_id,
+            zdr: zeroDataRetention,
+          });
+        }
         if (
           !(await options.queue.jobFail(
             job.id,
@@ -248,7 +275,7 @@ export async function runNuqWorker(options: {
       } finally {
         await runProcessStop(options.serviceName);
       }
-      await shutdownTracing();
+      await Promise.all([shutdownTracing(), shutdownLogs()]);
       _logger.info("NuQ worker shut down", { module: options.serviceName });
       process.exit(0);
     })();
