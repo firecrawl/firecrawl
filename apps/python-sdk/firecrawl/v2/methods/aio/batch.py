@@ -1,9 +1,10 @@
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from ...types import ScrapeOptions, WebhookConfig, Document, BatchScrapeResponse, BatchScrapeJob, PaginationConfig
 from ...utils.http_client_async import AsyncHttpClient
 from ...utils.validation import prepare_scrape_options
 from ...utils.error_handler import FirecrawlError, handle_response_error
 from ...utils.normalize import normalize_document_input
+from ...utils.pagination import paginate_async
 from ...methods.batch import validate_batch_urls
 import time
 
@@ -98,13 +99,16 @@ async def get_batch_scrape_status(
     
     # Handle pagination if requested
     auto_paginate = pagination_config.auto_paginate if pagination_config else True
-    if auto_paginate and payload["next"] and (docs or payload["status"] == "completed"):
-        docs = await _fetch_all_batch_pages_async(
-            client, 
-            payload["next"], 
-            docs, 
-            pagination_config
+    next_url = payload["next"]
+    if auto_paginate and next_url and (docs or payload["status"] == "completed"):
+        docs, next_url = await _fetch_all_batch_pages_async_with_next(
+            client,
+            next_url,
+            docs,
+            pagination_config,
         )
+    elif auto_paginate:
+        next_url = None
     
     return BatchScrapeJob(
         status=payload["status"],
@@ -112,7 +116,7 @@ async def get_batch_scrape_status(
         total=payload["total"],
         credits_used=payload["credits_used"],
         expires_at=payload["expires_at"],
-        next=payload["next"] if not auto_paginate else None,
+        next=next_url,
         data=docs,
     )
 
@@ -153,6 +157,34 @@ async def get_batch_scrape_status_page(
     )
 
 
+async def _fetch_all_batch_pages_async_with_next(
+    client: AsyncHttpClient,
+    next_url: str,
+    initial_documents: List[Document],
+    pagination_config: Optional[PaginationConfig] = None,
+) -> Tuple[List[Document], Optional[str]]:
+    import logging
+
+    logger = logging.getLogger("firecrawl")
+
+    async def parse_page(response: Any) -> Tuple[List[Document], Optional[str]]:
+        page_payload = _parse_batch_scrape_status_response(response.json())
+        return page_payload["data"], page_payload["next"]
+
+    return await paginate_async(
+        client.get,
+        parse_page,
+        initial_documents,
+        next_url,
+        pagination_config,
+        monotonic=time.monotonic,
+        on_http_error=lambda response: logger.warning(f"Failed to fetch next page: {response.status_code}"),
+        on_parse_error=lambda error: logger.warning(
+            "Failed to fetch next page", extra={"error": str(error)}
+        ),
+    )
+
+
 async def _fetch_all_batch_pages_async(
     client: AsyncHttpClient,
     next_url: str,
@@ -171,62 +203,12 @@ async def _fetch_all_batch_pages_async(
     Returns:
         List of all documents from all pages
     """
-    documents = initial_documents.copy()
-    current_url = next_url
-    page_count = 0
-    
-    # Apply pagination limits
-    max_pages = pagination_config.max_pages if pagination_config else None
-    max_results = pagination_config.max_results if pagination_config else None
-    max_wait_time = pagination_config.max_wait_time if pagination_config else None
-    
-    start_time = time.monotonic()
-    
-    while current_url:
-        # Check pagination limits
-        if (max_pages is not None) and (page_count >= max_pages):
-            break
-            
-        if (max_wait_time is not None) and (time.monotonic() - start_time) > max_wait_time:
-            break
-        
-        # Fetch next page
-        response = await client.get(current_url)
-        
-        if response.status_code >= 400:
-            # Log error but continue with what we have
-            import logging
-            logger = logging.getLogger("firecrawl")
-            logger.warning(f"Failed to fetch next page: {response.status_code}")
-            break
-        
-        page_data = response.json()
-        # An API-reported page error keeps the partial results, like an HTTP failure; a page that
-        # fails validation raises rather than silently truncating the results.
-        try:
-            page_payload = _parse_batch_scrape_status_response(page_data)
-        except FirecrawlError as error:
-            import logging
-            logging.getLogger("firecrawl").warning("Failed to fetch next page", extra={"error": str(error)})
-            break
-        
-        # Add documents from this page
-        for document in page_payload["data"]:
-            # Check max_results limit
-            if (max_results is not None) and (len(documents) >= max_results):
-                break
-            documents.append(document)
-        
-        # Check if we hit max_results limit
-        if (max_results is not None) and (len(documents) >= max_results):
-            break
-        
-        # A running job repeats its cursor on an empty page until new documents finish.
-        if not page_payload["data"] and page_payload["next"] == current_url:
-            break
-        current_url = page_payload["next"]
-        page_count += 1
-    
+    documents, _ = await _fetch_all_batch_pages_async_with_next(
+        client,
+        next_url,
+        initial_documents,
+        pagination_config,
+    )
     return documents
 
 
