@@ -524,6 +524,7 @@ After\n";
       render_mode: None,
       is_underline: false,
       is_strikeout: false,
+      layout_strikeout: false,
       rotation: 0.0,
       advance_known: true,
       item_type: pdf_inspector::types::ItemType::Text,
