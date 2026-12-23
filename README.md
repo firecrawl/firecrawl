@@ -65,7 +65,9 @@ _Pst. Hey, you, join our stargazers :)_
 
 ## Firecrawl
 
-[English](README.md) | [한국어](README.ko.md) Cloud
+[English](README.md) | [한국어](README.ko.md)
+
+## Firecrawl Cloud
 
 Firecrawl Cloud runs everything Firecrawl Local does at scale, with no browser or machine of your own to look after. It also adds search, [Alexandria](#alexandria), Interact and Agent, all through a single API.
 
