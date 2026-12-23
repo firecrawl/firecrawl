@@ -23,6 +23,9 @@ class _MockClaudeMemState:
         self.events: list[str] = []
         self.saved: list[dict[str, str]] = []
         self.save_response: dict[str, object] = {"success": True, "status": "saved"}
+        self.save_status: int = 200
+        self.save_raw_body: str | None = None
+        self.search_status: int = 200
 
 
 def _start_mock_worker() -> tuple[ThreadingHTTPServer, threading.Thread, _MockClaudeMemState]:
@@ -36,6 +39,10 @@ def _start_mock_worker() -> tuple[ThreadingHTTPServer, threading.Thread, _MockCl
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path != "/api/search":
                 self.send_response(404)
+                self.end_headers()
+                return
+            if state.search_status != 200:
+                self.send_response(state.search_status)
                 self.end_headers()
                 return
             params = urllib.parse.parse_qs(parsed.query)
@@ -65,7 +72,15 @@ def _start_mock_worker() -> tuple[ThreadingHTTPServer, threading.Thread, _MockCl
             record = json.loads(raw.decode("utf-8"))
             state.events.append(f"save:{record.get('project', '')}")
             state.saved.append(record)
-            body = json.dumps(state.save_response).encode("utf-8")
+            if state.save_status != 200:
+                self.send_response(state.save_status)
+                self.end_headers()
+                return
+            body = (
+                state.save_raw_body.encode("utf-8")
+                if state.save_raw_body is not None
+                else json.dumps(state.save_response).encode("utf-8")
+            )
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -251,6 +266,25 @@ class ResearchAgentTests(unittest.TestCase):
                 ),
                 "https://legacy.example.com",
             )
+            self.assertEqual(
+                research_agent.resolve_default_claude_mem_url(
+                    {
+                        "CLAUDE_MEM_WORKER_URL": "   \t",
+                        "CLAUDE_MEM_URL": "https://legacy.example.com/",
+                    }
+                ),
+                "https://legacy.example.com",
+            )
+            self.assertEqual(
+                research_agent.resolve_default_claude_mem_url(
+                    {
+                        "CLAUDE_MEM_DATA_DIR": tmp,
+                        "CLAUDE_MEM_WORKER_URL": "   ",
+                        "CLAUDE_MEM_URL": "\t",
+                    }
+                ),
+                "http://127.0.0.1:38888",
+            )
             settings_file.write_text(
                 json.dumps(
                     {"env": {"CLAUDE_MEM_WORKER_URL": "https://settings.example.com/"}}
@@ -289,6 +323,33 @@ class ResearchAgentTests(unittest.TestCase):
             )
         self.assertFalse(saved)
         self.assertIn("project_excluded", err.getvalue())
+
+    def test_http_error_and_invalid_json_emit_specific_warnings(self) -> None:
+        self.state.save_status = 502
+        err = io.StringIO()
+        with redirect_stderr(err):
+            saved = research_agent.save_memory(
+                "Title", "Body", "https://example.com", base_url=self.base_url
+            )
+        self.assertFalse(saved)
+        self.assertIn("HTTP 502", err.getvalue())
+
+        self.state.save_status = 200
+        self.state.save_raw_body = "not-json"
+        err = io.StringIO()
+        with redirect_stderr(err):
+            saved = research_agent.save_memory(
+                "Title", "Body", "https://example.com", base_url=self.base_url
+            )
+        self.assertFalse(saved)
+        self.assertIn("invalid JSON", err.getvalue())
+
+        self.state.search_status = 503
+        err = io.StringIO()
+        with redirect_stderr(err):
+            recalled = research_agent.recall_memory("topic", base_url=self.base_url)
+        self.assertEqual(recalled, "")
+        self.assertIn("HTTP 503", err.getvalue())
 
     def test_negative_max_chars_rejected_by_cli_and_clamped_in_helper(self) -> None:
         client = FakeFirecrawlClient(SimpleNamespace(markdown="Important findings"))

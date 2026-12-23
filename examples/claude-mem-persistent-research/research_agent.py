@@ -88,8 +88,9 @@ def resolve_default_claude_mem_url(environ: Mapping[str, str] | None = None) -> 
     """Resolve the active Claude-Mem worker URL from env or `~/.claude-mem/settings.json`."""
     env = os.environ if environ is None else environ
     explicit = (
-        env.get("CLAUDE_MEM_WORKER_URL") or env.get("CLAUDE_MEM_URL") or ""
-    ).strip()
+        (env.get("CLAUDE_MEM_WORKER_URL") or "").strip()
+        or (env.get("CLAUDE_MEM_URL") or "").strip()
+    )
     if explicit:
         return explicit.rstrip("/")
 
@@ -179,6 +180,10 @@ def recall_memory(
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             return resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        print(f"Warning: Claude-Mem recall returned HTTP {exc.code}", file=sys.stderr)
+        exc.close()
+        return ""
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         print(f"Warning: Claude-Mem recall unavailable ({exc})", file=sys.stderr)
         return ""
@@ -236,6 +241,10 @@ def save_memory(
                 file=sys.stderr,
             )
             return False
+    except urllib.error.HTTPError as exc:
+        print(f"Warning: Claude-Mem save returned HTTP {exc.code}", file=sys.stderr)
+        exc.close()
+        return False
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         print(f"Warning: Claude-Mem save unavailable ({exc})", file=sys.stderr)
         return False
