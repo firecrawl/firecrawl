@@ -1,5 +1,7 @@
 # Firecrawl
 
+[English](README.md) | 繁體中文
+
 Firecrawl 是一個網頁抓取和提取服務，能將整個網站轉換為乾淨、有組織的數據。它是為了成為從網絡提取數據最可靠和可擴展的方式而構建的。
 
 ## 功能
@@ -13,64 +15,91 @@ Firecrawl 是一個網頁抓取和提取服務，能將整個網站轉換為乾�
 - **搜索**：使用我們的搜索 API 搜索網絡。
 - **AI 驅動**：使用 AI 提取和總結內容。
 
-## 快速開始
+## 開始使用
 
-### 安裝
+您可以選擇使用我們的雲端服務或自行託管。
+
+### Firecrawl Cloud
+
+最簡單的開始方式是使用我們的雲端服務。您可以在 [firecrawl.dev](https://firecrawl.dev) 註冊一個免費帳戶。
+
+### 自行託管 (本地運行)
+
+如果您想在本地運行 Firecrawl，可以參考 [SELF_HOST.md](SELF_HOST.md) 指南。
 
 ```bash
-npm install firecrawl-js
+git clone https://github.com/mendableai/firecrawl.git
+cd firecrawl
+cp .env.example .env
+docker-compose up
 ```
 
-### 基本用法
+## SDKs
 
+### JavaScript SDK
+
+安裝：
+```bash
+npm install firecrawl
+```
+
+用法：
 ```javascript
-import { Firecrawl } from 'firecrawl-js';
+import Firecrawl from 'firecrawl';
 
-const client = new Firecrawl({ apiKey: 'your-api-key' });
-
-// 抓取單個 URL
-const scrapeResult = await client.scrapeUrl('https://example.com');
-console.log(scrapeResult.data);
-
-// 爬取網站
-const crawlResult = await client.crawlUrl('https://example.com', {
-  limit: 100,
-  includePaths: ['/blog', '/products'],
+const app = new Firecrawl({
+  apiKey: "YOUR_API_KEY"
 });
-console.log(crawlResult.data);
+
+// 抓取網站
+const scrapeResult = await app.scrape('https://example.com');
+
+if (!scrapeResult.success) {
+  throw new Error(`抓取失敗：${scrapeResult.error}`)
+}
+
+console.log(scrapeResult);
 ```
 
 ### Python SDK
 
+安裝：
 ```bash
-pip install firecrawl-python
+pip install firecrawl
 ```
 
+用法：
 ```python
-from firecrawl import FirecrawlClient
+from firecrawl import Firecrawl
 
-client = FirecrawlClient(api_key='your-api-key')
+app = Firecrawl(api_key='YOUR_API_KEY')
 
-# 抓取單個 URL
-scrape_result = client.scrape_url('https://example.com')
-print(scrape_result['data'])
+# 抓取網站
+scrape_result = app.scrape('https://example.com')
+print(scrape_result)
+```
 
-# 爬取網站
-crawl_result = client.crawl_url('https://example.com', {
-  'limit': 100,
-  'include_paths': ['/blog', '/products'],
-})
-print(crawl_result['data'])
+## API
+
+您也可以直接使用我們的 API。
+
+```bash
+curl -X POST https://api.firecrawl.dev/v1/scrape \
+    -H 'Content-Type: application/json' \
+    -H 'Authorization: Bearer YOUR_API_KEY' \
+    -d '{
+      "url": "https://example.com"
+    }'
 ```
 
 ## 文檔
 
-有關詳細文檔，請訪問[我們的文檔網站](https://docs.firecrawl.dev)。
+有關詳細文檔，請訪問 [docs.firecrawl.dev](https://docs.firecrawl.dev)。
 
 ## 貢獻
 
-我們歡迎貢獻！有關詳細信息，請參閱我們的[貢獻指南](CONTRIBUTING.md)。
+我們歡迎貢獻！有關詳細信息，請參閱我們的 [貢獻指南](CONTRIBUTING.md)。
 
 ## 許可證
 
-本項目根據 MIT 許可證授權 - 有關詳細信息，請參閱 [LICENSE](LICENSE) 文件。
+本存儲庫主要採用 AGPL-3.0 許可證。然而，SDK（包括 Python 和 JavaScript SDK）以及某些 UI 組件是在 MIT 許可證下發布的。有關詳細信息，請參閱 [LICENSE](LICENSE) 文件。
