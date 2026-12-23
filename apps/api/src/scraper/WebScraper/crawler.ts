@@ -708,6 +708,7 @@ export class WebCrawler {
             fetchAbort,
             sourceController.signal,
           ]);
+          const deliveredBefore = deliveredCount;
           try {
             linkCount += await Promise.race([
               this.tryFetchSitemapLinks(
@@ -718,9 +719,11 @@ export class WebCrawler {
                 maxAge,
               ),
               new Promise<number>(resolve => {
-                sourceAbort.addEventListener("abort", () => resolve(0), {
-                  once: true,
-                });
+                sourceAbort.addEventListener(
+                  "abort",
+                  () => resolve(deliveredCount - deliveredBefore),
+                  { once: true },
+                );
               }),
             ]);
           } finally {
