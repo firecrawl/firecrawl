@@ -4,8 +4,16 @@ const mocks = vi.hoisted(() => ({
   search: vi.fn(),
   checkUrlsAgainstThreatPolicy: vi.fn(),
   removeExplicitResults: vi.fn(),
+  fetch: vi.fn(),
 }));
 
+vi.mock("undici", async importOriginal => {
+  const actual = await importOriginal();
+  if (typeof actual === "object" && actual !== null) {
+    return { ...actual, fetch: mocks.fetch };
+  }
+  return { fetch: mocks.fetch };
+});
 vi.mock("./v2", () => ({ search: mocks.search }));
 vi.mock("./scrape", () => ({
   getItemsToScrape: vi.fn(() => []),
@@ -53,6 +61,7 @@ function options(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.fetch.mockReset();
 });
 
 describe("executeSearch query operators", () => {
@@ -269,6 +278,126 @@ describe("executeSearch query operators", () => {
     expect(mocks.search).toHaveBeenCalledWith(
       expect.objectContaining({ tbs, type: ["web"] }),
     );
+  });
+});
+
+describe("executeSearch Google redirect wrappers", () => {
+  it("resolves static and opaque redirects before filtering and hooks", async () => {
+    const opaqueWrapper =
+      "https://www.google.com/goto?url=CAESopaque&gsessionid=session-1";
+    const newsWrapper =
+      "https://www.google.com/goto?url=CAESnews&gsessionid=session-1";
+    mocks.search.mockResolvedValue({
+      web: [
+        web(
+          "https://www.google.com/url?q=https%3A%2F%2Fnews.example%2Fstatic%3Fid%3D1",
+          "Static",
+        ),
+        web(opaqueWrapper, "Opaque"),
+        web("https://other.example/dropped", "Other"),
+      ],
+      news: [news(newsWrapper, "News")],
+    });
+    mocks.fetch.mockImplementation(async (url: unknown) =>
+      String(url) === newsWrapper
+        ? {
+            status: 302,
+            headers: new Headers({
+              location: "https://news.example/news-story",
+            }),
+            body: null,
+          }
+        : {
+            status: 302,
+            headers: new Headers({
+              location: "https://news.example/web-story",
+            }),
+            body: null,
+          },
+    );
+
+    const seenHits: Array<string> = [];
+    const service = createService(
+      {
+        modules: defaultModules(),
+        extensions: [
+          {
+            name: "test-search-hit-urls",
+            hooks: {
+              "search.results": hits => {
+                seenHits.push(...hits.map(hit => hit.url));
+                return hits;
+              },
+            },
+          },
+        ],
+      },
+      coreParts(),
+    );
+
+    await withService(service, async () => {
+      const result = await executeSearch(
+        {
+          ...options([]),
+          query: "story site:news.example",
+          sources: [{ type: "web" }, { type: "news" }],
+        },
+        context,
+        logger,
+      );
+
+      expect(result.response.web?.map(x => [x.position, x.url])).toEqual([
+        [1, "https://news.example/static?id=1"],
+        [2, "https://news.example/web-story"],
+      ]);
+      expect(result.response.news?.map(x => [x.position, x.url])).toEqual([
+        [1, "https://news.example/news-story"],
+      ]);
+      expect(seenHits).toEqual([
+        "https://news.example/static?id=1",
+        "https://news.example/web-story",
+        "https://news.example/news-story",
+      ]);
+    });
+
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      opaqueWrapper,
+      expect.objectContaining({ method: "GET", redirect: "manual" }),
+    );
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      newsWrapper,
+      expect.objectContaining({ method: "GET", redirect: "manual" }),
+    );
+  });
+
+  it("keeps a redirect result when its destination cannot be resolved", async () => {
+    const wrapper =
+      "https://www.google.com/goto?url=CAESopaque&gsessionid=session-1";
+    mocks.search.mockResolvedValue({ web: [web(wrapper, "Story")] });
+    mocks.fetch.mockRejectedValueOnce(new Error("network down"));
+
+    const result = await executeSearch(
+      { ...options([]), query: "story" },
+      context,
+      logger,
+    );
+
+    expect(result.response.web?.map(x => x.url)).toEqual([wrapper]);
+    expect(result.totalResultsCount).toBe(1);
+  });
+
+  it("does not fetch ordinary result URLs", async () => {
+    mocks.search.mockResolvedValue({
+      web: [web("https://example.com/article")],
+    });
+
+    const result = await executeSearch(options([]), context, logger);
+
+    expect(result.response.web?.map(x => x.url)).toEqual([
+      "https://example.com/article",
+    ]);
+    expect(mocks.fetch).not.toHaveBeenCalled();
   });
 });
 
