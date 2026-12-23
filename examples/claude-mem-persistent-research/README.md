@@ -18,13 +18,13 @@ No API key is required for local Claude-Mem.
 
 ## Setup
 
-1. Start the local Claude-Mem worker (defaults to `http://127.0.0.1:37777`):
+1. Start the local Claude-Mem worker (defaults to `http://127.0.0.1:<37700 + uid % 100>`, or `CLAUDE_MEM_WORKER_PORT` in `~/.claude-mem/settings.json`):
 
 ```bash
 npx -y claude-mem@17.18.1 start
 ```
 
-2. Install Python dependencies and configure environment variables:
+2. Install Python dependencies and configure environment variables (`research_agent.py` loads a local `.env` file automatically):
 
 ```bash
 pip install -r requirements.txt
@@ -51,9 +51,9 @@ python3 research_agent.py --recall "firecrawl mcp server"
 Optional flags:
 
 - `--project` — project namespace in Claude-Mem (default: `$CLAUDE_MEM_PROJECT` or `firecrawl-research`)
-- `--claude-mem-url` — worker URL (default: `$CLAUDE_MEM_URL` or `http://127.0.0.1:37777`; must be `https://` or loopback `http://`)
+- `--claude-mem-url` — worker URL (default: `$CLAUDE_MEM_URL`, `CLAUDE_MEM_WORKER_PORT` from env/`~/.claude-mem/settings.json`, or `http://127.0.0.1:<37700 + uid % 100>`; must be `https://` or loopback `http://`)
 - `--limit` — maximum memory results to return (default: `5`)
-- `--max-chars` — maximum Markdown characters to persist per scrape (default: `2000`)
+- `--max-chars` — maximum Markdown characters to persist per scrape (`>= 0`, default: `2000`)
 
 ## Running tests
 

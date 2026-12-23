@@ -8,6 +8,7 @@ for future sessions.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import ipaddress
 import json
 import os
@@ -15,10 +16,104 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
-DEFAULT_CLAUDE_MEM_URL = "http://127.0.0.1:37777"
 DEFAULT_PROJECT = "firecrawl-research"
+
+
+def load_dotenv_file(dotenv_path: Path | None = None) -> None:
+    """Populate unset environment variables from a local `.env` file."""
+    path = dotenv_path or Path(__file__).with_name(".env")
+    if not path.is_file():
+        return
+    try:
+        content = path.read_text(encoding="utf-8")
+    except OSError:
+        return
+
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].lstrip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
+
+
+def _claude_mem_data_dir(environ: Mapping[str, str]) -> str:
+    raw = (environ.get("CLAUDE_MEM_DATA_DIR") or "").strip()
+    if raw:
+        return os.path.expanduser(raw)
+    return os.path.join(os.path.expanduser("~"), ".claude-mem")
+
+
+def _load_claude_mem_settings(data_dir: str) -> dict[str, Any]:
+    path = os.path.join(data_dir, "settings.json")
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    nested = doc.get("env")
+    if isinstance(nested, dict) and any(
+        isinstance(k, str) and k.startswith("CLAUDE_MEM_") for k in nested
+    ):
+        return nested
+    return doc
+
+
+def _default_worker_port(data_dir: str) -> str:
+    getuid = getattr(os, "getuid", None)
+    if callable(getuid):
+        return str(37700 + getuid() % 100)
+    abs_dir = os.path.abspath(os.path.expanduser(data_dir))
+    offset = int.from_bytes(hashlib.sha256(abs_dir.encode("utf-8")).digest()[:4], "big") % 100
+    return str(37700 + offset)
+
+
+def resolve_default_claude_mem_url(environ: Mapping[str, str] | None = None) -> str:
+    """Resolve the active Claude-Mem worker URL from env or `~/.claude-mem/settings.json`."""
+    env = os.environ if environ is None else environ
+    explicit = (env.get("CLAUDE_MEM_URL") or "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+
+    data_dir = _claude_mem_data_dir(env)
+    settings = _load_claude_mem_settings(data_dir)
+
+    port = (env.get("CLAUDE_MEM_WORKER_PORT") or "").strip()
+    if not port:
+        raw_port = settings.get("CLAUDE_MEM_WORKER_PORT")
+        if isinstance(raw_port, str) and raw_port.strip():
+            port = raw_port.strip()
+        elif isinstance(raw_port, int) and not isinstance(raw_port, bool):
+            port = str(raw_port)
+    if not port:
+        port = _default_worker_port(data_dir)
+
+    host = (env.get("CLAUDE_MEM_WORKER_HOST") or "").strip()
+    if not host:
+        raw_host = settings.get("CLAUDE_MEM_WORKER_HOST")
+        if isinstance(raw_host, str) and raw_host.strip():
+            host = raw_host.strip()
+    if not host:
+        host = "127.0.0.1"
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"http://{host}:{port}"
 
 
 def validate_claude_mem_url(base_url: str) -> str:
@@ -63,12 +158,14 @@ def extract_markdown(doc: Any) -> str:
 def recall_memory(
     query: str,
     project: str = DEFAULT_PROJECT,
-    base_url: str = DEFAULT_CLAUDE_MEM_URL,
+    base_url: str | None = None,
     limit: int = 5,
     timeout: float = 5.0,
 ) -> str:
     """Query Claude-Mem for prior observations matching `query`."""
-    safe_url = validate_claude_mem_url(base_url)
+    safe_url = validate_claude_mem_url(
+        base_url if base_url is not None else resolve_default_claude_mem_url()
+    )
     params = urllib.parse.urlencode(
         {"query": query, "project": project, "limit": limit}
     )
@@ -86,11 +183,13 @@ def save_memory(
     text: str,
     source_url: str,
     project: str = DEFAULT_PROJECT,
-    base_url: str = DEFAULT_CLAUDE_MEM_URL,
+    base_url: str | None = None,
     timeout: float = 5.0,
 ) -> bool:
     """Persist a distilled research note with its source URL into Claude-Mem."""
-    safe_url = validate_claude_mem_url(base_url)
+    safe_url = validate_claude_mem_url(
+        base_url if base_url is not None else resolve_default_claude_mem_url()
+    )
     payload = json.dumps(
         {
             "project": project,
@@ -106,7 +205,14 @@ def save_memory(
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return 200 <= getattr(resp, "status", 200) < 300
+            if not (200 <= getattr(resp, "status", 200) < 300):
+                return False
+            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                return False
+            return isinstance(data, dict) and data.get("success") is True
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         print(f"Warning: Claude-Mem save unavailable ({exc})", file=sys.stderr)
         return False
@@ -117,16 +223,17 @@ def research_url(
     topic: str,
     firecrawl_client: Any,
     project: str = DEFAULT_PROJECT,
-    base_url: str = DEFAULT_CLAUDE_MEM_URL,
+    base_url: str | None = None,
     max_chars: int = 2000,
     limit: int = 5,
 ) -> dict[str, Any]:
     """Recall prior notes, scrape `url` with Firecrawl, and save findings."""
+    target_url = base_url if base_url is not None else resolve_default_claude_mem_url()
     prior_memory = recall_memory(
-        query=topic, project=project, base_url=base_url, limit=limit
+        query=topic, project=project, base_url=target_url, limit=limit
     )
     doc = firecrawl_client.scrape(url, formats=["markdown"])
-    excerpt = extract_markdown(doc).strip()[:max_chars]
+    excerpt = extract_markdown(doc).strip()[: max(0, max_chars)]
 
     saved = False
     if excerpt:
@@ -135,11 +242,11 @@ def research_url(
             text=excerpt,
             source_url=url,
             project=project,
-            base_url=base_url,
+            base_url=target_url,
         )
 
     updated_memory = recall_memory(
-        query=topic, project=project, base_url=base_url, limit=limit
+        query=topic, project=project, base_url=target_url, limit=limit
     )
     return {
         "prior_memory": prior_memory,
@@ -147,6 +254,13 @@ def research_url(
         "saved": saved,
         "updated_memory": updated_memory,
     }
+
+
+def _non_negative_int(value: str) -> int:
+    parsed = int(value)
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("--max-chars must be >= 0")
+    return parsed
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -166,7 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--claude-mem-url",
-        default=os.environ.get("CLAUDE_MEM_URL", DEFAULT_CLAUDE_MEM_URL),
+        default=resolve_default_claude_mem_url(),
         help="Claude-Mem worker base URL (https:// or loopback http://)",
     )
     parser.add_argument(
@@ -174,14 +288,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--max-chars",
-        type=int,
+        type=_non_negative_int,
         default=2000,
-        help="Maximum scraped Markdown characters to persist",
+        help="Maximum scraped Markdown characters to persist (>= 0)",
     )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    load_dotenv_file()
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -198,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.url or not args.topic:
         parser.error("Provide either --recall <query> or both --url and --topic.")
 
-    api_key = os.environ.get("FIRECRAWL_API_KEY")
+    api_key = (os.environ.get("FIRECRAWL_API_KEY") or "").strip()
     if not api_key:
         print("Error: FIRECRAWL_API_KEY is not set.", file=sys.stderr)
         return 1

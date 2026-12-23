@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import tempfile
 import threading
 import unittest
 import urllib.parse
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import research_agent
 
@@ -18,6 +22,7 @@ class _MockClaudeMemState:
     def __init__(self) -> None:
         self.events: list[str] = []
         self.saved: list[dict[str, str]] = []
+        self.save_response: dict[str, object] = {"success": True, "status": "saved"}
 
 
 def _start_mock_worker() -> tuple[ThreadingHTTPServer, threading.Thread, _MockClaudeMemState]:
@@ -60,7 +65,7 @@ def _start_mock_worker() -> tuple[ThreadingHTTPServer, threading.Thread, _MockCl
             record = json.loads(raw.decode("utf-8"))
             state.events.append(f"save:{record.get('project', '')}")
             state.saved.append(record)
-            body = json.dumps({"status": "saved"}).encode("utf-8")
+            body = json.dumps(state.save_response).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -214,6 +219,100 @@ class ResearchAgentTests(unittest.TestCase):
         self.assertEqual(code, 0)
         parsed = json.loads(buf.getvalue())
         self.assertEqual(len(parsed["results"]), 1)
+
+    def test_resolve_default_claude_mem_url_uses_env_settings_and_uid_port(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_file = Path(tmp) / "settings.json"
+            settings_file.write_text(
+                json.dumps({"env": {"CLAUDE_MEM_WORKER_PORT": "38888"}}),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                research_agent.resolve_default_claude_mem_url(
+                    {"CLAUDE_MEM_DATA_DIR": tmp}
+                ),
+                "http://127.0.0.1:38888",
+            )
+            self.assertEqual(
+                research_agent.resolve_default_claude_mem_url(
+                    {"CLAUDE_MEM_DATA_DIR": tmp, "CLAUDE_MEM_WORKER_PORT": "39999"}
+                ),
+                "http://127.0.0.1:39999",
+            )
+            self.assertEqual(
+                research_agent.resolve_default_claude_mem_url(
+                    {"CLAUDE_MEM_URL": "https://memory.example.com/"}
+                ),
+                "https://memory.example.com",
+            )
+
+        with tempfile.TemporaryDirectory() as empty_tmp:
+            expected_port = (
+                37700 + os.getuid() % 100
+                if hasattr(os, "getuid")
+                else int(research_agent._default_worker_port(empty_tmp))
+            )
+            self.assertEqual(
+                research_agent.resolve_default_claude_mem_url(
+                    {"CLAUDE_MEM_DATA_DIR": empty_tmp}
+                ),
+                f"http://127.0.0.1:{expected_port}",
+            )
+
+    def test_save_memory_requires_success_true_in_json(self) -> None:
+        self.state.save_response = {"success": False, "skipped": True, "reason": "project_excluded"}
+        self.assertFalse(
+            research_agent.save_memory(
+                "Title",
+                "Body",
+                "https://example.com",
+                base_url=self.base_url,
+            )
+        )
+
+    def test_negative_max_chars_rejected_by_cli_and_clamped_in_helper(self) -> None:
+        client = FakeFirecrawlClient(SimpleNamespace(markdown="Important findings"))
+        outcome = research_agent.research_url(
+            url="https://example.com/doc",
+            topic="cap test",
+            firecrawl_client=client,
+            base_url=self.base_url,
+            max_chars=-5,
+        )
+        self.assertEqual(outcome["excerpt"], "")
+        self.assertFalse(outcome["saved"])
+
+        with redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                research_agent.main(
+                    ["--url", "https://example.com", "--topic", "t", "--max-chars", "-1"]
+                )
+        self.assertNotEqual(ctx.exception.code, 0)
+
+    def test_load_dotenv_file_sets_missing_vars_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            env_path.write_text(
+                'CLAUDE_MEM_PROJECT="from-dotenv"\nFIRECRAWL_API_KEY=fc-dotenv\n',
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"CLAUDE_MEM_PROJECT": "from-env"}, clear=True):
+                research_agent.load_dotenv_file(env_path)
+                self.assertEqual(os.environ["CLAUDE_MEM_PROJECT"], "from-env")
+                self.assertEqual(os.environ["FIRECRAWL_API_KEY"], "fc-dotenv")
+
+    def test_whitespace_only_api_key_is_rejected(self) -> None:
+        err = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"FIRECRAWL_API_KEY": "   \t\n"}, clear=True),
+            mock.patch.object(research_agent, "load_dotenv_file"),
+            redirect_stderr(err),
+        ):
+            code = research_agent.main(
+                ["--url", "https://example.com", "--topic", "whitespace"]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("FIRECRAWL_API_KEY", err.getvalue())
 
 
 if __name__ == "__main__":
