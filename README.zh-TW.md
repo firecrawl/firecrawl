@@ -1,5 +1,7 @@
 # Firecrawl
 
+[English](README.md) | [繁體中文](README.zh-TW.md)
+
 [English](README.md) | 繁體中文
 
 Firecrawl 是一個網頁抓取和提取服務，能將整個網站轉換為乾淨、有組織的數據。它是為了成為從網絡提取數據最可靠和可擴展的方式而構建的。
@@ -84,7 +86,7 @@ print(scrape_result)
 您也可以直接使用我們的 API。
 
 ```bash
-curl -X POST https://api.firecrawl.dev/v1/scrape \
+curl -X POST https://api.firecrawl.dev/v2/scrape \
     -H 'Content-Type: application/json' \
     -H 'Authorization: Bearer YOUR_API_KEY' \
     -d '{
