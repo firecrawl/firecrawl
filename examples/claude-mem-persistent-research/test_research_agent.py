@@ -241,9 +241,27 @@ class ResearchAgentTests(unittest.TestCase):
             )
             self.assertEqual(
                 research_agent.resolve_default_claude_mem_url(
-                    {"CLAUDE_MEM_URL": "https://memory.example.com/"}
+                    {"CLAUDE_MEM_WORKER_URL": "https://memory.example.com/"}
                 ),
                 "https://memory.example.com",
+            )
+            self.assertEqual(
+                research_agent.resolve_default_claude_mem_url(
+                    {"CLAUDE_MEM_URL": "https://legacy.example.com/"}
+                ),
+                "https://legacy.example.com",
+            )
+            settings_file.write_text(
+                json.dumps(
+                    {"env": {"CLAUDE_MEM_WORKER_URL": "https://settings.example.com/"}}
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                research_agent.resolve_default_claude_mem_url(
+                    {"CLAUDE_MEM_DATA_DIR": tmp}
+                ),
+                "https://settings.example.com",
             )
 
         with tempfile.TemporaryDirectory() as empty_tmp:
@@ -261,14 +279,16 @@ class ResearchAgentTests(unittest.TestCase):
 
     def test_save_memory_requires_success_true_in_json(self) -> None:
         self.state.save_response = {"success": False, "skipped": True, "reason": "project_excluded"}
-        self.assertFalse(
-            research_agent.save_memory(
+        err = io.StringIO()
+        with redirect_stderr(err):
+            saved = research_agent.save_memory(
                 "Title",
                 "Body",
                 "https://example.com",
                 base_url=self.base_url,
             )
-        )
+        self.assertFalse(saved)
+        self.assertIn("project_excluded", err.getvalue())
 
     def test_negative_max_chars_rejected_by_cli_and_clamped_in_helper(self) -> None:
         client = FakeFirecrawlClient(SimpleNamespace(markdown="Important findings"))

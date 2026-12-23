@@ -87,12 +87,18 @@ def _default_worker_port(data_dir: str) -> str:
 def resolve_default_claude_mem_url(environ: Mapping[str, str] | None = None) -> str:
     """Resolve the active Claude-Mem worker URL from env or `~/.claude-mem/settings.json`."""
     env = os.environ if environ is None else environ
-    explicit = (env.get("CLAUDE_MEM_URL") or "").strip()
+    explicit = (
+        env.get("CLAUDE_MEM_WORKER_URL") or env.get("CLAUDE_MEM_URL") or ""
+    ).strip()
     if explicit:
         return explicit.rstrip("/")
 
     data_dir = _claude_mem_data_dir(env)
     settings = _load_claude_mem_settings(data_dir)
+
+    raw_worker_url = settings.get("CLAUDE_MEM_WORKER_URL")
+    if isinstance(raw_worker_url, str) and raw_worker_url.strip():
+        return raw_worker_url.strip().rstrip("/")
 
     port = (env.get("CLAUDE_MEM_WORKER_PORT") or "").strip()
     if not port:
@@ -121,7 +127,7 @@ def validate_claude_mem_url(base_url: str) -> str:
     normalized = base_url.strip().rstrip("/")
     parsed = urllib.parse.urlparse(normalized)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError(f"Invalid CLAUDE_MEM_URL: {base_url!r}")
+        raise ValueError(f"Invalid CLAUDE_MEM_WORKER_URL: {base_url!r}")
 
     if parsed.scheme == "http":
         host = parsed.hostname.lower()
@@ -133,7 +139,7 @@ def validate_claude_mem_url(base_url: str) -> str:
                 is_loopback = False
         if not is_loopback:
             raise ValueError(
-                "Refusing plaintext HTTP for non-loopback CLAUDE_MEM_URL; "
+                "Refusing plaintext HTTP for non-loopback CLAUDE_MEM_WORKER_URL; "
                 "use https:// or a loopback address (127.0.0.1 / localhost / ::1)."
             )
     return normalized
@@ -205,14 +211,31 @@ def save_memory(
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            if not (200 <= getattr(resp, "status", 200) < 300):
+            status = getattr(resp, "status", 200)
+            if not (200 <= status < 300):
+                print(
+                    f"Warning: Claude-Mem save returned HTTP {status}",
+                    file=sys.stderr,
+                )
                 return False
             raw = resp.read().decode("utf-8", errors="replace")
             try:
                 data = json.loads(raw)
             except ValueError:
+                print(
+                    "Warning: Claude-Mem save returned invalid JSON",
+                    file=sys.stderr,
+                )
                 return False
-            return isinstance(data, dict) and data.get("success") is True
+            if isinstance(data, dict) and data.get("success") is True:
+                return True
+            reason = data.get("reason") if isinstance(data, dict) else None
+            detail = f" ({reason})" if reason else ""
+            print(
+                f"Warning: Claude-Mem save was not confirmed{detail}",
+                file=sys.stderr,
+            )
+            return False
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         print(f"Warning: Claude-Mem save unavailable ({exc})", file=sys.stderr)
         return False

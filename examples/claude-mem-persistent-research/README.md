@@ -51,7 +51,7 @@ python3 research_agent.py --recall "firecrawl mcp server"
 Optional flags:
 
 - `--project` — project namespace in Claude-Mem (default: `$CLAUDE_MEM_PROJECT` or `firecrawl-research`)
-- `--claude-mem-url` — worker URL (default: `$CLAUDE_MEM_URL`, `CLAUDE_MEM_WORKER_PORT` from env/`~/.claude-mem/settings.json`, or `http://127.0.0.1:<37700 + uid % 100>`; must be `https://` or loopback `http://`)
+- `--claude-mem-url` — worker URL (default: `CLAUDE_MEM_WORKER_URL` or `CLAUDE_MEM_WORKER_PORT` from env / `~/.claude-mem/settings.json`, or `http://127.0.0.1:<37700 + uid % 100>`; must be `https://` or loopback `http://`)
 - `--limit` — maximum memory results to return (default: `5`)
 - `--max-chars` — maximum Markdown characters to persist per scrape (`>= 0`, default: `2000`)
 
