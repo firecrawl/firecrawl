@@ -1,5 +1,21 @@
 {
     "$schema": "https://github.com/IBM/audit-ci/raw/main/docs/schema.json",
     "low": true,
-    "allowlist": []
+    "allowlist": [
+        // domutils GHSA-67qx-9g9r-35qr (getFeed() nested-item media blowup): fixed
+        // only in domutils >=4.1.0, an ESM-only major. svgo 4.1.0 (latest) still
+        // needs css-select@^6, which needs domutils@^3, and there is no patched
+        // 3.x release. Forcing domutils 4 breaks css-select's default adapter.
+        //
+        // Not reachable here: the bug is only in getFeed() / htmlparser2's
+        // parseFeed(), which nothing in this tree calls. svgo also passes its own
+        // xast adapter to css-select, and only runs at `astro build` on SVGs
+        // committed to this repo. test-site is a test fixture, not a product.
+        //
+        // Allowlisted by exact path only, so any new path to domutils still fails.
+        // Owner: firecrawl maintainers. Expires 2027-02-20; remove once astro/svgo
+        // ships with css-select@>=7 (domutils@^4.1.0).
+        { "GHSA-67qx-9g9r-35qr|astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "getFeed()/parseFeed() never called; build-only" } },
+        { "GHSA-67qx-9g9r-35qr|@astrojs/mdx>astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "getFeed()/parseFeed() never called; build-only" } }
+    ]
 }
