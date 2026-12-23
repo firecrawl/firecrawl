@@ -101,7 +101,7 @@ app.search("firecrawl", { limit: 5 })
 **cURL**
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/search' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{
   "query": "firecrawl",
@@ -157,7 +157,7 @@ app.scrape('firecrawl.dev')
 **cURL**
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/scrape' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{
   "url": "firecrawl.dev"
@@ -222,13 +222,13 @@ await app.interact(result.metadata.scrapeId, {
 ```bash
 # 1. Seite scrapen
 curl -X POST 'https://api.firecrawl.dev/v2/scrape' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{"url": "https://amazon.com"}'
 
 # 2. Mit der Seite interagieren (scrapeId aus Schritt 1 verwenden)
 curl -X POST 'https://api.firecrawl.dev/v2/scrape/SCRAPE_ID/interact' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{"prompt": "Search for mechanical keyboard"}'
 ```
@@ -255,7 +255,7 @@ Beschreibe, was du brauchst, und unser AI-Agent sucht, navigiert und ruft es ab 
 
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/agent' \
-  -H 'Authorization: Bearer ***' \
+  -H 'Authorization: Bearer fc-YOUR_API_KEY' \
   -H 'Content-Type: application/json' \
   -d '{
     "prompt": "Find the pricing plans for Notion"
@@ -304,7 +304,7 @@ Crawle eine gesamte Website und erhalte Inhalte von allen Seiten.
 
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/crawl' \
-  -H 'Authorization: Bearer ***' \
+  -H 'Authorization: Bearer fc-YOUR_API_KEY' \
   -H 'Content-Type: application/json' \
   -d '{
     "url": "https://docs.firecrawl.dev",
@@ -418,7 +418,7 @@ print(doc.markdown)
 result = app.agent(prompt="Find the founders of Stripe")
 print(result.data)
 
-# Crawle eine Website (wartet automatisch auf Fertigstellung)
+// Crawle eine Website (wartet automatisch auf Fertigstellung)
 docs = app.crawl("https://docs.firecrawl.dev", limit=50)
 for doc in docs.data:
     print(doc.metadata.source_url, doc.markdown[:100])
@@ -447,7 +447,7 @@ console.log(doc.markdown);
 const result = await app.agent({ prompt: 'Find the founders of Stripe' });
 console.log(result.data);
 
-# Crawle eine Website (wartet automatisch auf Fertigstellung)
+// Crawle eine Website (wartet automatisch auf Fertigstellung)
 const docs = await app.crawl('https://docs.firecrawl.dev', { limit: 50 });
 docs.data.forEach(doc => {
     console.log(doc.metadata.sourceURL, doc.markdown.substring(0, 100));
