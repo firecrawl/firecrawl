@@ -101,7 +101,7 @@ app.search("firecrawl", { limit: 5 })
 **cURL**
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/search' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{
   "query": "firecrawl",
@@ -157,7 +157,7 @@ app.scrape('firecrawl.dev')
 **cURL**
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/scrape' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{
   "url": "firecrawl.dev"
@@ -222,13 +222,13 @@ await app.interact(result.metadata.scrapeId, {
 ```bash
 # 1. 抓取页面
 curl -X POST 'https://api.firecrawl.dev/v2/scrape' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{"url": "https://amazon.com"}'
 
 # 2. 与页面交互（使用第 1 步的 scrapeId）
 curl -X POST 'https://api.firecrawl.dev/v2/scrape/SCRAPE_ID/interact' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{"prompt": "Search for mechanical keyboard"}'
 ```
@@ -255,7 +255,7 @@ firecrawl interact exec --prompt "Click the first result"
 
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/agent' \
-  -H 'Authorization: Bearer ***' \
+  -H 'Authorization: Bearer fc-YOUR_API_KEY' \
   -H 'Content-Type: application/json' \
   -d '{
     "prompt": "Find the pricing plans for Notion"
@@ -304,7 +304,7 @@ print(result.data)
 
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/crawl' \
-  -H 'Authorization: Bearer ***' \
+  -H 'Authorization: Bearer fc-YOUR_API_KEY' \
   -H 'Content-Type: application/json' \
   -d '{
     "url": "https://docs.firecrawl.dev",
