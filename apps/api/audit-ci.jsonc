@@ -1,4 +1,45 @@
 {
   "$schema": "https://github.com/IBM/audit-ci/raw/main/docs/schema.json",
   "low": true,
+  "allowlist": [
+    // GHSA-wp8c-jm64-5g84: cheerio 1.2.0 (latest) requires parse5 7.x; no 7.x
+    // patch exists. jsdom 8.x is overridden to 8.1.1. Waiting on upstream
+    // cheerio. Owner: team-engineering-reviewers. Expires 2027-01-23.
+    "GHSA-wp8c-jm64-5g84|cheerio>parse5",
+    "GHSA-wp8c-jm64-5g84|cheerio>parse5-htmlparser2-tree-adapter>parse5",
+    "GHSA-wp8c-jm64-5g84|cheerio>parse5-parser-stream>parse5",
+    // GHSA-r9w7-75q6-r884: bullmq 5.x (latest 5.81.6) depends on cron-parser
+    // 4.9.0; no 4.x patch. Fix is cron-parser >=5.10.1 (major) via bullmq 6.x.
+    // Owner: team-engineering-reviewers. Expires 2027-01-23.
+    "GHSA-r9w7-75q6-r884|bullmq>cron-parser",
+    // GHSA-42h4-gpjh-8xhf / GHSA-qx47-vpjg-465w / GHSA-f3vc-4w2g-4762 /
+    // GHSA-5pwf-qwq7-cwxj / GHSA-pvqx-4ghw-x6gp / GHSA-67qx-9g9r-35qr:
+    // cheerio 1.2.0 (latest) requires domutils 3.x; no 3.x patch exists.
+    // Patched line is 4.1.0+; cheerio 1.2.0 does not work with domutils 4.
+    // Owner: team-engineering-reviewers. Expires 2027-01-23.
+    "GHSA-42h4-gpjh-8xhf|cheerio>cheerio-select>css-select>domutils",
+    "GHSA-42h4-gpjh-8xhf|cheerio>cheerio-select>domutils",
+    "GHSA-42h4-gpjh-8xhf|cheerio>domutils",
+    "GHSA-42h4-gpjh-8xhf|cheerio>htmlparser2>domutils",
+    "GHSA-qx47-vpjg-465w|cheerio>cheerio-select>css-select>domutils",
+    "GHSA-qx47-vpjg-465w|cheerio>cheerio-select>domutils",
+    "GHSA-qx47-vpjg-465w|cheerio>domutils",
+    "GHSA-qx47-vpjg-465w|cheerio>htmlparser2>domutils",
+    "GHSA-f3vc-4w2g-4762|cheerio>cheerio-select>css-select>domutils",
+    "GHSA-f3vc-4w2g-4762|cheerio>cheerio-select>domutils",
+    "GHSA-f3vc-4w2g-4762|cheerio>domutils",
+    "GHSA-f3vc-4w2g-4762|cheerio>htmlparser2>domutils",
+    "GHSA-5pwf-qwq7-cwxj|cheerio>cheerio-select>css-select>domutils",
+    "GHSA-5pwf-qwq7-cwxj|cheerio>cheerio-select>domutils",
+    "GHSA-5pwf-qwq7-cwxj|cheerio>domutils",
+    "GHSA-5pwf-qwq7-cwxj|cheerio>htmlparser2>domutils",
+    "GHSA-pvqx-4ghw-x6gp|cheerio>cheerio-select>css-select>domutils",
+    "GHSA-pvqx-4ghw-x6gp|cheerio>cheerio-select>domutils",
+    "GHSA-pvqx-4ghw-x6gp|cheerio>domutils",
+    "GHSA-pvqx-4ghw-x6gp|cheerio>htmlparser2>domutils",
+    "GHSA-67qx-9g9r-35qr|cheerio>cheerio-select>css-select>domutils",
+    "GHSA-67qx-9g9r-35qr|cheerio>cheerio-select>domutils",
+    "GHSA-67qx-9g9r-35qr|cheerio>domutils",
+    "GHSA-67qx-9g9r-35qr|cheerio>htmlparser2>domutils"
+  ]
 }
