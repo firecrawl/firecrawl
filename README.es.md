@@ -30,14 +30,14 @@
       <img src="https://img.shields.io/badge/Sigue%20en%20LinkedIn-0077B5?style=for-the-badge&logo=linkedin&logoColor=white" alt="Sigue en LinkedIn" />
     </a>
     <a href="https://discord.gg/firecrawl">
-      <img src="https://img.shields.io/badge/%DA%9Anete%20a%20nuestro%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Únete a nuestro Discord" />
+      <img src="https://img.shields.io/badge/%C3%9Anete%20a%20nuestro%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Únete a nuestro Discord" />
     </a>
   </p>
 </div>
 
 ---
 
-<p align="center"><strong>English</strong> · <a href="README.es.md">Español</a></p>
+<p align="center"><a href="README.md">English</a> · <strong>Español</strong></p>
 
 # **🔥 Firecrawl**
 
