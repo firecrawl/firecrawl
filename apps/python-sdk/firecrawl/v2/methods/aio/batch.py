@@ -178,7 +178,9 @@ async def _fetch_all_batch_pages_async_with_next(
         next_url,
         pagination_config,
         monotonic=time.monotonic,
-        on_http_error=lambda response: logger.warning(f"Failed to fetch next page: {response.status_code}"),
+        on_http_error=lambda response: logger.warning(
+            "Failed to fetch next page", extra={"status_code": response.status_code}
+        ),
         on_parse_error=lambda error: logger.warning(
             "Failed to fetch next page", extra={"error": str(error)}
         ),

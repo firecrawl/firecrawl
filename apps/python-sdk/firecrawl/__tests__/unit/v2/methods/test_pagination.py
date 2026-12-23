@@ -2,7 +2,9 @@
 Unit tests for Firecrawl v2 pagination functionality.
 """
 
+import httpx
 import pytest
+import requests
 import time
 from unittest.mock import Mock, patch, AsyncMock
 from typing import Dict, Any, List
@@ -1201,6 +1203,99 @@ class TestAutoPaginationPreservesNextCursor:
         assert len(result.data) == 2
         assert result.next == page3_url
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "kind,get_status",
+        [("batch/scrape", get_batch_scrape_status_async), ("crawl", get_crawl_status_async)],
+    )
+    async def test_preserves_next_cursor_on_max_pages_limit_async(self, kind, get_status):
+        page2_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=1"
+        page3_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=2"
+        client = AsyncMock()
+        client.get.side_effect = [
+            self._ok_page([self.doc_a], page2_url, async_client=True),
+            self._ok_page([self.doc_b], page3_url, async_client=True),
+        ]
+
+        result = await get_status(client, self.job_id, PaginationConfig(auto_paginate=True, max_pages=1))
+
+        assert len(result.data) == 2
+        assert result.next == page3_url
+
+    @pytest.mark.parametrize(
+        "kind,get_status",
+        [("batch/scrape", get_batch_scrape_status), ("crawl", get_crawl_status)],
+    )
+    def test_preserves_next_cursor_on_max_wait_time_limit(self, kind, get_status):
+        page2_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=1"
+        page3_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=2"
+        client = Mock()
+        client.get.side_effect = [
+            self._ok_page([self.doc_a], page2_url),
+            self._ok_page([self.doc_b], page3_url),
+        ]
+
+        with patch("time.monotonic", side_effect=[0.0, 0.5, 2.0]):
+            result = get_status(client, self.job_id, PaginationConfig(auto_paginate=True, max_wait_time=1))
+
+        assert len(result.data) == 2
+        assert result.next == page3_url
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "kind,get_status",
+        [("batch/scrape", get_batch_scrape_status_async), ("crawl", get_crawl_status_async)],
+    )
+    async def test_preserves_next_cursor_on_max_wait_time_limit_async(self, kind, get_status):
+        page2_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=1"
+        page3_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=2"
+        client = AsyncMock()
+        client.get.side_effect = [
+            self._ok_page([self.doc_a], page2_url, async_client=True),
+            self._ok_page([self.doc_b], page3_url, async_client=True),
+        ]
+
+        with patch("time.monotonic", side_effect=[0.0, 0.5, 2.0]):
+            result = await get_status(client, self.job_id, PaginationConfig(auto_paginate=True, max_wait_time=1))
+
+        assert len(result.data) == 2
+        assert result.next == page3_url
+
+    @pytest.mark.parametrize(
+        "kind,get_status",
+        [("batch/scrape", get_batch_scrape_status), ("crawl", get_crawl_status)],
+    )
+    def test_preserves_next_cursor_on_transport_error(self, kind, get_status):
+        next_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=2"
+        client = Mock()
+        client.get.side_effect = [
+            self._ok_page([self.doc_a, self.doc_b], next_url),
+            requests.ConnectionError("network drop"),
+        ]
+
+        result = get_status(client, self.job_id)
+
+        assert len(result.data) == 2
+        assert result.next == next_url
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "kind,get_status",
+        [("batch/scrape", get_batch_scrape_status_async), ("crawl", get_crawl_status_async)],
+    )
+    async def test_preserves_next_cursor_on_transport_error_async(self, kind, get_status):
+        next_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=2"
+        client = AsyncMock()
+        client.get.side_effect = [
+            self._ok_page([self.doc_a, self.doc_b], next_url, async_client=True),
+            httpx.ConnectError("network drop"),
+        ]
+
+        result = await get_status(client, self.job_id)
+
+        assert len(result.data) == 2
+        assert result.next == next_url
+
     def test_monitor_check_preserves_next_cursor_on_http_error(self):
         next_url = "https://api.firecrawl.dev/v2/monitor/m-1/checks/c-1?skip=1"
         page_entry = {
@@ -1269,6 +1364,85 @@ class TestAutoPaginationPreservesNextCursor:
 
         assert len(result.pages) == 1
         assert result.next == next_url
+
+    def test_monitor_check_stops_on_repeated_empty_page(self):
+        next_url = "https://api.firecrawl.dev/v2/monitor/m-1/checks/c-1?skip=1"
+        page_entry = {
+            "id": "p-1",
+            "targetId": "t-1",
+            "url": "https://example.com",
+            "status": "same",
+            "createdAt": "2024-01-01T00:00:00Z",
+        }
+
+        def make_resp(pages):
+            resp = Mock()
+            resp.ok = True
+            resp.json.return_value = {
+                "success": True,
+                "data": {
+                    "id": "c-1",
+                    "monitorId": "m-1",
+                    "status": "running",
+                    "trigger": "manual",
+                    "billingStatus": "confirmed",
+                    "summary": {},
+                    "createdAt": "2024-01-01T00:00:00Z",
+                    "updatedAt": "2024-01-01T00:00:00Z",
+                    "pages": pages,
+                },
+                "next": next_url,
+            }
+            return resp
+
+        client = Mock()
+        client.get.side_effect = [make_resp([page_entry]), make_resp([]), make_resp([])]
+
+        result = get_monitor_check(client, "m-1", "c-1")
+
+        assert client.get.call_count == 2
+        assert len(result.pages) == 1
+        assert result.next is None
+
+    @pytest.mark.asyncio
+    async def test_monitor_check_stops_on_repeated_empty_page_async(self):
+        next_url = "https://api.firecrawl.dev/v2/monitor/m-1/checks/c-1?skip=1"
+        page_entry = {
+            "id": "p-1",
+            "targetId": "t-1",
+            "url": "https://example.com",
+            "status": "same",
+            "createdAt": "2024-01-01T00:00:00Z",
+        }
+
+        def make_resp(pages):
+            resp = Mock()
+            resp.status_code = 200
+            resp.json.return_value = {
+                "success": True,
+                "data": {
+                    "id": "c-1",
+                    "monitorId": "m-1",
+                    "status": "running",
+                    "trigger": "manual",
+                    "billingStatus": "confirmed",
+                    "summary": {},
+                    "createdAt": "2024-01-01T00:00:00Z",
+                    "updatedAt": "2024-01-01T00:00:00Z",
+                    "pages": pages,
+                },
+                "next": next_url,
+            }
+            return resp
+
+        client = AsyncMock()
+        client.get.side_effect = [make_resp([page_entry]), make_resp([]), make_resp([])]
+
+        result = await get_monitor_check_async(client, "m-1", "c-1")
+
+        assert client.get.call_count == 2
+        assert len(result.pages) == 1
+        assert result.next is None
 
 
 if __name__ == "__main__":

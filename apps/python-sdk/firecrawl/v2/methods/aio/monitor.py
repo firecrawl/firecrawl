@@ -97,7 +97,6 @@ async def _fetch_all_monitor_check_pages_with_next(
         pagination_config,
         monotonic=time.monotonic,
         handled_errors=(Exception,),
-        stop_on_repeated_empty=False,
     )
 
 

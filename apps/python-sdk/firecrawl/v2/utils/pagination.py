@@ -1,6 +1,9 @@
 import time
 from typing import Awaitable, Callable, List, Optional, Tuple, Type, TypeVar
 
+import httpx
+import requests
+
 from ..types import PaginationConfig
 from .error_handler import FirecrawlError
 
@@ -30,9 +33,11 @@ def paginate_sync(
     monotonic: Callable[[], float] = time.monotonic,
     is_http_error: Callable[[R], bool] = lambda response: not response.ok,
     handled_errors: Tuple[Type[BaseException], ...] = (FirecrawlError,),
+    fetch_errors: Tuple[Type[BaseException], ...] = (requests.RequestException,),
     stop_on_repeated_empty: bool = True,
     on_http_error: Optional[Callable[[R], None]] = None,
     on_parse_error: Optional[Callable[[BaseException], None]] = None,
+    on_fetch_error: Optional[Callable[[BaseException], None]] = None,
 ) -> Tuple[List[T], Optional[str]]:
     """Follow paginated `next` URLs and return `(items, unread_next_url)`."""
     items = initial_items.copy()
@@ -50,7 +55,13 @@ def paginate_sync(
             current_url = None
             break
 
-        response = fetch_page(current_url)
+        try:
+            response = fetch_page(current_url)
+        except fetch_errors as error:
+            handler = on_fetch_error or on_parse_error
+            if handler is not None:
+                handler(error)
+            break
         if is_http_error(response):
             if on_http_error is not None:
                 on_http_error(response)
@@ -92,9 +103,11 @@ async def paginate_async(
     monotonic: Callable[[], float] = time.monotonic,
     is_http_error: Callable[[R], bool] = lambda response: response.status_code >= 400,
     handled_errors: Tuple[Type[BaseException], ...] = (FirecrawlError,),
+    fetch_errors: Tuple[Type[BaseException], ...] = (httpx.HTTPError,),
     stop_on_repeated_empty: bool = True,
     on_http_error: Optional[Callable[[R], None]] = None,
     on_parse_error: Optional[Callable[[BaseException], None]] = None,
+    on_fetch_error: Optional[Callable[[BaseException], None]] = None,
 ) -> Tuple[List[T], Optional[str]]:
     """Async counterpart of `paginate_sync` returning `(items, unread_next_url)`."""
     items = initial_items.copy()
@@ -112,7 +125,13 @@ async def paginate_async(
             current_url = None
             break
 
-        response = await fetch_page(current_url)
+        try:
+            response = await fetch_page(current_url)
+        except fetch_errors as error:
+            handler = on_fetch_error or on_parse_error
+            if handler is not None:
+                handler(error)
+            break
         if is_http_error(response):
             if on_http_error is not None:
                 on_http_error(response)
