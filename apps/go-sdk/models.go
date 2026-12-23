@@ -31,6 +31,17 @@ type Document struct {
 	// Tools contains domain tools discovered during the scrape, present only
 	// when domainTools is enabled.
 	Tools []DiscoveredTool `json:"tools,omitempty"`
+	// Network contains captured background HTTP responses, in arrival order.
+	Network []NetworkResponse `json:"network,omitempty"`
+}
+
+// NetworkResponse represents one HTTP response matched by the network scrape format.
+type NetworkResponse struct {
+	URL         string `json:"url"`
+	Status      int    `json:"status"`
+	ContentType string `json:"contentType,omitempty"`
+	Body        string `json:"body"`
+	Encoding    string `json:"encoding"` // utf8 or base64
 }
 
 // PDFParser configures PDF parsing. Use in ScrapeOptions.Parsers / ParseOptions.Parsers.
