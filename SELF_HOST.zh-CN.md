@@ -60,8 +60,8 @@ RabbitMQ、NuQ PostgreSQL，以及可选队列 backend 的 FoundationDB 服务�
 
 | 变量 | 默认 | 作用 |
 | --- | --- | --- |
-| `BULL_AUTH_KEY` | 未设置 | 开启带 key 保护的 admin 路由。`/admin/ops/` 下的路由接受 `Authorization: Bearer *** |
-| `BULL_AUTH_KEY_PREVIOUS` | 未设置 | 第二个被接受的 bearer 值，让调用方可以无停机换负新 key。等所有调用方都发新 key 后清除它。 |
+| `BULL_AUTH_KEY` | 未设置 | 开启带 key 保护的 admin 路由。`/admin/ops/` 下的路由接受 `Authorization: Bearer <BULL_AUTH_KEY>`。 |
+| `BULL_AUTH_KEY_PREVIOUS` | 未设置 | 第二个被接受的 bearer 值，让调用方可以无停机换成新 key。等所有调用方都发新 key 后清除它。 |
 | `BULL_AUTH_KEY_PATH_ROUTES` | `false` | 设 `true` 保留把 key 放在路径段里的旧路由 `/admin/<key>/...`（含 `/admin/<key>/queues` 的队列 UI），供尚未迁移到 `/admin/ops/` 或内部 listener 的调用方使用。 |
 | `ADMIN_INTERNAL_PORT` | 未设置 | 在该端口启动第二个 listener，提供下面的路由且不带 key。永远不要发布这个端口。 |
 | `ADMIN_INTERNAL_HOST` | `localhost` | 内部 listener 绑定的地址。只在有网络策略限制谁能到达该端口时，才绑更宽的地址。 |
