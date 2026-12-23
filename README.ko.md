@@ -1,12 +1,15 @@
 # Firecrawl
 
+> [!NOTE]
+> 이 문서는 한국어 요약본입니다. 최신 정보와 전체 내용은 [English README](README.md)를 참조하세요.
+
 [English](README.md) | [한국어](README.ko.md)
 
 Firecrawl은 모든 웹사이트를 크롤링하여 LLM이 사용하기 적합한 깨끗한 마크다운(Markdown) 또는 구조화된 데이터로 변환해주는 API입니다.
 
 ## 개요
 
-Firecrawl은 AI 에이전트를 위한 지식 인프라입니다. 에이전트를 웹과 Alexandria(Firecrawl의 방대한 데이터 라이브러리)에 연결하여, 에이전트가 웹사이트를 검색하고 모든 페이지를 읽으며 상호작용할 수 있도록 돕습니다. 하나의 API 키로 모든 기능을 사용할 수 있으며, 기존에 사용하던 도구들과 쉽게 통합됩니다.
+Firecrawl은 AI 에이전트를 위한 지식 인프라입니다. 에이전트를 웹과 Alexandria (Firecrawl Cloud 전용)(Firecrawl의 방대한 데이터 라이브러리)에 연결하여, 에이전트가 웹사이트를 검색하고 모든 페이지를 읽으며 상호작용할 수 있도록 돕습니다. 하나의 API 키로 모든 기능을 사용할 수 있으며, 기존에 사용하던 도구들과 쉽게 통합됩니다.
 
 ## 주요 기능
 
@@ -39,7 +42,7 @@ Firecrawl은 다양한 프로그래밍 언어를 위한 SDK를 제공합니다.
 
 - **Python**: `pip install firecrawl-py`
 - **Node.js**: `npm install firecrawl`
-- **Go**: `go get github.com/mendableai/firecrawl-go`
+- **Go**: `go get github.com/firecrawl/firecrawl/apps/go-sdk`
 - **Rust**: `cargo add firecrawl`
 
 ## 사용 예시 (JavaScript)
