@@ -14,7 +14,7 @@ import {
   throwForBadResponse,
   normalizeAxiosError,
 } from "../utils/errorHandler";
-import { fetchAllPages } from "../utils/pagination";
+import { followPages } from "../utils/pagination";
 
 type ApiResponse<T> = {
   success: boolean;
@@ -164,15 +164,16 @@ export async function getMonitorCheck(
       return { ...detail, next };
     }
 
+    const { docs, next: remainingNext } = await followPages<MonitorCheckPage>(
+      http,
+      next,
+      detail.pages || [],
+      options,
+    );
     return {
       ...detail,
-      pages: await fetchAllPages<MonitorCheckPage>(
-        http,
-        next,
-        detail.pages || [],
-        options,
-      ),
-      next: null,
+      pages: docs,
+      next: remainingNext,
     };
   } catch (err: any) {
     if (err?.isAxiosError) return normalizeAxiosError(err, "get monitor check");

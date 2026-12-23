@@ -13,7 +13,7 @@ import { HttpClient } from "../utils/httpClient";
 import { ensureNoUnreadWaitLimit, ensureNoV1Options, ensureValidScrapeOptions } from "../utils/validation";
 import { normalizeAxiosError, throwForBadResponse, isRetryableError } from "../utils/errorHandler";
 import type { HttpClient as _Http } from "../utils/httpClient";
-import { fetchAllPages, followPages } from "../utils/pagination";
+import { followPages } from "../utils/pagination";
 
 export type CrawlRequest = CrawlOptions & {
   url: string;
@@ -96,7 +96,7 @@ export async function getCrawlStatus(
       };
     }
 
-    const aggregated = await fetchAllPages(http, body.next, initialDocs, pagination);
+    const { docs, next } = await followPages(http, body.next, initialDocs, pagination);
 
     return {
       id: jobId,
@@ -105,8 +105,8 @@ export async function getCrawlStatus(
       total: body.total ?? 0,
       creditsUsed: body.creditsUsed,
       expiresAt: body.expiresAt,
-      next: null,
-      data: aggregated,
+      next,
+      data: docs,
     };
   } catch (err: any) {
     if (err?.isAxiosError) return normalizeAxiosError(err, "get crawl status");
