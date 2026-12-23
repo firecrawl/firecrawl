@@ -29,6 +29,12 @@ export const VENDORS = {
     hostedBy: "third-party",
     regions: ["us"],
   },
+  tensorust: {
+    id: "tensorust",
+    name: "Tensorust",
+    hostedBy: "third-party",
+    regions: [],
+  },
   duckduckgo: {
     id: "duckduckgo",
     name: "DuckDuckGo",

@@ -9,6 +9,7 @@ import type {
 } from "../service/search-providers";
 import { matchesDomains } from "./operators";
 import { searxng_search as searxng_search_legacy } from "./searxng";
+import { tensorustJobs } from "./v2/tensorust-jobs";
 import { ddgSearch } from "./v2/ddgsearch";
 import { searxng_search as searxng_search_v2 } from "./v2/searxng";
 
@@ -66,6 +67,10 @@ const providerImplementations: Record<
       );
       return web.length > 0 ? { web } : null;
     },
+  },
+  "tensorust-jobs": {
+    enabled: () => config.ENABLE_TENSORUST_JOBS,
+    search: tensorustJobs,
   },
   duckduckgo: {
     enabled: () => true,

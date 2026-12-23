@@ -32,6 +32,7 @@ import { search } from "./index";
 
 const logger = createLogger({ silent: true });
 const loggerErrorSpy = vi.spyOn(logger, "error");
+const loggerWarnSpy = vi.spyOn(logger, "warn");
 
 const result = (url: string) => ({ url, title: url, description: "" });
 
@@ -502,5 +503,163 @@ describe("service.searchProviders dispatch in v2 search", () => {
     expect(loggerErrorSpy).toHaveBeenCalledWith("Error in search function", {
       error: failure,
     });
+  });
+});
+describe("Tensorust public job snapshots", () => {
+  const input = {
+    logger,
+    query: "data analyst",
+    location: "Berlin",
+    webProvider: "tensorust-jobs" as const,
+  };
+
+  afterEach(() => {
+    config.ENABLE_TENSORUST_JOBS = false;
+    vi.unstubAllGlobals();
+  });
+
+  it("requires both the operator and the request to opt in", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    config.ENABLE_TENSORUST_JOBS = false;
+    await expect(search(input)).rejects.toBeInstanceOf(
+      SearchModeUnavailableError,
+    );
+    expect(mocks.ddgSearch).not.toHaveBeenCalled();
+    config.ENABLE_TENSORUST_JOBS = true;
+    await search({ query: "data analyst", logger });
+    expect(mocks.ddgSearch).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["site:example.com analyst", "analyst OR engineer", '"analyst"'])(
+    "rejects search syntax before forwarding a job query: %s",
+    async query => {
+      config.ENABLE_TENSORUST_JOBS = true;
+      const fetch = vi.fn();
+      vi.stubGlobal("fetch", fetch);
+      await expect(search({ ...input, query })).rejects.toBeInstanceOf(
+        SearchModeUnavailableError,
+      );
+      expect(fetch).not.toHaveBeenCalled();
+      expect(mocks.ddgSearch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("performs one free lookup with stable, deduplicated job links", async () => {
+    config.ENABLE_TENSORUST_JOBS = true;
+    const job = {
+      jobId: "123456",
+      url: "https://example.org",
+      title: "Analyst",
+      companyName: "Example",
+      location: "Berlin",
+      postedDate: "2026-01-01",
+      salary: "",
+    };
+    const fetch = vi.fn(async () =>
+      Response.json({
+        source: "public",
+        paid: false,
+        jobs: [job, job],
+        warnings: [],
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const result = await search(input);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://tools.tensorust.com/api/linkedin-jobs?channel=firecrawl",
+      expect.objectContaining({
+        method: "POST",
+        redirect: "error",
+        body: JSON.stringify({
+          source: "public",
+          paid: false,
+          queries: [{ keywords: "data analyst", location: "Berlin" }],
+        }),
+      }),
+    );
+    expect(result.web).toEqual([
+      {
+        title: "Analyst",
+        url: "https://www.linkedin.com/jobs/view/123456/",
+        description: "Example · Berlin · 2026-01-01",
+      },
+    ]);
+    expect(mocks.ddgSearch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { jobs: [] },
+    { jobId: "abcde" },
+    { jobId: "123" },
+    { warnings: ["partial"] },
+    { paid: true },
+  ])(
+    "rejects unusable snapshots without fallback: %j",
+    async ({ jobId, ...override }) => {
+      config.ENABLE_TENSORUST_JOBS = true;
+      const job = {
+        jobId: jobId ?? "123456",
+        title: "Analyst",
+        companyName: "Example",
+        location: "Berlin",
+        salary: "",
+        postedDate: "",
+      };
+      vi.stubGlobal("fetch", async () =>
+        Response.json({
+          source: "public",
+          paid: false,
+          warnings: [],
+          jobs: [job],
+          ...override,
+        }),
+      );
+      await expect(search(input)).rejects.toBeInstanceOf(
+        SearchModeUnavailableError,
+      );
+      expect(loggerWarnSpy).toHaveBeenCalledWith(
+        "Tensorust returned an unusable job sample",
+        { status: 200, issueCount: expect.any(Number) },
+      );
+      expect(mocks.ddgSearch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("never falls back to broad web search on restriction or denial", async () => {
+    config.ENABLE_TENSORUST_JOBS = true;
+    const cancel = vi.fn();
+    const fetch = vi.fn(
+      async () => new Response(new ReadableStream({ cancel }), { status: 429 }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    await expect(search({ ...input, usOnly: true })).rejects.toBeInstanceOf(
+      UsOnlyUnavailableError,
+    );
+    await expect(
+      search({ ...input, enterprise: ["zdr"] }),
+    ).rejects.toBeInstanceOf(SearchModeUnavailableError);
+    await expect(
+      search({
+        ...input,
+        ctx: {
+          teamId: "demo",
+          zeroDataRetention: false,
+          dataPolicy: { allowedVendors: ["searxng"] },
+        },
+      }),
+    ).rejects.toBeInstanceOf(SearchModeUnavailableError);
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(search(input)).rejects.toBeInstanceOf(
+      SearchModeUnavailableError,
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(loggerWarnSpy).toHaveBeenCalledWith(
+      "Tensorust returned an unsuccessful response",
+      { status: 429 },
+    );
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(mocks.ddgSearch).not.toHaveBeenCalled();
   });
 });

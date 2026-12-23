@@ -1,6 +1,7 @@
 export type AgentInteropStatus = "trusted" | "none" | "invalid";
 import type { Request } from "express";
 import { config } from "../../config";
+import { usesSearchSyntax } from "../../search/operators";
 import { z } from "zod";
 import { protocolIncluded, checkUrl } from "../../lib/validateUrl";
 import { hasReachableHost } from "../../lib/url-utils";
@@ -1981,6 +1982,7 @@ function hasOverlappingDomains(
 }
 
 const searchRequestSchemaBase = z.strictObject({
+  webProvider: z.literal("tensorust-jobs").optional(),
   query: z.string(),
   limit: z.int().positive().finite().max(100).prefault(10),
   tbs: z.string().optional(),
@@ -2203,7 +2205,37 @@ const transformSearchRequest = <
   };
 };
 
+function validJobField(s?: string) {
+  return !!s?.trim() && s.trim().length <= 100 && !/\p{Cc}/u.test(s);
+}
+
+function validJobSearch(x: z.infer<typeof searchRequestSchemaBase>) {
+  if (!x.webProvider) {
+    return true;
+  }
+  return (
+    validJobField(x.query) &&
+    !usesSearchSyntax(x.query) &&
+    validJobField(x.location) &&
+    x.country === undefined &&
+    x.safe === undefined &&
+    x.lang === "en" &&
+    x.sources.length === 1 &&
+    x.sources[0] === "web" &&
+    !x.date &&
+    !x.tbs &&
+    !x.filter &&
+    !x.categories?.length &&
+    !x.includeDomains?.length &&
+    !x.excludeDomains?.length
+  );
+}
+
+const jobSearchError =
+  "tensorust-jobs requires plain query and location (1–100 characters each), web only, without filters";
+
 export const searchRequestSchema = searchRequestSchemaBase
+  .refine(validJobSearch, jobSearchError)
   .refine(
     x => !hasOverlappingDomains(x.includeDomains, x.excludeDomains),
     "includeDomains and excludeDomains cannot contain the same domain",
@@ -2783,6 +2815,7 @@ export function buildV2RequestSchemas(
   const search: z.ZodType<SearchRequest> =
     hasFormats || hasScrapeOptionsFields || hasSearchFields || hasRules
       ? extendStrictObject(searchRequestSchemaBase, extraSearchEntries)
+          .refine(validJobSearch, jobSearchError)
           .refine(
             x => !hasOverlappingDomains(x.includeDomains, x.excludeDomains),
             "includeDomains and excludeDomains cannot contain the same domain",

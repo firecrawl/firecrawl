@@ -2,6 +2,33 @@ import { describe, expect, it } from "vitest";
 import { searchRequestSchema } from "./types";
 
 describe("searchRequestSchema defaults", () => {
+  it("requires explicit keywords and location for public job searches", () => {
+    const request = {
+      query: "analyst",
+      location: "Berlin",
+      webProvider: "tensorust-jobs",
+    };
+    expect(searchRequestSchema.parse(request)).toMatchObject(request);
+    for (const override of [
+      { location: "" },
+      { location: undefined },
+      { location: "   " },
+      { query: "   " },
+      { query: "data\nanalyst" },
+      { query: "analyst site:example.com" },
+      { country: "DE" },
+      { safe: false },
+      { lang: "de" },
+      { query: "x".repeat(101) },
+      { sources: ["web", "news"] },
+      { includeDomains: ["example.com"] },
+    ]) {
+      expect(
+        searchRequestSchema.safeParse({ ...request, ...override }).success,
+      ).toBe(false);
+    }
+  });
+
   it("keeps search defaults without task context fields", () => {
     const request = searchRequestSchema.parse({
       query: "React memo docs",

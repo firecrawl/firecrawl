@@ -263,6 +263,7 @@ describe("coreParts", () => {
     expect(built.searchProviders.all().map(p => p.name)).toEqual([
       "searxng",
       "duckduckgo",
+      "tensorust-jobs",
     ]);
     const searxngProvider = built.searchProviders.get("searxng");
     expect(searxngProvider?.priority).toBe(50);
@@ -390,6 +391,7 @@ describe("coreParts", () => {
       },
       searchProviders: {
         duckduckgo: { owner: "core", priority: 0 },
+        "tensorust-jobs": { owner: "core", priority: -1 },
         searxng: { owner: "core", priority: 50 },
       },
       llmProviders: {
@@ -552,11 +554,13 @@ describe("coreParts", () => {
     expect(built.searchProviders.all().map(p => p.name)).toEqual([
       "searxng",
       "duckduckgo",
+      "tensorust-jobs",
       "custom-primary",
     ]);
     expect(built.describe().searchProviders).toEqual({
       "custom-primary": { owner: "custom-search", priority: 100 },
       duckduckgo: { owner: "core", priority: 0 },
+      "tensorust-jobs": { owner: "core", priority: -1 },
       searxng: { owner: "core", priority: 50 },
     });
     expect(customEnabled).not.toHaveBeenCalled();
@@ -567,6 +571,7 @@ describe("coreParts", () => {
       "custom-primary",
       "searxng",
       "duckduckgo",
+      "tensorust-jobs",
     ]);
     expect(customEnabled).toHaveBeenCalledTimes(1);
     expect(required).toHaveBeenCalledWith(searchProvidersModule);

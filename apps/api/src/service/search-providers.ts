@@ -21,6 +21,7 @@ export type TeamPlanClass = "free" | "self_serve" | "contract";
 export interface SearchProviders {
   searxng: true;
   duckduckgo: true;
+  "tensorust-jobs": true;
 }
 
 export type SearchProviderName = keyof SearchProviders;
@@ -38,6 +39,7 @@ const builtInSearchProviders: Record<
 > = {
   searxng: { priority: 50 },
   duckduckgo: { priority: 0 },
+  "tensorust-jobs": { priority: -1 },
 };
 
 function isBuiltInSearchProviderName(name: string): name is SearchProviderName {
@@ -68,6 +70,7 @@ export const coreSearchProviderSpecs: ReadonlyArray<CoreSearchProviderSpec> =
 
 /** Query parameters passed to a search provider. */
 export interface SearchQuery {
+  webProvider?: "tensorust-jobs";
   query: string;
   numResults: number;
   logger?: Logger;

@@ -42,6 +42,7 @@ import { installedService } from "../service/service";
 import { applySearchPlanHook } from "./plan-hook";
 
 interface SearchOptions {
+  webProvider?: SearchRequest["webProvider"];
   query: string;
   limit: number;
   tbs?: string;
@@ -142,6 +143,7 @@ function buildSearchRequestFallback(
   );
   const fallback: SearchRequestFallback = {
     query: options.query,
+    webProvider: options.webProvider,
     limit: options.limit,
     tbs: options.tbs,
     date: options.date,
@@ -269,6 +271,8 @@ export async function executeSearch(
       ? null
       : search({
           query: searchQuery,
+          webProvider: options.webProvider,
+          timeout: options.webProvider ? options.timeout : undefined,
           logger,
           requestId: context.requestId,
           advanced: false,
