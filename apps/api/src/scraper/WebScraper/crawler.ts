@@ -34,7 +34,6 @@ import {
 type Robot = ReturnType<typeof robotsParser>;
 
 export const SITEMAP_LIMIT = 25;
-const SITEMAP_FETCH_CONCURRENCY = 3;
 const SITEMAP_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
 interface FilterResult {
@@ -687,33 +686,23 @@ export class WebCrawler {
         hasRobotsTxt: this.robotsTxt.length > 0,
       });
 
-      // Fetched in batches so children of early sitemap indexes claim
-      // SITEMAP_LIMIT slots before later top-level sitemaps do.
+      // Fetched one at a time so children of earlier sources always claim
+      // the SITEMAP_LIMIT slots before later sources do.
       const sitemapSources = [this.initialUrl, ...robotsSitemaps];
 
       const fetchSources = async () => {
         let linkCount = 0;
-        for (
-          let i = 0;
-          i < sitemapSources.length &&
-          this.sitemapsHit.size < SITEMAP_LIMIT &&
-          !fetchAbort.aborted;
-          i += SITEMAP_FETCH_CONCURRENCY
-        ) {
-          const results = await Promise.all(
-            sitemapSources
-              .slice(i, i + SITEMAP_FETCH_CONCURRENCY)
-              .map(source =>
-                this.tryFetchSitemapLinks(
-                  source,
-                  _urlsHandler,
-                  fetchAbort,
-                  mock,
-                  maxAge,
-                ),
-              ),
+        for (const source of sitemapSources) {
+          if (this.sitemapsHit.size >= SITEMAP_LIMIT || fetchAbort.aborted) {
+            break;
+          }
+          linkCount += await this.tryFetchSitemapLinks(
+            source,
+            _urlsHandler,
+            fetchAbort,
+            mock,
+            maxAge,
           );
-          linkCount += results.reduce((a, x) => a + x, 0);
         }
         return linkCount;
       };
