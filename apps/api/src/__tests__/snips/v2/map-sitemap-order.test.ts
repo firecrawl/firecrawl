@@ -21,84 +21,114 @@ const sitemapindex = (urls: Array<string>) =>
 
 const CHILDREN = 18;
 
-// robots.txt lists a slow index whose last child holds the /docs pages, then a
-// fast index whose children fill the sitemap file budget. The first-listed
-// index must win the budget however fast the later one answers.
-describeIf(TEST_SELF_HOST && !HAS_PROXY)("Map sitemap source order", () => {
-  let server: http.Server;
-  let base: string;
+type Route = { body: string; delayMs?: number };
 
-  beforeAll(async () => {
-    server = http.createServer((req, res) => {
-      const path = new URL(req.url ?? "/", "http://fixture").pathname;
-      const children = (prefix: string) =>
-        Array.from(
-          { length: CHILDREN },
-          (_, i) => `${base}/${prefix}-${i + 1}.xml`,
-        );
-
-      let body: string | undefined;
-      let delayMs = 0;
-      if (path === "/robots.txt") {
-        res.setHeader("Content-Type", "text/plain");
-        res.end(
-          `User-agent: *\nAllow: /\nSitemap: ${base}/index-a.xml\nSitemap: ${base}/index-b.xml\n`,
-        );
-        return;
-      } else if (path === "/index-a.xml") {
-        body = sitemapindex(children("a"));
-        delayMs = 1500;
-      } else if (path === "/index-b.xml") {
-        body = sitemapindex(children("b"));
-      } else if (path === `/a-${CHILDREN}.xml`) {
-        body = urlset([`${base}/docs/target`]);
-      } else if (/^\/[ab]-\d+\.xml$/.test(path)) {
-        body = urlset([`${base}/other${path.replace(".xml", "")}`]);
-      }
-
-      setTimeout(() => {
-        if (body === undefined) {
-          res.statusCode = 404;
-          res.end();
-          return;
-        }
-        res.setHeader("Content-Type", "application/xml");
-        res.end(body);
-      }, delayMs);
-    });
-
-    await new Promise<void>(resolve => {
-      server.listen(0, "0.0.0.0", resolve);
-    });
-    const address = server.address();
-    if (address === null || typeof address === "string") {
-      throw new Error("Failed to start the sitemap fixture site");
+async function serveSite(
+  routes: (base: string) => Record<string, Route>,
+): Promise<{ base: string; close: () => Promise<void> }> {
+  let base = "";
+  const server = http.createServer((req, res) => {
+    const path = new URL(req.url ?? "/", "http://fixture").pathname;
+    const route = routes(base)[path];
+    if (route === undefined) {
+      res.statusCode = 404;
+      res.end();
+      return;
     }
-    base = `http://127.0.0.1:${address.port}`;
+    const timer = setTimeout(() => {
+      res.setHeader(
+        "Content-Type",
+        path === "/robots.txt" ? "text/plain" : "application/xml",
+      );
+      res.end(route.body);
+    }, route.delayMs ?? 0);
+    res.on("close", () => clearTimeout(timer));
   });
 
-  afterAll(async () => {
-    server.closeAllConnections();
-    await new Promise<void>(resolve => {
-      server.close(() => {
-        resolve();
+  await new Promise<void>(resolve => {
+    server.listen(0, "0.0.0.0", resolve);
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("Failed to start the sitemap fixture site");
+  }
+  base = `http://127.0.0.1:${address.port}`;
+
+  return {
+    base,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => {
+        server.close(() => {
+          resolve();
+        });
       });
-    });
-  });
+    },
+  };
+}
 
-  it("sitemap=only reads robots.txt sitemaps in listed order", async () => {
-    const response = await map(
+const children = (base: string, prefix: string) =>
+  Array.from({ length: CHILDREN }, (_, i) => `${base}/${prefix}-${i + 1}.xml`);
+
+const childRoutes = (base: string, prefix: string, docsChild: boolean) =>
+  Object.fromEntries(
+    children(base, prefix).map((url, i) => [
+      new URL(url).pathname,
       {
-        url: `${base}/docs`,
-        sitemap: "only",
-        ignoreCache: true,
+        body: urlset([
+          docsChild && i === CHILDREN - 1
+            ? `${base}/docs/target`
+            : `${base}/other/${prefix}-${i + 1}`,
+        ]),
       },
-      identity,
-    );
+    ]),
+  );
 
-    expectMapToSucceed(response);
-    expect(getMapLinks(response).map(x => new URL(x.url).pathname)).toContain(
-      "/docs/target",
-    );
+const mapDocsPaths = async (base: string) => {
+  const response = await map(
+    { url: `${base}/docs`, sitemap: "only" },
+    identity,
+  );
+  expectMapToSucceed(response);
+  return getMapLinks(response).map(x => new URL(x.url).pathname);
+};
+
+describeIf(TEST_SELF_HOST && !HAS_PROXY)("Map sitemap source order", () => {
+  // A slow first-listed index holds the /docs page; a fast later index has
+  // enough children to fill the sitemap file budget on its own.
+  it("sitemap=only reads robots.txt sitemaps in listed order", async () => {
+    const site = await serveSite(base => ({
+      "/robots.txt": {
+        body: `User-agent: *\nAllow: /\nSitemap: ${base}/index-a.xml\nSitemap: ${base}/index-b.xml\n`,
+      },
+      "/index-a.xml": {
+        body: sitemapindex(children(base, "a")),
+        delayMs: 1500,
+      },
+      "/index-b.xml": { body: sitemapindex(children(base, "b")) },
+      ...childRoutes(base, "a", true),
+      ...childRoutes(base, "b", false),
+    }));
+    try {
+      expect(await mapDocsPaths(site.base)).toContain("/docs/target");
+    } finally {
+      await site.close();
+    }
+  }, 60_000);
+
+  it("sitemap=only moves past a sitemap that never answers", async () => {
+    const site = await serveSite(base => ({
+      "/robots.txt": {
+        body: `User-agent: *\nAllow: /\nSitemap: ${base}/stalled.xml\nSitemap: ${base}/index-a.xml\n`,
+      },
+      "/stalled.xml": { body: urlset([]), delayMs: 120_000 },
+      "/index-a.xml": { body: sitemapindex(children(base, "a")) },
+      ...childRoutes(base, "a", true),
+    }));
+    try {
+      expect(await mapDocsPaths(site.base)).toContain("/docs/target");
+    } finally {
+      await site.close();
+    }
   }, 60_000);
 });

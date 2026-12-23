@@ -34,6 +34,7 @@ import {
 type Robot = ReturnType<typeof robotsParser>;
 
 export const SITEMAP_LIMIT = 25;
+const SITEMAP_SOURCE_TIMEOUT_SHARES = 3;
 const SITEMAP_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
 interface FilterResult {
@@ -687,8 +688,10 @@ export class WebCrawler {
       });
 
       // Fetched one at a time so children of earlier sources always claim
-      // the SITEMAP_LIMIT slots before later sources do.
+      // the SITEMAP_LIMIT slots before later sources do. Each source gets a
+      // share of the timeout so a stalled one cannot starve the rest.
       const sitemapSources = [this.initialUrl, ...robotsSitemaps];
+      const sourceTimeout = Math.ceil(timeout / SITEMAP_SOURCE_TIMEOUT_SHARES);
 
       const fetchSources = async () => {
         let linkCount = 0;
@@ -696,13 +699,33 @@ export class WebCrawler {
           if (this.sitemapsHit.size >= SITEMAP_LIMIT || fetchAbort.aborted) {
             break;
           }
-          linkCount += await this.tryFetchSitemapLinks(
-            source,
-            _urlsHandler,
-            fetchAbort,
-            mock,
-            maxAge,
+          const sourceController = new AbortController();
+          const sourceTimer = setTimeout(
+            () => sourceController.abort(),
+            sourceTimeout,
           );
+          const sourceAbort = AbortSignal.any([
+            fetchAbort,
+            sourceController.signal,
+          ]);
+          try {
+            linkCount += await Promise.race([
+              this.tryFetchSitemapLinks(
+                source,
+                _urlsHandler,
+                sourceAbort,
+                mock,
+                maxAge,
+              ),
+              new Promise<number>(resolve => {
+                sourceAbort.addEventListener("abort", () => resolve(0), {
+                  once: true,
+                });
+              }),
+            ]);
+          } finally {
+            clearTimeout(sourceTimer);
+          }
         }
         return linkCount;
       };
