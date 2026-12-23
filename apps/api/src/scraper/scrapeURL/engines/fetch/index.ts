@@ -24,7 +24,7 @@ import { TextDecoder } from "node:util";
 interface DecodedHtmlResult {
   text: string;
   charset?: string;
-  charsetSource?: "header" | "meta";
+  charsetSource?: "bom" | "header" | "meta";
   decodeError?: unknown;
 }
 
@@ -226,10 +226,32 @@ function extractMetaCharset(buf: Buffer): string | undefined {
   return undefined;
 }
 
+function sniffBom(buf: Buffer): string | undefined {
+  if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    return "utf8";
+  }
+  if (buf[0] === 0xff && buf[1] === 0xfe) {
+    return "utf-16le";
+  }
+  if (buf[0] === 0xfe && buf[1] === 0xff) {
+    return "utf-16be";
+  }
+}
+
 export function decodeHtmlBuffer(
   buf: Buffer,
   contentType?: string,
 ): DecodedHtmlResult {
+  // A leading byte order mark takes precedence over the transport encoding.
+  const bom = sniffBom(buf);
+  if (bom) {
+    return {
+      text: new TextDecoder(bom).decode(buf),
+      charset: bom,
+      charsetSource: "bom",
+    };
+  }
+
   const headerCharsetRaw = (contentType?.match(HEADER_CHARSET_RE) ?? [])[1];
   const headerCharset = headerCharsetRaw?.trim();
 
