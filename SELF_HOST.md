@@ -1,3 +1,5 @@
+English | [简体中文](./SELF_HOST.zh-CN.md)
+
 # Self-hosting Firecrawl
 
 Want to get Firecrawl running? Start with the
