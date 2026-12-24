@@ -895,17 +895,22 @@ type AgentResponse struct {
 
 // AgentStatusResponse represents the status and results of an agent task.
 type AgentStatusResponse struct {
-	Success     bool        `json:"success"`
-	Status      string      `json:"status"`
-	Error       string      `json:"error,omitempty"`
-	Data        interface{} `json:"data,omitempty"`
-	Model       string      `json:"model,omitempty"`
-	Effort      string      `json:"effort,omitempty"`
-	ExpiresAt   string      `json:"expiresAt,omitempty"`
-	CreditsUsed *int        `json:"creditsUsed,omitempty"`
-	ThreadID    string      `json:"threadId,omitempty"`
-	ThreadTurn  int         `json:"threadTurn,omitempty"`
-	Mode        string      `json:"mode,omitempty"`
+	Success bool        `json:"success"`
+	Status  string      `json:"status"`
+	Error   string      `json:"error,omitempty"`
+	Data    interface{} `json:"data,omitempty"`
+	// Partial is best-effort data from a failed run, not a completed Data value.
+	Partial interface{} `json:"partial,omitempty"`
+	// PartialSchemaValid is nil when no schema validation result was supplied.
+	PartialSchemaValid *bool  `json:"partialSchemaValid,omitempty"`
+	StopReason         string `json:"stopReason,omitempty"`
+	Model              string `json:"model,omitempty"`
+	Effort             string `json:"effort,omitempty"`
+	ExpiresAt          string `json:"expiresAt,omitempty"`
+	CreditsUsed        *int   `json:"creditsUsed,omitempty"`
+	ThreadID           string `json:"threadId,omitempty"`
+	ThreadTurn         int    `json:"threadTurn,omitempty"`
+	Mode               string `json:"mode,omitempty"`
 	// Message is the text reply. Chat-mode runs answer here instead of in Data.
 	Message         string                `json:"message,omitempty"`
 	Suggestions     []AgentSuggestion     `json:"suggestions,omitempty"`
