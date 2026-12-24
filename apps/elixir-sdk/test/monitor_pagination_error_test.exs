@@ -49,7 +49,7 @@ defmodule Firecrawl.MonitorPaginationErrorTest do
   end
 
   test "get_monitor_check returns an error when a later page returns 503" do
-    assert {:error, _} =
+    assert {:error, %Firecrawl.Error{status: 503}} =
              Firecrawl.get_monitor_check("mon-1", "chk-1", [],
                api_key: "test-key",
                adapter: adapter_second_page_fails(503),
