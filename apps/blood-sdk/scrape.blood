@@ -1,0 +1,115 @@
+/// Scraping one page, and driving the browser that scraped it.
+namespace firecrawl
+
+/// How to scrape a page. An unset field leaves the choice to the API.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct ScrapeOptions {
+    /// What to return. Empty returns Markdown.
+    @std.Json(omit_empty) pub formats: Vec<Format> = [],
+    /// Headers to send to the page.
+    @std.Json(omit_empty) pub headers: Map<str, str> = std.Map.new<str, str>(),
+    /// Keeps only these tags, classes and ids.
+    @std.Json(omit_empty) pub include_tags: Vec<str> = [],
+    @std.Json(omit_empty) pub exclude_tags: Vec<str> = [],
+    /// Leaves out headers, navigation and footers. On unless you turn it off.
+    @std.Json(omit_empty) pub only_main_content: Option<bool> = .None,
+    /// How long the scrape may take, in milliseconds. Keep it below [[Config.timeout_ms]].
+    @std.Json(omit_empty) pub timeout: Option<u64> = .None,
+    /// Extra time to let the page load, in milliseconds.
+    @std.Json(omit_empty) pub wait_for: Option<u64> = .None,
+    @std.Json(omit_empty) pub mobile: Option<bool> = .None,
+    @std.Json(omit_empty) pub parsers: Vec<Parser> = [],
+    @std.Json(omit_empty) pub actions: Vec<Action> = [],
+    @std.Json(omit_empty) pub location: Option<Location> = .None,
+    @std.Json(omit_empty) pub skip_tls_verification: Option<bool> = .None,
+    /// Replaces inline images with a placeholder. On unless you turn it off.
+    @std.Json(omit_empty) pub remove_base64_images: Option<bool> = .None,
+    @std.Json(omit_empty) pub block_ads: Option<bool> = .None,
+    @std.Json(omit_empty) pub proxy: Option<Proxy> = .None,
+    /// Accepts a cached copy up to this many milliseconds old. `0` always fetches the page.
+    @std.Json(omit_empty) pub max_age: Option<u64> = .None,
+    @std.Json(omit_empty) pub store_in_cache: Option<bool> = .None,
+    /// Answers only from the cache and never contacts the page.
+    @std.Json(omit_empty) pub lockdown: Option<bool> = .None,
+    /// Replaces personal data in the output.
+    @std.Json(omit_empty, rename: "redactPII") pub redact_pii: Option<bool> = .None,
+    /// Fails the scrape with `SCRAPE_PROMPT_INJECTION_DETECTED` if the page tries to instruct a model.
+    @std.Json(omit_empty) pub check_prompt_injection: Option<bool> = .None,
+    /// Fills [[Document.tools]] with the Alexandria tools that cover this site.
+    @std.Json(omit_empty) pub domain_tools: Option<bool> = .None,
+    @std.Json(omit_empty) pub audit_metadata: Option<AuditMetadata> = .None,
+}
+
+@derive(std.Json)
+priv struct ScrapeRequest {
+    url: str,
+    @std.Json(flatten) caller: Caller,
+    @std.Json(flatten) options: ScrapeOptions,
+}
+
+/// Scrapes `url`.
+pub fn Client.scrape(c: Client, url: str, options: ScrapeOptions = ScrapeOptions {}) -> Document needs { http.Client, std.sys.Clock } fails { Error } {
+    require("url", url)?
+    let body = api_post(c, "/v2/scrape", ScrapeRequest { url: url.clone(), caller: caller(c), options: options.clone() }, [])?
+    read_data<Document>(body)?
+}
+
+/// A language for code run in a browser session.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum CodeLanguage { Node, Python, Bash }
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub struct ExecuteOptions {
+    pub language: CodeLanguage = .Node,
+    /// How long the code may run, in seconds.
+    @std.Json(omit_empty) pub timeout: Option<u64> = .None,
+}
+
+@derive(std.Json)
+priv struct ExecuteRequest {
+    code: str,
+    origin: str,
+    @std.Json(flatten) options: ExecuteOptions,
+}
+
+/// What code run in a browser session did. Code that throws still gives a `BrowserExecution`, with
+/// the reason in `error` or `stderr`.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct BrowserExecution {
+    pub success: bool,
+    pub stdout: Option<str>,
+    pub result: Option<str>,
+    pub stderr: Option<str>,
+    pub exit_code: Option<i64>,
+    /// Whether the code was stopped for running too long.
+    pub killed: Option<bool>,
+    pub error: Option<str>,
+    pub live_view_url: Option<str>,
+    pub interactive_live_view_url: Option<str>,
+}
+
+/// A browser session that has ended.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct BrowserClosed {
+    pub session_duration_ms: Option<u64>,
+    pub credits_billed: Option<u64>,
+}
+
+/// Runs code in the browser that made a scrape. `scrape_id` comes from [[Metadata.scrape_id]].
+/// End the session with [[Client.stop_interaction]].
+pub fn Client.interact(c: Client, scrape_id: str, code: str, options: ExecuteOptions = ExecuteOptions {}) -> BrowserExecution needs { http.Client, std.sys.Clock } fails { Error } {
+    let id = segment("scrape_id", scrape_id)?
+    require("code", code)?
+    let body = api_post(c, "/v2/scrape/$id/interact", ExecuteRequest { code: code.clone(), origin: ORIGIN, options }, [])?
+    read_report<BrowserExecution>(body)?
+}
+
+/// Ends the browser session [[Client.interact]] uses.
+pub fn Client.stop_interaction(c: Client, scrape_id: str) -> BrowserClosed needs { http.Client, std.sys.Clock } fails { Error } {
+    let id = segment("scrape_id", scrape_id)?
+    read_body<BrowserClosed>(api_delete(c, "/v2/scrape/$id/interact")?)?
+}

@@ -1,0 +1,149 @@
+namespace firecrawl
+
+/// An API that answers each path with a status and a body.
+priv fn api(answers: [(str, u16, str)]) -> http.ClientStubConfig {
+    let config = http.ClientStubConfig.empty()
+    for a in answers {
+        config = config.with_route(http.StubRoute.any(.Target { target: a.0.clone() }, .Ok { status: a.1, body: std.bytes.of_str(a.2) }))
+    }
+    config
+}
+
+priv fn sent_body(i: u64) -> str needs { http.ClientStubCtrl } {
+    match http.ClientStubCtrl.requests()[i].body { .Json { data } => data.clone(), _ => "" }
+}
+
+test "a scrape sends only the options that are set" {
+    provide { std.sys.Clock.Test, http.Client.Stub(api([("/v2/scrape", 200, r#"{"success":true,"data":{"markdown":"Hi","metadata":{"title":"T","statusCode":200,"scrapeId":"s1"}}}"#)])) } {
+        let client = Client.with_config(.{ api_key: " fc-key ", api_url: "https://api.test//" })
+        let page = client.scrape("https://a.test", .{
+            formats: [.Markdown, .Screenshot { full_page: .Some(true) }],
+            only_main_content: .Some(false),
+            redact_pii: .Some(true),
+        })?
+        assert page.markdown == .Some("Hi")
+        let .Some(meta) = page.metadata else { assert false; return }
+        assert meta.title() == .Some("T")
+        assert meta.status_code() == .Some(200)
+        assert meta.scrape_id() == .Some("s1")
+
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].url == "https://api.test/v2/scrape"
+        assert sent[0].headers.get("Authorization") == .Some("Bearer fc-key")
+        assert sent_body(0) == r#"{"url":"https://a.test","origin":"blood-sdk@VERSION","formats":[{"type":"markdown"},{"type":"screenshot","fullPage":true}],"onlyMainContent":false,"redactPII":true}"#.replace("VERSION", VERSION)
+    }
+}
+
+test "a scrape that fails with HTTP 200 is an API error" {
+    provide { std.sys.Clock.Test, http.Client.Stub(api([("/v2/scrape", 200, r#"{"success":false,"code":"SCRAPE_DNS_RESOLUTION_ERROR","error":"no such host"}"#)])) } {
+        let got = try { let _ = Client.new("k").scrape("https://a.test")?; "none" } catch { e => "$e" }
+        assert got == "firecrawl: HTTP 200 [SCRAPE_DNS_RESOLUTION_ERROR]: no such host"
+    }
+}
+
+@derive(std.Json, std.Eq, std.Show)
+priv struct Heading { heading: str }
+
+test "JSON output reads as a type" {
+    provide { std.sys.Clock.Test, http.Client.Stub(api([("/v2/scrape", 200, r#"{"success":true,"data":{"json":{"heading":"Hello"}}}"#)])) } {
+        let page = Client.new("k").scrape("https://a.test", .{ formats: [.Json { prompt: .Some("the heading") }] })?
+        assert page.json_as<Heading>()? == Heading { heading: "Hello" }
+    }
+}
+
+test "a crawl gathers every page without sending the key to another host" {
+    let config = api([
+        ("/v2/crawl", 200, r#"{"success":true,"id":"j1"}"#),
+        ("/v2/crawl/j1", 200, r#"{"success":true,"status":"completed","total":2,"completed":2,"next":"https://evil.test/v2/crawl/j1?skip=1","data":[{"markdown":"one"}]}"#),
+        ("/v2/crawl/j1?skip=1", 200, r#"{"success":true,"status":"completed","total":2,"completed":2,"data":[{"markdown":"two"}]}"#),
+        ("/v2/crawl/j1/errors", 200, r#"{"errors":[{"id":"e1","url":"https://a.test/x","error":"boom"}],"robotsBlocked":["https://a.test/r"]}"#),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move config) } {
+        let job = Client.new("k").crawl("https://a.test", .{ limit: .Some(2) })?
+        assert job.id == "j1"
+        assert job.is_completed()
+        assert [(d.markdown ?? "").clone() for d in job.documents] == ["one", "two"]
+        assert job.errors.len() == 1
+        assert job.robots_blocked == ["https://a.test/r"]
+        assert job.next.is_none()
+        for sent in http.ClientStubCtrl.requests() { assert sent.url.starts_with("https://api.firecrawl.dev/v2/crawl") }
+    }
+}
+
+test "a failed job comes back with its error" {
+    let config = api([
+        ("/v2/crawl/j1", 200, r#"{"success":false,"status":"failed","error":"it broke","data":[]}"#),
+        ("/v2/crawl/j1/errors", 200, r#"{"errors":[],"robotsBlocked":[]}"#),
+    ])
+    provide { std.sys.Clock.Test, http.Client.Stub(move config) } {
+        let job = Client.new("k").wait_for_crawl("j1")?
+        assert job.is_done() && !job.is_completed()
+        assert job.error == .Some("it broke")
+    }
+}
+
+test "waiting for a job gives up after the timeout" {
+    provide { std.sys.Clock.Test, http.Client.Stub(api([("/v2/batch/scrape/j1", 200, r#"{"success":true,"status":"scraping"}"#)])) } {
+        let got = try { let _ = Client.new("k").wait_for_batch_scrape("j1", .{ interval_ms: 1_000, timeout_ms: 3_000 })?; "none" } catch { e => "$e" }
+        assert got == "firecrawl: job j1 was still running after 3000 ms"
+        assert http.ClientStubCtrl.request_count() == 4
+    }
+}
+
+test "only requests that are safe to repeat are retried" {
+    let config = api([("/v2/map", 503, "busy"), ("/v2/concurrency-check", 503, "busy")])
+    provide { std.sys.Clock.Test, http.Client.Stub(move config) } {
+        let client = Client.with_config(.{ api_key: "k", max_retries: 2 })
+        let posted: Option<u16> = try { let _ = client.map("https://a.test")?; .None } catch { e => e.status() }
+        assert posted == .Some(503)
+        assert http.ClientStubCtrl.request_count() == 1
+        http.ClientStubCtrl.clear_requests()
+        let read: Option<u16> = try { let _ = client.get_concurrency()?; .None } catch { e => e.status() }
+        assert read == .Some(503)
+        assert http.ClientStubCtrl.request_count() == 3
+    }
+}
+
+test "an error carries the action the API requires" {
+    let config = api([("/v2/search", 403, r#"{"success":false,"error":"accept the terms","requiresAction":{"type":"accept_terms","terms":"acme"}}"#)])
+    provide { std.sys.Clock.Test, http.Client.Stub(move config) } {
+        let kind = try { let _ = Client.new("k").search("q")?; "none" } catch {
+            Error.Api { action: .Some(action), .. } => action.kind.clone(),
+            e => "$e",
+        }
+        assert kind == "accept_terms"
+    }
+}
+
+test "ids are escaped and empty arguments never leave" {
+    provide { std.sys.Clock.Test, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let client = Client.with_config(.{ api_key: "k", max_retries: 0 })
+        let _ = try { let _ = client.get_agent_status("a/../b?c")?; "none" } catch { e => "$e" }
+        assert http.ClientStubCtrl.requests()[0].url == "https://api.firecrawl.dev/v2/agent/a%2F..%2Fb%3Fc"
+        let empty = try { let _ = client.scrape(" ")?; "none" } catch { e => "$e" }
+        assert empty == "firecrawl: url is required"
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "a file is uploaded as multipart with a boundary it doesn't contain" {
+    provide { std.sys.Clock.Test, http.Client.Stub(api([("/v2/parse", 200, r#"{"success":true,"data":{"markdown":"ok"}}"#)])) } {
+        let file = UploadFile { name: "a\"b.pdf", content: std.bytes.of_str("firecrawl-blood-0") }
+        assert Client.new("k").parse(file)?.markdown == .Some("ok")
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("Content-Type") == .Some("multipart/form-data; boundary=firecrawl-blood-1")
+        let body = match sent[0].body { .Bytes { data } => data.to_str()?, _ => "" }
+        assert body.contains("name=\"file\"; filename=\"a%22b.pdf\"\r\nContent-Type: application/pdf\r\n\r\nfirecrawl-blood-0\r\n--firecrawl-blood-1--\r\n")
+    }
+}
+
+test "a client reads its settings from the environment" {
+    provide { std.sys.Env.Test, std.sys.Clock.Test, http.Client.Stub(api([("/v2/team/credit-usage", 200, r#"{"success":true,"data":{"remainingCredits":-5,"planCredits":100}}"#)])) } {
+        std.sys.Env.TestControl.set("FIRECRAWL_API_KEY", "fc-env")
+        std.sys.Env.TestControl.set("FIRECRAWL_API_URL", "https://self.test/")
+        assert Client.from_env().get_credit_usage()?.remaining_credits == -5
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].url == "https://self.test/v2/team/credit-usage"
+        assert sent[0].headers.get("Authorization") == .Some("Bearer fc-env")
+    }
+}

@@ -1,0 +1,40 @@
+namespace firecrawl
+
+/// How to look for a site's URLs. An unset field leaves the choice to the API.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct MapOptions {
+    /// Puts the URLs that match these words first.
+    @std.Json(omit_empty) pub search: Option<str> = .None,
+    @std.Json(omit_empty) pub sitemap: Option<SitemapMode> = .None,
+    @std.Json(omit_empty) pub include_subdomains: Option<bool> = .None,
+    @std.Json(omit_empty) pub ignore_query_parameters: Option<bool> = .None,
+    @std.Json(omit_empty) pub limit: Option<u64> = .None,
+    /// How long the search may take, in milliseconds.
+    @std.Json(omit_empty) pub timeout: Option<u64> = .None,
+    @std.Json(omit_empty) pub location: Option<Location> = .None,
+    @std.Json(omit_empty) pub audit_metadata: Option<AuditMetadata> = .None,
+}
+
+/// The URLs found on a site.
+@derive(std.Json, std.Eq, std.Show)
+pub struct MapResults {
+    @std.Json(default: true) pub links: Vec<SiteLink>,
+    pub warning: Option<str>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct SiteLink { pub url: str, pub title: Option<str>, pub description: Option<str> }
+
+@derive(std.Json)
+priv struct MapRequest {
+    url: str,
+    @std.Json(flatten) caller: Caller,
+    @std.Json(flatten) options: MapOptions,
+}
+
+/// Lists the URLs of the site at `url` without scraping them.
+pub fn Client.map(c: Client, url: str, options: MapOptions = MapOptions {}) -> MapResults needs { http.Client, std.sys.Clock } fails { Error } {
+    require("url", url)?
+    read_body<MapResults>(api_post(c, "/v2/map", MapRequest { url: url.clone(), caller: caller(c), options: options.clone() }, [])?)?
+}

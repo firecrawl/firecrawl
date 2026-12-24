@@ -1,0 +1,294 @@
+/// Monitors: scheduled scrapes, crawls and searches that report what changed.
+namespace firecrawl
+
+/// When a monitor runs. Set either `cron` or `text`.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Schedule {
+    /// A cron expression, such as `0 9 * * 1`.
+    @std.Json(omit_empty) pub cron: Option<str> = .None,
+    /// The schedule in words, such as `every weekday at 9am`.
+    @std.Json(omit_empty) pub text: Option<str> = .None,
+    /// An IANA time zone, such as `Europe/Berlin`.
+    @std.Json(omit_empty) pub timezone: Option<str> = .None,
+}
+
+/// What a monitor watches.
+@derive(std.Json, std.Eq)
+@std.Json(tag: "type", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum MonitorTarget {
+    Scrape {
+        urls: Vec<str>,
+        @std.Json(omit_empty) scrape_options: Option<ScrapeOptions> = .None,
+    },
+    Crawl {
+        url: str,
+        @std.Json(omit_empty) crawl_options: Option<CrawlOptions> = .None,
+        @std.Json(omit_empty) scrape_options: Option<ScrapeOptions> = .None,
+    },
+    Search {
+        queries: Vec<str>,
+        /// How far back to look: `5m`, `15m`, `1h`, `6h`, `24h` or `7d`.
+        @std.Json(omit_empty) search_window: Option<str> = .None,
+        @std.Json(omit_empty) include_domains: Vec<str> = [],
+        @std.Json(omit_empty) exclude_domains: Vec<str> = [],
+        @std.Json(omit_empty) max_results: Option<u64> = .None,
+    },
+}
+
+/// Who hears about changes.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Notification { @std.Json(omit_empty) pub email: Option<EmailNotification> = .None }
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct EmailNotification {
+    @std.Json(omit_empty) pub enabled: Option<bool> = .None,
+    /// People outside the team have to confirm by email first.
+    @std.Json(omit_empty) pub recipients: Vec<str> = [],
+    @std.Json(omit_empty) pub include_diffs: Option<bool> = .None,
+}
+
+/// Where to post monitor events.
+@derive(std.Json, std.Eq)
+pub struct MonitorWebhook {
+    pub url: str,
+    @std.Json(omit_empty) pub headers: Map<str, str> = std.Map.new<str, str>(),
+    @std.Json(omit_empty) pub metadata: Map<str, str> = std.Map.new<str, str>(),
+    @std.Json(omit_empty) pub events: Vec<str> = [],
+}
+
+/// A monitor to create.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct NewMonitor {
+    pub name: str,
+    pub schedule: Schedule,
+    pub targets: Vec<MonitorTarget>,
+    /// What you care about, in words. The API then also judges whether each change matters.
+    @std.Json(omit_empty) pub goal: Option<str> = .None,
+    @std.Json(omit_empty) pub judge_enabled: Option<bool> = .None,
+    @std.Json(omit_empty) pub webhook: Option<MonitorWebhook> = .None,
+    @std.Json(omit_empty) pub notification: Option<Notification> = .None,
+    @std.Json(omit_empty) pub retention_days: Option<u64> = .None,
+}
+
+/// What to change about a monitor. An unset field stays as it is.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct MonitorChanges {
+    @std.Json(omit_empty) pub name: Option<str> = .None,
+    @std.Json(omit_empty) pub status: Option<MonitorStatus> = .None,
+    @std.Json(omit_empty) pub schedule: Option<Schedule> = .None,
+    @std.Json(omit_empty) pub targets: Vec<MonitorTarget> = [],
+    @std.Json(omit_empty) pub goal: Option<str> = .None,
+    @std.Json(omit_empty) pub judge_enabled: Option<bool> = .None,
+    @std.Json(omit_empty) pub webhook: Option<MonitorWebhook> = .None,
+    @std.Json(omit_empty) pub notification: Option<Notification> = .None,
+    @std.Json(omit_empty) pub retention_days: Option<u64> = .None,
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum MonitorStatus { Active, Paused }
+
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Monitor {
+    pub id: str,
+    pub name: str,
+    /// `active`, `paused` or `deleted`.
+    pub status: str,
+    pub schedule: Schedule,
+    pub next_run_at: Option<str>,
+    pub last_run_at: Option<str>,
+    /// The check that is running now.
+    pub current_check_id: Option<str>,
+    pub targets: Option<std.json.Value>,
+    pub goal: Option<str>,
+    pub judge_enabled: Option<bool>,
+    pub webhook: Option<std.json.Value>,
+    pub notification: Option<std.json.Value>,
+    pub retention_days: Option<u64>,
+    pub estimated_credits_per_month: Option<f64>,
+    pub last_check_summary: Option<CheckSummary>,
+    pub created_at: Option<str>,
+    pub updated_at: Option<str>,
+}
+
+/// How many pages a check found in each state.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct CheckSummary {
+    @std.Json(default: true) pub total_pages: u64,
+    @std.Json(default: true) pub same: u64,
+    @std.Json(default: true) pub changed: u64,
+    @std.Json(default: true, rename: "new") pub added: u64,
+    @std.Json(default: true) pub removed: u64,
+    @std.Json(default: true, rename: "error") pub failed: u64,
+}
+
+/// One run of a monitor.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct MonitorCheck {
+    pub id: str,
+    pub monitor_id: str,
+    /// `queued`, `running`, `completed`, `failed`, `partial`, `skipped_overlap` or
+    /// `skipped_no_credits`.
+    pub status: str,
+    /// `scheduled` or `manual`.
+    pub trigger: Option<str>,
+    pub scheduled_for: Option<str>,
+    pub started_at: Option<str>,
+    pub finished_at: Option<str>,
+    pub estimated_credits: Option<f64>,
+    pub reserved_credits: Option<f64>,
+    pub actual_credits: Option<f64>,
+    pub billing_status: Option<str>,
+    pub summary: Option<CheckSummary>,
+    pub target_results: Option<std.json.Value>,
+    pub notification_status: Option<std.json.Value>,
+    pub error: Option<str>,
+    pub created_at: Option<str>,
+    pub updated_at: Option<str>,
+}
+
+/// One run of a monitor with the pages it checked.
+@derive(std.Json, std.Eq)
+pub struct MonitorCheckDetails {
+    @std.Json(flatten) pub check: MonitorCheck,
+    @std.Json(default: true) pub pages: Vec<CheckedPage>,
+    /// A link to more pages, when you asked for one page of them.
+    pub next: Option<str>,
+}
+
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct CheckedPage {
+    pub id: str,
+    pub target_id: Option<str>,
+    pub url: str,
+    /// `same`, `new`, `changed`, `removed` or `error`.
+    pub status: str,
+    pub previous_scrape_id: Option<str>,
+    pub current_scrape_id: Option<str>,
+    pub status_code: Option<u64>,
+    pub error: Option<str>,
+    pub metadata: Option<std.json.Value>,
+    pub diff: Option<PageDiff>,
+    /// The JSON output of this run.
+    pub snapshot: Option<std.json.Value>,
+    /// Whether the change matters. Set when the monitor has a goal.
+    pub judgment: Option<Judgment>,
+    pub created_at: Option<str>,
+}
+
+/// How a page changed. `text` is a unified diff of its Markdown. `json` holds the changed fields when
+/// the monitor extracts JSON, and otherwise the same diff in parsed form.
+@derive(std.Json, std.Eq)
+pub struct PageDiff { pub text: Option<str>, pub json: Option<std.json.Value> }
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Judgment {
+    pub meaningful: bool,
+    /// `high`, `medium` or `low`.
+    pub confidence: Option<str>,
+    pub reason: Option<str>,
+    @std.Json(default: true) pub meaningful_changes: Vec<MeaningfulChange>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct MeaningfulChange {
+    /// `added`, `removed` or `changed`.
+    @std.Json(rename: "type") pub kind: str,
+    pub before: Option<str>,
+    pub after: Option<str>,
+    pub reason: Option<str>,
+}
+
+/// Which part of a list to return.
+@derive(std.Eq, std.Show, Copy)
+pub struct PageOptions { pub limit: Option<u64> = .None, pub offset: Option<u64> = .None }
+
+/// Which pages of a check to return.
+@derive(std.Eq, std.Show)
+pub struct CheckPageOptions {
+    /// Only pages in this state, such as `changed`.
+    pub status: Option<str> = .None,
+    /// How many pages each request asks for.
+    pub limit: Option<u64> = .None,
+    pub skip: Option<u64> = .None,
+    /// Gathers every page. Turn it off to get one page and its `next` link.
+    pub all: bool = true,
+}
+
+/// Unlike other answers, a check's `next` sits beside `data`.
+@derive(std.Json)
+priv struct CheckEnvelope { data: MonitorCheckDetails, next: Option<str> }
+
+pub fn Client.create_monitor(c: Client, monitor: NewMonitor) -> Monitor needs { http.Client, std.sys.Clock } fails { Error } {
+    require("name", monitor.name)?
+    read_data<Monitor>(api_post(c, "/v2/monitor", monitor, [])?)?
+}
+
+pub fn Client.list_monitors(c: Client, options: PageOptions = PageOptions {}) -> Vec<Monitor> needs { http.Client, std.sys.Clock } fails { Error } {
+    let path = "/v2/monitor"
+    add_query_u64(mut path, "limit", options.limit)
+    add_query_u64(mut path, "offset", options.offset)
+    read_data<Vec<Monitor>>(api_get(c, path)?)?
+}
+
+pub fn Client.get_monitor(c: Client, id: str) -> Monitor needs { http.Client, std.sys.Clock } fails { Error } {
+    let monitor = segment("id", id)?
+    read_data<Monitor>(api_get(c, "/v2/monitor/$monitor")?)?
+}
+
+pub fn Client.update_monitor(c: Client, id: str, changes: MonitorChanges) -> Monitor needs { http.Client, std.sys.Clock } fails { Error } {
+    let monitor = segment("id", id)?
+    read_data<Monitor>(api_patch(c, "/v2/monitor/$monitor", changes)?)?
+}
+
+pub fn Client.delete_monitor(c: Client, id: str) needs { http.Client, std.sys.Clock } fails { Error } {
+    let monitor = segment("id", id)?
+    ensure_success(api_delete(c, "/v2/monitor/$monitor")?)?
+}
+
+/// Runs a monitor now instead of waiting for its schedule.
+pub fn Client.run_monitor(c: Client, id: str) -> MonitorCheck needs { http.Client, std.sys.Clock } fails { Error } {
+    let monitor = segment("id", id)?
+    read_data<MonitorCheck>(api_post(c, "/v2/monitor/$monitor/run", Empty {}, [])?)?
+}
+
+/// A monitor's checks, newest first. `status` keeps only checks in that state.
+pub fn Client.list_monitor_checks(c: Client, id: str, options: PageOptions = PageOptions {}, status: Option<str> = .None) -> Vec<MonitorCheck> needs { http.Client, std.sys.Clock } fails { Error } {
+    let monitor = segment("id", id)?
+    let path = "/v2/monitor/$monitor/checks"
+    add_query_u64(mut path, "limit", options.limit)
+    add_query_u64(mut path, "offset", options.offset)
+    add_query_str(mut path, "status", status)
+    read_data<Vec<MonitorCheck>>(api_get(c, path)?)?
+}
+
+/// One check and the pages it looked at.
+pub fn Client.get_monitor_check(c: Client, id: str, check_id: str, options: CheckPageOptions = CheckPageOptions {}) -> MonitorCheckDetails needs { http.Client, std.sys.Clock } fails { Error } {
+    let monitor = segment("id", id)?
+    let check = segment("check_id", check_id)?
+    let path = "/v2/monitor/$monitor/checks/$check"
+    add_query_u64(mut path, "limit", options.limit)
+    add_query_u64(mut path, "skip", options.skip)
+    add_query_str(mut path, "status", options.status)
+    let details = read_check(api_get(c, path)?)?
+    while options.all && details.next is .Some(next) {
+        let MonitorCheckDetails { pages, next: after, .. } = read_check(api_get_next(c, next)?)?
+        details.pages.append_move(move pages)
+        details.next = after
+    }
+    details
+}
+
+priv fn read_check(body: str) -> MonitorCheckDetails fails { Error } {
+    let CheckEnvelope { data, next } = read_body<CheckEnvelope>(body)?
+    if next.is_some() { data.next = next }
+    data
+}

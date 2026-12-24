@@ -1,0 +1,145 @@
+/// Alexandria: finding data tools and running them.
+namespace firecrawl
+
+/// A tool that Alexandria offers.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Tool {
+    pub id: Option<str>,
+    pub provider: str,
+    pub capability: str,
+    pub name: Option<str>,
+    pub description: Option<str>,
+    pub credits_cost: Option<u64>,
+    /// Whether `credits_cost` is charged for every record returned.
+    pub per_record: Option<bool>,
+    /// The inputs the tool takes.
+    pub options: Option<std.json.Value>,
+    /// Groups of inputs of which at least one is needed.
+    pub requires_one_of: Option<Vec<Vec<str>>>,
+    pub response: Option<std.json.Value>,
+    pub when_to_use: Option<str>,
+    pub matched_by: Option<Vec<str>>,
+    pub similarity: Option<f64>,
+}
+
+/// A tool to run and its inputs, as a JSON object.
+@derive(std.Json, std.Eq)
+pub struct AlexandriaCall {
+    pub provider: str,
+    pub capability: str,
+    @std.Json(omit_empty) pub options: Option<std.json.Value> = .None,
+}
+
+@derive(std.Eq, std.Show)
+pub struct AlexandriaOptions {
+    /// Names this request. Repeating a request with the same id and calls doesn't run them twice.
+    /// Without one, the SDK makes one up.
+    pub request_id: Option<str> = .None,
+    /// How long the calls may take, in milliseconds.
+    pub timeout: Option<u64> = .None,
+}
+
+/// What the calls returned, in the order they were made.
+@derive(std.Eq)
+pub struct AlexandriaResults {
+    pub request_id: str,
+    pub scrape_id: Option<str>,
+    pub results: Vec<AlexandriaResult>,
+    pub credits_cost: u64,
+}
+
+/// What one call returned. A call that failed has `error` set, and the other calls still count.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct AlexandriaResult {
+    pub provider: Option<str>,
+    pub capability: Option<str>,
+    pub credits_cost: Option<u64>,
+    pub data: Option<std.json.Value>,
+    /// How many records `data` holds.
+    pub records: Option<u64>,
+    pub error: Option<AlexandriaCallError>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct AlexandriaCallError {
+    pub code: Option<str>,
+    pub message: str,
+    pub status: Option<u16>,
+    pub charge_id: Option<str>,
+}
+
+/// Which tools to look for. Everything set has to match.
+@derive(std.Json, std.Eq, std.Show)
+pub struct FindToolsOptions {
+    /// Sites the tools should cover.
+    @std.Json(omit_empty) pub urls: Vec<str> = [],
+    @std.Json(omit_empty) pub providers: Vec<str> = [],
+    @std.Json(omit_empty) pub categories: Vec<str> = [],
+    @std.Json(omit_empty) pub groups: Vec<str> = [],
+    @std.Json(omit_empty) pub capabilities: Vec<str> = [],
+    /// How much of the catalog's hierarchy to list, such as `providers` or `tools`.
+    @std.Json(omit_empty) pub level: Option<str> = .None,
+    /// Parts of each item to return in full.
+    @std.Json(omit_empty) pub expand: Vec<str> = [],
+    @std.Json(omit_empty) pub limit: Option<u64> = .None,
+    @std.Json(omit_empty) pub offset: Option<u64> = .None,
+}
+
+/// A page of the catalog.
+@derive(std.Json, std.Eq)
+pub struct ToolCatalog {
+    pub level: Option<str>,
+    /// Providers, groups or tools, depending on `level`.
+    @std.Json(default: true) pub items: Vec<std.json.Value>,
+    pub total: Option<u64>,
+    /// The call that returns the next page.
+    pub next: Option<AlexandriaCall>,
+}
+
+@derive(std.Json)
+priv struct AlexandriaRequest {
+    alexandria: Vec<AlexandriaCall>,
+    @std.Json(flatten) caller: Caller,
+    @std.Json(omit_empty) timeout: Option<u64>,
+}
+
+@derive(std.Json)
+priv struct AlexandriaEnvelope { scrape_id: Option<str>, data: AlexandriaData }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct AlexandriaData { alexandria: Vec<AlexandriaResult>, credits_cost: u64 }
+
+/// Runs up to 20 tools. This spends credits, so check a tool's `credits_cost` first. A failure is an
+/// [[Error.Alexandria]] whose `request_id` lets you repeat the request safely.
+pub fn Client.scrape_alexandria(c: Client, calls: Vec<AlexandriaCall>, options: AlexandriaOptions = AlexandriaOptions {}) -> AlexandriaResults needs { http.Client, std.sys.Clock, std.sys.Random } fails { Error } {
+    if calls.is_empty() || calls.len() > 20 { fail .Invalid { detail: "calls must have 1 to 20 items" } }
+    for call in calls {
+        require("provider", call.provider)?
+        require("capability", call.capability)?
+    }
+    let request_id = match options.request_id {
+        .Some(id) => id.clone(),
+        .None => try { "${std.Uuid.v4()?}" } catch { _ => fail .Transport { detail: "no random bytes for a request ID" } },
+    }
+    let request = AlexandriaRequest { alexandria: calls.clone(), caller: caller(c), timeout: options.timeout }
+    let AlexandriaEnvelope { scrape_id, data } = try {
+        read_body<AlexandriaEnvelope>(api_post(c, "/v2/scrape", request, [("x-request-id", request_id.clone())])?)?
+    } catch { e => fail .Alexandria { request_id, cause: e } }
+    AlexandriaResults { request_id, scrape_id, results: data.alexandria, credits_cost: data.credits_cost }
+}
+
+/// Looks through the catalog without running anything.
+pub fn Client.find_tools(c: Client, options: FindToolsOptions = FindToolsOptions {}) -> ToolCatalog needs { http.Client, std.sys.Clock, std.sys.Random } fails { Error } {
+    let filter = read_report<std.json.Value>(std.json.encode(options))?
+    let answer = c.scrape_alexandria([AlexandriaCall { provider: "firecrawl", capability: "find-tools", options: .Some(filter) }])?
+    let result = answer.results.pop() ?? fail .Decode { detail: "the catalog gave no result" }
+    if result.error is .Some(e) {
+        fail .Api { status: e.status ?? 200, code: e.code.clone(), message: e.message.clone(), action: .None }
+    }
+    let .Some(data) = result.data else { fail .Decode { detail: "the catalog gave no data" } }
+    read_report<ToolCatalog>(data.encode())?
+}

@@ -1,0 +1,147 @@
+/// How a [[Client]] talks to the API: building requests, retrying the ones that are safe to repeat,
+/// and turning answers into values or an [[Error]].
+namespace firecrawl
+
+priv const ORIGIN: str = "blood-sdk@$VERSION"
+
+/// Who is calling, for the body of a request that starts work.
+@derive(std.Json)
+priv struct Caller {
+    origin: str,
+    @std.Json(omit_empty) integration: Option<str>,
+}
+
+priv fn caller(c: Client) -> Caller { Caller { origin: ORIGIN, integration: c.config.integration.clone() } }
+
+/// The body of a request that has nothing to say.
+@derive(std.Json, Copy)
+priv struct Empty {}
+
+priv fn new_request(c: Client, method: http.Method, url: str, headers: [(str, str)]) -> http.ClientRequest fails { Error } {
+    try {
+        let req = http.ClientRequest.new(method, url)
+            .with_header("User-Agent", "firecrawl-blood/$VERSION")?
+            .with_timeout(.{
+                connect_ms: std.num.min(c.config.timeout_ms, 10_000),
+                headers_ms: c.config.timeout_ms,
+                total_ms: c.config.timeout_ms,
+                idle_ms: c.config.timeout_ms,
+            })
+            .with_max_response_bytes(c.config.max_response_bytes)
+        if !c.config.api_key.is_empty() { req = req.with_bearer(c.config.api_key)? }
+        for h in c.config.headers { req = req.with_header(h.0, h.1)? }
+        for h in headers { req = req.with_header(h.0, h.1)? }
+        req
+    } catch { e => fail .Invalid { detail: "a header or the API key isn't valid: $e" } }
+}
+
+/// Sends `req` and returns the body of a 2xx answer.
+priv fn send(c: Client, req: http.ClientRequest) -> str needs { http.Client, std.sys.Clock } fails { Error } {
+    let (status, body) = try {
+        let resp = http.execute_with_retry(req, http.RetryConfig.backoff(.{
+            attempts: c.config.max_retries + 1,
+            base_ms: c.config.backoff_ms,
+            seed: std.sys.Clock.now(),
+        }))?
+        (resp.status, resp.text()?)
+    } catch { e => fail .Transport { detail: "$e" } }
+    if status < 200 || status > 299 { fail api_error(status, body) }
+    body
+}
+
+priv fn api_get(c: Client, path: str) -> str needs { http.Client, std.sys.Clock } fails { Error } {
+    let req = new_request(c, .Get, "${c.config.api_url}$path", [])?
+    send(c, req)?
+}
+
+priv fn api_delete(c: Client, path: str) -> str needs { http.Client, std.sys.Clock } fails { Error } {
+    let req = new_request(c, .Delete, "${c.config.api_url}$path", [])?
+    send(c, req)?
+}
+
+priv fn api_post<T: std.Json>(c: Client, path: str, body: T, headers: [(str, str)]) -> str needs { http.Client, std.sys.Clock } fails { Error } {
+    let req = new_request(c, .Post, "${c.config.api_url}$path", headers)?.with_json(body)
+    send(c, req)?
+}
+
+priv fn api_patch<T: std.Json>(c: Client, path: str, body: T) -> str needs { http.Client, std.sys.Clock } fails { Error } {
+    let req = new_request(c, .Patch, "${c.config.api_url}$path", [])?.with_json(body)
+    send(c, req)?
+}
+
+/// Fetches the page a `next` link names. The link's path and query are kept, but the request always
+/// goes to the client's own API origin, so the API key can't follow a link elsewhere.
+priv fn api_get_next(c: Client, next: str) -> str needs { http.Client, std.sys.Clock } fails { Error } {
+    let url = pin_to_origin(c.config.api_url, next)?
+    let req = new_request(c, .Get, url, [])?
+    send(c, req)?
+}
+
+priv fn pin_to_origin(api_url: str, next: str) -> str fails { Error } {
+    try {
+        let base = std.url.parse("$api_url/")?
+        let target = base.resolve(next)?
+        let url = "${base.origin()}${target.path}"
+        if target.query is .Some(q) { url.push("?$q") }
+        url
+    } catch { std.Malformed { .. } => fail .Invalid { detail: "can't follow the page link `$next` from `$api_url`" } }
+}
+
+/// The error in a body that reports one. A body that isn't JSON still yields the status.
+priv fn api_error(status: u16, body: str) -> Error {
+    try {
+        let cur = std.json.Cursor.new(body)
+        let message = cur.opt_str("error")? ?? cur.opt_str("message")? ?? "the API gave no reason"
+        let action: Option<RequiredAction> = if cur.opt_field("requiresAction")? is .Some(a) { .Some(a.decode<RequiredAction>()?) } else { .None }
+        .Api { status, code: cur.opt_str("code")?, message, action }
+    } catch { std.json.Bad { .. } => .Api { status, code: .None, message: "the API gave no reason", action: .None } }
+}
+
+/// Fails if `body` says `"success": false`, which some failures do with HTTP 200.
+priv fn ensure_success(body: str) fails { Error } {
+    let ok = try { std.json.Cursor.new(body).bool_or("success", true)? } catch { bad => fail .Decode { detail: bad.format() } }
+    if !ok { fail api_error(200, body) }
+}
+
+/// The `T` under `data`.
+priv fn read_data<T: std.Json>(body: str) -> T fails { Error } {
+    ensure_success(body)?
+    try { std.json.Cursor.new(body).field("data")?.decode<T>()? } catch { bad => fail .Decode { detail: bad.format() } }
+}
+
+/// The `T` that is the whole body.
+priv fn read_body<T: std.Json>(body: str) -> T fails { Error } {
+    ensure_success(body)?
+    read_report<T>(body)?
+}
+
+/// The `T` that is the whole body, for answers whose `T` reports its own failure.
+priv fn read_report<T: std.Json>(body: str) -> T fails { Error } {
+    try { std.json.decode<T>(body)? } catch { bad => fail .Decode { detail: bad.format() } }
+}
+
+/// `id` as one URL path segment.
+priv fn segment(name: str, id: str) -> str fails { Error } {
+    if std.text.trim_view(id).is_empty() { fail .Invalid { detail: "$name is required" } }
+    let out = ""
+    std.url.encode_component(mut out, id)
+    out
+}
+
+/// Adds `key=value` to the query of `path`.
+priv fn add_query(mut path: str, key: str, value: str) {
+    path.push(if path.contains("?") { "&" } else { "?" })
+    std.url.push_query(mut path, key, value)
+}
+
+priv fn add_query_u64(mut path: str, key: str, value: Option<u64>) {
+    if value is .Some(v) { add_query(mut path, key, "$v") }
+}
+
+priv fn add_query_str(mut path: str, key: str, value: Option<str>) {
+    if value is .Some(v) { add_query(mut path, key, v) }
+}
+
+priv fn require(name: str, value: str) fails { Error } {
+    if std.text.trim_view(value).is_empty() { fail .Invalid { detail: "$name is required" } }
+}

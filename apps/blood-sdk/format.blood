@@ -1,0 +1,186 @@
+/// What a scrape returns and how the page is handled before it is read.
+namespace firecrawl
+
+/// One output to return for a page, such as `.Markdown` or `.Json { prompt: .Some("The price") }`.
+/// Each lands in the [[Document]] field of the same name unless noted.
+@derive(std.Json, std.Eq)
+@std.Json(tag: "type", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Format {
+    Markdown,
+    Html,
+    RawHtml,
+    Summary,
+    Links,
+    Images,
+    Emails,
+    PhoneNumbers,
+    /// Colors, fonts, logos and other brand details.
+    Branding,
+    Product,
+    Menu,
+    Audio,
+    /// The page's video. Leave out `max_resolution` for the best quality.
+    Video { @std.Json(omit_empty) max_resolution: Option<VideoResolution> = .None },
+    /// Data shaped by a JSON Schema, a prompt, or both. Read it with [[Document.json_as]].
+    Json {
+        @std.Json(omit_empty) schema: Option<std.json.Value> = .None,
+        @std.Json(omit_empty) prompt: Option<str> = .None,
+    },
+    /// A link to an image of the page. `selector`, `clip` and `full_page` exclude each other.
+    Screenshot {
+        @std.Json(omit_empty) full_page: Option<bool> = .None,
+        /// JPEG or WebP quality, 1 to 100.
+        @std.Json(omit_empty) quality: Option<u64> = .None,
+        @std.Json(omit_empty) viewport: Option<Viewport> = .None,
+        @std.Json(omit_empty) selector: Option<str> = .None,
+        @std.Json(omit_empty) clip: Option<Clip> = .None,
+        @std.Json(omit_empty) format: Option<ImageFormat> = .None,
+        @std.Json(omit_empty) settle_animations: Option<bool> = .None,
+    },
+    /// What changed since the last scrape with the same `tag`.
+    ChangeTracking {
+        modes: Vec<ChangeMode> = [],
+        @std.Json(omit_empty) schema: Option<std.json.Value> = .None,
+        @std.Json(omit_empty) prompt: Option<str> = .None,
+        @std.Json(omit_empty) tag: Option<str> = .None,
+    },
+    /// One attribute from every element each selector matches.
+    Attributes { selectors: Vec<AttributeSelector> },
+    /// An answer to a question about the page, in [[Document.answer]].
+    Question { question: str },
+    /// The passages that match `query`, word for word.
+    Highlights { query: str },
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub enum VideoResolution {
+    @std.Json(rename: "144p") P144,
+    @std.Json(rename: "240p") P240,
+    @std.Json(rename: "360p") P360,
+    @std.Json(rename: "480p") P480,
+    @std.Json(rename: "720p") P720,
+    @std.Json(rename: "1080p") P1080,
+    @std.Json(rename: "1440p") P1440,
+    @std.Json(rename: "2160p") P2160,
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum ImageFormat { Png, Jpeg, Webp }
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub enum ChangeMode {
+    @std.Json(rename: "git-diff") GitDiff,
+    @std.Json(rename: "json") Json,
+}
+
+/// A browser window size in pixels.
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub struct Viewport { pub width: u64, pub height: u64 }
+
+/// A rectangle of the page in pixels.
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub struct Clip { pub x: u64, pub y: u64, pub width: u64, pub height: u64 }
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct AttributeSelector { pub selector: str, pub attribute: str }
+
+/// A step to take in the page before it is read, in order.
+@derive(std.Json, std.Eq)
+@std.Json(tag: "type", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Action {
+    /// Waits for a time or for an element. Set exactly one of the two.
+    Wait {
+        @std.Json(omit_empty) milliseconds: Option<u64> = .None,
+        @std.Json(omit_empty) selector: Option<str> = .None,
+    },
+    Click {
+        selector: str,
+        /// Clicks every match instead of the first.
+        @std.Json(omit_empty) all: Option<bool> = .None,
+    },
+    /// Types into the focused element, so click it first.
+    Write { text: str },
+    Press { key: str },
+    Scroll { direction: ScrollDirection = .Down, @std.Json(omit_empty) selector: Option<str> = .None },
+    Screenshot {
+        @std.Json(omit_empty) full_page: Option<bool> = .None,
+        @std.Json(omit_empty) quality: Option<u64> = .None,
+        @std.Json(omit_empty) viewport: Option<Viewport> = .None,
+        @std.Json(omit_empty) selector: Option<str> = .None,
+        @std.Json(omit_empty) clip: Option<Clip> = .None,
+        @std.Json(omit_empty) format: Option<ImageFormat> = .None,
+        @std.Json(omit_empty) settle_animations: Option<bool> = .None,
+    },
+    /// Captures the page's URL and HTML at this point.
+    Scrape,
+    ExecuteJavascript { script: str },
+    Pdf {
+        @std.Json(omit_empty) format: Option<PaperSize> = .None,
+        @std.Json(omit_empty) landscape: Option<bool> = .None,
+        @std.Json(omit_empty) scale: Option<f64> = .None,
+    },
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum ScrollDirection { Up, Down }
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub enum PaperSize { A0, A1, A2, A3, A4, A5, A6, Letter, Legal, Tabloid, Ledger }
+
+/// How to read a file that isn't HTML.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(tag: "type", rename_all: "lowercase", rename_all_fields: "camelCase")
+pub enum Parser {
+    Pdf {
+        @std.Json(omit_empty) mode: Option<PdfMode> = .None,
+        @std.Json(omit_empty) max_pages: Option<u64> = .None,
+        /// Fills [[Document.pages]] with each page's Markdown.
+        @std.Json(omit_empty) pages: Option<bool> = .None,
+        /// Fills [[Document.blocks]] with each page's layout.
+        @std.Json(omit_empty) blocks: Option<bool> = .None,
+        /// Puts `<!-- page N -->` between pages in the Markdown.
+        @std.Json(omit_empty) page_markers: Option<bool> = .None,
+    },
+    /// Reads the text in an image.
+    Image,
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum PdfMode { Fast, Auto, Ocr }
+
+/// The proxy tier a request uses. `.Auto` moves up to `.Enhanced` when `.Basic` fails.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum Proxy { Basic, Enhanced, Auto }
+
+/// Where a request appears to come from.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Location {
+    /// An ISO 3166-1 alpha-2 code, such as `US`.
+    @std.Json(omit_empty) pub country: Option<str> = .None,
+    /// Preferred languages, most wanted first, such as `en-US`.
+    @std.Json(omit_empty) pub languages: Vec<str> = [],
+}
+
+/// The person a request is made for, recorded in SIEM logs.
+@derive(std.Json, std.Eq, std.Show)
+pub struct AuditMetadata { pub username: str }
+
+/// Where to post job events.
+@derive(std.Json, std.Eq)
+pub struct Webhook {
+    pub url: str,
+    @std.Json(omit_empty) pub headers: Map<str, str> = std.Map.new<str, str>(),
+    /// Echoed back in every event.
+    @std.Json(omit_empty) pub metadata: Map<str, str> = std.Map.new<str, str>(),
+    /// Which events to send. Empty sends all of them.
+    @std.Json(omit_empty) pub events: Vec<WebhookEvent> = [],
+}
+
+/// `.Page` is sent for crawls and batch scrapes, `.Action` and `.Cancelled` for agents.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum WebhookEvent { Started, Page, Action, Completed, Failed, Cancelled }

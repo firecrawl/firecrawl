@@ -1,0 +1,68 @@
+/// Browser sessions you drive with your own code.
+namespace firecrawl
+
+/// How to open a browser. An unset field leaves the choice to the API.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct BrowserOptions {
+    /// How long the session may last, in seconds.
+    @std.Json(omit_empty) pub ttl: Option<u64> = .None,
+    /// How long it may sit idle, in seconds.
+    @std.Json(omit_empty) pub activity_ttl: Option<u64> = .None,
+    /// Whether the session can be watched live.
+    @std.Json(omit_empty) pub stream_web_view: Option<bool> = .None,
+    @std.Json(omit_empty) pub location: Option<BrowserLocation> = .None,
+}
+
+/// The country a browser session browses from.
+@derive(std.Json, std.Eq, std.Show)
+pub struct BrowserLocation {
+    /// An ISO 3166-1 alpha-2 code, such as `GB`.
+    pub country: str,
+}
+
+/// A browser session.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct BrowserSession {
+    pub id: str,
+    /// `active` or `destroyed`. Set by [[Client.list_browsers]].
+    pub status: Option<str>,
+    /// Connect to this with a Chrome DevTools Protocol client. Treat it as a secret.
+    pub cdp_url: Option<str>,
+    pub live_view_url: Option<str>,
+    pub stream_web_view: Option<bool>,
+    pub created_at: Option<str>,
+    pub last_activity: Option<str>,
+    pub expires_at: Option<str>,
+}
+
+@derive(std.Json)
+priv struct BrowserList { @std.Json(default: true) sessions: Vec<BrowserSession> }
+
+@derive(std.Json)
+priv struct BrowserExecuteRequest { code: str, @std.Json(flatten) options: ExecuteOptions }
+
+/// Opens a browser. Close it with [[Client.delete_browser]] to stop paying for it.
+pub fn Client.browser(c: Client, options: BrowserOptions = BrowserOptions {}) -> BrowserSession needs { http.Client, std.sys.Clock } fails { Error } {
+    read_body<BrowserSession>(api_post(c, "/v2/browser", options, [])?)?
+}
+
+/// Runs code in a browser session.
+pub fn Client.browser_execute(c: Client, id: str, code: str, options: ExecuteOptions = ExecuteOptions {}) -> BrowserExecution needs { http.Client, std.sys.Clock } fails { Error } {
+    let session = segment("id", id)?
+    require("code", code)?
+    read_report<BrowserExecution>(api_post(c, "/v2/browser/$session/execute", BrowserExecuteRequest { code: code.clone(), options }, [])?)?
+}
+
+pub fn Client.delete_browser(c: Client, id: str) -> BrowserClosed needs { http.Client, std.sys.Clock } fails { Error } {
+    let session = segment("id", id)?
+    read_body<BrowserClosed>(api_delete(c, "/v2/browser/$session")?)?
+}
+
+/// The team's browser sessions. `status` keeps only sessions in that state.
+pub fn Client.list_browsers(c: Client, status: Option<str> = .None) -> Vec<BrowserSession> needs { http.Client, std.sys.Clock } fails { Error } {
+    let path = "/v2/browser"
+    add_query_str(mut path, "status", status)
+    read_body<BrowserList>(api_get(c, path)?)?.sessions
+}
