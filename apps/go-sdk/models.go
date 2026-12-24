@@ -1156,23 +1156,27 @@ type AgentListResponse struct {
 
 // BrowserCreateResponse is returned when creating a browser session.
 type BrowserCreateResponse struct {
-	Success     bool   `json:"success"`
-	ID          string `json:"id,omitempty"`
-	CDPUrl      string `json:"cdpUrl,omitempty"`
-	LiveViewURL string `json:"liveViewUrl,omitempty"`
-	ExpiresAt   string `json:"expiresAt,omitempty"`
-	Error       string `json:"error,omitempty"`
+	Success                bool   `json:"success"`
+	ID                     string `json:"id,omitempty"`
+	CDPUrl                 string `json:"cdpUrl,omitempty"`
+	LiveViewURL            string `json:"liveViewUrl,omitempty"`
+	InteractiveLiveViewURL string `json:"interactiveLiveViewUrl,omitempty"`
+	ExpiresAt              string `json:"expiresAt,omitempty"`
+	Error                  string `json:"error,omitempty"`
 }
 
 // BrowserExecuteResponse is returned when executing code in a browser session.
 type BrowserExecuteResponse struct {
-	Success  bool   `json:"success"`
-	Stdout   string `json:"stdout,omitempty"`
-	Result   string `json:"result,omitempty"`
-	Stderr   string `json:"stderr,omitempty"`
-	ExitCode *int   `json:"exitCode,omitempty"`
-	Killed   *bool  `json:"killed,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Success                bool   `json:"success"`
+	CDPUrl                 string `json:"cdpUrl,omitempty"`
+	LiveViewURL            string `json:"liveViewUrl,omitempty"`
+	InteractiveLiveViewURL string `json:"interactiveLiveViewUrl,omitempty"`
+	Stdout                 string `json:"stdout,omitempty"`
+	Result                 string `json:"result,omitempty"`
+	Stderr                 string `json:"stderr,omitempty"`
+	ExitCode               *int   `json:"exitCode,omitempty"`
+	Killed                 *bool  `json:"killed,omitempty"`
+	Error                  string `json:"error,omitempty"`
 }
 
 // BrowserDeleteResponse is returned when deleting a browser session.
@@ -1192,13 +1196,14 @@ type BrowserListResponse struct {
 
 // BrowserSession represents a browser session.
 type BrowserSession struct {
-	ID            string `json:"id"`
-	Status        string `json:"status"`
-	CDPUrl        string `json:"cdpUrl,omitempty"`
-	LiveViewURL   string `json:"liveViewUrl,omitempty"`
-	StreamWebView bool   `json:"streamWebView,omitempty"`
-	CreatedAt     string `json:"createdAt,omitempty"`
-	LastActivity  string `json:"lastActivity,omitempty"`
+	ID                     string `json:"id"`
+	Status                 string `json:"status"`
+	CDPUrl                 string `json:"cdpUrl,omitempty"`
+	LiveViewURL            string `json:"liveViewUrl,omitempty"`
+	InteractiveLiveViewURL string `json:"interactiveLiveViewUrl,omitempty"`
+	StreamWebView          bool   `json:"streamWebView,omitempty"`
+	CreatedAt              string `json:"createdAt,omitempty"`
+	LastActivity           string `json:"lastActivity,omitempty"`
 }
 
 // ConcurrencyCheck represents concurrency usage information.
