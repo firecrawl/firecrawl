@@ -45,3 +45,9 @@ def test_sync_client_forwards_fractional_delay(method, monkeypatch):
 
     sent = client.http_client.post.call_args[0][1]
     assert sent["delay"] == 0.25
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_crawl_request_rejects_non_finite_delay(bad):
+    with pytest.raises(ValueError, match="finite"):
+        CrawlRequest(url="https://example.com", delay=bad)

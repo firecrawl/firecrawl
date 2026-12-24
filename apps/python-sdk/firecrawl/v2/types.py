@@ -4,6 +4,7 @@ Type definitions for Firecrawl v2 API.
 This module contains clean, modern type definitions for the v2 API.
 """
 
+import math
 import re
 import warnings
 from datetime import datetime
@@ -1521,6 +1522,13 @@ class CrawlRequest(BaseModel):
     regex_on_full_url: bool = False
     zero_data_retention: bool = False
     integration: Optional[str] = None
+
+    @field_validator("delay")
+    @classmethod
+    def _delay_must_be_finite(cls, value: Optional[Union[int, float]]) -> Optional[Union[int, float]]:
+        if value is not None and not math.isfinite(value):
+            raise ValueError("delay must be a finite number of seconds")
+        return value
 
 
 class CrawlResponse(BaseModel):
