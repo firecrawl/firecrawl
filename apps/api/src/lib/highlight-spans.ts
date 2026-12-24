@@ -49,23 +49,24 @@ function isMarkedToken(token: Token): token is MarkedToken {
 }
 
 const INLINE_CHUNK_CHARS = 10_000;
+const CODE_SPAN = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
 
 // marked's inline lexing is quadratic in the length of a block, so a page with
 // megabytes of text on one line would block the event loop for minutes. Longer
-// blocks are lexed in pieces, cut after whitespace where possible.
+// blocks are lexed in pieces, cut after whitespace and outside code spans where
+// possible.
 class ChunkedLexer extends Lexer {
   override inlineTokens(src: string, tokens: Array<Token> = []): Array<Token> {
     let start = 0;
     while (src.length - start > INLINE_CHUNK_CHARS) {
-      const piece = src.slice(start, start + INLINE_CHUNK_CHARS);
-      let length = piece.search(/\s\S*$/) + 1;
-      if (length === 0) {
-        length = /[\uD800-\uDBFF]$/.test(piece)
-          ? piece.length - 1
-          : piece.length;
-      }
-      super.inlineTokens(piece.slice(0, length), tokens);
-      start += length;
+      let piece = src.slice(start, start + INLINE_CHUNK_CHARS);
+      const masked = piece.replaceAll(CODE_SPAN, m => "x".repeat(m.length));
+      const openSpan = masked.indexOf("`", INLINE_CHUNK_CHARS / 2);
+      const end = openSpan === -1 ? piece.length : openSpan;
+      const length = masked.slice(0, end).search(/\s\S*$/) + 1 || end;
+      piece = piece.slice(0, length).replace(/[\uD800-\uDBFF]$/, "");
+      super.inlineTokens(piece, tokens);
+      start += piece.length;
     }
     return super.inlineTokens(src.slice(start), tokens);
   }

@@ -38,6 +38,13 @@ describe("stripBase64Images", () => {
     expect(stripBase64Images(markdown)).toBe(markdown);
   });
 
+  it("does not carry an image over a line break of any kind", () => {
+    for (const eol of ["\n", "\r", "\r\n"]) {
+      const markdown = `![open${eol}[file](${PNG})`;
+      expect(stripBase64Images(markdown)).toBe(markdown);
+    }
+  });
+
   it("stays fast on megabytes of images on a single line", () => {
     const line =
       "[![Info](https://example.com/info.gif)](https://example.com/a) Title ";

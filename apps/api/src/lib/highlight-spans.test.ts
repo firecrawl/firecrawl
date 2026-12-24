@@ -34,6 +34,17 @@ describe("parseMarkdownToSentences", () => {
     );
     expect(new Set(s.slice(1).map(x => x.blockId))).toEqual(new Set([1]));
   });
+
+  it("keeps code spans whole when a long line is lexed in pieces", () => {
+    const line = "Run `npm install some package with spaces` now ".repeat(2000);
+    const text = parseMarkdownToSentences(line)
+      .map(x => x.text)
+      .join(" ");
+    expect(text).not.toContain("`");
+    expect(text.match(/npm install some package with spaces/g)).toHaveLength(
+      2000,
+    );
+  });
 });
 
 describe("assembleAnswer", () => {
