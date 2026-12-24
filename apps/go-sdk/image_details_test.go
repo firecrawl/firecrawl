@@ -3,11 +3,14 @@ package firecrawl
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/firecrawl/firecrawl/apps/go-sdk/option"
 )
@@ -50,32 +53,53 @@ func TestScrapePreservesImageDetails(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			type requestResult struct {
+				method, path        string
+				formats             []interface{}
+				decodeErr, writeErr error
+			}
+			captured := make(chan requestResult, 1)
+			response := fmt.Sprintf(`{"success":true,"data":%s}`, tc.data)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodPost || r.URL.Path != "/v2/scrape" {
-					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
 				var body struct {
 					Formats []interface{} `json:"formats"`
 				}
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !reflect.DeepEqual(body.Formats, tc.formats) {
-					t.Errorf("formats = %#v, want %#v (decode error: %v)", body.Formats, tc.formats, err)
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
+				decodeErr := json.NewDecoder(r.Body).Decode(&body)
 				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprintf(w, `{"success":true,"data":%s}`, tc.data)
+				_, writeErr := fmt.Fprint(w, response)
+				// Keep the first request even if the client already consumed the response.
+				// A duplicate request must not block the handler on a full channel.
+				select {
+				case captured <- requestResult{method: r.Method, path: r.URL.Path, formats: body.Formats, decodeErr: decodeErr, writeErr: writeErr}:
+				default:
+				}
 			}))
 			defer server.Close()
-			client, err := NewClient(option.WithAPIKey("test"), option.WithAPIURL(server.URL))
+			client, err := NewClient(option.WithAPIKey("test"), option.WithAPIURL(server.URL), option.WithMaxRetries(0))
 			if err != nil {
 				t.Fatal(err)
 			}
-			doc, err := client.Scrape(context.Background(), "https://example.com", tc.opts)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			doc, err := client.Scrape(ctx, "https://example.com", tc.opts)
+			select {
+			case req := <-captured:
+				if req.method != http.MethodPost || req.path != "/v2/scrape" {
+					t.Fatalf("unexpected request: %s %s", req.method, req.path)
+				}
+				if req.decodeErr != nil || !reflect.DeepEqual(req.formats, tc.formats) {
+					t.Fatalf("formats = %#v, want %#v (decode error: %v)", req.formats, tc.formats, req.decodeErr)
+				}
+				if req.writeErr != nil {
+					t.Fatalf("writing fixture response: %v", req.writeErr)
+				}
+			case <-ctx.Done():
+				t.Fatalf("no captured scrape request (scrape error: %v): %v", err, ctx.Err())
+			}
 			if tc.wantError {
-				if err == nil {
-					t.Fatal("expected malformed image detail to return an error")
+				var decodeErr *FirecrawlError
+				if doc != nil || !errors.As(err, &decodeErr) || decodeErr.StatusCode != 0 || !strings.Contains(decodeErr.Message, "failed to decode data:") || !strings.Contains(decodeErr.Message, "imageDetails.width") {
+					t.Fatalf("expected malformed image width to return a decode error, got document=%+v error=%v", doc, err)
 				}
 				return
 			}
