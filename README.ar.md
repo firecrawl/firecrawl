@@ -174,12 +174,12 @@ firecrawl https://firecrawl.dev --only-main-content
 ```
 # Firecrawl
 
-Firecrawl helps AI agents search, scrape, and interact with the web.
+يساعد Firecrawl وكلاء الذكاء الاصطناعي على البحث وجمع البيانات والتفاعل مع الويب.
 
-## Features
-- Search: Find information across the web
-- Scrape: Clean data from any page
-- Interact: Click, navigate, and operate pages
+## الميزات
+- البحث: العثور على معلومات في جميع أنحاء الويب
+- جمع البيانات: استخراج بيانات نظيفة من أي صفحة
+- التفاعل: النقر والتنقل وتشغيل الصفحات
 - Agent: Autonomous data gathering
 ```
 
@@ -220,13 +220,13 @@ await app.interact(result.metadata.scrapeId, {
 
 **cURL**
 ```bash
-# 1. Scrape the page
+# 1. جمع بيانات الصفحة
 curl -X POST 'https://api.firecrawl.dev/v2/scrape' \
 -H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{"url": "https://amazon.com"}'
 
-# 2. Interact with the page (use scrapeId from step 1)
+# 2. التفاعل مع الصفحة (استخدم scrapeId من الخطوة 1)
 curl -X POST 'https://api.firecrawl.dev/v2/scrape/SCRAPE_ID/interact' \
 -H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
@@ -335,7 +335,7 @@ from firecrawl import Firecrawl
 app = Firecrawl(api_key="fc-YOUR_API_KEY")
 
 result = app.map("https://firecrawl.dev", search="pricing")
-# Returns URLs ordered by relevance to "pricing"
+# إرجاع عناوين URL مرتبة حسب الصلة بـ "pricing"
 ```
 
 ### Batch Scrape
@@ -410,20 +410,20 @@ from firecrawl import Firecrawl
 
 app = Firecrawl(api_key="fc-YOUR_API_KEY")
 
-# Scrape a single URL
+# جمع بيانات عنوان URL واحد
 doc = app.scrape("https://firecrawl.dev", formats=["markdown"])
 print(doc.markdown)
 
-# Use the Agent for autonomous data gathering
+# استخدام الوكيل لجمع البيانات بشكل مستقل
 result = app.agent(prompt="Find the founders of Stripe")
 print(result.data)
 
-# Crawl a website (automatically waits for completion)
+# زحف موقع ويب (ينتظر الاكتمال تلقائياً)
 docs = app.crawl("https://docs.firecrawl.dev", limit=50)
 for doc in docs.data:
     print(doc.metadata.source_url, doc.markdown[:100])
 
-# Search the web
+# البحث في الويب
 results = app.search("best AI data tools 2024", limit=10)
 print(results)
 ```
@@ -501,7 +501,7 @@ results.data.web.forEach(result => {
 
 ## Firecrawl Local
 
-[Firecrawl Local](apps/local) performs scraping، crawling and mapping from your own machine without a database، queue or container، and it reaches Firecrawl Cloud when your AI agents need search or Alexandria. It installs from crates.io. You need Rust and a C compiler، which on macOS means `xcode-select --install` and on Debian or Ubuntu means `build-essential`.
+[Firecrawl Local](apps/local) يجمع بيانات scraping و crawling and mapping من جهازك الخاص دون قاعدة بيانات أو queue أو container، ويصل إلى Firecrawl Cloud عندما يحتاج وكلاء الذكاء الاصطناعي إلى البحث أو Alexandria. يُثبّت من crates.io. تحتاج إلى Rust و مترجم C، مما يعني على macOS `xcode-select --install` وعلى Debian أو Ubuntu `build-essential`.
 
 ```bash
 cargo install firecrawl-local
@@ -571,7 +571,7 @@ The [Firecrawl Local README](apps/local) covers every command and option، the s
 | [Scrape](#scrape) | Markdown، HTML، raw HTML and links | Adds structured JSON، summaries، screenshots and browser actions |
 | [Crawl](#crawl)، [Map](#map) and [Batch Scrape](#batch-scrape) | ✅ | ✅ |
 | PDFs and Office documents | ✅ | ✅، plus [Parse](https://docs.firecrawl.dev/features/parse) for uploaded files |
-| [Search](#search) | Through Firecrawl Cloud، no account needed | ✅ |
+| [البحث](#البحث) | عبر Firecrawl Cloud، لا حاجة لحساب | ✅ |
 | [Alexandria](#alexandria) | Through Firecrawl Cloud after `firecrawl-local login` | ✅ |
 | [Interact](#interact)، [Agent](#agent) and [Monitor](https://docs.firecrawl.dev/features/monitoring) | | ✅ |
 
