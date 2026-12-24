@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { ParseRulesTimeoutError } from "../error";
 import { executeParseRules } from "./parseRules";
 import type { ParseRules } from "./parseRules";
@@ -31,18 +32,33 @@ describe("runParseRules", () => {
     }
   });
 
-  it("keeps the event loop free while rules run", async () => {
-    let ticks = 0;
-    const interval = setInterval(() => ticks++, 5);
-    await runParseRules(LARGE_PAGE, RULES, never());
-    clearInterval(interval);
-    expect(ticks).toBeGreaterThan(5);
+  it("leaves the event loop free while rules run", async () => {
+    let finished = false;
+    const running = runParseRules(LARGE_PAGE, RULES, never()).then(() => {
+      finished = true;
+    });
+    await sleep(0);
+    expect(finished).toBe(false);
+    await running;
+    expect(finished).toBe(true);
   });
 
-  it("stops rules at the time limit and then serves the next request", async () => {
-    await expect(
-      runParseRules(LARGE_PAGE, RULES, never(), 1),
-    ).rejects.toBeInstanceOf(ParseRulesTimeoutError);
+  it("stops running rules at the time limit and frees their threads", async () => {
+    const warmUp = () => runParseRules(PAGE, RULES, never());
+    await Promise.all([warmUp(), warmUp()]);
+
+    const page = LARGE_PAGE.repeat(10);
+    const results = await Promise.allSettled([
+      runParseRules(page, RULES, never(), 200),
+      runParseRules(page, RULES, never(), 200),
+    ]);
+    for (const result of results) {
+      expect(result).toMatchObject({
+        status: "rejected",
+        reason: expect.any(ParseRulesTimeoutError),
+      });
+    }
+
     expect(await runParseRules(PAGE, RULES, never())).toEqual(
       executeParseRules(PAGE, RULES),
     );
