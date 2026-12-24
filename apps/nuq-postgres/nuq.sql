@@ -341,6 +341,11 @@ CREATE TABLE IF NOT EXISTS nuq.group_crawl (
   CONSTRAINT group_crawl_pkey PRIMARY KEY (id)
 );
 
+-- The finisher's plan depends on the active-group row estimate, so keep stats fresh.
+ALTER TABLE nuq.group_crawl
+SET (autovacuum_analyze_scale_factor = 0.01,
+     autovacuum_vacuum_scale_factor = 0.02);
+
 -- Index for group finish cron to find active groups
 CREATE INDEX IF NOT EXISTS idx_group_crawl_status ON nuq.group_crawl (status) WHERE status = 'active'::nuq.group_status;
 
@@ -385,31 +390,38 @@ SELECT cron.schedule('nuq_group_crawl_finished', '15 seconds', $$
   FROM finished_groups;
 $$);
 
--- Batched group cleanup: small LIMIT, fast cadence. queue_scrape has 12
--- indexes plus scattered heap pages, so per-row delete cost (~86 rows/s
--- measured) dominates regardless of how the work is grouped. Bigger batches
--- just made one heavy outlier group (max 8495 jobs vs p50 9) blow the
--- statement_timeout. 500 groups/min: throughput is 30k/hr against a steady
--- arrival of ~19k/hr, normal runs land in ~10s, worst case with a heavy
--- group in the batch ~140s -- well under the 90s timeout, and if we ever do
--- hit it the next minute's tick takes another swing rather than holding a
--- 4min transaction. SKIP LOCKED keeps overlapping ticks from fighting.
-SELECT cron.schedule('nuq_group_crawl_clean', '* * * * *', $$
-  SET statement_timeout = '90s';
+-- Prunes expired groups oldest first. Each run deletes at most 2000 of their
+-- queue_scrape rows, so a very large group drains over several runs instead of
+-- timing out; a group row goes once none of its queue_scrape rows are left.
+SELECT cron.schedule('nuq_group_crawl_clean', '15 seconds', $$
+  SET statement_timeout = '40s';
+  DELETE FROM nuq.queue_scrape
+  WHERE nuq.queue_scrape.id IN (
+    SELECT q.id FROM nuq.queue_scrape q
+    WHERE q.group_id IN (
+      SELECT id FROM nuq.group_crawl
+      WHERE status = 'completed'::nuq.group_status
+        AND expires_at < now()
+      ORDER BY expires_at
+      LIMIT 100
+    )
+    LIMIT 2000
+  );
   WITH victims AS (
     SELECT id FROM nuq.group_crawl
     WHERE status = 'completed'::nuq.group_status
       AND expires_at < now()
+      AND NOT EXISTS (
+        SELECT 1 FROM nuq.queue_scrape q
+        WHERE q.group_id = nuq.group_crawl.id
+      )
     ORDER BY expires_at
-    LIMIT 500
+    LIMIT 100
     FOR UPDATE SKIP LOCKED
   ), cleaned_groups AS (
     DELETE FROM nuq.group_crawl
     WHERE id IN (SELECT id FROM victims)
     RETURNING id
-  ), cleaned_jobs_queue_scrape AS (
-    DELETE FROM nuq.queue_scrape
-    WHERE nuq.queue_scrape.group_id IN (SELECT id FROM cleaned_groups)
   ), cleaned_jobs_queue_scrape_backlog AS (
     DELETE FROM nuq.queue_scrape_backlog
     WHERE nuq.queue_scrape_backlog.group_id IN (SELECT id FROM cleaned_groups)
