@@ -403,7 +403,7 @@ SELECT cron.schedule('nuq_group_crawl_clean', '15 seconds', $$
       WHERE status = 'completed'::nuq.group_status
         AND expires_at < now()
       ORDER BY expires_at
-      LIMIT 100
+      LIMIT 250
     )
     LIMIT 2000
   );
@@ -416,7 +416,7 @@ SELECT cron.schedule('nuq_group_crawl_clean', '15 seconds', $$
         WHERE q.group_id = nuq.group_crawl.id
       )
     ORDER BY expires_at
-    LIMIT 100
+    LIMIT 250
     FOR UPDATE SKIP LOCKED
   ), cleaned_groups AS (
     DELETE FROM nuq.group_crawl
