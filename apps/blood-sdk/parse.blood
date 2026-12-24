@@ -23,7 +23,8 @@ pub fn UploadFile.open(path: str) -> UploadFile needs { std.sys.Fs } fails { std
 pub struct ParseOptions {
     /// What to return. Empty returns Markdown.
     @std.Json(omit_empty) pub formats: Vec<Format> = [],
-    @std.Json(omit_empty) pub parsers: Vec<Parser> = [],
+    /// How to read the file. `.None` reads PDFs and images, and `.Some([])` returns a PDF as Base64.
+    @std.Json(omit_empty) pub parsers: Option<Vec<Parser>> = .None,
     /// Keeps only these tags, classes and ids of an HTML file.
     @std.Json(omit_empty) pub include_tags: Vec<str> = [],
     @std.Json(omit_empty) pub exclude_tags: Vec<str> = [],
@@ -32,7 +33,7 @@ pub struct ParseOptions {
     @std.Json(omit_empty) pub timeout: Option<u64> = .None,
     @std.Json(omit_empty) pub remove_base64_images: Option<bool> = .None,
     /// Replaces personal data in the output.
-    @std.Json(omit_empty, rename: "redactPII") pub redact_pii: Option<bool> = .None,
+    @std.Json(omit_empty, rename: "redactPII") pub redact_pii: Option<RedactPii> = .None,
     /// Fails the parse with `SCRAPE_PROMPT_INJECTION_DETECTED` if the file tries to instruct a model.
     @std.Json(omit_empty) pub check_prompt_injection: Option<bool> = .None,
     @std.Json(omit_empty) pub audit_metadata: Option<AuditMetadata> = .None,
@@ -68,7 +69,7 @@ pub fn Client.parse(c: Client, file: UploadFile, options: ParseOptions = ParseOp
     if file.content_type is .Some(t) && (t.contains("\r") || t.contains("\n")) { fail .Invalid { detail: "content_type can't hold a line break" } }
     let fields = std.json.encode(ParseRequest { caller: caller(c), options: options.clone() })
     let boundary = unused_boundary(fields, file.content)
-    let req = new_request(c, .Post, "${c.config.api_url}/v2/parse", [("Content-Type", "multipart/form-data; boundary=$boundary")])?
+    let req = new_request(outlasting(c, options.timeout), .Post, "${c.config.api_url}/v2/parse", [("Content-Type", "multipart/form-data; boundary=$boundary")])?
         .with_bytes_body(multipart(boundary, fields, file))
     read_data<Document>(send(c, req)?)?
 }
@@ -80,8 +81,9 @@ pub fn Client.get_parse_formats(c: Client) -> Vec<FileFormat> needs { http.Clien
 
 /// A multipart/form-data body with an `options` field and a `file`.
 priv fn multipart(boundary: str, options: str, file: UploadFile) -> Vec<u8> {
-    let content_type = file.content_type ?? std.mime.from_path(file.name) ?? "application/octet-stream"
-    let name = quoted(file.name)
+    let trimmed = std.text.trim(file.name)
+    let content_type = file.content_type ?? std.mime.from_path(trimmed) ?? "application/octet-stream"
+    let name = quoted(trimmed)
     let head = "--$boundary\r\nContent-Disposition: form-data; name=\"options\"\r\n\r\n$options\r\n--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$name\"\r\nContent-Type: $content_type\r\n\r\n"
     let tail = "\r\n--$boundary--\r\n"
     let body = Vec.with_capacity<u8>(head.len() + file.content.len() + tail.len())
@@ -93,7 +95,7 @@ priv fn multipart(boundary: str, options: str, file: UploadFile) -> Vec<u8> {
 
 /// `name` as a multipart file name, with the characters that would end it percent-encoded.
 priv fn quoted(name: str) -> str {
-    name.replace("\"", "%22").replace("\r", "%0D").replace("\n", "%0A")
+    name.replace("\\", "%5C").replace("\"", "%22").replace("\r", "%0D").replace("\n", "%0A")
 }
 
 /// A boundary that appears in neither part.

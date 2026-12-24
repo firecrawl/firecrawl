@@ -24,7 +24,8 @@ pub struct Config {
     /// work without one answer.
     pub api_key: str = "",
     pub api_url: str = API_URL,
-    /// How long one HTTP request may take, in milliseconds.
+    /// How long one HTTP request may take, in milliseconds. A call whose own `timeout` option is
+    /// longer gets the time it needs.
     pub timeout_ms: u64 = 300_000,
     /// How often a request that is safe to repeat (`GET` and `DELETE`) is sent again after a network
     /// failure or a 408, 425, 429, 500, 502, 503 or 504. Requests that start work are sent once, so
@@ -36,7 +37,8 @@ pub struct Config {
     pub max_response_bytes: u64 = 67_108_864,
     /// Extra headers for every request.
     pub headers: Vec<(str, str)> = [],
-    /// The name of the product that embeds this SDK, if you want its requests labeled.
+    /// The product that embeds this SDK, if you want its requests labeled. The API accepts the names
+    /// it knows, such as `n8n`, and any name that starts with `_`.
     pub integration: Option<str> = .None,
 }
 

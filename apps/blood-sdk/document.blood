@@ -8,11 +8,15 @@ pub struct Document {
     pub markdown: Option<str>,
     pub html: Option<str>,
     pub raw_html: Option<str>,
+    pub raw_base64: Option<str>,
     pub summary: Option<str>,
     /// The extracted data. [[Document.json_as]] reads it as your own type.
     pub json: Option<std.json.Value>,
+    pub parsed: Option<std.json.Value>,
     pub links: Option<Vec<str>>,
+    pub links_with_text: Option<Vec<LinkWithText>>,
     pub images: Option<Vec<str>>,
+    pub image_details: Option<Vec<ImageDetails>>,
     pub emails: Option<Vec<str>>,
     pub phone_numbers: Option<Vec<str>>,
     /// A link to the image. It expires, so download it if you need to keep it.
@@ -23,6 +27,7 @@ pub struct Document {
     pub actions: Option<ActionResults>,
     pub answer: Option<str>,
     pub highlights: Option<str>,
+    pub network: Option<Vec<NetworkResponse>>,
     pub change_tracking: Option<std.json.Value>,
     pub branding: Option<std.json.Value>,
     pub product: Option<Product>,
@@ -86,6 +91,49 @@ pub struct ActionResults {
     @std.Json(default: true) pub scrapes: Vec<ActionScrape>,
     @std.Json(default: true) pub javascript_returns: Vec<JavascriptReturn>,
     @std.Json(default: true) pub pdfs: Vec<str>,
+    /// How each action went, in the order you listed them.
+    @std.Json(default: true) pub outcomes: Vec<ActionOutcome>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct ActionOutcome {
+    /// The action's place in the list, from 0.
+    pub index: u64,
+    @std.Json(rename: "type") pub kind: str,
+    /// `applied`, `failed` or `skipped`.
+    pub status: str,
+    pub duration_ms: Option<f64>,
+    pub error: Option<str>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct LinkWithText { pub url: str, pub text: str }
+
+/// An image of the page. The size, kind and copy are there if [[Format.Images]] asked for them.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct ImageDetails {
+    pub url: str,
+    pub alt: Option<str>,
+    pub width: Option<u64>,
+    pub height: Option<u64>,
+    /// What it shows, such as `photography`, `logo` or `icon`.
+    pub classification: Option<str>,
+    /// A link to a stored copy that works for 24 hours.
+    pub file_url: Option<str>,
+}
+
+/// A response the page loaded in the background.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct NetworkResponse {
+    pub url: str,
+    pub status: u16,
+    pub content_type: Option<str>,
+    pub body: str,
+    /// `utf8`, or `base64` when `body` isn't text.
+    pub encoding: str,
 }
 
 @derive(std.Json, std.Eq, std.Show)

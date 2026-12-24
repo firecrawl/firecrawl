@@ -19,7 +19,7 @@ test "a scrape sends only the options that are set" {
         let page = client.scrape("https://a.test", .{
             formats: [.Markdown, .Screenshot { full_page: .Some(true) }],
             only_main_content: .Some(false),
-            redact_pii: .Some(true),
+            redact_pii: .Some(.{}),
         })?
         assert page.markdown == .Some("Hi")
         let .Some(meta) = page.metadata else { assert false; return }
@@ -30,7 +30,48 @@ test "a scrape sends only the options that are set" {
         let sent = http.ClientStubCtrl.requests()
         assert sent[0].url == "https://api.test/v2/scrape"
         assert sent[0].headers.get("Authorization") == .Some("Bearer fc-key")
-        assert sent_body(0) == r#"{"url":"https://a.test","origin":"blood-sdk@VERSION","formats":[{"type":"markdown"},{"type":"screenshot","fullPage":true}],"onlyMainContent":false,"redactPII":true}"#.replace("VERSION", VERSION)
+        assert sent_body(0) == r#"{"url":"https://a.test","origin":"blood-sdk@VERSION","formats":[{"type":"markdown"},{"type":"screenshot","fullPage":true}],"onlyMainContent":false,"redactPII":{}}"#.replace("VERSION", VERSION)
+    }
+}
+
+test "options that take several kinds of value are sent the way the API reads them" {
+    provide { std.sys.Clock.Test, http.Client.Stub(api([("/v2/scrape", 200, r#"{"success":true,"data":{"linksWithText":[{"url":"https://a.test/x","text":"X"}],"actions":{"outcomes":[{"index":0,"type":"scroll","status":"applied","durationMs":12.5}]}}}"#)])) } {
+        let page = Client.new("k").scrape("https://a.test", .{
+            formats: [.Markdown { include_links: .Some(false) }, .Links { include_text: .Some(true) }, .Images],
+            wait_for: .Some(.Selector("h1")),
+            include_frames: .Some(.All),
+            parsers: .Some([]),
+            actions: [.Scroll { direction: .Right, amount: .Some(.Viewport), max_scrolls: .Some(2) }, .Scroll { amount: .Some(.Pixels(100)) }],
+            redact_pii: .Some(.{ entities: [.Email], replace_style: .Some(.Mask) }),
+        })?
+        assert sent_body(0).ends_with(r#""formats":[{"type":"markdown","includeLinks":false},{"type":"links","includeText":true},{"type":"images"}],"waitFor":"h1","includeFrames":true,"parsers":[],"actions":[{"type":"scroll","direction":"right","amount":"viewport","maxScrolls":2},{"type":"scroll","direction":"down","amount":100}],"redactPII":{"entities":["EMAIL"],"replaceStyle":"mask"}}"#)
+        assert page.links_with_text == .Some([LinkWithText { url: "https://a.test/x", text: "X" }])
+        let .Some(actions) = page.actions else { assert false; return }
+        assert actions.outcomes[0].status == "applied"
+    }
+}
+
+test "a call gets as long as its own timeout needs" {
+    provide { std.sys.Clock.Test, http.Client.Stub(api([("/v2/scrape", 200, r#"{"success":true,"data":{}}"#)])) } {
+        let client = Client.with_config(.{ api_key: "k", timeout_ms: 60_000 })
+        let _ = client.scrape("https://a.test", .{ timeout: .Some(1_000) })?
+        let _ = client.scrape("https://a.test", .{ timeout: .Some(120_000) })?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].timeout.total_ms == 60_000
+        assert sent[1].timeout.total_ms == 150_000
+    }
+}
+
+test "settings and ids the API can't take fail before anything is sent" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let relative = Client.with_config(.{ api_key: "k", api_url: "localhost:3002" })
+        assert try { let _ = relative.get_concurrency()?; "none" } catch { e => "$e" } == "firecrawl: api_url must be a full URL, such as https://api.firecrawl.dev"
+        let call = AlexandriaCall { provider: "p", capability: "c" }
+        for options in [AlexandriaOptions { request_id: .Some("a b") }, AlexandriaOptions { request_id: .Some("") }, AlexandriaOptions { timeout: .Some(0) }] {
+            let refused = try { let _ = Client.new("k").scrape_alexandria([call.clone()], options)?; "none" } catch { e => "$e" }
+            assert refused.contains("must be")
+        }
+        assert http.ClientStubCtrl.request_count() == 0
     }
 }
 
@@ -128,12 +169,12 @@ test "ids are escaped and empty arguments never leave" {
 
 test "a file is uploaded as multipart with a boundary it doesn't contain" {
     provide { std.sys.Clock.Test, http.Client.Stub(api([("/v2/parse", 200, r#"{"success":true,"data":{"markdown":"ok"}}"#)])) } {
-        let file = UploadFile { name: "a\"b.pdf", content: std.bytes.of_str("firecrawl-blood-0") }
+        let file = UploadFile { name: " a\"b\\.pdf ", content: std.bytes.of_str("firecrawl-blood-0") }
         assert Client.new("k").parse(file)?.markdown == .Some("ok")
         let sent = http.ClientStubCtrl.requests()
         assert sent[0].headers.get("Content-Type") == .Some("multipart/form-data; boundary=firecrawl-blood-1")
         let body = match sent[0].body { .Bytes { data } => data.to_str()?, _ => "" }
-        assert body.contains("name=\"file\"; filename=\"a%22b.pdf\"\r\nContent-Type: application/pdf\r\n\r\nfirecrawl-blood-0\r\n--firecrawl-blood-1--\r\n")
+        assert body.contains("name=\"file\"; filename=\"a%22b%5C.pdf\"\r\nContent-Type: application/pdf\r\n\r\nfirecrawl-blood-0\r\n--firecrawl-blood-1--\r\n")
     }
 }
 
@@ -141,7 +182,7 @@ test "a client reads its settings from the environment" {
     provide { std.sys.Env.Test, std.sys.Clock.Test, http.Client.Stub(api([("/v2/team/credit-usage", 200, r#"{"success":true,"data":{"remainingCredits":-5,"planCredits":100}}"#)])) } {
         std.sys.Env.TestControl.set("FIRECRAWL_API_KEY", "fc-env")
         std.sys.Env.TestControl.set("FIRECRAWL_API_URL", "https://self.test/")
-        assert Client.from_env().get_credit_usage()?.remaining_credits == -5
+        assert Client.from_env().get_credit_usage()?.remaining_credits == -5.0
         let sent = http.ClientStubCtrl.requests()
         assert sent[0].url == "https://self.test/v2/team/credit-usage"
         assert sent[0].headers.get("Authorization") == .Some("Bearer fc-env")

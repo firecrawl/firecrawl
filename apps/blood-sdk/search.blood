@@ -38,10 +38,10 @@ pub struct SearchOptions {
 pub enum SearchSource { Web, News, Images, Alexandria, Skills }
 
 /// `.Research` keeps the web results on academic sites. To search papers, use
-/// [[Client.search_papers]].
+/// [[Client.search_papers]]. `.Developer` can't be combined with other categories.
 @derive(std.Json, std.Eq, std.Show, Copy)
 @std.Json(rename_all: "lowercase")
-pub enum SearchCategory { Github, Research, Pdf, Developer, Gov }
+pub enum SearchCategory { Research, Pdf, Developer, Gov }
 
 @derive(std.Json, std.Eq, std.Show, Copy)
 @std.Json(rename_all: "lowercase")
@@ -81,6 +81,7 @@ pub struct NewsResult {
     pub date: Option<str>,
     pub image_url: Option<str>,
     pub position: Option<u64>,
+    pub category: Option<str>,
     /// The scraped page, when the search had `scrape_options`.
     @std.Json(flatten) pub document: Document,
 }
@@ -135,7 +136,7 @@ priv struct SearchWarning { warning: Option<str> }
 /// Searches the web, and with `scrape_options` scrapes what it finds.
 pub fn Client.search(c: Client, query: str, options: SearchOptions = SearchOptions {}) -> SearchResults needs { http.Client, std.sys.Clock } fails { Error } {
     require("query", query)?
-    let body = api_post(c, "/v2/search", SearchRequest { query: query.clone(), caller: caller(c), options: options.clone() }, [])?
+    let body = api_post(outlasting(c, options.timeout), "/v2/search", SearchRequest { query: query.clone(), caller: caller(c), options: options.clone() }, [])?
     let results = read_data<SearchResults>(body)?
     results.warning = read_body<SearchWarning>(body)?.warning
     results

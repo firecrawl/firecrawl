@@ -51,6 +51,21 @@ pub struct Paper {
     pub update_date: Option<str>,
     pub venue: Option<str>,
     pub url: Option<str>,
+    /// Why the paper ranks where it does. Set by [[Client.related_papers]].
+    pub signals: Option<PaperSignals>,
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct PaperSignals {
+    /// How strongly citations tie it to the papers you started from.
+    pub structural: Option<f64>,
+    /// How well its abstract matches what you asked for.
+    pub semantic: Option<f64>,
+    /// How central it is among all citations.
+    pub article_rank: Option<f64>,
+    /// How many of the papers you started from it is tied to.
+    pub seed_overlap: Option<u64>,
 }
 
 @derive(std.Json, std.Eq)
@@ -68,7 +83,10 @@ pub struct PaperDetails {
 
 /// A paper and the passages in it that answer a question.
 @derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
 pub struct PaperReading {
+    pub paper_id: Option<str>,
+    pub query: Option<str>,
     pub paper: PaperDetails,
     @std.Json(default: true) pub passages: Vec<Passage>,
 }
@@ -194,6 +212,8 @@ pub struct Organism { pub taxon_id: u64, pub scientific_name: str, pub common_na
 @derive(std.Json, std.Eq, std.Show)
 pub struct ProteinStatement {
     pub text: str,
+    /// Whether this is a remark rather than an annotation.
+    @std.Json(default: true) pub note: bool,
     pub molecule: Option<str>,
     pub topology: Option<str>,
     pub orientation: Option<str>,
@@ -254,7 +274,13 @@ pub struct DeveloperSearchOptions {
     @std.Json(omit_empty) pub max_stars: Option<u64> = .None,
     @std.Json(omit_empty) pub archived: Option<bool> = .None,
     @std.Json(omit_empty) pub fork: Option<bool> = .None,
+    /// `.Some(.Only)` searches only the files of agent skills.
+    @std.Json(omit_empty) pub skills: Option<SkillFilter> = .None,
 }
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum SkillFilter { Only }
 
 @derive(std.Json, std.Eq, std.Show, Copy)
 @std.Json(rename_all: "snake_case")
@@ -262,6 +288,8 @@ pub enum DeveloperSourceType { Doc, Issue, PullRequest, Readme }
 
 @derive(std.Json, std.Eq)
 pub struct DeveloperResults {
+    /// Whether the search ran out of time, so results may be missing.
+    @std.Json(default: true) pub partial: bool,
     @std.Json(default: true) pub results: Vec<DeveloperResult>,
     /// Whether each repository you asked for is indexed.
     @std.Json(default: true) pub repos: Vec<IndexedRepo>,
@@ -283,7 +311,12 @@ pub struct DeveloperResult {
 pub struct DeveloperPassage { pub text: str, pub citation_url: Option<str> }
 
 @derive(std.Json, std.Eq, std.Show)
-pub struct IndexedRepo { pub repo: str, pub indexed: bool }
+pub struct IndexedRepo { pub repo: str, pub indexed: bool, pub types: Option<IndexedTypes> }
+
+/// Which kinds of a repository's content are indexed.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct IndexedTypes { pub issue: bool, pub pull_request: bool, pub readme: bool }
 
 @derive(std.Json, std.Eq, std.Show)
 pub struct IndexedSource { pub source: str, pub indexed: bool }
@@ -291,13 +324,13 @@ pub struct IndexedSource { pub source: str, pub indexed: bool }
 @derive(std.Json)
 priv struct DeveloperSearchRequest {
     query: str,
-    origin: str,
+    @std.Json(flatten) caller: Caller,
     @std.Json(flatten) options: DeveloperSearchOptions,
 }
 
 /// Searches documentation and public repositories: issues, merged pull requests and READMEs.
 pub fn Client.developer_search(c: Client, query: str, options: DeveloperSearchOptions = DeveloperSearchOptions {}) -> DeveloperResults needs { http.Client, std.sys.Clock } fails { Error } {
     require("query", query)?
-    let request = DeveloperSearchRequest { query: query.clone(), origin: ORIGIN, options: options.clone() }
+    let request = DeveloperSearchRequest { query: query.clone(), caller: caller(c), options: options.clone() }
     read_body<DeveloperResults>(api_post(c, "/v2/search/developer", request, [])?)?
 }

@@ -37,7 +37,10 @@ pub enum MonitorTarget {
 
 /// Who hears about changes.
 @derive(std.Json, std.Eq, std.Show)
-pub struct Notification { @std.Json(omit_empty) pub email: Option<EmailNotification> = .None }
+pub struct Notification {
+    @std.Json(omit_empty) pub email: Option<EmailNotification> = .None,
+    @std.Json(omit_empty) pub slack: Option<SlackNotification> = .None,
+}
 
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(rename_all: "camelCase")
@@ -46,6 +49,15 @@ pub struct EmailNotification {
     /// People outside the team have to confirm by email first.
     @std.Json(omit_empty) pub recipients: Vec<str> = [],
     @std.Json(omit_empty) pub include_diffs: Option<bool> = .None,
+}
+
+/// A channel in the Slack workspace your team connected.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct SlackNotification {
+    @std.Json(omit_empty) pub enabled: Option<bool> = .None,
+    @std.Json(omit_empty) pub channel_id: Option<str> = .None,
+    @std.Json(omit_empty) pub channel_name: Option<str> = .None,
 }
 
 /// Where to post monitor events.
@@ -80,6 +92,7 @@ pub struct MonitorChanges {
     @std.Json(omit_empty) pub status: Option<MonitorStatus> = .None,
     @std.Json(omit_empty) pub schedule: Option<Schedule> = .None,
     @std.Json(omit_empty) pub targets: Vec<MonitorTarget> = [],
+    /// `.Some("")` removes the goal.
     @std.Json(omit_empty) pub goal: Option<str> = .None,
     @std.Json(omit_empty) pub judge_enabled: Option<bool> = .None,
     @std.Json(omit_empty) pub webhook: Option<MonitorWebhook> = .None,
@@ -223,13 +236,16 @@ pub struct CheckPageOptions {
     pub all: bool = true,
 }
 
+@derive(std.Json)
+priv struct CreateMonitorRequest { origin: str, @std.Json(flatten) monitor: NewMonitor }
+
 /// Unlike other answers, a check's `next` sits beside `data`.
 @derive(std.Json)
 priv struct CheckEnvelope { data: MonitorCheckDetails, next: Option<str> }
 
 pub fn Client.create_monitor(c: Client, monitor: NewMonitor) -> Monitor needs { http.Client, std.sys.Clock } fails { Error } {
     require("name", monitor.name)?
-    read_data<Monitor>(api_post(c, "/v2/monitor", monitor, [])?)?
+    read_data<Monitor>(api_post(c, "/v2/monitor", CreateMonitorRequest { origin: ORIGIN, monitor: monitor.clone() }, [])?)?
 }
 
 pub fn Client.list_monitors(c: Client, options: PageOptions = PageOptions {}) -> Vec<Monitor> needs { http.Client, std.sys.Clock } fails { Error } {

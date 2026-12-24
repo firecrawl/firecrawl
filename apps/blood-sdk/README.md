@@ -2,7 +2,7 @@
 
 [Firecrawl](https://firecrawl.dev) is the knowledge infrastructure to make your agents smarter. It connects your agents to the web, and to Alexandria, our library of everything else.
 
-This is the SDK for [Blood](https://github.com/anomalyco/blood). Use it to search, scrape, parse, crawl, map and interact with the web, run Agent and Monitor jobs, and call Alexandria. It targets the Firecrawl v2 API.
+This is the SDK for [Blood](https://github.com/anomalyco/blood). Use it to search, scrape, parse, crawl, map and interact with the web, run Agent and Monitor jobs, and call Alexandria, which is available on Firecrawl Cloud. It targets the Firecrawl v2 API.
 
 > [!WARNING]
 > **This SDK is experimental, so don't use it in production yet.** Blood is pre-alpha and may break compatibility in any release. Its TLS hasn't been audited, and your API key travels over it. Use a key you can revoke.
@@ -72,7 +72,7 @@ Options are structs whose fields all have defaults, so write only the ones you w
 let page = client.scrape("https://example.com", .{
     formats: [.Markdown, .Links, .Screenshot { full_page: .Some(true) }],
     only_main_content: .Some(false),
-    wait_for: .Some(1_000),
+    wait_for: .Some(.Selector("h1")),
 })?
 ```
 
@@ -137,7 +137,7 @@ let job = client.wait_for_batch_scrape(started.id, .{ interval_ms: 5_000, timeou
 
 ```blood
 let file = firecrawl.UploadFile.open("report.pdf")?
-let report = client.parse(file, .{ parsers: [.Pdf { max_pages: .Some(5) }] })?
+let report = client.parse(file, .{ parsers: .Some([.Pdf { max_pages: .Some(5) }]) })?
 ```
 
 ### Agent
@@ -183,7 +183,7 @@ let page = try { client.scrape(url)? } catch {
 | `JobTimeout` | The job is still running. Wait for its `id` again to pick it up. |
 | `Alexandria` | An Alexandria request failed. Repeat it with the same `request_id` so it doesn't run twice. |
 
-Requests that only read or cancel are retried up to 3 times. Requests that start work, such as a scrape, are sent once, so a lost answer never costs you twice.
+Requests that only read or cancel are retried up to `max_retries` times, which is 3 by default. Requests that start work, such as a scrape, are sent once, so a lost answer never costs you twice.
 
 ## Configuration
 

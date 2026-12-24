@@ -84,6 +84,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Blood
         uses: anomalyco/blood/.github/actions/setup-blood@0d07ddcf89721ce27cff19f8a346029fc0f28937 # v0.0.22
@@ -95,6 +96,7 @@ jobs:
         run: |
           blood pkg fetch
           blood check
+          blood lint
           blood test
 
       - name: Read SDK version
@@ -102,7 +104,7 @@ jobs:
         working-directory: ./apps/blood-sdk
         run: |
           VERSION=$(grep -E '^pub const VERSION: str = ' version.blood | sed -E 's/.*"([^"]+)".*/\1/')
-          if [ -z "$VERSION" ]; then
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "Failed to parse VERSION from apps/blood-sdk/version.blood" >&2
             exit 1
           fi
@@ -113,8 +115,9 @@ jobs:
 
       - name: Check if tag already exists
         id: tag_check
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          TAG="${{ steps.version.outputs.tag }}"
           if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "Tag ${TAG} already exists — skipping publish."
@@ -126,9 +129,9 @@ jobs:
         if: steps.tag_check.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          TAG="${{ steps.version.outputs.tag }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "${TAG}" -m "Release Blood SDK ${TAG}"
-          git push origin "${TAG}"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${TAG}"

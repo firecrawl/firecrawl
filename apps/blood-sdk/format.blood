@@ -6,17 +6,38 @@ namespace firecrawl
 @derive(std.Json, std.Eq)
 @std.Json(tag: "type", rename_all: "camelCase", rename_all_fields: "camelCase")
 pub enum Format {
-    Markdown,
+    Markdown {
+        /// `.Some(false)` keeps the text of links and drops their URLs.
+        @std.Json(omit_empty) include_links: Option<bool> = .None,
+        @std.Json(omit_empty) include_images: Option<bool> = .None,
+        /// Where to get the Markdown, best first. With only `.MarkdownDirect`, a site that doesn't
+        /// publish Markdown is an error.
+        @std.Json(omit_empty) source_preference: Vec<MarkdownSource> = [],
+    },
     Html,
     RawHtml,
+    /// The response body as it was sent, Base64-encoded.
+    RawBase64,
     Summary,
-    Links,
-    Images,
+    Links {
+        /// Also fills [[Document.links_with_text]].
+        @std.Json(omit_empty) include_text: Option<bool> = .None,
+    },
+    Images {
+        /// Also fills [[Document.image_details]]. The other two options turn this on as well.
+        @std.Json(omit_empty) detailed: Option<bool> = .None,
+        @std.Json(omit_empty) enrich: Vec<ImageEnrichment> = [],
+        /// `.Some(.Visual)` keeps only the largest copy of images that look the same.
+        @std.Json(omit_empty) dedupe: Option<ImageDedupe> = .None,
+    },
     Emails,
     PhoneNumbers,
     /// Colors, fonts, logos and other brand details.
     Branding,
-    Product,
+    Product {
+        /// Keeps only the largest copy of a variant's images that look the same.
+        @std.Json(omit_empty) dedupe_images: Option<bool> = .None,
+    },
     Menu,
     Audio,
     /// The page's video. Leave out `max_resolution` for the best quality.
@@ -40,17 +61,44 @@ pub enum Format {
     /// What changed since the last scrape with the same `tag`.
     ChangeTracking {
         modes: Vec<ChangeMode> = [],
+        /// What counts as a change. Empty compares the content.
+        @std.Json(omit_empty) compare_by: Vec<ChangeSignal> = [],
         @std.Json(omit_empty) schema: Option<std.json.Value> = .None,
         @std.Json(omit_empty) prompt: Option<str> = .None,
         @std.Json(omit_empty) tag: Option<str> = .None,
     },
     /// One attribute from every element each selector matches.
     Attributes { selectors: Vec<AttributeSelector> },
+    /// Data picked out by CSS selectors without a language model. `rules` is an object such as
+    /// `{"title": "h1", "link": "a@href"}`. It lands in [[Document.parsed]].
+    Parse { rules: std.json.Value },
     /// An answer to a question about the page, in [[Document.answer]].
     Question { question: str },
     /// The passages that match `query`, word for word.
-    Highlights { query: str },
+    Highlights { query: str, @std.Json(omit_empty) max_characters: Option<u64> = .None },
+    /// The responses the page loaded in the background from URLs that match these patterns, such as
+    /// `*://*/api/*`.
+    Network { urls: Vec<str> },
 }
+
+/// `.HtmlConversion` converts the page, and `.MarkdownDirect` asks the site for its own Markdown.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum MarkdownSource { HtmlConversion, MarkdownDirect }
+
+/// More to find out about each image. `.File` stores a copy and links to it for 24 hours.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum ImageEnrichment { Dimensions, Classification, File }
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum ImageDedupe { Visual }
+
+/// `.Etag` compares the `ETag` header, or the content when a page has none.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum ChangeSignal { Content, Etag }
 
 @derive(std.Json, std.Eq, std.Show, Copy)
 pub enum VideoResolution {
@@ -80,7 +128,7 @@ pub struct Viewport { pub width: u64, pub height: u64 }
 
 /// A rectangle of the page in pixels.
 @derive(std.Json, std.Eq, std.Show, Copy)
-pub struct Clip { pub x: u64, pub y: u64, pub width: u64, pub height: u64 }
+pub struct Clip { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
 
 @derive(std.Json, std.Eq, std.Show)
 pub struct AttributeSelector { pub selector: str, pub attribute: str }
@@ -102,7 +150,13 @@ pub enum Action {
     /// Types into the focused element, so click it first.
     Write { text: str },
     Press { key: str },
-    Scroll { direction: ScrollDirection = .Down, @std.Json(omit_empty) selector: Option<str> = .None },
+    Scroll {
+        direction: ScrollDirection = .Down,
+        @std.Json(omit_empty) selector: Option<str> = .None,
+        @std.Json(omit_empty) amount: Option<ScrollAmount> = .None,
+        /// Scrolls up to this often, and stops early at the end of the page.
+        @std.Json(omit_empty) max_scrolls: Option<u64> = .None,
+    },
     Screenshot {
         @std.Json(omit_empty) full_page: Option<bool> = .None,
         @std.Json(omit_empty) quality: Option<u64> = .None,
@@ -124,7 +178,33 @@ pub enum Action {
 
 @derive(std.Json, std.Eq, std.Show, Copy)
 @std.Json(rename_all: "lowercase")
-pub enum ScrollDirection { Up, Down }
+pub enum ScrollDirection { Up, Down, Left, Right }
+
+/// How far one scroll goes. `.Viewport` is one screen, and `.Max` goes to the end.
+@derive(std.Eq, std.Show, Copy)
+pub enum ScrollAmount { Pixels(u64), Viewport, Max }
+
+impl std.Json for ScrollAmount {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Pixels(n) => std.Json.to_json(n, mut out, mut at),
+            .Viewport => std.Json.to_json("viewport", mut out, mut at),
+            .Max => std.Json.to_json("max", mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> ScrollAmount fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> ScrollAmount fails { std.json.Bad } {
+        let start = std.json.skip_ws(bytes, at)
+        let value: std.json.Value = std.Json.from_json_at(bytes, mut at, depth)?
+        if value.as_u64() is .Some(n) { return .Pixels(n) }
+        match value {
+            .Str { value: "viewport" } => .Viewport,
+            .Str { value: "max" } => .Max,
+            _ => fail std.json.Bad { at: start, field: .None, expected: "ScrollAmount", found: .Other },
+        }
+    }
+    fn absent() -> ScrollAmount fails { std.json.Bad } { fail std.json.Bad { at: 0, field: .None, expected: "ScrollAmount", found: .Missing } }
+}
 
 @derive(std.Json, std.Eq, std.Show, Copy)
 pub enum PaperSize { A0, A1, A2, A3, A4, A5, A6, Letter, Legal, Tabloid, Ledger }
@@ -169,7 +249,31 @@ pub struct Location {
 @derive(std.Json, std.Eq, std.Show)
 pub struct AuditMetadata { pub username: str }
 
-/// Where to post job events.
+/// How to replace personal data in the Markdown. `.{}` leaves every choice to the API.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct RedactPii {
+    @std.Json(omit_empty) pub mode: Option<RedactMode> = .None,
+    /// Which kinds of data to replace. Empty replaces all of them.
+    @std.Json(omit_empty) pub entities: Vec<PiiEntity> = [],
+    @std.Json(omit_empty) pub replace_style: Option<RedactStyle> = .None,
+}
+
+/// `.Accurate` uses a model, `.Aggressive` finds more with extra rules, and `.Fast` uses only rules.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum RedactMode { Accurate, Aggressive, Fast }
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "UPPERCASE")
+pub enum PiiEntity { Person, Email, Phone, Location, Financial, Secret }
+
+/// `.Tag` writes a label such as `<PRIVATE_EMAIL>`, `.Mask` writes `*`, and `.Remove` writes nothing.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum RedactStyle { Tag, Mask, Remove }
+
+/// Where to post the events of a crawl or batch scrape.
 @derive(std.Json, std.Eq)
 pub struct Webhook {
     pub url: str,
@@ -180,7 +284,6 @@ pub struct Webhook {
     @std.Json(omit_empty) pub events: Vec<WebhookEvent> = [],
 }
 
-/// `.Page` is sent for crawls and batch scrapes, `.Action` and `.Cancelled` for agents.
 @derive(std.Json, std.Eq, std.Show, Copy)
 @std.Json(rename_all: "lowercase")
-pub enum WebhookEvent { Started, Page, Action, Completed, Failed, Cancelled }
+pub enum WebhookEvent { Started, Page, Completed, Failed }

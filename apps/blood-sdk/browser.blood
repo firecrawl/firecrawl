@@ -11,7 +11,22 @@ pub struct BrowserOptions {
     @std.Json(omit_empty) pub activity_ttl: Option<u64> = .None,
     /// Whether the session can be watched live.
     @std.Json(omit_empty) pub stream_web_view: Option<bool> = .None,
+    /// Records the session, so it can be replayed later.
+    @std.Json(omit_empty) pub record_session: Option<bool> = .None,
+    @std.Json(omit_empty) pub block_ads: Option<bool> = .None,
+    /// Keeps cookies and storage for later sessions with the same profile.
+    @std.Json(omit_empty) pub profile: Option<BrowserProfile> = .None,
     @std.Json(omit_empty) pub location: Option<BrowserLocation> = .None,
+    @std.Json(omit_empty) pub zero_data_retention: Option<bool> = .None,
+}
+
+/// Cookies and storage that outlive a browser session.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct BrowserProfile {
+    pub name: str,
+    /// Whether this session's changes are kept. The API's default is `true`.
+    @std.Json(omit_empty) pub save_changes: Option<bool> = .None,
 }
 
 /// The country a browser session browses from.
@@ -21,8 +36,8 @@ pub struct BrowserLocation {
     pub country: str,
 }
 
-/// A browser session.
-@derive(std.Json, std.Eq, std.Show)
+/// A browser session. Its URLs give access to the browser, so it can't be printed as a whole.
+@derive(std.Json, std.Eq)
 @std.Json(rename_all: "camelCase")
 pub struct BrowserSession {
     pub id: str,
@@ -31,6 +46,8 @@ pub struct BrowserSession {
     /// Connect to this with a Chrome DevTools Protocol client. Treat it as a secret.
     pub cdp_url: Option<str>,
     pub live_view_url: Option<str>,
+    /// Like `live_view_url`, but whoever opens it can also use the browser.
+    pub interactive_live_view_url: Option<str>,
     pub stream_web_view: Option<bool>,
     pub created_at: Option<str>,
     pub last_activity: Option<str>,
@@ -41,18 +58,18 @@ pub struct BrowserSession {
 priv struct BrowserList { @std.Json(default: true) sessions: Vec<BrowserSession> }
 
 @derive(std.Json)
-priv struct BrowserExecuteRequest { code: str, @std.Json(flatten) options: ExecuteOptions }
+priv struct BrowserRequest { @std.Json(flatten) caller: Caller, @std.Json(flatten) options: BrowserOptions }
 
 /// Opens a browser. Close it with [[Client.delete_browser]] to stop paying for it.
 pub fn Client.browser(c: Client, options: BrowserOptions = BrowserOptions {}) -> BrowserSession needs { http.Client, std.sys.Clock } fails { Error } {
-    read_body<BrowserSession>(api_post(c, "/v2/browser", options, [])?)?
+    read_body<BrowserSession>(api_post(c, "/v2/browser", BrowserRequest { caller: caller(c), options: options.clone() }, [])?)?
 }
 
 /// Runs code in a browser session.
 pub fn Client.browser_execute(c: Client, id: str, code: str, options: ExecuteOptions = ExecuteOptions {}) -> BrowserExecution needs { http.Client, std.sys.Clock } fails { Error } {
     let session = segment("id", id)?
     require("code", code)?
-    read_report<BrowserExecution>(api_post(c, "/v2/browser/$session/execute", BrowserExecuteRequest { code: code.clone(), options }, [])?)?
+    read_report<BrowserExecution>(api_post(outlasting_code(c, options), "/v2/browser/$session/execute", ExecuteRequest { code: code.clone(), origin: ORIGIN, options }, [])?)?
 }
 
 pub fn Client.delete_browser(c: Client, id: str) -> BrowserClosed needs { http.Client, std.sys.Clock } fails { Error } {

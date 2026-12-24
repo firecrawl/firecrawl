@@ -13,8 +13,8 @@ pub struct Concurrency {
 @std.Json(rename_all: "camelCase")
 pub struct CreditUsage {
     /// Below zero when the team has used more than it had.
-    pub remaining_credits: i64,
-    pub plan_credits: Option<i64>,
+    pub remaining_credits: f64,
+    pub plan_credits: Option<f64>,
     pub billing_period_start: Option<str>,
     pub billing_period_end: Option<str>,
 }

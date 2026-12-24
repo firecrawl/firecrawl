@@ -12,8 +12,6 @@ pub struct BatchScrapeOptions {
     pub ignore_invalid_urls: Option<bool> = .None,
     pub max_concurrency: Option<u64> = .None,
     pub zero_data_retention: Option<bool> = .None,
-    /// The API refuses a second batch scrape with the same key.
-    pub idempotency_key: Option<str> = .None,
 }
 
 @derive(std.Json)
@@ -38,7 +36,7 @@ pub fn Client.batch_scrape(c: Client, urls: Vec<str>, options: BatchScrapeOption
 /// Starts a batch scrape and returns at once.
 pub fn Client.start_batch_scrape(c: Client, urls: Vec<str>, options: BatchScrapeOptions = BatchScrapeOptions {}) -> JobStarted needs { http.Client, std.sys.Clock } fails { Error } {
     if urls.is_empty() { fail .Invalid { detail: "urls is required" } }
-    let BatchScrapeOptions { scrape_options, webhook, append_to_id, ignore_invalid_urls, max_concurrency, zero_data_retention, idempotency_key } = options.clone()
+    let BatchScrapeOptions { scrape_options, webhook, append_to_id, ignore_invalid_urls, max_concurrency, zero_data_retention } = options.clone()
     let request = BatchScrapeRequest {
         urls: urls.clone(),
         caller: caller(c),
@@ -49,8 +47,7 @@ pub fn Client.start_batch_scrape(c: Client, urls: Vec<str>, options: BatchScrape
         max_concurrency,
         zero_data_retention,
     }
-    let headers: Vec<(str, str)> = if idempotency_key is .Some(key) { [("x-idempotency-key", key.clone())] } else { [] }
-    read_body<JobStarted>(api_post(c, "/v2/batch/scrape", request, headers)?)?
+    read_body<JobStarted>(api_post(c, "/v2/batch/scrape", request, [])?)?
 }
 
 /// Waits for a batch scrape that is already running.

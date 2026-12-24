@@ -24,6 +24,10 @@ pub struct CrawlOptions {
     /// Seconds between two pages.
     @std.Json(omit_empty) pub delay: Option<f64> = .None,
     @std.Json(omit_empty) pub max_concurrency: Option<u64> = .None,
+    /// Needs an Enterprise plan with this enabled, and so does `robots_user_agent`.
+    @std.Json(omit_empty) pub ignore_robots_txt: Option<bool> = .None,
+    /// The user agent whose `robots.txt` rules apply.
+    @std.Json(omit_empty) pub robots_user_agent: Option<str> = .None,
     @std.Json(omit_empty) pub webhook: Option<Webhook> = .None,
     /// How to scrape each page.
     @std.Json(omit_empty) pub scrape_options: Option<ScrapeOptions> = .None,

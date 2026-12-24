@@ -12,6 +12,7 @@ on:
       - main
     paths:
       - apps/blood-sdk/**
+      - .github/workflows/test-blood-sdk.yml
   workflow_dispatch:
 
 permissions:

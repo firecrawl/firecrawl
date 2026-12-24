@@ -13,11 +13,20 @@ priv struct Caller {
 
 priv fn caller(c: Client) -> Caller { Caller { origin: ORIGIN, integration: c.config.integration.clone() } }
 
+/// `c` with a time limit that a request the API may work on for `server_ms` can't outlast.
+priv fn outlasting(c: Client, server_ms: Option<u64>) -> Client {
+    let config = c.config.clone()
+    if server_ms is .Some(ms) { config.timeout_ms = std.num.max(config.timeout_ms, ms.saturating_add(30_000)) }
+    Client { config }
+}
+
 /// The body of a request that has nothing to say.
 @derive(std.Json, Copy)
 priv struct Empty {}
 
 priv fn new_request(c: Client, method: http.Method, url: str, headers: [(str, str)]) -> http.ClientRequest fails { Error } {
+    let full = try { let u = std.url.parse(url)?; (u.scheme == "https" || u.scheme == "http") && !u.host.is_empty() } catch { std.Malformed { .. } => false }
+    if !full { fail .Invalid { detail: "api_url must be a full URL, such as $API_URL" } }
     try {
         let req = http.ClientRequest.new(method, url)
             .with_header("User-Agent", "firecrawl-blood/$VERSION")?
@@ -42,6 +51,7 @@ priv fn send(c: Client, req: http.ClientRequest) -> str needs { http.Client, std
             attempts: c.config.max_retries + 1,
             base_ms: c.config.backoff_ms,
             seed: std.sys.Clock.now(),
+            retry_non_idempotent: false,
         }))?
         (resp.status, resp.text()?)
     } catch { e => fail .Transport { detail: "$e" } }

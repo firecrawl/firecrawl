@@ -36,5 +36,5 @@ priv struct MapRequest {
 /// Lists the URLs of the site at `url` without scraping them.
 pub fn Client.map(c: Client, url: str, options: MapOptions = MapOptions {}) -> MapResults needs { http.Client, std.sys.Clock } fails { Error } {
     require("url", url)?
-    read_body<MapResults>(api_post(c, "/v2/map", MapRequest { url: url.clone(), caller: caller(c), options: options.clone() }, [])?)?
+    read_body<MapResults>(api_post(outlasting(c, options.timeout), "/v2/map", MapRequest { url: url.clone(), caller: caller(c), options: options.clone() }, [])?)?
 }

@@ -34,7 +34,7 @@ pub struct AlexandriaCall {
 @derive(std.Eq, std.Show)
 pub struct AlexandriaOptions {
     /// Names this request. Repeating a request with the same id and calls doesn't run them twice.
-    /// Without one, the SDK makes one up.
+    /// Up to 128 letters, digits, `.`, `_`, `:` and `-`. Without one, the SDK makes one up.
     pub request_id: Option<str> = .None,
     /// How long the calls may take, in milliseconds.
     pub timeout: Option<u64> = .None,
@@ -59,6 +59,8 @@ pub struct AlexandriaResult {
     pub data: Option<std.json.Value>,
     /// How many records `data` holds.
     pub records: Option<u64>,
+    /// The HTTP status the provider answered with.
+    pub upstream_status: Option<u16>,
     pub error: Option<AlexandriaCallError>,
 }
 
@@ -74,6 +76,8 @@ pub struct AlexandriaCallError {
 /// Which tools to look for. Everything set has to match.
 @derive(std.Json, std.Eq, std.Show)
 pub struct FindToolsOptions {
+    /// What the tools should do, in words.
+    @std.Json(omit_empty) pub query: Option<str> = .None,
     /// Sites the tools should cover.
     @std.Json(omit_empty) pub urls: Vec<str> = [],
     @std.Json(omit_empty) pub providers: Vec<str> = [],
@@ -121,15 +125,26 @@ pub fn Client.scrape_alexandria(c: Client, calls: Vec<AlexandriaCall>, options: 
         require("provider", call.provider)?
         require("capability", call.capability)?
     }
+    if options.timeout == .Some(0) { fail .Invalid { detail: "timeout must be more than 0" } }
     let request_id = match options.request_id {
         .Some(id) => id.clone(),
         .None => try { "${std.Uuid.v4()?}" } catch { _ => fail .Transport { detail: "no random bytes for a request ID" } },
     }
+    if !is_request_id(request_id) { fail .Invalid { detail: "request_id must be 1 to 128 letters, digits, `.`, `_`, `:` or `-`" } }
     let request = AlexandriaRequest { alexandria: calls.clone(), caller: caller(c), timeout: options.timeout }
     let AlexandriaEnvelope { scrape_id, data } = try {
-        read_body<AlexandriaEnvelope>(api_post(c, "/v2/scrape", request, [("x-request-id", request_id.clone())])?)?
+        read_body<AlexandriaEnvelope>(api_post(outlasting(c, options.timeout), "/v2/scrape", request, [("x-request-id", request_id.clone())])?)?
     } catch { e => fail .Alexandria { request_id, cause: e } }
     AlexandriaResults { request_id, scrape_id, results: data.alexandria, credits_cost: data.credits_cost }
+}
+
+priv fn is_request_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 128 { return false }
+    for b in std.bytes.of_str(id) {
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == ':' || b == '-'
+        if !ok { return false }
+    }
+    true
 }
 
 /// Looks through the catalog without running anything.
@@ -138,7 +153,10 @@ pub fn Client.find_tools(c: Client, options: FindToolsOptions = FindToolsOptions
     let answer = c.scrape_alexandria([AlexandriaCall { provider: "firecrawl", capability: "find-tools", options: .Some(filter) }])?
     let result = answer.results.pop() ?? fail .Decode { detail: "the catalog gave no result" }
     if result.error is .Some(e) {
-        fail .Api { status: e.status ?? 200, code: e.code.clone(), message: e.message.clone(), action: .None }
+        fail .Alexandria {
+            request_id: answer.request_id.clone(),
+            cause: .Api { status: e.status ?? 200, code: e.code.clone(), message: e.message.clone(), action: .None },
+        }
     }
     let .Some(data) = result.data else { fail .Decode { detail: "the catalog gave no data" } }
     read_report<ToolCatalog>(data.encode())?

@@ -10,7 +10,8 @@ pub struct Job {
     pub status: str,
     @std.Json(default: true) pub total: u64,
     @std.Json(default: true) pub completed: u64,
-    pub credits_used: Option<u64>,
+    /// `-1` when the API can't tell.
+    pub credits_used: Option<i64>,
     /// When the results are deleted, as an RFC 3339 time.
     pub expires_at: Option<str>,
     /// A link to more pages. Calls that wait for a job follow it for you.
@@ -96,8 +97,12 @@ priv fn wait_for_job(c: Client, path: str, id: str, poll: PollOptions) -> Job ne
     job
 }
 
-/// Sleeps until the next poll, or fails once `poll.timeout_ms` has passed since `started`.
+/// Sleeps until the next poll or the end of `poll.timeout_ms`, whichever comes first, and fails once
+/// that much time has passed since `started`.
 priv fn pause(id: str, started: u64, poll: PollOptions) needs { std.sys.Clock } fails { Error } {
-    if (std.sys.Clock.now() - started) / 1_000_000 >= poll.timeout_ms { fail .JobTimeout { id: id.clone(), timeout_ms: poll.timeout_ms } }
-    std.sys.Clock.sleep(std.time.millis(poll.interval_ms.to_i64()))
+    let waited_ms = (std.sys.Clock.now() - started) / 1_000_000
+    if waited_ms >= poll.timeout_ms { fail .JobTimeout { id: id.clone(), timeout_ms: poll.timeout_ms } }
+    let left_ms = poll.timeout_ms - waited_ms
+    let wait_ms = if poll.interval_ms < left_ms { poll.interval_ms } else { left_ms }
+    std.sys.Clock.sleep(std.time.millis(wait_ms.to_i64()))
 }

@@ -15,13 +15,28 @@ pub struct AgentOptions {
     @std.Json(omit_empty, rename: "strictConstrainToURLs") pub strict_constrain_to_urls: Option<bool> = .None,
     @std.Json(omit_empty) pub model: Option<str> = .None,
     @std.Json(omit_empty) pub effort: Option<AgentEffort> = .None,
-    @std.Json(omit_empty) pub webhook: Option<Webhook> = .None,
+    @std.Json(omit_empty) pub webhook: Option<AgentWebhook> = .None,
     @std.Json(omit_empty) pub audit_metadata: Option<AuditMetadata> = .None,
     /// Continues the thread of an earlier run. See [[AgentRun.thread_id]].
     @std.Json(omit_empty) pub thread_id: Option<str> = .None,
     @std.Json(omit_empty) pub mode: Option<AgentMode> = .None,
     @std.Json(omit_empty) pub exchange: Option<AgentExchange> = .None,
 }
+
+/// Where to post an agent's events.
+@derive(std.Json, std.Eq)
+pub struct AgentWebhook {
+    pub url: str,
+    @std.Json(omit_empty) pub headers: Map<str, str> = std.Map.new<str, str>(),
+    /// Echoed back in every event.
+    @std.Json(omit_empty) pub metadata: Map<str, str> = std.Map.new<str, str>(),
+    /// Which events to send. Empty sends all of them.
+    @std.Json(omit_empty) pub events: Vec<AgentWebhookEvent> = [],
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum AgentWebhookEvent { Started, Action, Completed, Failed, Cancelled }
 
 /// How much the agent thinks.
 @derive(std.Json, std.Eq, std.Show, Copy)
@@ -90,6 +105,12 @@ pub struct AgentRun {
     pub status: str,
     /// The result. [[AgentRun.data_as]] reads it as your own type.
     pub data: Option<std.json.Value>,
+    /// What a failed run had so far. It can miss rows or fields.
+    pub partial: Option<std.json.Value>,
+    /// Whether `partial` matches the schema you sent.
+    pub partial_schema_valid: Option<bool>,
+    /// Why a failed run stopped early, such as `credit_limit_reached`.
+    pub stop_reason: Option<str>,
     /// The reply of a run in `.Chat` mode.
     pub message: Option<str>,
     pub error: Option<str>,
@@ -134,6 +155,19 @@ pub struct PendingApproval {
     pub reason: Option<str>,
     @std.Json(default: true) pub calls: Vec<PendingCall>,
     @std.Json(default: true) pub terms: Vec<ProviderTerms>,
+    /// The answer, once a later turn has given one.
+    pub resolution: Option<ApprovalResolution>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct ApprovalResolution {
+    pub approved: bool,
+    @std.Json(default: true) pub call_ids: Vec<str>,
+    /// Whether later calls like these are allowed too.
+    @std.Json(default: true) pub always: bool,
+    /// The run that answered.
+    pub by_run_id: Option<str>,
 }
 
 @derive(std.Json, std.Eq)
@@ -161,7 +195,7 @@ pub struct ProviderTerms {
 @derive(std.Json, std.Eq)
 pub struct AgentList {
     @std.Json(default: true) pub agents: Vec<AgentListing>,
-    /// A link to the next page. Pass its `before` value to [[Client.list_agents]].
+    /// A link to the next page. Pass its `before` and `beforeId` values to [[Client.list_agents]].
     pub next: Option<str>,
 }
 
@@ -174,8 +208,16 @@ pub struct AgentListing {
     pub target_hint: Option<str>,
     pub origin: Option<str>,
     pub integration: Option<str>,
+    pub settings: Option<AgentListingSettings>,
     /// The options the run was started with.
     pub options: Option<std.json.Value>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct AgentListingSettings {
+    @std.Json(default: true) pub hidden: bool,
+    @std.Json(default: true) pub starred: bool,
+    pub label: Option<str>,
 }
 
 /// What an agent run did, step by step.
@@ -193,7 +235,11 @@ pub struct AgentTrace {
 @std.Json(rename_all: "camelCase")
 pub struct AgentEvent {
     @std.Json(rename: "type") pub kind: str,
+    pub schema_version: Option<u64>,
     pub event_id: Option<str>,
+    pub run_id: Option<str>,
+    /// Orders the events of one agent.
+    pub producer_sequence: Option<u64>,
     pub occurred_at: Option<str>,
     pub agent: Option<std.json.Value>,
     pub message: Option<str>,
@@ -260,10 +306,12 @@ pub fn Client.cancel_agent(c: Client, id: str) needs { http.Client, std.sys.Cloc
     ensure_success(api_delete(c, "/v2/agent/$run_id")?)?
 }
 
-/// Lists agent runs, 20 at a time. `before` is a Unix time in milliseconds.
-pub fn Client.list_agents(c: Client, before: Option<u64> = .None) -> AgentList needs { http.Client, std.sys.Clock } fails { Error } {
+/// Lists agent runs, 20 at a time. For the next page, pass the `before` and `beforeId` values in
+/// [[AgentList.next]].
+pub fn Client.list_agents(c: Client, before: Option<u64> = .None, before_id: Option<str> = .None) -> AgentList needs { http.Client, std.sys.Clock } fails { Error } {
     let path = "/v2/agent"
     add_query_u64(mut path, "before", before)
+    add_query_str(mut path, "beforeId", before_id)
     read_body<AgentList>(api_get(c, path)?)?
 }
 
