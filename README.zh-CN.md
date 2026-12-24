@@ -54,11 +54,11 @@
 
 ## 快速开始
 
-你可以无需 API 密钥直接开始使用 Firecrawl，或者注册以获得更高的速率限制：
+你可以无需注册账号或 API 密钥即可通过 Firecrawl Keyless 直接免费体验服务；若需要更高配额与速率限制，可选择注册账号获取 API 密钥：
 
-1. **无密钥尝试**：直接使用 SDK 而不提供 API 密钥（受限速率）。
-2. **获取 API 密钥**：在 [firecrawl.dev](https://firecrawl.dev) 注册并从控制台获取密钥。
-3. **开始使用**：使用下方任意 SDK 或直接调用 REST API。
+1. **Firecrawl Keyless（无需注册/无密钥）**：直接在 SDK 或 API 请求中免去 API 密钥，无需注册账号即可开启体验（受速率与配额限制）。
+2. **获取 API 密钥（可选）**：在 [firecrawl.dev](https://firecrawl.dev) 注册账号并从控制台获取 API 密钥，以提升速率与配额限制。
+3. **开始使用**：选择下方任意 SDK 或直接调用 REST API 开始集成。
 
 ---
 
@@ -176,8 +176,8 @@ for (const page of crawl.data) {
 
 ```python
 results = firecrawl.search("Firecrawl 是什么", limit=5)
-for result in results.get('web', []):
-    print(result.get('url'))
+for result in results.web or []:
+    print(result.url)
 ```
 
 ### Node.js
@@ -220,13 +220,15 @@ print(result.json)
 
 ```javascript
 const result = await firecrawl.scrape("https://example.com", {
-  formats: ["json"],
-  jsonOptions: {
-    schema: {
-      type: "object",
-      properties: { title: { type: "string" } },
+  formats: [
+    {
+      type: "json",
+      schema: {
+        type: "object",
+        properties: { title: { type: "string" } },
+      },
     },
-  },
+  ],
 });
 console.log(result.json);
 ```
@@ -247,8 +249,8 @@ Firecrawl 可以自托管。请参阅 [SELF_HOST.md](SELF_HOST.md) 了解详细�
 
 ## 许可证
 
-Firecrawl 主要采用 AGPL-3.0 许可证。然而，我们的 SDK 和 UI 组件采用 MIT 许可证。
+Firecrawl 项目核心服务（API 和后端）采用 AGPL-3.0 开源许可证。而所有 SDK 及 UI 组件均采用 MIT 许可证，相关许可证文件位于各自组件的目录中：
 
-- **Firecrawl API/后端**: [AGPL-3.0](LICENSE)
-- **Python SDK**: [MIT](https://github.com/firecrawl/firecrawl/blob/main/apps/python-sdk/LICENSE)
-- **Node.js SDK**: [MIT](https://github.com/firecrawl/firecrawl/blob/main/apps/js-sdk/LICENSE)
+- **Firecrawl API / 后端**: [AGPL-3.0](LICENSE)
+- **Python SDK**: [MIT](apps/python-sdk/LICENSE)
+- **Node.js SDK**: [MIT](apps/js-sdk/LICENSE)
