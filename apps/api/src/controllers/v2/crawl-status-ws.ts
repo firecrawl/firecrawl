@@ -66,9 +66,27 @@ function send(ws: CrawlStatusSocket, msg: Message): Promise<void> | undefined {
   }
 }
 
+function closeReason(msg: Message): string {
+  const full = JSON.stringify(msg);
+  if (Buffer.byteLength(full) <= 123) {
+    return full;
+  }
+  if (msg.type !== "error") {
+    return JSON.stringify({ type: msg.type });
+  }
+
+  const tail = msg.error.match(/ Error ID: [\w-]{1,40}$/)?.[0] ?? "";
+  let text = msg.error.slice(0, msg.error.length - tail.length);
+  let reason = full;
+  while (Buffer.byteLength(reason) > 123 && text.length > 0) {
+    text = text.slice(0, -1);
+    reason = JSON.stringify({ type: "error", error: text + "..." + tail });
+  }
+  return reason;
+}
 function close(ws: CrawlStatusSocket, code: number, msg: Message) {
   if (ws.readyState <= 1) {
-    ws.close(code, JSON.stringify(msg));
+    ws.close(code, closeReason(msg));
   }
 }
 
