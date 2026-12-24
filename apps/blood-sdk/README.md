@@ -183,7 +183,7 @@ let page = try { client.scrape(url)? } catch {
 | `JobTimeout` | The job is still running. Wait for its `id` again to pick it up. |
 | `Alexandria` | An Alexandria request failed. Repeat it with the same `request_id` so it doesn't run twice. |
 
-Requests that only read or cancel are retried up to `max_retries` times, which is 3 by default. Requests that start work, such as a scrape, are sent once, so a lost answer never costs you twice.
+`GET` and `DELETE` requests, which read, cancel, stop or delete something, are retried up to `max_retries` times. The default is 3. Requests that start work, such as a scrape, are sent once, so a lost answer never costs you twice.
 
 ## Configuration
 
