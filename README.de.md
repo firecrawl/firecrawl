@@ -174,12 +174,12 @@ firecrawl https://firecrawl.dev --only-main-content
 ```
 # Firecrawl
 
-Firecrawl helps AI agents search, scrape, and interact with the web.
+Firecrawl hilft KI-Agenten, im Web zu suchen, Daten zu scrapen und zu interagieren.
 
-## Features
-- Search: Find information across the web
-- Scrape: Clean data from any page
-- Interact: Click, navigate, and operate pages
+## Funktionen
+- Suche: Informationen im gesamten Web finden
+- Scrape: Saubere Daten von jeder Seite extrahieren
+- Interact: Klicken, navigieren und Seiten bedienen
 - Agent: Autonomous data gathering
 ```
 
@@ -220,13 +220,13 @@ await app.interact(result.metadata.scrapeId, {
 
 **cURL**
 ```bash
-# 1. Scrape the page
+# 1. Die Seite scrapen
 curl -X POST 'https://api.firecrawl.dev/v2/scrape' \
 -H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{"url": "https://amazon.com"}'
 
-# 2. Interact with the page (use scrapeId from step 1)
+# 2. Mit der Seite interagieren (scrapeId aus Schritt 1 verwenden)
 curl -X POST 'https://api.firecrawl.dev/v2/scrape/SCRAPE_ID/interact' \
 -H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
@@ -335,7 +335,7 @@ from firecrawl import Firecrawl
 app = Firecrawl(api_key="fc-YOUR_API_KEY")
 
 result = app.map("https://firecrawl.dev", search="pricing")
-# Returns URLs ordered by relevance to "pricing"
+# Gibt URLs sortiert nach Relevanz zu "pricing" zurück
 ```
 
 ### Batch Scrape
@@ -410,20 +410,20 @@ from firecrawl import Firecrawl
 
 app = Firecrawl(api_key="fc-YOUR_API_KEY")
 
-# Scrape a single URL
+# Eine einzelne URL scrapen
 doc = app.scrape("https://firecrawl.dev", formats=["markdown"])
 print(doc.markdown)
 
-# Use the Agent for autonomous data gathering
+# Den Agenten für autonome Datensammlung verwenden
 result = app.agent(prompt="Find the founders of Stripe")
 print(result.data)
 
-# Crawl a website (automatically waits for completion)
+# Eine Website crawlen (wartet automatisch auf Abschluss)
 docs = app.crawl("https://docs.firecrawl.dev", limit=50)
 for doc in docs.data:
     print(doc.metadata.source_url, doc.markdown[:100])
 
-# Search the web
+# Im Web suchen
 results = app.search("best AI data tools 2024", limit=10)
 print(results)
 ```
@@ -571,7 +571,7 @@ Das [Firecrawl Local README](apps/local) behandelt jeden Befehl und jede Option,
 | [Scrape](#scrape) | Markdown, HTML, raw HTML und Links | Fügt strukturiertes JSON, Zusammenfassungen, Screenshots und Browser-Aktionen hinzu |
 | [Crawl](#crawl), [Map](#map) und [Batch Scrape](#batch-scrape) | ✅ | ✅ |
 | PDFs und Office-Dokumente | ✅ | ✅, plus [Parse](https://docs.firecrawl.dev/features/parse) für hochgeladene Dateien |
-| [Search](#search) | Über Firecrawl Cloud, kein Konto erforderlich | ✅ |
+| [Suche](#suche) | Über Firecrawl Cloud, kein Konto erforderlich | ✅ |
 | [Alexandria](#alexandria) | Über Firecrawl Cloud nach `firecrawl-local login` | ✅ |
 | [Interact](#interact), [Agent](#agent) und [Monitor](https://docs.firecrawl.dev/features/monitoring) | | ✅ |
 
