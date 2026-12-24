@@ -20,6 +20,13 @@ describe("stripBase64Images", () => {
     );
   });
 
+  it("keeps text between a URL-encoded image and a base64 one", () => {
+    const svg = "![no](data:image/svg+xml,%3Csvg%3E)";
+    expect(stripBase64Images(`| ${svg} No | ![yes](${PNG}) Yes |`)).toBe(
+      `| ${svg} No | ![yes](${REMOVED}) Yes |`,
+    );
+  });
+
   it("leaves other images, links and unclosed data URIs alone", () => {
     const markdown = [
       "![remote](https://example.com/a.png)",
