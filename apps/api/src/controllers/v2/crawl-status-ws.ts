@@ -66,9 +66,41 @@ function send(ws: CrawlStatusSocket, msg: Message): Promise<void> | undefined {
   }
 }
 
+function closeReason(msg: Message): string {
+  const full = JSON.stringify(msg);
+  if (Buffer.byteLength(full) <= 123) {
+    return full;
+  }
+  if (msg.type !== "error") {
+    return JSON.stringify({ type: msg.type });
+  }
+
+  const tail = msg.error.match(/ Error ID: [\w-]{1,40}$/)?.[0] ?? "";
+  // Array.from splits by code point, so emoji are never cut in half.
+  const chars = Array.from(
+    msg.error.slice(0, msg.error.length - tail.length),
+  ).slice(0, 123);
+  let low = 0;
+  let high = chars.length;
+  let reason = "";
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = JSON.stringify({
+      type: "error",
+      error: chars.slice(0, mid).join("") + "..." + tail,
+    });
+    if (Buffer.byteLength(candidate) <= 123) {
+      reason = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return reason;
+}
 function close(ws: CrawlStatusSocket, code: number, msg: Message) {
   if (ws.readyState <= 1) {
-    ws.close(code, JSON.stringify(msg));
+    ws.close(code, closeReason(msg));
   }
 }
 
