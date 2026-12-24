@@ -211,9 +211,10 @@ provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor
 ## Development
 
 ```bash
-blood check   # type-check
+blood pkg fetch   # download dependencies
+blood check       # type-check
 blood lint
-blood test    # runs against an in-memory HTTP client, so it needs no API key
+blood test        # runs against an in-memory HTTP client, so it needs no API key
 ```
 
 To release, change `VERSION` in `version.blood`. Once that reaches `main`, the publish workflow tags `apps/blood-sdk/v<VERSION>`, which is what `package.blood` files point at.

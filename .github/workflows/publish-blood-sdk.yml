@@ -93,6 +93,7 @@ jobs:
       - name: Check and test
         working-directory: ./apps/blood-sdk
         run: |
+          blood pkg fetch
           blood check
           blood test
 
