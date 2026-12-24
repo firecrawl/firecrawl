@@ -1,6 +1,7 @@
 import { load } from "cheerio";
 import type { Cheerio, CheerioAPI } from "cheerio";
-import type { AnyNode } from "domhandler";
+import type { AnyNode, Element } from "domhandler";
+import nthCheck from "nth-check";
 import { z } from "zod";
 
 export const MAX_PARSE_DEPTH = 5;
@@ -13,6 +14,9 @@ const FORBIDDEN_RULE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const ALLOWED_RULE_OBJECT_KEYS = new Set(["selector", "type", "output"]);
 
 const EMPTY_DOC = load("");
+
+// What nth-check returns for every formula that matches all positions.
+const matchesEveryPosition = nthCheck("n");
 
 export type ParseRuleObject = {
   selector: string;
@@ -419,6 +423,61 @@ function selectElements(
   return scope.find(selector);
 }
 
+function isElement(node: AnyNode | null): node is Element {
+  return node?.nodeType === 1;
+}
+
+/**
+ * Drop-in versions of css-select's :nth-* pseudo-classes. The built-in ones
+ * recount the preceding siblings for every element, which is quadratic on long
+ * lists. These count each parent's children once, so the document must not
+ * change while they are in use.
+ */
+function createPositionalPseudos() {
+  const checks = new Map<string, (index: number) => boolean>();
+
+  const createPseudo = (fromEnd: boolean, ofType: boolean) => {
+    const positions = new Map<Element, number>();
+
+    const countSiblings = (elem: Element): void => {
+      const siblings = (elem.parent?.children ?? [elem]).filter(isElement);
+      if (fromEnd) {
+        siblings.reverse();
+      }
+      const counts = new Map<string, number>();
+      for (const sibling of siblings) {
+        const type = ofType ? sibling.name : "";
+        const position = counts.get(type) ?? 0;
+        positions.set(sibling, position);
+        counts.set(type, position + 1);
+      }
+    };
+
+    return (elem: Element, formula?: string | null): boolean => {
+      const key = formula ?? "";
+      let check = checks.get(key);
+      if (!check) {
+        check = nthCheck(key);
+        checks.set(key, check);
+      }
+      if (check === matchesEveryPosition) {
+        return isElement(elem.parent);
+      }
+      if (!positions.has(elem)) {
+        countSiblings(elem);
+      }
+      return check(positions.get(elem) ?? 0);
+    };
+  };
+
+  return {
+    "nth-child": createPseudo(false, false),
+    "nth-last-child": createPseudo(true, false),
+    "nth-of-type": createPseudo(false, true),
+    "nth-last-of-type": createPseudo(true, true),
+  };
+}
+
 interface ParseBudget {
   remaining: number;
   truncated: boolean;
@@ -541,7 +600,7 @@ export function executeParseRules(
   maxEvaluations: number = MAX_PARSE_EVALUATIONS,
 ): ParseExecutionResult {
   const normalized = normalizeRules(rules);
-  const $ = load(html);
+  const $ = load(html, { pseudos: createPositionalPseudos() });
   const budget: ParseBudget = {
     remaining: Math.max(1, maxEvaluations),
     truncated: false,

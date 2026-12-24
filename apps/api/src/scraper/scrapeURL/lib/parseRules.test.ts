@@ -9,6 +9,11 @@ import {
 } from "./parseRules";
 import type { ParseRule, ParseRuleObject, ParseRules } from "./parseRules";
 
+const list = (selector: string): ParseRuleObject => ({
+  selector,
+  type: "list",
+});
+
 describe("parseRulesSchema", () => {
   it("accepts shorthand string rules and full object rules", () => {
     const input = {
@@ -383,6 +388,74 @@ describe("parseHtmlWithRules", () => {
       svgWrongCaseClass: null,
       pathWrongCaseClass: null,
     });
+  });
+
+  it("matches :nth-* selectors by element position and type", () => {
+    const html = `
+      <div class="list">
+        text <h3>A</h3> <!-- comment --> <p>1</p>
+        <p>2</p> <h3>B</h3>
+        <p>3 <b>x</b></p>
+      </div>
+      <div class="list"><p>4</p></div>
+    `;
+    expect(
+      parseHtmlWithRules(html, {
+        child: list(".list > :nth-child(2)"),
+        range: list(".list > :nth-child(n+2):nth-child(-n+4)"),
+        odd: list(".list > :nth-child(odd)"),
+        lastChild: list(".list > :nth-last-child(1)"),
+        ofType: list(".list > p:nth-of-type(2)"),
+        lastOfType: list(".list > :nth-last-of-type(1)"),
+        negated: list(".list > p:not(:nth-of-type(1))"),
+        every: list("b:nth-child(n)"),
+        rootEvery: list("html:nth-child(n)"),
+        none: list("p:nth-child(0)"),
+        scoped: {
+          selector: ".list",
+          type: "list",
+          output: { second: "p:nth-of-type(2)" },
+        },
+      }),
+    ).toEqual({
+      child: ["1"],
+      range: ["1", "2", "B"],
+      odd: ["A", "2", "3 x", "4"],
+      lastChild: ["3 x", "4"],
+      ofType: ["2"],
+      lastOfType: ["B", "3 x", "4"],
+      negated: ["2", "3 x"],
+      every: ["x"],
+      rootEvery: [],
+      none: [],
+      scoped: [{ second: "2" }, { second: null }],
+    });
+  });
+
+  it("evaluates :nth-* selectors on very long lists in linear time", () => {
+    const count = 100_000;
+    const html = `<ul>${"<li>x</li>".repeat(count)}</ul>`;
+    const positions = [
+      `li:nth-child(n+${count})`,
+      "li:nth-last-child(1)",
+      `li:nth-of-type(${count})`,
+      "li:nth-last-of-type(-n+1)",
+    ];
+
+    const start = performance.now();
+    const parsed = parseHtmlWithRules(
+      html,
+      Object.fromEntries(
+        positions.map((selector, i) => [
+          `rule${i}`,
+          { selector, type: "list" },
+        ]),
+      ),
+    );
+    const elapsed = performance.now() - start;
+
+    expect(Object.values(parsed)).toEqual([["x"], ["x"], ["x"], ["x"]]);
+    expect(elapsed).toBeLessThan(5000);
   });
 
   it("bounds evaluation work on combinatorial nested list rules without stalling", () => {
