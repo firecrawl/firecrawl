@@ -3,6 +3,7 @@
   <img
     src="https://raw.githubusercontent.com/firecrawl/firecrawl/main/img/firecrawl_logo.png"
     height="200"
+    alt="Firecrawl logo"
   >
 </h3>
 
@@ -47,7 +48,7 @@ Firecrawl 将你的代理连接到网络，以及 [Alexandria](#alexandria)—�
 
 - **[Firecrawl Local](#firecrawl-local).** 你自己机器上的一个二进制文件。干净的 Markdown、给你的代理的 MCP 服务器，以及 localhost 上的 Firecrawl API。
 - **[Firecrawl Cloud](#firecrawl-cloud).** Local 所做的一切，规模化，无需运行任何东西。Cloud 增加搜索和 [Alexandria](https://alexandria.firecrawl.dev)。
-- **[自托管](#self-hosting).** 在你自己的基础设施上从 `apps/api` 部署完整的 Firecrawl 服务器。
+- **[自托管](#自托管).** 在你自己的基础设施上从 `apps/api` 部署完整的 Firecrawl 服务器。
 
 现在试试，无需注册或 API 密钥：
 
@@ -101,7 +102,7 @@ app.search("firecrawl", { limit: 5 })
 **cURL**
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/search' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{
   "query": "firecrawl",
@@ -157,7 +158,7 @@ app.scrape('firecrawl.dev')
 **cURL**
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/scrape' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{
   "url": "firecrawl.dev"
@@ -222,13 +223,13 @@ await app.interact(result.metadata.scrapeId, {
 ```bash
 # 1. Scrape the page
 curl -X POST 'https://api.firecrawl.dev/v2/scrape' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{"url": "https://amazon.com"}'
 
 # 2. Interact with the page (use scrapeId from step 1)
 curl -X POST 'https://api.firecrawl.dev/v2/scrape/SCRAPE_ID/interact' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{"prompt": "Search for mechanical keyboard"}'
 ```
@@ -255,7 +256,7 @@ firecrawl interact exec --prompt "Click the first result"
 
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/agent' \
-  -H 'Authorization: Bearer ***' \
+  -H 'Authorization: Bearer fc-YOUR_API_KEY' \
   -H 'Content-Type: application/json' \
   -d '{
     "prompt": "Find the pricing plans for Notion"
@@ -304,7 +305,7 @@ print(result.data)
 
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/crawl' \
-  -H 'Authorization: Bearer ***' \
+  -H 'Authorization: Bearer fc-YOUR_API_KEY' \
   -H 'Content-Type: application/json' \
   -d '{
     "url": "https://docs.firecrawl.dev",
@@ -315,7 +316,7 @@ curl -X POST 'https://api.firecrawl.dev/v2/crawl' \
   }'
 ```
 
-它返回作业 ID，[SDK](#sdks) 为你轮询直到爬取完成。
+它返回作业 ID，[SDK](#sdk) 为你轮询直到爬取完成。
 
 ```json
 {
@@ -365,7 +366,7 @@ for doc in job.data:
 
 ### 连接你的 AI 代理
 
-Firecrawl CLI 用一条命令给你的 AI 代理每个 Cloud 工具。它works with [Claude Code](https://claude.ai/code)、[Antigravity](https://antigravity.google)、[OpenCode](https://opencode.ai) 等，所以安装后重启你的代理。
+Firecrawl CLI 用一条命令给你的 AI 代理每个 Cloud 工具。它兼容 [Claude Code](https://claude.ai/code)、[Antigravity](https://antigravity.google)、[OpenCode](https://opencode.ai) 等，所以安装后重启你的代理。
 
 ```bash
 npx -y firecrawl-cli@latest init --all --browser
@@ -479,7 +480,7 @@ results.data.web.forEach(result => {
 - [Firecrawl CLI](https://docs.firecrawl.dev/sdks/cli)
 - [Firecrawl MCP](https://github.com/firecrawl/firecrawl-mcp-server)
 
-用于将 Firecrawl 集成到产品代码的构建 skill  lives 在本仓库 [`skills/`](./skills) 下，CI 将它们镜像到目录。要贡献 skill，把 CLI skill（包括研究和开发者索引 skill）发到 [`firecrawl/cli`](https://github.com/firecrawl/cli)，构建和 SDK skill 发到本仓库的 `skills/` 文件夹，工作流 skill 发到 [`firecrawl/firecrawl-workflows`](https://github.com/firecrawl/firecrawl-workflows)。[`firecrawl/skills`](https://github.com/firecrawl/skills) 的目录是只读的，所以永远不要直接对它开 PR。
+用于将 Firecrawl 集成到产品代码的构建 skill   resides 在本仓库 [`skills/`](./skills) 下，CI 将它们镜像到目录。要贡献 skill，把 CLI skill（包括研究和开发者索引 skill）发到 [`firecrawl/cli`](https://github.com/firecrawl/cli)，构建和 SDK skill 发到本仓库的 `skills/` 文件夹，工作流 skill 发到 [`firecrawl/firecrawl-workflows`](https://github.com/firecrawl/firecrawl-workflows)。[`firecrawl/skills`](https://github.com/firecrawl/skills) 的目录是只读的，所以永远不要直接对它开 PR。
 
 **平台**
 - [Lovable](https://docs.lovable.dev/integrations/firecrawl)
@@ -571,11 +572,11 @@ print(app.scrape("https://firecrawl.dev").markdown)
 | [Scrape](#scrape) | Markdown、HTML、原始 HTML 和链接 | 增加结构化 JSON、摘要、截图和浏览器动作 |
 | [Crawl](#crawl)、[Map](#map) 和 [Batch Scrape](#batch-scrape) | ✅ | ✅ |
 | PDF 和 Office 文档 | ✅ | ✅，加上上传文件的 [Parse](https://docs.firecrawl.dev/features/parse) |
-| [搜索](#search) | 通过 Firecrawl Cloud，无需账户 | ✅ |
+| [搜索](#搜索) | 通过 Firecrawl Cloud，无需账户 | ✅ |
 | [Alexandria](#alexandria) | 通过 Firecrawl Cloud 在 `firecrawl-local login` 之后 | ✅ |
 | [Interact](#interact)、[Agent](#agent) 和 [Monitor](https://docs.firecrawl.dev/features/monitoring) | | ✅ |
 
-抓取、爬取和映射在你机器上运行。默认一个单页抓取在那里不加载时由 Firecrawl Cloud  instead 获取并在结果中标记 `"source": "firecrawl-cloud"`。这些 Cloud 调用无需账户以有限速率工作，`firecrawl-local login` 把它们放在你的 Firecrawl 账户上。设置 `FIRECRAWL_CLOUD=off` 把所有东西留在你机器上。
+抓取、爬取和映射在你机器上运行。默认一个单页抓取在那里不加载时由 Firecrawl Cloud  替代获取并在结果中标记 `"source": "firecrawl-cloud"`。这些 Cloud 调用无需账户以有限速率工作，`firecrawl-local login` 把它们放在你的 Firecrawl 账户上。设置 `FIRECRAWL_CLOUD=off` 把所有东西留在你机器上。
 
 ---
 
@@ -583,7 +584,7 @@ print(app.scrape("https://firecrawl.dev").markdown)
 
 ![Open Source vs Cloud](https://raw.githubusercontent.com/firecrawl/firecrawl/main/img/open-source-cloud.png)
 
-[Firecrawl Local](#firecrawl-local) 是自己运行 Firecrawl 的最简单方式。如果你真的想要带自己队列、工人和数据库的完整 Firecrawl 服务器，所有这些仍 lives 在本仓库，你可以在你自己的基础设施上运行它。如果你宁愿不自己运行任何东西，[Firecrawl Cloud](#firecrawl-cloud) 给你每个功能无需设置。
+[Firecrawl Local](#firecrawl-local) 是自己运行 Firecrawl 的最简单方式。如果你真的想要带自己队列、工人和数据库的完整 Firecrawl 服务器，所有这些仍  resides 在本仓库，你可以在你自己的基础设施上运行它。如果你宁愿不自己运行任何东西，[Firecrawl Cloud](#firecrawl-cloud) 给你每个功能无需设置。
 
 服务器与 Docker Compose 一起运行，旁边是 Redis、PostgreSQL 和浏览器服务，[自托管指南](https://docs.firecrawl.dev/contributing/self-host) 带你从 checkout 到第一次抓取。
 
