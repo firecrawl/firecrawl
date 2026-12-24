@@ -443,9 +443,11 @@ describe("crawl status WebSocket close reason", () => {
 
     await crawlStatusWSController(ws, baseReq);
 
-    const reason = ws.closedWith[0].reason as { error: string };
+    const reason = ws.closedWith[0].reason;
     expect(Buffer.byteLength(JSON.stringify(reason))).toBeLessThanOrEqual(123);
-    expect(reason.error).toContain(`... Error ID: ${errorId}`);
+    expect(reason).toMatchObject({
+      error: expect.stringContaining(`... Error ID: ${errorId}`),
+    });
   });
 
   it("leaves a short message unchanged", async () => {
