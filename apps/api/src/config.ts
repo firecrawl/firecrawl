@@ -157,6 +157,19 @@ const configSchema = z.object({
     .min(0)
     .max(100)
     .default(0),
+  // Send a default system prompt with json format extractions that tells the
+  // model to fill fields only from the page
+  // (scraper/scrapeURL/transformers/jsonGroundingPrompt.ts).
+  // JSON_GROUNDING_PROMPT turns it on for every team,
+  // JSON_GROUNDING_PROMPT_TEAM_IDS (comma-separated) for listed teams, and
+  // JSON_GROUNDING_PROMPT_ROLLOUT_PERCENT for a stable share of teams.
+  JSON_GROUNDING_PROMPT: emptyStringAsUndefined(z.stringbool()),
+  JSON_GROUNDING_PROMPT_TEAM_IDS: delimitedList(",").optional(),
+  JSON_GROUNDING_PROMPT_ROLLOUT_PERCENT: z.coerce
+    .number()
+    .min(0)
+    .max(100)
+    .default(0),
 
   // AI/ML
   MODEL_NAME: z.string().optional(),

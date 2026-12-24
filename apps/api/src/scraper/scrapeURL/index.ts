@@ -705,7 +705,8 @@ export type InternalOptions = {
 
   /** Attributes the JSON extraction's LLM calls to the feature that asked for
    * the scrape (e.g. a search monitor's judge): replaces the functionId root
-   * and adds span metadata. */
+   * and adds span metadata. Such a call never gets the default grounding
+   * system prompt. */
   llmTelemetry?: { functionId: string; metadata: Record<string, string> };
 
   isPreCrawl?: boolean; // Whether this scrape is part of a precrawl job

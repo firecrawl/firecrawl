@@ -130,9 +130,11 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
 
     const rawBase64 = wantsRawBase64 ? buffer.toString("base64") : undefined;
 
-    const markdown = await convertDocumentToMarkdown(
-      new Uint8Array(buffer),
-      extension ?? undefined,
+    const markdown = await convertDocument(
+      buffer,
+      extension,
+      response.headers.get("content-type"),
+      meta.featureFlags.has("document"),
     );
     const html = await safeMarkdownToHtml(markdown, meta.logger, meta.id);
 
@@ -161,6 +163,38 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
         });
       }
     }
+  }
+}
+
+const UNSUPPORTED_DOCUMENT_PREFIX = "unsupported input:";
+
+/**
+ * Converts a document to markdown. When the file is known to be a document but
+ * the converter cannot identify its format (e.g. HWPX), throws
+ * UnsupportedFileError instead of a generic engine failure.
+ */
+export async function convertDocument(
+  buffer: Buffer,
+  extension: string | null,
+  contentType: string | null,
+  isKnownDocument: boolean,
+): Promise<string> {
+  try {
+    return await convertDocumentToMarkdown(
+      new Uint8Array(buffer),
+      extension ?? undefined,
+    );
+  } catch (error) {
+    if (
+      isKnownDocument &&
+      error instanceof Error &&
+      error.message.startsWith(UNSUPPORTED_DOCUMENT_PREFIX)
+    ) {
+      throw new UnsupportedFileError(
+        `unrecognized document format (content type: ${contentType ?? "none"})`,
+      );
+    }
+    throw error;
   }
 }
 
