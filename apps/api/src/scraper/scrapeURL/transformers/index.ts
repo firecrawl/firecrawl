@@ -35,7 +35,7 @@ import {
   isRawBase64Only,
   requiresMarkdownDirectOnly,
 } from "../lib/markdownOptions";
-import { MarkdownNotAvailableError } from "../error";
+import { MarkdownNotAvailableError, ParseRulesTimeoutError } from "../error";
 
 type Transformer = (
   meta: Meta,
@@ -859,6 +859,9 @@ function requestedFormatsForSecondaryStep(
         ? ["attributes"]
         : [];
     }
+    if (step.name === "performParse") {
+      return hasType("parse") && document.parsed === undefined ? ["parse"] : [];
+    }
     return [];
   }
 
@@ -957,7 +960,7 @@ const transformerStack: Array<TransformerStep> = [
     fn: performAttributes,
     secondary: true,
   },
-  { kind: "fn", name: "performParse", fn: performParse },
+  { kind: "fn", name: "performParse", fn: performParse, secondary: true },
   { kind: "fn", name: "performContacts", fn: performContacts },
   { kind: "hook", hook: "scrape.document.extracted", secondary: true },
   { kind: "fn", name: "applyMarkdownOptions", fn: applyMarkdownOptions },
@@ -1114,7 +1117,11 @@ export async function executeTransformers(
           document = await step.fn(_meta, document);
         }
       } catch (error: unknown) {
-        if (canReturnPartial && isScrapeTimeoutError(error, meta.abort)) {
+        if (
+          canReturnPartial &&
+          (isScrapeTimeoutError(error, meta.abort) ||
+            error instanceof ParseRulesTimeoutError)
+        ) {
           const missing = requestedFormatsForSecondaryStep(
             step,
             meta,
