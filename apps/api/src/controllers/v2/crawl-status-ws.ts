@@ -76,11 +76,25 @@ function closeReason(msg: Message): string {
   }
 
   const tail = msg.error.match(/ Error ID: [\w-]{1,40}$/)?.[0] ?? "";
-  let text = msg.error.slice(0, msg.error.length - tail.length);
-  let reason = full;
-  while (Buffer.byteLength(reason) > 123 && text.length > 0) {
-    text = text.slice(0, -1);
-    reason = JSON.stringify({ type: "error", error: text + "..." + tail });
+  // Array.from splits by code point, so emoji are never cut in half.
+  const chars = Array.from(
+    msg.error.slice(0, msg.error.length - tail.length),
+  ).slice(0, 123);
+  let low = 0;
+  let high = chars.length;
+  let reason = "";
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = JSON.stringify({
+      type: "error",
+      error: chars.slice(0, mid).join("") + "..." + tail,
+    });
+    if (Buffer.byteLength(candidate) <= 123) {
+      reason = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
   }
   return reason;
 }

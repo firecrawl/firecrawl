@@ -435,7 +435,7 @@ describe("crawl status WebSocket close reason", () => {
       ok: false,
       refusal: {
         body: {
-          error: `An error occurred. Please check your logs for more details. Error ID: ${errorId}`,
+          error: `${"é".repeat(100)} Error ID: ${errorId}`,
         },
       },
     });
