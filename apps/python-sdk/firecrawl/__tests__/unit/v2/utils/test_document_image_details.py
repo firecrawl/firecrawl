@@ -47,3 +47,11 @@ def test_image_details_round_trip_in_camel_case():
     dumped = doc.model_dump(by_alias=True, exclude_none=True)
 
     assert dumped["imageDetails"][0]["fileUrl"] == "https://files.example.com/a.png"
+
+
+def test_detailed_image_is_exported_from_the_public_types_facade():
+    import firecrawl.types as public_types
+    from firecrawl.v2.types import DetailedImage
+
+    assert public_types.DetailedImage is DetailedImage
+    assert "DetailedImage" in public_types.__all__
