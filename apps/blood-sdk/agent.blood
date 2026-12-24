@@ -21,6 +21,12 @@ pub struct AgentOptions {
     @std.Json(omit_empty) pub thread_id: Option<str> = .None,
     @std.Json(omit_empty) pub mode: Option<AgentMode> = .None,
     @std.Json(omit_empty) pub exchange: Option<AgentExchange> = .None,
+    /// The country every request of the run comes from.
+    @std.Json(omit_empty) pub location: Option<CountryLocation> = .None,
+    /// Leaves explicit content out of the agent's searches.
+    @std.Json(omit_empty) pub safe: Option<bool> = .None,
+    /// Your team needs to have this enabled. It can't be combined with `thread_id`.
+    @std.Json(omit_empty) pub zero_data_retention: Option<bool> = .None,
 }
 
 /// Where to post an agent's events.

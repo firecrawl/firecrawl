@@ -37,6 +37,8 @@ pub struct ParseOptions {
     /// Fails the parse with `SCRAPE_PROMPT_INJECTION_DETECTED` if the file tries to instruct a model.
     @std.Json(omit_empty) pub check_prompt_injection: Option<bool> = .None,
     @std.Json(omit_empty) pub audit_metadata: Option<AuditMetadata> = .None,
+    /// Your team needs to have this enabled.
+    @std.Json(omit_empty) pub zero_data_retention: Option<bool> = .None,
 }
 
 /// A kind of file that [[Client.parse]] reads.

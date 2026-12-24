@@ -15,6 +15,10 @@ pub struct SearchOptions {
     @std.Json(omit_empty) pub limit: Option<u64> = .None,
     /// A time range in Google's `tbs` form, such as `qdr:d` for the past day.
     @std.Json(omit_empty) pub tbs: Option<str> = .None,
+    /// It can't be combined with `tbs`.
+    @std.Json(omit_empty) pub date: Option<DateRange> = .None,
+    /// Leaves out explicit content.
+    @std.Json(omit_empty) pub safe: Option<bool> = .None,
     /// Where to search from, such as `Berlin,Germany`.
     @std.Json(omit_empty) pub location: Option<str> = .None,
     /// An ISO 3166-1 alpha-2 code, such as `US`.
@@ -29,9 +33,29 @@ pub struct SearchOptions {
     @std.Json(omit_empty) pub lane: Option<SearchLane> = .None,
     /// Adds the Alexandria tools that cover the sites found.
     @std.Json(omit_empty) pub domain_tools: Option<bool> = .None,
+    @std.Json(omit_empty) pub tool_detail: Option<ToolDetail> = .None,
+    /// How to handle the query under zero data retention. Your team needs to have it enabled.
+    @std.Json(omit_empty) pub enterprise: Vec<SearchRetention> = [],
     /// Scrapes every result this way and fills its `document`.
     @std.Json(omit_empty) pub scrape_options: Option<ScrapeOptions> = .None,
 }
+
+/// Days as `YYYY-MM-DD`, both included. Set one or both.
+@derive(std.Json, std.Eq, std.Show)
+pub struct DateRange {
+    @std.Json(omit_empty) pub from: Option<str> = .None,
+    @std.Json(omit_empty) pub to: Option<str> = .None,
+}
+
+/// `.Zdr` is zero data retention from end to end. `.Anon` anonymizes the search and costs less.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum SearchRetention { Anon, Zdr }
+
+/// How much of each [[Tool]] to return. `.Full` includes what it takes and gives.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum ToolDetail { Compact, Summary, Full }
 
 @derive(std.Json, std.Eq, std.Show, Copy)
 @std.Json(rename_all: "lowercase")

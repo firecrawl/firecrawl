@@ -16,7 +16,7 @@ pub struct BrowserOptions {
     @std.Json(omit_empty) pub block_ads: Option<bool> = .None,
     /// Keeps cookies and storage for later sessions with the same profile.
     @std.Json(omit_empty) pub profile: Option<BrowserProfile> = .None,
-    @std.Json(omit_empty) pub location: Option<BrowserLocation> = .None,
+    @std.Json(omit_empty) pub location: Option<CountryLocation> = .None,
     @std.Json(omit_empty) pub zero_data_retention: Option<bool> = .None,
 }
 
@@ -29,9 +29,9 @@ pub struct BrowserProfile {
     @std.Json(omit_empty) pub save_changes: Option<bool> = .None,
 }
 
-/// The country a browser session browses from.
+/// The country requests come from.
 @derive(std.Json, std.Eq, std.Show)
-pub struct BrowserLocation {
+pub struct CountryLocation {
     /// An ISO 3166-1 alpha-2 code, such as `GB`.
     pub country: str,
 }

@@ -7,6 +7,8 @@ pub struct MapOptions {
     /// Puts the URLs that match these words first.
     @std.Json(omit_empty) pub search: Option<str> = .None,
     @std.Json(omit_empty) pub sitemap: Option<SitemapMode> = .None,
+    /// Reads the sitemap again instead of a copy up to 7 days old.
+    @std.Json(omit_empty) pub ignore_cache: Option<bool> = .None,
     @std.Json(omit_empty) pub include_subdomains: Option<bool> = .None,
     @std.Json(omit_empty) pub ignore_query_parameters: Option<bool> = .None,
     @std.Json(omit_empty) pub limit: Option<u64> = .None,

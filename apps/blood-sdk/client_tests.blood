@@ -169,12 +169,12 @@ test "ids are escaped and empty arguments never leave" {
 
 test "a file is uploaded as multipart with a boundary it doesn't contain" {
     provide { std.sys.Clock.Test, http.Client.Stub(api([("/v2/parse", 200, r#"{"success":true,"data":{"markdown":"ok"}}"#)])) } {
-        let file = UploadFile { name: " a\"b\\.pdf ", content: std.bytes.of_str("firecrawl-blood-0") }
+        let file = UploadFile { name: " a\"\\b.pdf ", content: std.bytes.of_str("firecrawl-blood-0") }
         assert Client.new("k").parse(file)?.markdown == .Some("ok")
         let sent = http.ClientStubCtrl.requests()
         assert sent[0].headers.get("Content-Type") == .Some("multipart/form-data; boundary=firecrawl-blood-1")
         let body = match sent[0].body { .Bytes { data } => data.to_str()?, _ => "" }
-        assert body.contains("name=\"file\"; filename=\"a%22b%5C.pdf\"\r\nContent-Type: application/pdf\r\n\r\nfirecrawl-blood-0\r\n--firecrawl-blood-1--\r\n")
+        assert body.contains("name=\"file\"; filename=\"a%22%5Cb.pdf\"\r\nContent-Type: application/pdf\r\n\r\nfirecrawl-blood-0\r\n--firecrawl-blood-1--\r\n")
     }
 }
 

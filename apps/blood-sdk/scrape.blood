@@ -51,6 +51,7 @@ pub struct ScrapeOptions {
     @std.Json(omit_empty) pub check_prompt_injection: Option<bool> = .None,
     /// Fills [[Document.tools]] with the Alexandria tools that cover this site.
     @std.Json(omit_empty) pub domain_tools: Option<bool> = .None,
+    @std.Json(omit_empty) pub tool_detail: Option<ToolDetail> = .None,
     /// Keeps cookies and storage for later [[Client.interact]] sessions with the same profile.
     @std.Json(omit_empty) pub profile: Option<BrowserProfile> = .None,
     /// Signs requests with Web Bot Auth, so sites can verify who is asking.
@@ -123,16 +124,18 @@ impl std.Json for WaitFor {
 }
 
 @derive(std.Json)
+@std.Json(rename_all: "camelCase")
 priv struct ScrapeRequest {
     url: str,
     @std.Json(flatten) caller: Caller,
+    @std.Json(omit_empty) zero_data_retention: Option<bool>,
     @std.Json(flatten) options: ScrapeOptions,
 }
 
-/// Scrapes `url`.
-pub fn Client.scrape(c: Client, url: str, options: ScrapeOptions = ScrapeOptions {}) -> Document needs { http.Client, std.sys.Clock } fails { Error } {
+/// Scrapes `url`. Your team needs to have `zero_data_retention` enabled to use it.
+pub fn Client.scrape(c: Client, url: str, options: ScrapeOptions = ScrapeOptions {}, zero_data_retention: Option<bool> = .None) -> Document needs { http.Client, std.sys.Clock } fails { Error } {
     require("url", url)?
-    let body = api_post(outlasting(c, options.timeout), "/v2/scrape", ScrapeRequest { url: url.clone(), caller: caller(c), options: options.clone() }, [])?
+    let body = api_post(outlasting(c, options.timeout), "/v2/scrape", ScrapeRequest { url: url.clone(), caller: caller(c), zero_data_retention, options: options.clone() }, [])?
     read_data<Document>(body)?
 }
 
