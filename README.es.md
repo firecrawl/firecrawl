@@ -47,7 +47,7 @@ Puedes usar Firecrawl de tres formas. Este repositorio contiene el código de Fi
 
 - **[Firecrawl Local](#firecrawl-local).** Un solo binario en tu propia máquina. Markdown limpio, un servidor MCP para tu agente, y la API de Firecrawl en localhost.
 - **[Firecrawl Cloud](#firecrawl-cloud).** Todo lo que hace Local, a escala, sin nada que ejecutar. Cloud añade búsqueda y [Alexandria](https://alexandria.firecrawl.dev).
-- **[Autoalojamiento](#self-hosting).** Despliega el servidor completo de Firecrawl desde `apps/api` en tu propia infraestructura.
+- **[Autoalojamiento](#autoalojamiento).** Despliega el servidor completo de Firecrawl desde `apps/api` en tu propia infraestructura.
 
 Pruébalo ahora, sin registro ni clave de API:
 
@@ -101,7 +101,7 @@ app.search("firecrawl", { limit: 5 })
 **cURL**
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/search' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{
   "query": "firecrawl",
@@ -157,7 +157,7 @@ app.scrape('firecrawl.dev')
 **cURL**
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/scrape' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{
   "url": "firecrawl.dev"
@@ -222,13 +222,13 @@ await app.interact(result.metadata.scrapeId, {
 ```bash
 # 1. Scrape the page
 curl -X POST 'https://api.firecrawl.dev/v2/scrape' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{"url": "https://amazon.com"}'
 
 # 2. Interact with the page (use scrapeId from step 1)
 curl -X POST 'https://api.firecrawl.dev/v2/scrape/SCRAPE_ID/interact' \
--H 'Authorization: Bearer ***' \
+-H 'Authorization: Bearer fc-YOUR_API_KEY' \
 -H 'Content-Type: application/json' \
 -d '{"prompt": "Search for mechanical keyboard"}'
 ```
@@ -255,7 +255,7 @@ Describe lo que necesitas, y nuestro agente de IA busca, navega y lo recupera si
 
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/agent' \
-  -H 'Authorization: Bearer ***' \
+  -H 'Authorization: Bearer fc-YOUR_API_KEY' \
   -H 'Content-Type: application/json' \
   -d '{
     "prompt": "Find the pricing plans for Notion"
@@ -304,7 +304,7 @@ Rastrea un sitio web completo y recibe el contenido de todas las páginas.
 
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/crawl' \
-  -H 'Authorization: Bearer ***' \
+  -H 'Authorization: Bearer fc-YOUR_API_KEY' \
   -H 'Content-Type: application/json' \
   -d '{
     "url": "https://docs.firecrawl.dev",
@@ -571,7 +571,7 @@ El [README de Firecrawl Local](apps/local) cubre cada comando y opción, los val
 | [Scrape](#scrape) | Markdown, HTML, HTML crudo y enlaces | Añade JSON estructurado, resúmenes, capturas y acciones de navegador |
 | [Crawl](#crawl), [Map](#map) y [Batch Scrape](#batch-scrape) | ✅ | ✅ |
 | PDF y documentos Office | ✅ | ✅, más [Parse](https://docs.firecrawl.dev/features/parse) para archivos subidos |
-| [Búsqueda](#search) | A través de Firecrawl Cloud, sin cuenta | ✅ |
+| [Búsqueda](#búsqueda) | A través de Firecrawl Cloud, sin cuenta | ✅ |
 | [Alexandria](#alexandria) | A través de Firecrawl Cloud tras `firecrawl-local login` | ✅ |
 | [Interact](#interact), [Agent](#agent) y [Monitor](https://docs.firecrawl.dev/features/monitoring) | | ✅ |
 
