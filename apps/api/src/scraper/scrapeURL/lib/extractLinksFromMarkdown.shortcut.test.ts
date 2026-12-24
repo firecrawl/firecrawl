@@ -96,3 +96,87 @@ describe("Markdown shortcut reference links", () => {
   });
 
 });
+
+describe("Markdown shortcut reference precedence", () => {
+  it("does not use brackets inside an angle autolink as shortcut text", () => {
+    expect(extract("<https://example.com/[foo]>\n\n[foo]: /foo")).toEqual([
+      { url: "https://example.com/[foo]", text: "" },
+      { url: "https://example.com/foo", text: "" },
+    ]);
+  });
+
+  it.each(['"[foo]"', "'[foo]'", "([foo])", '"escaped \\" [foo]"'])(
+    "does not use brackets inside a definition title: %s",
+    title => {
+      expect(extract(`[foo]: /foo\n[ref]: /ref ${title}`)).toEqual([
+        { url: "https://example.com/foo", text: "" },
+        { url: "https://example.com/ref", text: "" },
+      ]);
+    },
+  );
+
+  it.each(['"[foo]"', "  '[foo]'", "([foo])"])(
+    "does not use a complete next-line definition title: %s",
+    title => {
+      expect(extract(`[foo]: /foo\n[ref]: /ref\n${title}`)).toEqual([
+        { url: "https://example.com/foo", text: "" },
+        { url: "https://example.com/ref", text: "" },
+      ]);
+    },
+  );
+
+  it("keeps actual shortcut text on the line following a definition", () => {
+    expect(extract("[foo]: /foo\n[ref]: /ref\nSee [foo]")).toEqual([
+      { url: "https://example.com/ref", text: "" },
+      { url: "https://example.com/foo", text: "foo" },
+    ]);
+  });
+
+  it("keeps shortcut text when a title-looking next line has trailing prose", () => {
+    expect(extract('[foo]: /foo\n[ref]: /ref\n"[foo]" is visible')).toEqual([
+      { url: "https://example.com/ref", text: "" },
+      { url: "https://example.com/foo", text: "foo" },
+    ]);
+  });
+
+  it("does not use nested alt text from a reference image", () => {
+    expect(
+      extract("![Screenshot [v2]][image]\n\n[v2]: /target\n[image]: /logo.png"),
+    ).toEqual([
+      { url: "https://example.com/target", text: "" },
+      { url: "https://example.com/logo.png", text: "" },
+    ]);
+  });
+
+  it("does not use nested alt text from an inline image", () => {
+    expect(extract("![Screenshot [v2]](/logo.png)\n\n[v2]: /target")).toEqual([
+      { url: "https://example.com/target", text: "" },
+    ]);
+  });
+
+  it("does not mask a following shortcut outside a balanced image", () => {
+    expect(
+      extract(
+        "![Screenshot [v2]][image] [Visible]\n\n[v2]: /target\n[image]: /logo.png\n[visible]: /actual",
+      ),
+    ).toEqual([
+      { url: "https://example.com/actual", text: "Visible" },
+      { url: "https://example.com/target", text: "" },
+      { url: "https://example.com/logo.png", text: "" },
+    ]);
+  });
+
+  it.each([
+    "Bracket [prefix [ref]]",
+    "![unfinished [ref]",
+    "![text [ref]][undefined]",
+    "![text [ref]](unfinished",
+  ])(
+    "does not mask ordinary brackets or unresolved image-like text: %s",
+    content => {
+      expect(extract(`${content}\n\n[ref]: /target`)).toEqual([
+        { url: "https://example.com/target", text: "ref" },
+      ]);
+    },
+  );
+});
