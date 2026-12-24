@@ -21,6 +21,7 @@ const INLINE_LINK =
 const REFERENCE_DEFINITION =
   /^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(<[^>\n]+>|\S+)/gm;
 const REFERENCE_LINK = /\[([^\]\n]+)\]\[([^\]\n]*)\]/g;
+const SHORTCUT_REFERENCE = /\[([^[\]\n]+)\](?!\[)/g;
 const AUTOLINK = /<((?:https?:\/\/|mailto:)[^>\s]+)>/g;
 const BARE_URL = /(?:^|[\s(<])(https?:\/\/[^\s<>"'`)\]]+)/g;
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
@@ -100,6 +101,14 @@ function markRange(mask: Uint8Array, start: number, end: number): void {
   const clampedStart = Math.max(0, start);
   const clampedEnd = Math.min(mask.length, end);
   mask.fill(1, clampedStart, clampedEnd);
+}
+
+function isEscapedAt(text: string, offset: number): boolean {
+  let backslashes = 0;
+  for (let i = offset - 1; i >= 0 && text[i] === "\\"; i--) {
+    backslashes++;
+  }
+  return backslashes % 2 !== 0;
 }
 
 function normalizeRefKey(label: string): string {
@@ -259,6 +268,42 @@ export function extractLinksWithTextFromMarkdown(
       index: start,
       url: def.url,
       text: cleanMarkdownLabel(rawLabel),
+    });
+  }
+
+  // Shortcut references have lower precedence than inline, full, and collapsed
+  // reference links. Only match labels that are not already consumed.
+  for (const match of body.matchAll(SHORTCUT_REFERENCE)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    if (isInsideSortedRanges(start, codeRanges) || consumedMask[start] === 1) {
+      continue;
+    }
+    // Ignore images, escaped brackets, and immediately adjacent opening
+    // brackets. An unused image-reference label must not become a shortcut.
+    if (
+      isEscapedAt(body, start) ||
+      (start > 0 &&
+        ((body[start - 1] === "!" && !isEscapedAt(body, start - 1)) ||
+          body[start - 1] === "[" ||
+          (body[start - 1] === "]" && consumedMask[start - 1] === 0)))
+    ) {
+      continue;
+    }
+    if (body[end] === "(") {
+      continue;
+    }
+    const key = normalizeRefKey(match[1]);
+    const def = refDefs.get(key);
+    if (!def) {
+      continue;
+    }
+    referencedKeys.add(key);
+    markRange(consumedMask, start, end);
+    positioned.push({
+      index: start,
+      url: def.url,
+      text: cleanMarkdownLabel(match[1]),
     });
   }
 
