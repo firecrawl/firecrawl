@@ -13,7 +13,8 @@ use std::{
 use chromiumoxide::{
   browser::{Browser, BrowserConfig},
   cdp::browser_protocol::network::{
-    EventLoadingFailed, EventLoadingFinished, EventRequestWillBeSent, ResourceType,
+    EventLoadingFailed, EventLoadingFinished, EventRequestWillBeSent, EventResponseReceived,
+    ResourceType,
   },
   page::ScreenshotParams,
 };
@@ -101,6 +102,7 @@ struct NetWatch {
   /// The address of the latest document request, which after a redirect is
   /// not the address the page was asked for.
   last_document: Arc<StdMutex<Option<String>>>,
+  last_document_challenged: Arc<StdMutex<Option<bool>>>,
   tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -108,6 +110,8 @@ impl NetWatch {
   async fn start(page: &chromiumoxide::Page) -> Self {
     let in_flight = Arc::new(StdMutex::new(std::collections::HashMap::new()));
     let last_event = Arc::new(StdMutex::new(Instant::now()));
+    let main_frame = page.mainframe().await.ok().flatten();
+    let last_document_challenged = Arc::new(StdMutex::new(None));
     let last_document = Arc::new(StdMutex::new(None));
     let mut tasks = Vec::new();
     if let Ok(mut events) = page.event_listener::<EventRequestWillBeSent>().await {
@@ -158,16 +162,42 @@ impl NetWatch {
         }
       }));
     }
+    if let Ok(mut events) = page.event_listener::<EventResponseReceived>().await {
+      let challenged = last_document_challenged.clone();
+
+      tasks.push(tokio::spawn(async move {
+        while let Some(e) = events.next().await {
+          if let Some(is_challenged) = main_document_challenge(
+            &e.r#type,
+            e.frame_id.as_ref(),
+            main_frame.as_ref(),
+            &e.response.headers,
+          ) {
+            if let Ok(mut state) = challenged.lock() {
+              *state = Some(is_challenged);
+            }
+          }
+        }
+      }));
+    }
     Self {
       in_flight,
       last_event,
       last_document,
+      last_document_challenged,
       tasks,
     }
   }
 
   fn last_document(&self) -> Option<String> {
     self.last_document.lock().ok().and_then(|d| d.clone())
+  }
+  fn last_document_challenged(&self) -> Option<bool> {
+    self
+      .last_document_challenged
+      .lock()
+      .ok()
+      .and_then(|state| *state)
   }
 
   /// True when the network has gone quiet: nothing started or finished for
@@ -205,6 +235,7 @@ pub struct Rendered {
   pub final_url: String,
   pub status: Option<u16>,
   pub screenshot_png: Option<Vec<u8>>,
+  pub challenged: bool,
 }
 
 struct Launched {
@@ -411,6 +442,12 @@ impl BrowserPool {
       .and_then(|r| r.response.as_ref())
       .map(|resp| resp.status as u16);
 
+    let challenged = response
+      .as_ref()
+      .and_then(|r| r.response.as_ref())
+      .map(|resp| browser_cf_mitigated_challenge(&resp.headers))
+      .unwrap_or(false);
+
     let trace = std::env::var_os("FIRECRAWL_LOCAL_TRACE").is_some();
     let t0 = Instant::now();
     settle(page, watch, Duration::from_secs(10), true).await;
@@ -483,6 +520,7 @@ impl BrowserPool {
       final_url,
       status,
       screenshot_png,
+      challenged: watch.last_document_challenged().unwrap_or(challenged),
     })
   }
 
@@ -775,6 +813,58 @@ fn chrome_start_error(chrome: &std::path::Path, detail: &str) -> String {
   format!("could not start Chrome at {}: {short}", chrome.display())
 }
 
+/// Detects Cloudflare challenge responses from Chromium's response headers.
+/// Header names and values are compared case-insensitively.
+fn browser_cf_mitigated_challenge(
+  headers: &chromiumoxide::cdp::browser_protocol::network::Headers,
+) -> bool {
+  headers
+    .inner()
+    .as_object()
+    .map(|headers| {
+      headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("cf-mitigated")
+          && value
+            .as_str()
+            .map(|value| value.trim().eq_ignore_ascii_case("challenge"))
+            .unwrap_or(false)
+      })
+    })
+    .unwrap_or(false)
+}
+
+/// Returns the challenge status only for responses belonging to the main document.
+///
+/// Responses from iframes and other resource types must not override the
+/// challenge status of the main document.
+fn main_document_challenge(
+  resource_type: &ResourceType,
+  frame_id: Option<&chromiumoxide::cdp::browser_protocol::page::FrameId>,
+  main_frame: Option<&chromiumoxide::cdp::browser_protocol::page::FrameId>,
+  headers: &chromiumoxide::cdp::browser_protocol::network::Headers,
+) -> Option<bool> {
+  if *resource_type != ResourceType::Document {
+    return None;
+  }
+
+  if frame_id.is_none() || frame_id != main_frame {
+    return None;
+  }
+  Some(browser_cf_mitigated_challenge(headers))
+}
+
+/// Determines whether the final rendered document is a Cloudflare challenge.
+///
+/// A later main-document response takes precedence over the initial navigation
+/// response. This allows a successful navigation to clear an earlier challenge
+/// status, while preserving the initial status if no later response was observed.
+fn final_document_challenged(
+  initial_challenged: bool,
+  last_document_challenged: Option<bool>,
+) -> bool {
+  last_document_challenged.unwrap_or(initial_challenged)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -862,5 +952,115 @@ mod tests {
       "word ".repeat(30)
     );
     assert!(!needs_browser(&small, &"word ".repeat(30)));
+  }
+
+  #[test]
+  fn cf_mitigated_browser_header_is_a_challenge() {
+    use chromiumoxide::cdp::browser_protocol::network::Headers;
+
+    let challenge = Headers::new(serde_json::json!({
+      "cf-mitigated": "challenge"
+    }));
+    assert!(browser_cf_mitigated_challenge(&challenge));
+
+    let mixed_case = Headers::new(serde_json::json!({
+      "CF-Mitigated": "ChAlLeNgE"
+    }));
+    assert!(browser_cf_mitigated_challenge(&mixed_case));
+
+    let whitespace = Headers::new(serde_json::json!({
+      "cf-mitigated": "  challenge  "
+    }));
+    assert!(browser_cf_mitigated_challenge(&whitespace));
+
+    let no_challenge = Headers::new(serde_json::json!({
+      "cf-mitigated": "none"
+    }));
+    assert!(!browser_cf_mitigated_challenge(&no_challenge));
+
+    let missing_header = Headers::new(serde_json::json!({
+      "content-type": "text/html"
+    }));
+    assert!(!browser_cf_mitigated_challenge(&missing_header));
+  }
+
+  #[test]
+  fn later_successful_document_navigation_clears_initial_challenge() {
+    // Initial navigation returned a Cloudflare challenge.
+    let initial_challenged = true;
+
+    // A later main-document navigation returned a normal response.
+    let last_document_challenged = Some(false);
+
+    assert!(!final_document_challenged(
+      initial_challenged,
+      last_document_challenged
+    ));
+  }
+
+  #[test]
+  fn initial_challenge_is_preserved_without_later_document_response() {
+    assert!(final_document_challenged(true, None));
+  }
+
+  #[test]
+  fn later_document_challenge_overrides_initial_success() {
+    assert!(final_document_challenged(false, Some(true)));
+  }
+
+  #[test]
+  fn only_main_document_responses_update_challenge_status() {
+    use chromiumoxide::cdp::browser_protocol::{network::Headers, page::FrameId};
+
+    let main = FrameId::new("main");
+    let iframe = FrameId::new("iframe");
+
+    let challenge = Headers::new(serde_json::json!({
+      "cf-mitigated": "challenge"
+    }));
+
+    let success = Headers::new(serde_json::json!({
+      "content-type": "text/html"
+    }));
+
+    // Initial main-document challenge.
+    assert_eq!(
+      main_document_challenge(
+        &ResourceType::Document,
+        Some(&main),
+        Some(&main),
+        &challenge,
+      ),
+      Some(true)
+    );
+
+    // Later successful main-document navigation clears it.
+    assert_eq!(
+      main_document_challenge(&ResourceType::Document, Some(&main), Some(&main), &success,),
+      Some(false)
+    );
+
+    // An iframe challenge must not override the main document.
+    assert_eq!(
+      main_document_challenge(
+        &ResourceType::Document,
+        Some(&iframe),
+        Some(&main),
+        &challenge,
+      ),
+      None
+    );
+
+    // Other resource types must not override it either.
+    assert_eq!(
+      main_document_challenge(&ResourceType::Script, Some(&main), Some(&main), &challenge,),
+      None
+    );
+
+    // Missing main frame must not accidentally match.
+    assert_eq!(
+      main_document_challenge(&ResourceType::Document, None, None, &challenge,),
+      None
+    );
   }
 }

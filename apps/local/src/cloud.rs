@@ -641,7 +641,10 @@ pub async fn scrape_with_fallback(
         .and_then(Value::as_u64)
         .unwrap_or(200) as u16;
       let md = doc.get("markdown").and_then(Value::as_str).unwrap_or("");
-      looks_blocked(status, md)
+      // A challenge whose only signals are a response header or markup in
+      // the HTML can be a 200 with ordinary markdown. The engine records
+      // that itself (#5963); status and wording cannot see it.
+      doc.get("blocked").and_then(Value::as_bool).unwrap_or(false) || looks_blocked(status, md)
     }
     Err(e) => matches!(e.code, "FETCH_FAILED" | "SCRAPE_TIMEOUT"),
   };
@@ -712,7 +715,7 @@ pub fn looks_like_bot_check(markdown: &str) -> bool {
     return false;
   }
   let lower = markdown.to_ascii_lowercase();
-  [
+  let phrase = [
     "verify you are human",
     "verifying you are human",
     "checking your browser",
@@ -727,9 +730,153 @@ pub fn looks_like_bot_check(markdown: &str) -> bool {
     "captcha",
     "unusual traffic",
     "pardon our interruption",
+    // Cloudflare's current interstitial heading (#5963). A bare
+    // "just a moment" is ordinary prose and is not a signal on its own.
+    "additional verification required",
   ]
   .iter()
-  .any(|needle| lower.contains(needle))
+  .any(|needle| lower.contains(needle));
+  phrase || cloudflare_verification_wait(&lower)
+}
+
+/// "Verification successful. Waiting for example.com to respond".
+/// Both fragments have to sit together: "verification successful" alone is a
+/// normal confirmation, and "just a moment" alone is ordinary prose.
+fn cloudflare_verification_wait(lower: &str) -> bool {
+  let mut rest = lower;
+  while let Some(at) = rest.find("verification successful") {
+    let after = &rest[at + "verification successful".len()..];
+    let window = &after[..after.len().min(240)];
+    if let Some(wait_at) = window.find("waiting for") {
+      if window[wait_at + "waiting for".len()..].contains("to respond") {
+        return true;
+      }
+    }
+    rest = after;
+  }
+  false
+}
+
+/// A challenge response: `cf-mitigated: challenge` (header name and value
+/// compared case-insensitively), or Cloudflare challenge markup in the HTML.
+pub fn is_challenge_response(headers: &reqwest::header::HeaderMap, html: &str) -> bool {
+  cf_mitigated_challenge(headers) || looks_like_challenge_html(html)
+}
+
+fn cf_mitigated_challenge(headers: &reqwest::header::HeaderMap) -> bool {
+  headers
+    .iter()
+    .any(|(name, value)| header_pair_is_challenge(name.as_str(), value.to_str().unwrap_or("")))
+}
+
+fn header_pair_is_challenge(name: &str, value: &str) -> bool {
+  name.eq_ignore_ascii_case("cf-mitigated") && value.trim().eq_ignore_ascii_case("challenge")
+}
+
+/// True when raw HTML carries Cloudflare challenge markup inside a `<script>`
+/// or a `src` attribute. The same strings in body text — an article that
+/// mentions Cloudflare, "challenge-platform", or another provider — do not
+/// count. Checked on the HTML because markdown conversion strips the scripts.
+pub fn looks_like_challenge_html(html: &str) -> bool {
+  let lower = html.to_ascii_lowercase();
+  if !lower.contains("challenge-platform")
+    && !lower.contains("_cf_chl_opt")
+    && !lower.contains("cf-chl")
+  {
+    return false;
+  }
+  challenge_marker_in_script(&lower) || challenge_marker_in_src(&lower)
+}
+
+fn script_has_challenge_marker(block: &str) -> bool {
+  block.contains("challenge-platform") || block.contains("_cf_chl_opt") || block.contains("cf-chl")
+}
+
+/// `src` values outside a script tag. `/cdn-cgi/challenge-platform` is
+/// specific; a bare "challenge-platform" only counts inside a script, so an
+/// image or article URL with those words is not a challenge.
+fn src_has_challenge_marker(value: &str) -> bool {
+  value.contains("/cdn-cgi/challenge-platform")
+    || value.contains("_cf_chl_opt")
+    || value.contains("cf-chl")
+}
+
+fn challenge_marker_in_script(lower: &str) -> bool {
+  let mut offset = 0;
+  while let Some(rel) = lower[offset..].find("<script") {
+    let start = offset + rel;
+    let next = start + "<script".len();
+    let boundary = lower.as_bytes().get(next).copied();
+    let is_tag = matches!(
+      boundary,
+      None | Some(b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/')
+    );
+    if !is_tag {
+      offset = next;
+      continue;
+    }
+    let after = &lower[start..];
+    let open_end = after.find('>').map(|i| i + 1).unwrap_or(after.len());
+    let open_tag = &after[..open_end];
+    let close = after.find("</script>");
+    let block_end = close.unwrap_or(after.len());
+    let json = attr_value(open_tag, "type").is_some_and(|t| t.contains("json"));
+    if !json && script_has_challenge_marker(&after[..block_end]) {
+      return true;
+    }
+    offset = start + close.map(|i| i + "</script>".len()).unwrap_or(after.len());
+  }
+  false
+}
+
+fn challenge_marker_in_src(lower: &str) -> bool {
+  let mut offset = 0;
+  while let Some(rel) = lower[offset..].find('<') {
+    let start = offset + rel;
+    let after = &lower[start..];
+    let Some(end) = after.find('>') else {
+      break;
+    };
+    let tag = &after[..=end];
+    if !tag.starts_with("</") && !tag.starts_with("<!") {
+      if let Some(value) = attr_value(tag, "src") {
+        if src_has_challenge_marker(value) {
+          return true;
+        }
+      }
+    }
+    offset = start + end + 1;
+  }
+  false
+}
+
+fn attr_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+  let bytes = tag.as_bytes();
+  let mut i = 1;
+  while i + name.len() < bytes.len() {
+    let preceded = bytes[i - 1].is_ascii_whitespace();
+    if preceded && tag[i..].starts_with(name) && bytes.get(i + name.len()) == Some(&b'=') {
+      return Some(unquote(&tag[i + name.len() + 1..]));
+    }
+    i += 1;
+  }
+  None
+}
+
+fn unquote(rest: &str) -> &str {
+  let rest = rest.trim_start();
+  if let Some(rest) = rest.strip_prefix('"') {
+    let end = rest.find('"').unwrap_or(rest.len());
+    &rest[..end]
+  } else if let Some(rest) = rest.strip_prefix('\'') {
+    let end = rest.find('\'').unwrap_or(rest.len());
+    &rest[..end]
+  } else {
+    let end = rest
+      .find(|c: char| c.is_ascii_whitespace() || c == '>')
+      .unwrap_or(rest.len());
+    &rest[..end]
+  }
 }
 
 /// A stand-in for Firecrawl cloud that returns what it was sent.
@@ -1145,6 +1292,104 @@ mod tests {
     assert!(looks_like_bot_check("## Performing security verification"));
     assert!(!looks_like_bot_check(
       "A long guide to browser checks. ".repeat(100).as_str()
+    ));
+    // #5963: Cloudflare's current interstitial. A bare "just a moment", or
+    // an article that mentions Cloudflare, is ordinary prose.
+    let interstitial = "# Additional Verification Required\n\nYour Ray ID for this request is 1234567890abcdef\n\nVerification successful. Waiting for example.com to respond\n";
+    assert!(looks_like_bot_check(interstitial));
+    assert!(looks_blocked(200, interstitial));
+    assert!(looks_like_bot_check(
+      "Verification successful. Waiting for example.com to respond"
+    ));
+    assert!(looks_like_bot_check("Additional Verification Required"));
+    assert!(!looks_like_bot_check(
+      "Just a moment while I explain how this short note works."
+    ));
+    assert!(!looks_like_bot_check(
+      "Just a moment ago Cloudflare published a short article about its network."
+    ));
+    assert!(!looks_like_bot_check(
+      "Verification successful. Waiting for your download to finish."
+    ));
+    assert!(!looks_like_bot_check(
+      "A normal article about additional verification required by banks. "
+        .repeat(40)
+        .as_str()
+    ));
+  }
+
+  fn headers(pairs: &[(&str, &str)]) -> reqwest::header::HeaderMap {
+    let mut map = reqwest::header::HeaderMap::new();
+    for (name, value) in pairs {
+      map.insert(
+        reqwest::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+        reqwest::header::HeaderValue::from_str(value).unwrap(),
+      );
+    }
+    map
+  }
+
+  #[test]
+  fn cf_mitigated_header_is_a_challenge() {
+    assert!(header_pair_is_challenge("cf-mitigated", "challenge"));
+    assert!(header_pair_is_challenge("CF-Mitigated", "Challenge"));
+    assert!(header_pair_is_challenge("Cf-Mitigated", "  ChAlLeNgE  "));
+    assert!(!header_pair_is_challenge("cf-mitigated", "none"));
+    assert!(!header_pair_is_challenge("server", "challenge"));
+    assert!(!header_pair_is_challenge("server", "cloudflare"));
+
+    let challenge = headers(&[("CF-Mitigated", "Challenge")]);
+    assert!(is_challenge_response(
+      &challenge,
+      "<html><body><p>Please wait.</p></body></html>"
+    ));
+    let not_challenge = headers(&[("cf-mitigated", "none"), ("server", "cloudflare")]);
+    assert!(!is_challenge_response(
+      &not_challenge,
+      "<html><body><p>Just a moment ago Cloudflare published this article.</p></body></html>"
+    ));
+    assert!(!is_challenge_response(
+      &reqwest::header::HeaderMap::new(),
+      "<html><body><p>Hello world.</p></body></html>"
+    ));
+  }
+
+  #[test]
+  fn challenge_html_markers_ignore_prose() {
+    assert!(looks_like_challenge_html(
+      "<script src=\"/cdn-cgi/challenge-platform/h/g/scripts/jsd/abc.js\"></script>"
+    ));
+    assert!(looks_like_challenge_html(
+      "<script>window._cf_chl_opt = {cType: 'managed'};</script>"
+    ));
+    assert!(looks_like_challenge_html(
+      "<iframe src=\"/cdn-cgi/challenge-platform/h/g/turnstile/f/ov2/av0/rch\"></iframe>"
+    ));
+    assert!(looks_like_challenge_html(
+      "<SCRIPT SRC='/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1'></SCRIPT>"
+    ));
+    assert!(is_challenge_response(
+      &reqwest::header::HeaderMap::new(),
+      "<html><head><script src=\"/cdn-cgi/challenge-platform/h/g/scripts/jsd/abc.js\"></script></head><body><p>Please wait.</p></body></html>"
+    ));
+
+    // Body prose, including provider names and the marker words themselves.
+    assert!(!looks_like_challenge_html(
+      "<html><body><p>Just a moment — this article is about Cloudflare. It mentions challenge-platform, cf-chl, _cf_chl_opt, DataDome and PerimeterX in passing.</p></body></html>"
+    ));
+    assert!(!looks_like_challenge_html(
+      "<p>Researchers discuss the challenge-platform and the cf-chl cookie.</p>"
+    ));
+    assert!(!looks_like_challenge_html(
+      "<pre><code>window._cf_chl_opt = {}</code></pre>"
+    ));
+    // A JSON data block is content, not a challenge script.
+    assert!(!looks_like_challenge_html(
+      "<script type=\"application/ld+json\">{\"headline\":\"How challenge-platform works\"}</script>"
+    ));
+    // An image URL that merely contains the words is not a challenge script.
+    assert!(!looks_like_challenge_html(
+      "<img src=\"https://cdn.example.com/images/challenge-platform-diagram.png\" alt=\"diagram\">"
     ));
   }
 }
