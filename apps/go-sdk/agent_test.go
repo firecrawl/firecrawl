@@ -754,3 +754,118 @@ func TestGetAgentStatusParsesExchangeAndPendingApproval(t *testing.T) {
 		t.Errorf("accept = %+v", provider.Accept)
 	}
 }
+
+func TestAgentStatusPreservesPartialResults(t *testing.T) {
+	tests := []struct {
+		name     string
+		response string
+	}{
+		{
+			name:     "credit limit with invalid schema",
+			response: `{"success":true,"status":"failed","error":"Agent reached max credits","stopReason":"credit_limit_reached","partial":{"companies":[{"name":"Acme"}]},"partialSchemaValid":false,"creditsUsed":10}`,
+		},
+		{
+			name:     "credit limit with valid schema",
+			response: `{"success":true,"status":"failed","stopReason":"credit_limit_reached","partial":[{"name":"Acme"}],"partialSchemaValid":true}`,
+		},
+		{
+			name:     "partial without supplied schema",
+			response: `{"success":true,"status":"failed","partial":false}`,
+		},
+		{
+			name:     "completed result",
+			response: `{"success":true,"status":"completed","data":{"companies":[{"name":"Acme"}]}}`,
+		},
+		{
+			name:     "processing without partial",
+			response: `{"success":true,"status":"processing"}`,
+		},
+		{
+			name:     "ordinary failure",
+			response: `{"success":true,"status":"failed","error":"Agent failed"}`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured := make(chan capturedRequest, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				captured <- captureRequest(r)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.response))
+			}))
+			defer server.Close()
+
+			client, err := NewClient(option.WithAPIKey("fc-test"), option.WithAPIURL(server.URL))
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			result, err := client.GetAgentStatus(context.Background(), "job-1")
+			if err != nil {
+				t.Fatalf("GetAgentStatus: %v", err)
+			}
+			req := <-captured
+			if req.method != http.MethodGet || req.path != "/v2/agent/job-1" {
+				t.Fatalf("request = %s %s, want GET /v2/agent/job-1", req.method, req.path)
+			}
+			encoded, err := json.Marshal(result)
+			if err != nil {
+				t.Fatalf("marshal result: %v", err)
+			}
+			var got, want map[string]any
+			if err := json.Unmarshal(encoded, &got); err != nil {
+				t.Fatalf("decode marshaled SDK response: %v", err)
+			}
+			if err := json.Unmarshal([]byte(tc.response), &want); err != nil {
+				t.Fatalf("decode fixture: %v", err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("decoded SDK response = %s, want %s", encoded, tc.response)
+			}
+		})
+	}
+}
+
+func TestAgentWithPollingPreservesFailedPartial(t *testing.T) {
+	const failed = `{"success":true,"status":"failed","error":"Agent reached max credits","stopReason":"credit_limit_reached","partial":{"companies":[{"name":"Acme"}]},"partialSchemaValid":false}`
+	captured := make(chan capturedRequest, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		captured <- captureRequest(r)
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			_, _ = w.Write([]byte(`{"success":true,"id":"job-1"}`))
+			return
+		}
+		_, _ = w.Write([]byte(failed))
+	}))
+	defer server.Close()
+
+	client, err := NewClient(option.WithAPIKey("fc-test"), option.WithAPIURL(server.URL))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	result, err := client.AgentWithPolling(context.Background(), &AgentOptions{Prompt: "find companies"}, 0, 30)
+	if err != nil {
+		t.Fatalf("AgentWithPolling: %v", err)
+	}
+	for _, want := range []struct{ method, path string }{{http.MethodPost, "/v2/agent"}, {http.MethodGet, "/v2/agent/job-1"}} {
+		req := <-captured
+		if req.method != want.method || req.path != want.path {
+			t.Fatalf("request = %s %s, want %s %s", req.method, req.path, want.method, want.path)
+		}
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	var got, want map[string]any
+	if err := json.Unmarshal(encoded, &got); err != nil {
+		t.Fatalf("decode marshaled SDK response: %v", err)
+	}
+	if err := json.Unmarshal([]byte(failed), &want); err != nil {
+		t.Fatalf("decode fixture: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("decoded SDK response = %s, want %s", encoded, failed)
+	}
+}
