@@ -821,6 +821,7 @@ mod tests {
         policy: crate::guard::NetworkPolicy::PublicOnly,
         user_agent: None,
         browser: crate::scrape::BrowserMode::Never,
+        read_only: false,
       })
       .unwrap(),
     );
