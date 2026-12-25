@@ -5,11 +5,18 @@ import {
   UsOnlyUnavailableError,
 } from "../../scraper/scrapeURL/error";
 import { logger as baseLogger } from "../../lib/logger";
+import { coreSearchProviderNames } from "../../service/search-providers";
 import type { TeamPlanClass } from "../../service/search-providers";
 import type { RequestContext } from "../../service/request-context";
 import { service } from "../../service";
 import type { SearchQuery } from "../../service";
 import { searchWithProvider } from "../../lib/search-metrics";
+
+export class SearchProviderError extends Error {
+  constructor(cause: unknown) {
+    super("Search provider request failed.", { cause });
+  }
+}
 
 export async function search({
   query,
@@ -33,6 +40,7 @@ export async function search({
   usOnly = false,
   teamPlanClass = undefined,
   ctx = undefined,
+  throwOnSelfHostedProviderError = false,
 }: {
   query: string;
   logger: Logger;
@@ -57,6 +65,7 @@ export async function search({
   teamPlanClass?: TeamPlanClass;
   /** The context the request runs under, when the caller has one. */
   ctx?: RequestContext;
+  throwOnSelfHostedProviderError?: boolean;
 }): Promise<SearchV2Response> {
   const enabledProviders = service.searchProviders.enabled();
   const usProviders = usOnly
@@ -116,18 +125,24 @@ export async function search({
     ctx,
   };
 
-  try {
-    for (const provider of providers) {
+  for (const provider of providers) {
+    try {
       const result = await searchWithProvider(provider, searchQuery);
       if (result !== null) {
         return result;
       }
+    } catch (error: unknown) {
+      logger.error(`Error in search function`, { error });
+      if (
+        throwOnSelfHostedProviderError &&
+        coreSearchProviderNames.includes(provider.name) &&
+        service.describe().searchProviders[provider.name]?.owner === "core"
+      ) {
+        throw new SearchProviderError(error);
+      }
+      return {};
     }
-
-    // Fallback to empty response
-    return {};
-  } catch (error: unknown) {
-    logger.error(`Error in search function`, { error });
-    return {};
   }
+
+  return {};
 }
