@@ -3,7 +3,7 @@ HTTP client utilities for v2 API.
 """
 
 import time
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from urllib.parse import urlparse, urljoin
 import requests
 from .api_origin import pin_to_api_origin
@@ -11,6 +11,29 @@ from .caller_origin import default_origin
 from .get_version import get_version
 
 version = get_version()
+
+def _capture_stream_positions(files: Dict[str, Any]) -> List[Tuple[Any, int]]:
+    """Record starting offsets for seekable file-like values so retries resend full bodies."""
+    positions: List[Tuple[Any, int]] = []
+    for value in files.values():
+        candidate = value[1] if isinstance(value, tuple) and len(value) >= 2 else value
+        if hasattr(candidate, "read") and hasattr(candidate, "tell") and hasattr(candidate, "seek"):
+            try:
+                if hasattr(candidate, "seekable") and not candidate.seekable():
+                    continue
+                positions.append((candidate, candidate.tell()))
+            except (OSError, ValueError):
+                continue
+    return positions
+
+
+def _rewind_streams(positions: List[Tuple[Any, int]]) -> None:
+    for stream, pos in positions:
+        try:
+            stream.seek(pos)
+        except (OSError, ValueError):
+            continue
+
 
 class HttpClient:
     """HTTP client with retry logic and error handling."""
@@ -133,10 +156,13 @@ class HttpClient:
             backoff_factor = self.backoff_factor
 
         url = self._build_url(endpoint)
+        stream_positions = _capture_stream_positions(files)
         last_exception = None
         num_attempts = max(1, retries)
 
         for attempt in range(num_attempts):
+            if attempt > 0:
+                _rewind_streams(stream_positions)
             try:
                 response = requests.post(
                     url,

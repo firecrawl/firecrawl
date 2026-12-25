@@ -8,6 +8,9 @@ from .get_version import get_version
 version = get_version()
 
 
+from .http_client import _capture_stream_positions, _rewind_streams
+
+
 class AsyncHttpClient:
     def __init__(
         self,
@@ -110,10 +113,13 @@ class AsyncHttpClient:
         if backoff_factor is None:
             backoff_factor = self.backoff_factor
 
+        stream_positions = _capture_stream_positions(files)
         last_exception = None
         num_attempts = max(1, retries)
 
         for attempt in range(num_attempts):
+            if attempt > 0:
+                _rewind_streams(stream_positions)
             try:
                 url = self._build_url(endpoint)
                 response = await self._client.post(
