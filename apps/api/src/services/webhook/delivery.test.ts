@@ -33,7 +33,11 @@ const mocks = vi.hoisted(() => ({
       (
         url: string,
         init: MockFetchInit,
-      ) => Promise<{ ok: boolean; status: number }>
+      ) => Promise<{
+        ok: boolean;
+        status: number;
+        body?: { cancel: () => Promise<void> };
+      }>
     >(),
   dispatcher: {},
 }));
@@ -323,6 +327,76 @@ describe("webhook delivery", () => {
           });
           expect(deliver).not.toHaveBeenCalled();
           expect(mocks.fetch).not.toHaveBeenCalled();
+        },
+      );
+    });
+
+    it("cancels the webhook response body after delivery", async () => {
+      const cancel = vi.fn().mockResolvedValue(undefined);
+      mocks.fetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        body: { cancel },
+      });
+      await withService(
+        testService(defaultModules(), parts, {
+          webhooks: directWebhooks({ secret: undefined }),
+        }),
+        async () => {
+          const sender = await createWebhookSender({
+            teamId: "team-1",
+            jobId: "job-1",
+            webhook: {
+              url: "https://hooks.example.com/events",
+              headers: {},
+              metadata: {},
+              events: ["completed"],
+            },
+            v0: false,
+          });
+
+          await sender!.send(WebhookEvent.CRAWL_COMPLETED, {
+            success: true,
+            data: [],
+            awaitWebhook: true,
+          });
+          expect(cancel).toHaveBeenCalledTimes(1);
+        },
+      );
+    });
+
+    it("cancels the response body before rejecting a non-2xx response", async () => {
+      const cancel = vi.fn().mockResolvedValue(undefined);
+      mocks.fetch.mockResolvedValue({
+        ok: false,
+        status: 502,
+        body: { cancel },
+      });
+      await withService(
+        testService(defaultModules(), parts, {
+          webhooks: directWebhooks({ secret: undefined }),
+        }),
+        async () => {
+          const sender = await createWebhookSender({
+            teamId: "team-1",
+            jobId: "job-1",
+            webhook: {
+              url: "https://hooks.example.com/fail",
+              headers: {},
+              metadata: {},
+              events: ["completed"],
+            },
+            v0: false,
+          });
+
+          await expect(
+            sender!.send(WebhookEvent.CRAWL_COMPLETED, {
+              success: true,
+              data: [],
+              awaitWebhook: true,
+            }),
+          ).rejects.toMatchObject({ status: 502 });
+          expect(cancel).toHaveBeenCalledTimes(1);
         },
       );
     });
