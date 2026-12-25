@@ -125,7 +125,8 @@
     "tsx": "^4.23.16",
     "typescript-7": "npm:typescript@7.0.2",
     "undici-types": "^7.30.5",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "yaml": "^2.9.1"
   },
   "dependencies": {
     "@ai-sdk/openai": "4.0.134",
