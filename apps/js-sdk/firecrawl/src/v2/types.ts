@@ -938,7 +938,11 @@ export interface Document {
 
 // Pagination configuration for auto-fetching pages from v2 endpoints that return a `next` URL
 export interface PaginationConfig {
-  /** When true (default), automatically follow `next` links and aggregate all documents. */
+  /**
+   * Automatically follow `next` links and aggregate all documents.
+   * Crawl and batch status requests default to true only for terminal jobs.
+   * Monitor checks default to true regardless of status.
+   */
   autoPaginate?: boolean;
   /** Maximum number of additional pages to fetch after the first response. */
   maxPages?: number;
