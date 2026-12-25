@@ -3,7 +3,7 @@
 //! a table, layout tables unwrapped, permalink anchors and inline data images
 //! dropped, and no padding that only costs tokens.
 
-use kuchikiki::{parse_html, traits::TendrilSink, NodeRef};
+use kuchikiki::{NodeRef, parse_html, traits::TendrilSink};
 
 const SKIPPED: &[&str] = &[
   "script", "style", "noscript", "template", "svg", "head", "iframe", "canvas", "object", "embed",
@@ -393,12 +393,13 @@ fn code_block(pre: &NodeRef) -> String {
   let mut text = String::new();
   pre_text(pre, &mut text);
   let text = text.replace("\r\n", "\n");
-  let text = text.trim_matches('\n').trim_end();
+  let text = text.trim_matches('\n');
   if text.trim().is_empty() {
     return String::new();
   }
   let lang = code_language(pre).unwrap_or_default();
-  let fence = if text.contains("```") { "````" } else { "```" };
+  let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+  let fence = "`".repeat((longest + 1).max(3));
   format!("{fence}{lang}\n{text}\n{fence}")
 }
 
@@ -772,12 +773,12 @@ fn tidy(md: &str) -> String {
         continue;
       }
       None => {
-        if trimmed_start.starts_with("````") {
-          fence = Some("````");
-        } else if trimmed_start.starts_with("```") {
-          fence = Some("```");
-        }
-        if fence.is_some() {
+        let len = trimmed_start
+          .bytes()
+          .take_while(|&byte| byte == b'`')
+          .count();
+        if len >= 3 {
+          fence = Some(&trimmed_start[..len]);
           out.push_str(line);
           out.push('\n');
           blank_run = 0;
@@ -819,7 +820,9 @@ mod tests {
 
   #[test]
   fn headings_paragraphs_inline() {
-    let out = md("<h1>Title</h1><p>Hello <strong>bold</strong>, <em>em</em>, <code>x = 1</code> and <a href=\"https://x.dev/a\">a link</a>.</p><h2>Sub <a class=\"headerlink\" href=\"#sub\">¶</a></h2>");
+    let out = md(
+      "<h1>Title</h1><p>Hello <strong>bold</strong>, <em>em</em>, <code>x = 1</code> and <a href=\"https://x.dev/a\">a link</a>.</p><h2>Sub <a class=\"headerlink\" href=\"#sub\">¶</a></h2>",
+    );
     assert_eq!(
       out,
       "# Title\n\nHello **bold**, *em*, `x = 1` and [a link](https://x.dev/a).\n\n## Sub"
@@ -828,7 +831,9 @@ mod tests {
 
   #[test]
   fn bare_pre_is_fenced_with_language_from_wrapper() {
-    let out = md("<div class=\"highlight-python3 notranslate\"><div class=\"highlight\"><pre><span></span><span class=\"c1\"># Expected output:</span>\n<span class=\"k\">def</span> main():\n    return 1\n</pre></div></div>");
+    let out = md(
+      "<div class=\"highlight-python3 notranslate\"><div class=\"highlight\"><pre><span></span><span class=\"c1\"># Expected output:</span>\n<span class=\"k\">def</span> main():\n    return 1\n</pre></div></div>",
+    );
     assert_eq!(
       out,
       "```python3\n# Expected output:\ndef main():\n    return 1\n```"
@@ -847,8 +852,28 @@ mod tests {
   }
 
   #[test]
+  fn pre_with_four_backtick_fences_preserves_code_whitespace() {
+    let out = md("<pre><code class=\"language-markdown\">````\nexample  \n\n\n````</code></pre>");
+    assert_eq!(out, "`````markdown\n````\nexample  \n\n\n````\n`````");
+  }
+
+  #[test]
+  fn pre_code_preserves_trailing_spaces_tabs_and_literal_backticks() {
+    assert_eq!(
+      md("<pre><code>first\nend  </code></pre>"),
+      "```\nfirst\nend  \n```"
+    );
+    assert_eq!(
+      md("<pre><code>a\n````\nend\t\n</code></pre>"),
+      "`````\na\n````\nend\t\n`````"
+    );
+  }
+
+  #[test]
   fn data_table_with_and_without_header() {
-    let with = md("<table><thead><tr><th>Plan</th><th>Price</th></tr></thead><tbody><tr><td>Pro</td><td>$20 | month</td></tr></tbody></table>");
+    let with = md(
+      "<table><thead><tr><th>Plan</th><th>Price</th></tr></thead><tbody><tr><td>Pro</td><td>$20 | month</td></tr></tbody></table>",
+    );
     assert_eq!(
       with,
       "| Plan | Price |\n| --- | --- |\n| Pro | $20 \\| month |"
@@ -859,7 +884,9 @@ mod tests {
 
   #[test]
   fn colspan_and_ragged_rows_stay_aligned() {
-    let out = md("<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td colspan=\"2\">wide</td><td>x</td></tr><tr><td>only</td></tr></table>");
+    let out = md(
+      "<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td colspan=\"2\">wide</td><td>x</td></tr><tr><td>only</td></tr></table>",
+    );
     assert_eq!(
       out,
       "| A | B | C |\n| --- | --- | --- |\n| wide | | x |\n| only | | |"
@@ -874,7 +901,9 @@ mod tests {
 
   #[test]
   fn header_less_tables_with_prose_are_layout() {
-    let out = md("<table><tr><td><img src=\"/s.gif\"></td><td><p>A long comment that is really a paragraph.</p><p>And another.</p></td></tr></table>");
+    let out = md(
+      "<table><tr><td><img src=\"/s.gif\"></td><td><p>A long comment that is really a paragraph.</p><p>And another.</p></td></tr></table>",
+    );
     assert_eq!(
       out,
       "![](/s.gif)\n\nA long comment that is really a paragraph.\n\nAnd another."
@@ -885,15 +914,21 @@ mod tests {
 
   #[test]
   fn custom_and_inline_wrappers_keep_their_blocks() {
-    let out = md("<turbo-frame><span><h2>Why Rust?</h2><ul><li>Fast</li><li>Safe</li></ul><p>Text.</p></span></turbo-frame>");
+    let out = md(
+      "<turbo-frame><span><h2>Why Rust?</h2><ul><li>Fast</li><li>Safe</li></ul><p>Text.</p></span></turbo-frame>",
+    );
     assert_eq!(out, "## Why Rust?\n\n- Fast\n- Safe\n\nText.");
-    let out = md("<a href=\"/post\"><div><h3>Card title</h3></div></a><a href=\"/two\"><div><h3>Title</h3><p>Summary</p></div></a>");
+    let out = md(
+      "<a href=\"/post\"><div><h3>Card title</h3></div></a><a href=\"/two\"><div><h3>Title</h3><p>Summary</p></div></a>",
+    );
     assert_eq!(out, "### [Card title](/post)\n\n### Title\n\nSummary");
   }
 
   #[test]
   fn nested_and_ordered_lists() {
-    let out = md("<ul><li>one<ul><li>nested a</li><li>nested b</li></ul></li><li>two</li></ul><ol start=\"3\"><li>third</li><li>fourth</li></ol>");
+    let out = md(
+      "<ul><li>one<ul><li>nested a</li><li>nested b</li></ul></li><li>two</li></ul><ol start=\"3\"><li>third</li><li>fourth</li></ol>",
+    );
     assert_eq!(
       out,
       "- one\n  - nested a\n  - nested b\n- two\n\n3. third\n4. fourth"
@@ -908,7 +943,9 @@ mod tests {
 
   #[test]
   fn blockquote_images_and_skipped_elements() {
-    let out = md("<blockquote><p>Quoted</p><p>Twice</p></blockquote><p><img src=\"/a.png\" alt=\"An image\"><img src=\"data:image/png;base64,AAAA\" alt=\"inline\"></p><script>var x;</script><style>p{}</style>");
+    let out = md(
+      "<blockquote><p>Quoted</p><p>Twice</p></blockquote><p><img src=\"/a.png\" alt=\"An image\"><img src=\"data:image/png;base64,AAAA\" alt=\"inline\"></p><script>var x;</script><style>p{}</style>",
+    );
     assert_eq!(out, "> Quoted\n>\n> Twice\n\n![An image](/a.png)");
   }
 
@@ -932,7 +969,9 @@ mod tests {
 
   #[test]
   fn whitespace_and_breaks() {
-    let out = md("<p>  many   spaces\n and\tnewlines <br> next line </p><div>inline <span>text</span> in a div</div>");
+    let out = md(
+      "<p>  many   spaces\n and\tnewlines <br> next line </p><div>inline <span>text</span> in a div</div>",
+    );
     assert_eq!(
       out,
       "many spaces and newlines\nnext line\n\ninline text in a div"
