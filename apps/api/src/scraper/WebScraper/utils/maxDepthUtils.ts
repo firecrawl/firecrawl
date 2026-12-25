@@ -8,8 +8,9 @@ export function getAdjustedMaxDepth(
 }
 
 export function getURLDepth(url: string): number {
-  const pathSplits = new URL(url).pathname
-    .split("/")
-    .filter(x => x !== "" && x !== "index.php" && x !== "index.html");
+  const pathSplits = new URL(url).pathname.split("/").filter(x => {
+    const lower = x.toLowerCase();
+    return x !== "" && lower !== "index.html" && lower !== "index.php";
+  });
   return pathSplits.length;
 }
