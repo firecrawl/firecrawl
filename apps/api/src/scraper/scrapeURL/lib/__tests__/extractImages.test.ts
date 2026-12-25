@@ -1,4 +1,4 @@
-import { extractImages } from "../extractImages";
+import { extractImageCandidates, extractImages } from "../extractImages";
 
 describe("extractImages", () => {
   const baseUrl = "https://example.com/page.html";
@@ -229,5 +229,43 @@ describe("extractImages", () => {
     expect(images).toContain("https://example.com/valid.jpg");
     expect(images).not.toContain("javascript:alert('xss')");
     expect(images).toHaveLength(1);
+  });
+
+  it("resolves protocol-relative image URLs against the base href scheme", () => {
+    const html = `
+      <html>
+        <head>
+          <base href="http://cdn.example.com/assets/">
+        </head>
+        <body>
+          <img src="//images.example.com/a.png" alt="Protocol relative with base">
+        </body>
+      </html>
+    `;
+
+    const candidates = extractImageCandidates(html, "https://example.com/page");
+
+    expect(candidates.map(candidate => candidate.url)).toContain(
+      "http://images.example.com/a.png",
+    );
+  });
+
+  it("extracts uppercase background-image declarations from inline styles", () => {
+    const html = `
+      <html>
+        <body>
+          <div style="BACKGROUND-IMAGE: url('bg.jpg')"></div>
+        </body>
+      </html>
+    `;
+
+    const candidates = extractImageCandidates(html, baseUrl);
+
+    expect(candidates.map(candidate => candidate.url)).toContain(
+      "https://example.com/bg.jpg",
+    );
+    expect(
+      candidates.find(candidate => candidate.url.endsWith("bg.jpg")),
+    ).toMatchObject({ source: "background" });
   });
 });
