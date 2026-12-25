@@ -47,7 +47,7 @@ export async function batchScrapeController(
   if (!req.ctx) {
     req.body = parseBatchScrapeRequest(req.body);
   }
-  const agentInterop = readAgentInterop(req.body);
+  const agentInterop = readAgentInterop(req);
   const shouldBill = agentInterop?.shouldBill ?? true;
   const agentRequestId = agentInterop?.requestId;
 

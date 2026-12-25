@@ -401,7 +401,7 @@ export async function parseController(
         });
       }
 
-      const agentInterop = readAgentInterop(req.body);
+      const agentInterop = readAgentInterop(req);
       const zeroDataRetention =
         req.ctx?.zeroDataRetention ?? req.body.zeroDataRetention ?? false;
       const billing: BillingMetadata = req.ctx?.billing ?? {
