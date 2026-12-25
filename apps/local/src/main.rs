@@ -210,6 +210,7 @@ async fn launch_mcp(engine: Arc<Engine>) -> Result<(), String> {
   let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
   let mut command = tokio::process::Command::new(npx);
   command
+    .kill_on_drop(true)
     .args(["-y", &package])
     .env("FIRECRAWL_API_URL", format!("http://{addr}"))
     .stdin(std::process::Stdio::inherit())
@@ -220,12 +221,15 @@ async fn launch_mcp(engine: Arc<Engine>) -> Result<(), String> {
   }
   let child = command.spawn();
   let outcome = match child {
-    Ok(mut child) => match child.wait().await {
-      Ok(status) if status.success() => Ok(()),
-      Ok(status) => Err(format!("the Firecrawl MCP server stopped ({status})")),
-      Err(e) => Err(format!(
-        "the Firecrawl MCP server could not be watched: {e}"
-      )),
+    Ok(mut child) => tokio::select! {
+      _ = serve::shutdown_signal() => child.kill().await.map_err(|e| {
+        format!("could not stop the Firecrawl MCP server: {e}")
+      }),
+      status = child.wait() => match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("the Firecrawl MCP server stopped ({status})")),
+        Err(e) => Err(format!("the Firecrawl MCP server could not be watched: {e}")),
+      },
     },
     Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(
       "The MCP server needs Node.js 22 or newer, and `npx` was not found on this machine. \
