@@ -1,4 +1,6 @@
 import json
+import mimetypes
+import os
 import pytest
 
 from firecrawl.v2.types import ParseOptions
@@ -50,6 +52,38 @@ class TestParseRequestPreparation:
         assert filename == "sample.html"
         assert b"Path Upload" in file_bytes
         assert mime_type == "text/html"
+
+    def test_prepare_parse_request_ignores_host_mime_overrides(self, monkeypatch, tmp_path):
+        # On Windows, mimetypes.guess_type() also reads the registry, where
+        # Excel registers .csv as application/vnd.ms-excel. The API picks the
+        # parser from this type, so it would read the CSV as a workbook.
+        host_types = {
+            ".csv": "application/vnd.ms-excel",
+            ".rtf": "application/msword",
+            ".fcx": "application/x-firecrawl-test",
+        }
+        monkeypatch.setattr(
+            mimetypes,
+            "guess_type",
+            lambda url, strict=True: (host_types.get(os.path.splitext(url)[1]), None),
+        )
+        file_path = tmp_path / "data.csv"
+        file_path.write_bytes(b"name,price\nwidget,3\n")
+
+        _, files = _prepare_parse_request(str(file_path))
+        assert files["file"][2] == "text/csv"
+
+        # Word registers .rtf as application/msword, which the API reads as .doc.
+        _, files = _prepare_parse_request(b"payload", filename="notes.rtf")
+        assert files["file"][2] in ("application/rtf", "text/rtf")
+
+        # Types Python does not ship still come from the host table.
+        _, files = _prepare_parse_request(b"payload", filename="report.fcx")
+        assert files["file"][2] == host_types[".fcx"]
+
+        # An explicit content_type still wins over every guess.
+        _, files = _prepare_parse_request(b"payload", filename="data.csv", content_type="application/vnd.ms-excel")
+        assert files["file"][2] == "application/vnd.ms-excel"
 
     def test_prepare_parse_request_rejects_missing_path(self, tmp_path):
         missing_file = tmp_path / "missing-upload-file.html"
