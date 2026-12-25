@@ -492,6 +492,9 @@ class AsyncFirecrawlClient:
         """
         start = time.monotonic()
         while True:
+            # Stop before another status request once the deadline has been reached.
+            if timeout and (time.monotonic() - start) >= timeout:
+                raise CrawlJobTimeoutError(job_id, timeout)
             status = await async_crawl.get_crawl_status(
                 self.async_http_client,
                 job_id,
@@ -499,9 +502,14 @@ class AsyncFirecrawlClient:
             )
             if status.status in ["completed", "failed", "cancelled"]:
                 return status
-            if timeout and (time.monotonic() - start) > timeout:
+            if timeout and (time.monotonic() - start) >= timeout:
                 raise CrawlJobTimeoutError(job_id, timeout)
-            await asyncio.sleep(poll_interval)
+            # Wait before next poll, but never past the timeout
+            if timeout:
+                remaining = timeout - (time.monotonic() - start)
+                await asyncio.sleep(max(0, min(remaining, poll_interval)))
+            else:
+                await asyncio.sleep(poll_interval)
 
     async def crawl(self, **kwargs) -> CrawlJob:
         """
