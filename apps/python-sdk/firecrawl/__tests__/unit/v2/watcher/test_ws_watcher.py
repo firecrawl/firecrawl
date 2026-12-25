@@ -4,6 +4,7 @@ import time
 import pytest
 
 from firecrawl.v2.watcher import Watcher
+from firecrawl.v2.watcher_async import AsyncWatcher
 
 
 class DummyHttpClient:
@@ -41,6 +42,43 @@ class FakeConnect:
 
     async def __aexit__(self, exc_type, exc, tb):
         return False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_watcher", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    ("terminal_frame", "terminal_status"),
+    [
+        ({"type": "done"}, "completed"),
+        ({"type": "error", "error": "crawl failed"}, "failed"),
+    ],
+    ids=["done", "error"],
+)
+async def test_crawl_websocket_snapshots_include_job_id(
+    monkeypatch, async_watcher, terminal_frame, terminal_status
+):
+    import websockets
+
+    frames = [
+        {"type": "catchup", "data": {"status": "scraping", "data": []}},
+        terminal_frame,
+    ]
+    monkeypatch.setattr(
+        websockets, "connect", lambda *args, **kwargs: FakeConnect(FakeWebSocket(frames))
+    )
+
+    job_id = "crawl-job-id"
+    if async_watcher:
+        watcher = AsyncWatcher(DummyClient(), job_id=job_id)
+        snapshots = [snapshot async for snapshot in watcher]
+    else:
+        watcher = Watcher(DummyClient(), job_id=job_id)
+        snapshots = []
+        watcher.add_listener(snapshots.append)
+        await watcher._run_ws()
+
+    assert [snapshot.status for snapshot in snapshots] == ["scraping", terminal_status]
+    assert [snapshot.id for snapshot in snapshots] == [job_id, job_id]
 
 
 @pytest.mark.parametrize("kind", ["crawl", "batch"]) 
