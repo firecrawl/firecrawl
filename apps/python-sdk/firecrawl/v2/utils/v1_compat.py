@@ -84,8 +84,12 @@ class _V1Result:
     def __getitem__(self, key: str) -> Any:
         name = _snake_case(key)
         cls = type(self)
-        if name not in cls.model_fields and name not in cls.model_computed_fields and name not in (self.model_extra or {}):
-            raise KeyError(key)
+        if name not in cls.model_fields and name not in cls.model_computed_fields:
+            extras = self.model_extra or {}
+            if key in extras:
+                return as_v1_result(extras[key])
+            if name not in extras:
+                raise KeyError(key)
         return as_v1_result(getattr(self, name))
 
     def get(self, key: str, default: Any = None) -> Any:
