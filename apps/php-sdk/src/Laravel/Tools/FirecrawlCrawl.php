@@ -59,7 +59,11 @@ class FirecrawlCrawl extends FirecrawlTool
                 throw new FirecrawlException('Crawl start did not return a job ID.');
             }
 
-            $job = $this->client()->getCrawlStatus($jobId, $this->remainingSeconds($deadline));
+            $job = $this->client()->getCrawlStatus(
+                $jobId,
+                $this->remainingSeconds($deadline),
+                autoPaginate: false,
+            );
 
             while (!$job->isDone()) {
                 if (time() >= $deadline) {
@@ -69,7 +73,11 @@ class FirecrawlCrawl extends FirecrawlTool
                 }
 
                 sleep($this->pollIntervalSeconds);
-                $job = $this->client()->getCrawlStatus($jobId, $this->remainingSeconds($deadline));
+                $job = $this->client()->getCrawlStatus(
+                    $jobId,
+                    $this->remainingSeconds($deadline),
+                    autoPaginate: false,
+                );
             }
 
             return $this->toJson($this->formatJob($job));
