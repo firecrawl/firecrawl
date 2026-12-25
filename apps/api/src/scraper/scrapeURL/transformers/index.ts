@@ -25,10 +25,12 @@ import { performContacts } from "./performContacts";
 import { performParse } from "./performParse";
 import { performPromptInjectionGuard } from "./promptInjectionGuard";
 import { hasFormatOfType } from "../../../lib/format-utils";
-import { ScrapeJobTimeoutError } from "../../../lib/error";
+import { CrawlDenialError, ScrapeJobTimeoutError } from "../../../lib/error";
 import { AbortManagerThrownError } from "../lib/abortManager";
 import type { AbortManager } from "../lib/abortManager";
 import { scrapeHooks, toScrapeMeta } from "../hooks";
+import { shouldCheckRobots } from "../shouldCheckRobots";
+import { hasNoindexDirective } from "../lib/noindex";
 import {
   applyMarkdownFormatOptions,
   isDirectMarkdownContentType,
@@ -94,6 +96,14 @@ async function deriveMetadataFromRawHTML(
     ...(await extractMetadata(meta, document.rawHtml, baseUrl)),
     ...document.metadata,
   };
+
+  // Honor noindex under the same policy that decides robots.txt checks.
+  if (shouldCheckRobots(meta.options as { lockdown?: boolean }, meta.ctx)) {
+    if (hasNoindexDirective(document.metadata)) {
+      throw new CrawlDenialError("URL blocked by noindex meta tag");
+    }
+  }
+
   return document;
 }
 
@@ -925,6 +935,12 @@ async function runWithAbortRace<T>(
 
 // TODO: allow some of these to run in parallel
 const transformerStack: Array<TransformerStep> = [
+  // Must run before link extraction to enforce noindex
+  {
+    kind: "fn",
+    name: "deriveMetadataFromRawHTML",
+    fn: deriveMetadataFromRawHTML,
+  },
   { kind: "fn", name: "deriveHTMLFromRawHTML", fn: deriveHTMLFromRawHTML },
   { kind: "fn", name: "deriveMarkdownFromHTML", fn: deriveMarkdownFromHTML },
   { kind: "fn", name: "stripNulCharacters", fn: stripNulCharacters },
@@ -937,11 +953,6 @@ const transformerStack: Array<TransformerStep> = [
   },
   { kind: "fn", name: "deriveLinksFromHTML", fn: deriveLinksFromHTML },
   { kind: "fn", name: "deriveImagesFromHTML", fn: deriveImagesFromHTML },
-  {
-    kind: "fn",
-    name: "deriveMetadataFromRawHTML",
-    fn: deriveMetadataFromRawHTML,
-  },
   { kind: "hook", hook: "scrape.document.derived" },
   {
     kind: "fn",
