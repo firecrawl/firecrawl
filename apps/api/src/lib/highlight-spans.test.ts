@@ -20,6 +20,31 @@ describe("parseMarkdownToSentences", () => {
       { text: "256GB | $899", source: "table", blockId: 0 },
     ]);
   });
+
+  it("stays fast on megabytes of text on a single line, without losing any", () => {
+    const line = "Use `code` and \\_escapes\\_ in {json: [1, 2]} here. ".repeat(
+      20_000,
+    );
+    const start = performance.now();
+    const s = parseMarkdownToSentences(`Intro.\n\n${line}`);
+    expect(performance.now() - start).toBeLessThan(10_000);
+    expect(s).toHaveLength(20_001);
+    expect(new Set(s.slice(1).map(x => x.text))).toEqual(
+      new Set(["Use code and _escapes_ in {json: [1, 2]} here."]),
+    );
+    expect(new Set(s.slice(1).map(x => x.blockId))).toEqual(new Set([1]));
+  });
+
+  it("keeps code spans whole when a long line is lexed in pieces", () => {
+    const line = "Run `npm install some package with spaces` now ".repeat(2000);
+    const text = parseMarkdownToSentences(line)
+      .map(x => x.text)
+      .join(" ");
+    expect(text).not.toContain("`");
+    expect(text.match(/npm install some package with spaces/g)).toHaveLength(
+      2000,
+    );
+  });
 });
 
 describe("assembleAnswer", () => {
