@@ -61,6 +61,109 @@ describe("Wikipedia URL parser", () => {
       });
     });
 
+    describe("simple, hyphenated, and mobile hosts", () => {
+      it("parses Simple English Wikipedia", () => {
+        const result = parseWikimediaUrl(
+          "https://simple.wikipedia.org/wiki/Cat",
+        );
+        expect(result).toEqual({
+          articleName: "Cat",
+          lang: "simple",
+          projectIdentifier: "simplewiki",
+        });
+      });
+
+      it("maps zh-yue to the zh_yuewiki dbname", () => {
+        const result = parseWikimediaUrl(
+          "https://zh-yue.wikipedia.org/wiki/Wikipedia",
+        );
+        expect(result).toEqual({
+          articleName: "Wikipedia",
+          lang: "zh-yue",
+          projectIdentifier: "zh_yuewiki",
+        });
+      });
+
+      it("maps be-tarask to the historical be_x_oldwiki dbname", () => {
+        const result = parseWikimediaUrl(
+          "https://be-tarask.wikipedia.org/wiki/Wikipedia",
+        );
+        expect(result).toEqual({
+          articleName: "Wikipedia",
+          lang: "be-tarask",
+          projectIdentifier: "be_x_oldwiki",
+        });
+      });
+
+      it("maps zh-classical to the zh_classicalwiki dbname", () => {
+        const result = parseWikimediaUrl(
+          "https://zh-classical.wikipedia.org/wiki/Wikipedia",
+        );
+        expect(result).toEqual({
+          articleName: "Wikipedia",
+          lang: "zh-classical",
+          projectIdentifier: "zh_classicalwiki",
+        });
+      });
+
+      it("parses English mobile Wikipedia as the desktop project", () => {
+        const result = parseWikimediaUrl(
+          "https://en.m.wikipedia.org/wiki/Web_scraping",
+        );
+        expect(result).toEqual({
+          articleName: "Web_scraping",
+          lang: "en",
+          projectIdentifier: "enwiki",
+        });
+      });
+
+      it("parses Simple English mobile Wikipedia", () => {
+        const result = parseWikimediaUrl(
+          "https://simple.m.wikipedia.org/wiki/Cat",
+        );
+        expect(result).toEqual({
+          articleName: "Cat",
+          lang: "simple",
+          projectIdentifier: "simplewiki",
+        });
+      });
+
+      it("parses a hyphenated mobile host", () => {
+        const result = parseWikimediaUrl(
+          "https://zh-yue.m.wikipedia.org/wiki/Wikipedia",
+        );
+        expect(result).toEqual({
+          articleName: "Wikipedia",
+          lang: "zh-yue",
+          projectIdentifier: "zh_yuewiki",
+        });
+      });
+
+      it("returns null for non-language hosts and invalid multi-label hosts", () => {
+        expect(
+          parseWikimediaUrl("https://www.wikipedia.org/wiki/Main_Page"),
+        ).toBeNull();
+        expect(
+          parseWikimediaUrl("https://meta.wikipedia.org/wiki/Main_Page"),
+        ).toBeNull();
+        expect(
+          parseWikimediaUrl("https://upload.wikimedia.org/wiki/Test"),
+        ).toBeNull();
+        expect(
+          parseWikimediaUrl("https://en.example.com/wiki/Test"),
+        ).toBeNull();
+        expect(
+          parseWikimediaUrl("https://en.foo.wikipedia.org/wiki/Test"),
+        ).toBeNull();
+        expect(
+          parseWikimediaUrl("https://m.wikipedia.org/wiki/Test"),
+        ).toBeNull();
+        expect(
+          parseWikimediaUrl("https://en.m.m.wikipedia.org/wiki/Test"),
+        ).toBeNull();
+      });
+    });
+
     describe("other Wikimedia projects", () => {
       it("parses Wiktionary URL", () => {
         const result = parseWikimediaUrl(
