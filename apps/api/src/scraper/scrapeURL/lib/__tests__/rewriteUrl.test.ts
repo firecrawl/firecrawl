@@ -105,6 +105,53 @@ describe("rewriteUrl", () => {
     });
   });
 
+  describe("Google Drive resource keys", () => {
+    it.each([
+      "https://drive.google.com/file/d/synthetic-id/view?usp=sharing&resourcekey=0-example-key",
+      "https://drive.google.com/file/d/synthetic-id/view?resourcekey=0-example-key&usp=sharing",
+      "http://drive.google.com/file/d/synthetic-id/view?resourcekey=0-example-key",
+    ])("preserves the resource key on the same download URL: %s", url => {
+      expect(rewriteUrl(url)).toBe(
+        "https://drive.google.com/uc?export=download&id=synthetic-id&resourcekey=0-example-key",
+      );
+    });
+
+    it("encodes one key value without forwarding other options", () => {
+      const url =
+        "https://drive.google.com/file/d/synthetic-id/view?resourcekey=0-key%26id%3Dwrong%2Bvalue%23fragment&export=other&ignored=value";
+      const rewritten = new URL(rewriteUrl(url)!);
+      expect(rewritten.origin).toBe("https://drive.google.com");
+      expect(Array.from(rewritten.searchParams.entries())).toEqual([
+        ["export", "download"],
+        ["id", "synthetic-id"],
+        ["resourcekey", "0-key&id=wrong+value#fragment"],
+      ]);
+      expect(rewritten.hash).toBe("");
+    });
+
+    it.each([
+      "?resourcekey=",
+      "?usp=sharing",
+      "?usp=sharing#resourcekey=fragment-value",
+      "?other=resourcekey%3Dnot-a-key",
+    ])("keeps the rewrite without a nonempty query key: %s", suffix => {
+      const url = `https://drive.google.com/file/d/synthetic-id/view${suffix}`;
+      expect(rewriteUrl(url)).toBe(
+        "https://drive.google.com/uc?export=download&id=synthetic-id",
+      );
+    });
+
+    it("keeps the first supplied resource key, as URLSearchParams does", () => {
+      expect(
+        rewriteUrl(
+          "https://drive.google.com/file/d/synthetic-id/view?resourcekey=0-first&resourcekey=0-second",
+        ),
+      ).toBe(
+        "https://drive.google.com/uc?export=download&id=synthetic-id&resourcekey=0-first",
+      );
+    });
+  });
+
   describe("Non-Google URLs", () => {
     it("should return undefined for non-Google URLs", () => {
       expect(rewriteUrl("https://example.com")).toBeUndefined();

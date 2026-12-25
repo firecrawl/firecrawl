@@ -31,7 +31,16 @@ export function rewriteUrl(url: string): string | undefined {
   ) {
     const id = url.match(/\/file\/d\/([-\w]+)/)?.[1];
     if (id) {
-      return `https://drive.google.com/uc?export=download&id=${id}`;
+      const download = new URL(
+        `https://drive.google.com/uc?export=download&id=${id}`,
+      );
+      // Some link-shared Drive files require the resource key supplied in
+      // their original share URL. Keep it attached to the same file and host.
+      const resourceKey = new URL(url).searchParams.get("resourcekey");
+      if (resourceKey) {
+        download.searchParams.set("resourcekey", resourceKey);
+      }
+      return download.href;
     }
   } else if (
     url.startsWith("https://docs.google.com/spreadsheets/d/") ||
