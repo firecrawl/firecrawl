@@ -39,6 +39,8 @@
 
 # **🔥 Firecrawl**
 
+🌐 **Languages:** [English](README.md) · [Français](README.fr.md)
+
 **Knowledge infrastructure to make your agents smarter.**
 
 Firecrawl connects your agents to the web, and to [Alexandria](#alexandria), our library of everything else. On the web, your agent can search, read any page and act on it. In Alexandria, it calls data providers for company filings, court records, research papers and more, and gets the answer from the source. It's one key, and it works in the tools your agents already use.
