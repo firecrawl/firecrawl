@@ -1,4 +1,4 @@
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 from ...types import (
     CrawlRequest,
     CrawlJob,
@@ -16,6 +16,7 @@ from ...utils.error_handler import FirecrawlError, handle_response_error
 from ...utils.validation import prepare_scrape_options
 from ...utils.http_client_async import AsyncHttpClient
 from ...utils.normalize import normalize_document_input
+from ...utils.pagination import paginate_async
 from ..crawl import _job_id_from_next_url
 import time
 
@@ -157,18 +158,21 @@ async def get_crawl_status(
 
     # Handle pagination if requested
     auto_paginate = pagination_config.auto_paginate if pagination_config else True
-    if auto_paginate and payload["next"] and (documents or payload["status"] == "completed") and not (
+    next_url = payload["next"]
+    if auto_paginate and next_url and (documents or payload["status"] == "completed") and not (
         pagination_config
         and pagination_config.max_results is not None
         and len(documents) >= pagination_config.max_results
     ):
-        documents = await _fetch_all_pages_async(
+        documents, next_url = await _fetch_all_pages_async_with_next(
             client,
-            payload["next"],
+            next_url,
             documents,
             pagination_config,
             request_timeout=request_timeout,
         )
+    elif auto_paginate:
+        next_url = None
 
     return CrawlJob(
         id=job_id,
@@ -177,7 +181,7 @@ async def get_crawl_status(
         total=payload["total"],
         credits_used=payload["credits_used"],
         expires_at=payload["expires_at"],
-        next=payload["next"] if not auto_paginate else None,
+        next=next_url,
         warning=payload["warning"],
         data=documents,
     )
@@ -221,6 +225,38 @@ async def get_crawl_status_page(
     )
 
 
+async def _fetch_all_pages_async_with_next(
+    client: AsyncHttpClient,
+    next_url: str,
+    initial_documents: List[Document],
+    pagination_config: Optional[PaginationConfig] = None,
+    *,
+    request_timeout: Optional[float] = None,
+) -> Tuple[List[Document], Optional[str]]:
+    import logging
+
+    logger = logging.getLogger("firecrawl")
+
+    async def parse_page(response: Any) -> Tuple[List[Document], Optional[str]]:
+        page_payload = _parse_crawl_status_response(response.json())
+        return page_payload["data"], page_payload["next"]
+
+    return await paginate_async(
+        lambda url: client.get(url, timeout=request_timeout),
+        parse_page,
+        initial_documents,
+        next_url,
+        pagination_config,
+        monotonic=time.monotonic,
+        on_http_error=lambda response: logger.warning(
+            "Failed to fetch next page", extra={"status_code": response.status_code}
+        ),
+        on_parse_error=lambda error: logger.warning(
+            "Failed to fetch next page", extra={"error": str(error)}
+        ),
+    )
+
+
 async def _fetch_all_pages_async(
     client: AsyncHttpClient,
     next_url: str,
@@ -242,62 +278,13 @@ async def _fetch_all_pages_async(
     Returns:
         List of all documents from all pages
     """
-    documents = initial_documents.copy()
-    current_url = next_url
-    page_count = 0
-    
-    # Apply pagination limits
-    max_pages = pagination_config.max_pages if pagination_config else None
-    max_results = pagination_config.max_results if pagination_config else None
-    max_wait_time = pagination_config.max_wait_time if pagination_config else None
-    
-    start_time = time.monotonic()
-    
-    while current_url:
-        # Check pagination limits (treat 0 as a valid limit)
-        if (max_pages is not None) and page_count >= max_pages:
-            break
-
-        if (max_wait_time is not None) and (time.monotonic() - start_time) > max_wait_time:
-            break
-        
-        # Fetch next page
-        response = await client.get(current_url, timeout=request_timeout)
-        
-        if response.status_code >= 400:
-            # Log error but continue with what we have
-            import logging
-            logger = logging.getLogger("firecrawl")
-            logger.warning("Failed to fetch next page", extra={"status_code": response.status_code})
-            break
-        
-        page_data = response.json()
-        # An API-reported page error keeps the partial results, like an HTTP failure; a page that
-        # fails validation raises rather than silently truncating the results.
-        try:
-            page_payload = _parse_crawl_status_response(page_data)
-        except FirecrawlError as error:
-            import logging
-            logging.getLogger("firecrawl").warning("Failed to fetch next page", extra={"error": str(error)})
-            break
-        
-        # Add documents from this page
-        for document in page_payload["data"]:
-            # Check max_results limit
-            if (max_results is not None) and (len(documents) >= max_results):
-                break
-            documents.append(document)
-        
-        # Check if we hit max_results limit
-        if (max_results is not None) and (len(documents) >= max_results):
-            break
-        
-        # A running job repeats its cursor on an empty page until new documents finish.
-        if not page_payload["data"] and page_payload["next"] == current_url:
-            break
-        current_url = page_payload["next"]
-        page_count += 1
-    
+    documents, _ = await _fetch_all_pages_async_with_next(
+        client,
+        next_url,
+        initial_documents,
+        pagination_config,
+        request_timeout=request_timeout,
+    )
     return documents
 
 

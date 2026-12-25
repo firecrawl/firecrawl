@@ -1,5 +1,5 @@
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel
 
 from ..types import (
@@ -14,6 +14,7 @@ from ..types import (
     ScrapeOptions,
 )
 from ..utils import FirecrawlError, HttpClient, handle_response_error
+from ..utils.pagination import paginate_sync
 from ..utils.validation import prepare_scrape_options
 
 
@@ -76,45 +77,40 @@ def _monitor_check_data_or_error(response, action: str) -> Dict[str, Any]:
     return data
 
 
+def _fetch_all_monitor_check_pages_with_next(
+    client: HttpClient,
+    next_url: str,
+    initial_pages: List[MonitorCheckPage],
+    pagination_config: Optional[PaginationConfig] = None,
+) -> Tuple[List[MonitorCheckPage], Optional[str]]:
+    def parse_page(response: Any) -> Tuple[List[MonitorCheckPage], Optional[str]]:
+        data = _monitor_check_data_or_error(response, "get monitor check page")
+        pages = [MonitorCheckPage(**page) for page in (data.get("pages") or [])]
+        return pages, data.get("next")
+
+    return paginate_sync(
+        client.get,
+        parse_page,
+        initial_pages,
+        next_url,
+        pagination_config,
+        monotonic=time.monotonic,
+        handled_errors=(Exception,),
+    )
+
+
 def _fetch_all_monitor_check_pages(
     client: HttpClient,
     next_url: str,
     initial_pages: List[MonitorCheckPage],
     pagination_config: Optional[PaginationConfig] = None,
 ) -> List[MonitorCheckPage]:
-    pages = initial_pages.copy()
-    current_url = next_url
-    page_count = 0
-    max_pages = pagination_config.max_pages if pagination_config else None
-    max_results = pagination_config.max_results if pagination_config else None
-    max_wait_time = pagination_config.max_wait_time if pagination_config else None
-    start_time = time.monotonic()
-
-    while current_url:
-        if max_pages is not None and page_count >= max_pages:
-            break
-        if max_wait_time is not None and (time.monotonic() - start_time) > max_wait_time:
-            break
-
-        response = client.get(current_url)
-        if not response.ok:
-            break
-        try:
-            data = _monitor_check_data_or_error(response, "get monitor check page")
-        except Exception:
-            break
-
-        for page in data.get("pages") or []:
-            if max_results is not None and len(pages) >= max_results:
-                break
-            pages.append(MonitorCheckPage(**page))
-
-        if max_results is not None and len(pages) >= max_results:
-            break
-
-        current_url = data.get("next")
-        page_count += 1
-
+    pages, _ = _fetch_all_monitor_check_pages_with_next(
+        client,
+        next_url,
+        initial_pages,
+        pagination_config,
+    )
     return pages
 
 
@@ -203,12 +199,13 @@ def get_monitor_check(
         and pagination_config.max_results is not None
         and len(detail.pages) >= pagination_config.max_results
     ):
-        detail.pages = _fetch_all_monitor_check_pages(
+        detail.pages, detail.next = _fetch_all_monitor_check_pages_with_next(
             client,
             detail.next,
             detail.pages,
             pagination_config,
         )
+    elif auto_paginate:
         detail.next = None
 
     return detail
