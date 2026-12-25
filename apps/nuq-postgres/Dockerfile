@@ -19,3 +19,12 @@ RUN set -eux; \
 
 # Copy nuq.sql so it is executed as part of the initdb sequence
 COPY nuq.sql /docker-entrypoint-initdb.d/010-nuq.sql
+
+# Reconcile the superuser password with POSTGRES_PASSWORD on every start.
+# The upstream postgres entrypoint only applies POSTGRES_PASSWORD on the first
+# initdb, so a reused data volume would otherwise keep a stale password and
+# the API would fail with 28P01.
+COPY entrypoint.sh /usr/local/bin/nuq-entrypoint.sh
+RUN chmod +x /usr/local/bin/nuq-entrypoint.sh
+
+ENTRYPOINT ["/usr/local/bin/nuq-entrypoint.sh"]
