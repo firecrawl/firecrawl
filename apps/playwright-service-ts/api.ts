@@ -33,6 +33,12 @@ const PROXY_SERVER = process.env.PROXY_SERVER || null;
 const PROXY_USERNAME = process.env.PROXY_USERNAME || null;
 const PROXY_PASSWORD = process.env.PROXY_PASSWORD || null;
 
+// A Chromium binary to use instead of the browser Playwright downloads, for
+// platforms where Playwright's builds don't run. Unset: Playwright's browser.
+const CHROMIUM_PATH = process.env.CHROMIUM_PATH || undefined;
+// The address to listen on. Unset: all addresses, which Docker setups need.
+const LISTEN_HOST = process.env.LISTEN_HOST || undefined;
+
 class InsecureConnectionError extends Error {
   constructor(
     public readonly blockedUrl: string,
@@ -163,6 +169,7 @@ let browser: Browser;
 const initializeBrowser = async () => {
   browser = await chromium.launch({
     headless: true,
+    executablePath: CHROMIUM_PATH,
     args: [
       '--no-sandbox',
       '--disable-setuid-sandbox',
@@ -554,9 +561,14 @@ app.post('/scrape', async (req: Request, res: Response) => {
 const start = async () => {
   ssrfProxyPort = await startSSRFProxy();
   await initializeBrowser();
-  app.listen(port, () => {
+  const onListening = () => {
     console.log(`Server is running on port ${port}`);
-  });
+  };
+  if (LISTEN_HOST) {
+    app.listen(Number(port), LISTEN_HOST, onListening);
+  } else {
+    app.listen(port, onListening);
+  }
 };
 start().catch((error) => {
   console.error('Failed to start server:', error);
