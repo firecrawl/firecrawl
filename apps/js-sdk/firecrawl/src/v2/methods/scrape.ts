@@ -179,7 +179,11 @@ export async function interact(
     const res = await http.post<ScrapeExecuteResponse>(
       `/v2/scrape/${jobId}/interact`,
       body,
-      args.timeout != null ? { timeoutMs: args.timeout * 1000 + 5000 } : {},
+      // For a prompt, the API applies `timeout` to each browser step of a
+      // multi-step agent run, so it does not bound the whole request.
+      args.timeout != null && !hasPrompt
+        ? { timeoutMs: args.timeout * 1000 + 5000 }
+        : {},
     );
     if (res.status !== 200)
       throwForBadResponse(res, "interact with scrape browser");
