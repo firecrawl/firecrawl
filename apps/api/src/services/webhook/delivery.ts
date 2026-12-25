@@ -188,6 +188,8 @@ export class WebhookSender {
           signal: abortController.signal,
         });
 
+        await res.body?.cancel().catch(() => {});
+
         if (!res.ok) {
           const error = new Error(
             `Unexpected response status: ${res.status}`,
