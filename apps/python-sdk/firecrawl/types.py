@@ -11,6 +11,7 @@ from .v2.types import (
     
     # Document types
     Document,
+    DetailedImage,
     DocumentMetadata,
     LinkWithText,
     PdfBlockConfidence,
@@ -128,6 +129,7 @@ __all__ = [
     
     # Document types
     'Document',
+    'DetailedImage',
     'DocumentMetadata',
     'LinkWithText',
     'PdfBlockConfidence',
