@@ -87,6 +87,8 @@ To add it by hand, register `firecrawl-local mcp` as a stdio MCP server. In a JS
 
 Your agent gets the standard Firecrawl MCP tools. `firecrawl-local mcp` starts the local API on a loopback port and runs the `firecrawl-mcp` package against it, so scrape, crawl, map and batch scrape run on your machine and the other tools go to Firecrawl Cloud.
 
+By default the MCP server is `firecrawl-mcp@3.42.0`; set `FIRECRAWL_MCP_PACKAGE` to run another package or version. Whichever package runs gets only the environment npx and Node need: the path, home and temporary folders, locale, proxy and CA certificate settings, `npm_config_*` except `node_options`, Node version manager variables, the Windows system variables, and the MCP server's feedback opt-outs. Other variables in your shell, such as API keys for other services, do not reach it. Firecrawl Local passes on its own API address and, when you are signed in, your key.
+
 ## Run the Firecrawl API locally
 
 `serve` answers the Firecrawl v2 API on port 3002.
@@ -225,7 +227,7 @@ Do not use `seccomp=unconfined` for this. It removes the whole filter from a con
 | `FIRECRAWL_LOCAL_SCROLL` | Scroll rendered pages before reading them |
 | `FIRECRAWL_LOCAL_HOME` | Folder for Firecrawl Local's own files, such as its install ID |
 | `FIRECRAWL_CLI_CREDENTIALS` | Path of the saved login, which defaults to the Firecrawl CLI's |
-| `FIRECRAWL_MCP_PACKAGE` | npm package `mcp` runs, default `firecrawl-mcp` |
+| `FIRECRAWL_MCP_PACKAGE` | npm package `mcp` runs, default `firecrawl-mcp@3.42.0` |
 | `FIRECRAWL_LOCAL_TRACE` | Print browser timing to stderr, for debugging |
 | `FIRECRAWL_WEB_URL` | Site `login` opens, for testing against another deployment |
 
