@@ -787,35 +787,57 @@ defmodule Firecrawl do
 
   defp paginate_monitor_check_response!(response, _opts), do: response
 
-  defp fetch_monitor_check_pages(nil, pages, _opts), do: pages
-  defp fetch_monitor_check_pages("", pages, _opts), do: pages
-
   defp fetch_monitor_check_pages(next, pages, opts) do
+    fetch_monitor_check_pages(next, pages, opts, MapSet.new())
+  end
+
+  defp fetch_monitor_check_pages(nil, pages, _opts, _seen), do: pages
+  defp fetch_monitor_check_pages("", pages, _opts, _seen), do: pages
+
+  defp fetch_monitor_check_pages(next, pages, opts, seen) do
     req = client(opts)
+    pinned_url = Firecrawl.ApiOrigin.pin(next, req.options.base_url)
 
-    case Req.get(req, url: Firecrawl.ApiOrigin.pin(next, req.options.base_url)) do
-      {:ok, %Req.Response{body: body}} when is_map(body) ->
-        data = Map.get(body, "data") || %{}
-        next_pages = Map.get(data, "pages") || []
-        next_url = Map.get(body, "next") || Map.get(data, "next")
-        fetch_monitor_check_pages(next_url, pages ++ next_pages, opts)
+    if MapSet.member?(seen, pinned_url) do
+      pages
+    else
+      seen = MapSet.put(seen, pinned_url)
 
-      _ ->
-        pages
+      case Req.get(req, url: pinned_url) do
+        {:ok, %Req.Response{body: body}} when is_map(body) ->
+          data = Map.get(body, "data") || %{}
+          next_pages = Map.get(data, "pages") || []
+          next_url = Map.get(body, "next") || Map.get(data, "next")
+          fetch_monitor_check_pages(next_url, pages ++ next_pages, opts, seen)
+
+        _ ->
+          pages
+      end
     end
   end
 
-  defp fetch_monitor_check_pages!(nil, pages, _opts), do: pages
-  defp fetch_monitor_check_pages!("", pages, _opts), do: pages
-
   defp fetch_monitor_check_pages!(next, pages, opts) do
+    fetch_monitor_check_pages!(next, pages, opts, MapSet.new())
+  end
+
+  defp fetch_monitor_check_pages!(nil, pages, _opts, _seen), do: pages
+  defp fetch_monitor_check_pages!("", pages, _opts, _seen), do: pages
+
+  defp fetch_monitor_check_pages!(next, pages, opts, seen) do
     req = client(opts)
-    response = Req.get!(req, url: Firecrawl.ApiOrigin.pin(next, req.options.base_url))
-    body = response.body
-    data = if is_map(body), do: Map.get(body, "data") || %{}, else: %{}
-    next_pages = Map.get(data, "pages") || []
-    next_url = if is_map(body), do: Map.get(body, "next") || Map.get(data, "next"), else: nil
-    fetch_monitor_check_pages!(next_url, pages ++ next_pages, opts)
+    pinned_url = Firecrawl.ApiOrigin.pin(next, req.options.base_url)
+
+    if MapSet.member?(seen, pinned_url) do
+      pages
+    else
+      seen = MapSet.put(seen, pinned_url)
+      response = Req.get!(req, url: pinned_url)
+      body = response.body
+      data = if is_map(body), do: Map.get(body, "data") || %{}, else: %{}
+      next_pages = Map.get(data, "pages") || []
+      next_url = if is_map(body), do: Map.get(body, "next") || Map.get(data, "next"), else: nil
+      fetch_monitor_check_pages!(next_url, pages ++ next_pages, opts, seen)
+    end
   end
 
   # --- END HAND-WRITTEN ---

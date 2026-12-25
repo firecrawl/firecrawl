@@ -1363,4 +1363,218 @@ defmodule FirecrawlTest do
     assert URI.to_string(followed.url) == "http://localhost:3002/v2/monitor/mon-1/checks/chk-1/pages?skip=10"
     assert followed.headers["authorization"] == ["Bearer test-key"]
   end
+
+  # A self-referential or cyclic `next` would recurse forever. The adapter stops
+  # the loop so the assertion fails instead of hanging, and the caller is also
+  # bounded by a timeout.
+  @monitor_pagination_request_cap 5
+  @monitor_check_url "https://api.firecrawl.dev/v2/monitor/mon-1/checks/chk-1"
+  @monitor_self_next "https://api.firecrawl.dev/v2/monitor/mon-1/checks/chk-1/pages?cursor=self"
+  @monitor_self_next_alias "https://evil.example/v2/monitor/mon-1/checks/chk-1/pages?cursor=self"
+  @monitor_cycle_page_1 "https://api.firecrawl.dev/v2/monitor/mon-1/checks/chk-1/pages?cursor=1"
+  @monitor_cycle_page_2 "https://api.firecrawl.dev/v2/monitor/mon-1/checks/chk-1/pages?cursor=2"
+  @monitor_cycle_page_1_alias "https://user:pass@evil.example/v2/monitor/mon-1/checks/chk-1/pages?cursor=1#frag"
+
+  @monitor_check_fetchers [
+    {"get_monitor_check", &Firecrawl.get_monitor_check/4},
+    {"get_monitor_check!", &Firecrawl.get_monitor_check!/4}
+  ]
+
+  for {name, fetch} <- @monitor_check_fetchers do
+    test "#{name} stops a self-referential next cursor without duplicating pages" do
+      adapter = monitor_pagination_adapter(self_referential_monitor_routes())
+      response = await_get_monitor_check(unquote(fetch), adapter)
+
+      assert_monitor_pagination(
+        response,
+        [%{"url" => "https://a.example"}, %{"url" => "https://b.example"}],
+        [@monitor_check_url, @monitor_self_next]
+      )
+    end
+
+    test "#{name} stops a multi-page next cursor cycle after visiting each page once" do
+      adapter = monitor_pagination_adapter(cyclic_monitor_routes())
+      response = await_get_monitor_check(unquote(fetch), adapter)
+
+      assert_monitor_pagination(
+        response,
+        [
+          %{"url" => "https://a.example"},
+          %{"url" => "https://b.example"},
+          %{"url" => "https://c.example"}
+        ],
+        [@monitor_check_url, @monitor_cycle_page_1, @monitor_cycle_page_2]
+      )
+    end
+
+    test "#{name} follows a normal multi-page next cursor" do
+      adapter = monitor_pagination_adapter(linear_monitor_routes())
+      response = await_get_monitor_check(unquote(fetch), adapter)
+
+      assert_monitor_pagination(
+        response,
+        [
+          %{"url" => "https://a.example"},
+          %{"url" => "https://b.example"},
+          %{"url" => "https://c.example"}
+        ],
+        [@monitor_check_url, @monitor_cycle_page_1, @monitor_cycle_page_2]
+      )
+    end
+  end
+
+  defp self_referential_monitor_routes do
+    %{
+      "/v2/monitor/mon-1/checks/chk-1" =>
+        monitor_page_body([%{"url" => "https://a.example"}], @monitor_self_next, %{
+          "id" => "chk-1"
+        }),
+      "/v2/monitor/mon-1/checks/chk-1/pages?cursor=self" =>
+        monitor_page_body([%{"url" => "https://b.example"}], @monitor_self_next_alias)
+    }
+  end
+
+  defp cyclic_monitor_routes do
+    %{
+      "/v2/monitor/mon-1/checks/chk-1" =>
+        monitor_page_body([%{"url" => "https://a.example"}], @monitor_cycle_page_1, %{
+          "id" => "chk-1"
+        }),
+      "/v2/monitor/mon-1/checks/chk-1/pages?cursor=1" =>
+        monitor_page_body([%{"url" => "https://b.example"}], @monitor_cycle_page_2),
+      "/v2/monitor/mon-1/checks/chk-1/pages?cursor=2" =>
+        monitor_page_body([%{"url" => "https://c.example"}], @monitor_cycle_page_1_alias)
+    }
+  end
+
+  defp linear_monitor_routes do
+    %{
+      "/v2/monitor/mon-1/checks/chk-1" =>
+        monitor_page_body([%{"url" => "https://a.example"}], @monitor_cycle_page_1, %{
+          "id" => "chk-1"
+        }),
+      "/v2/monitor/mon-1/checks/chk-1/pages?cursor=1" =>
+        monitor_page_body([%{"url" => "https://b.example"}], @monitor_cycle_page_2),
+      "/v2/monitor/mon-1/checks/chk-1/pages?cursor=2" =>
+        monitor_page_body([%{"url" => "https://c.example"}], nil)
+    }
+  end
+
+  defp monitor_page_body(pages, next, extra_data \\ %{}) do
+    data = Map.merge(%{"pages" => pages}, extra_data)
+
+    %{"success" => true, "data" => data}
+    |> then(fn body -> if next, do: Map.put(body, "next", next), else: body end)
+  end
+
+  defp monitor_pagination_adapter(routes) do
+    parent = self()
+
+    fn request ->
+      count = Process.get(:monitor_pagination_requests, 0) + 1
+      Process.put(:monitor_pagination_requests, count)
+      send(parent, {:request, request})
+
+      key = monitor_request_key(request.url)
+
+      body =
+        cond do
+          count > @monitor_pagination_request_cap ->
+            %{"success" => true, "data" => %{"pages" => [%{"url" => "cap-exceeded"}]}}
+
+          Map.has_key?(routes, key) ->
+            Map.fetch!(routes, key)
+
+          true ->
+            raise "unexpected monitor check request #{key} (count #{count})"
+        end
+
+      resp =
+        Req.Response.new(
+          status: 200,
+          headers: %{"content-type" => ["application/json"]},
+          body: Jason.encode!(body)
+        )
+
+      {request, resp}
+    end
+  end
+
+  defp monitor_request_key(%URI{} = uri) do
+    path = uri.path || "/"
+
+    case uri.query do
+      query when query in [nil, ""] -> path
+      query -> path <> "?" <> query
+    end
+  end
+
+  defp await_get_monitor_check(fetch, adapter) do
+    await_monitor_pagination(fn ->
+      fetch.("mon-1", "chk-1", [], api_key: "test-key", adapter: adapter, retry: false)
+    end)
+    |> case do
+      {:ok, %Req.Response{} = response} -> response
+      %Req.Response{} = response -> response
+    end
+  end
+
+  defp await_monitor_pagination(fun) do
+    caller = self()
+    ref = make_ref()
+
+    pid =
+      spawn(fn ->
+        result =
+          try do
+            {:ok, fun.()}
+          rescue
+            error -> {:error, error, __STACKTRACE__}
+          catch
+            kind, reason -> {:caught, kind, reason}
+          end
+
+        send(caller, {ref, result})
+      end)
+
+    receive do
+      {^ref, {:ok, result}} ->
+        result
+
+      {^ref, {:error, error, stack}} ->
+        reraise error, stack
+
+      {^ref, {:caught, kind, reason}} ->
+        flunk("monitor check pagination failed (#{kind}): #{inspect(reason)}")
+    after
+      2_000 ->
+        Process.exit(pid, :kill)
+
+        flunk("monitor check pagination did not finish within 2s (possible next-cursor cycle)")
+    end
+  end
+
+  defp assert_monitor_pagination(response, pages, urls) do
+    assert response.body["next"] == nil
+    assert response.body["data"]["next"] == nil
+    assert response.body["data"]["id"] == "chk-1"
+    assert response.body["data"]["pages"] == pages
+
+    actual_urls = Enum.map(received_monitor_requests(), &URI.to_string(&1.url))
+
+    assert actual_urls == urls,
+           "expected #{length(urls)} pagination requests, got #{length(actual_urls)}:\n#{inspect(actual_urls)}"
+  end
+
+  defp received_monitor_requests do
+    do_received_monitor_requests([])
+  end
+
+  defp do_received_monitor_requests(acc) do
+    receive do
+      {:request, request} -> do_received_monitor_requests([request | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
 end
