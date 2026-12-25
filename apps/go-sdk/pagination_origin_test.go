@@ -30,6 +30,40 @@ func TestPinToAPIOrigin(t *testing.T) {
 		{"relative path", "https://api.firecrawl.dev", "/v2/crawl/abc?skip=10", "https://api.firecrawl.dev/v2/crawl/abc?skip=10"},
 		{"relative path with api url prefix", "https://proxy.example/firecrawl", "v2/crawl/abc?skip=10", "https://proxy.example/firecrawl/v2/crawl/abc?skip=10"},
 		{"relative path with escaped api url prefix", "https://proxy.example/a%2Fb", "v2/crawl/abc", "https://proxy.example/a%2Fb/v2/crawl/abc"},
+
+		{"absolute with mount prefix", "https://gw.example.com/firecrawl", "https://internal:3002/v2/crawl/abc?skip=10", "https://gw.example.com/firecrawl/v2/crawl/abc?skip=10"},
+		{"root-relative with mount prefix", "https://gw.example.com/firecrawl", "/v2/crawl/abc?skip=10", "https://gw.example.com/firecrawl/v2/crawl/abc?skip=10"},
+		{"protocol-relative with mount prefix", "https://gw.example.com/firecrawl", "//evil.example/v2/crawl/abc", "https://gw.example.com/firecrawl/v2/crawl/abc"},
+		{"absolute already prefixed", "https://gw.example.com/firecrawl", "https://internal:3002/firecrawl/v2/crawl/abc?skip=10", "https://gw.example.com/firecrawl/v2/crawl/abc?skip=10"},
+		{"root-relative already prefixed", "https://gw.example.com/firecrawl", "/firecrawl/v2/crawl/abc", "https://gw.example.com/firecrawl/v2/crawl/abc"},
+		{"protocol-relative already prefixed", "https://gw.example.com/firecrawl", "//evil.example/firecrawl/v2/crawl/abc", "https://gw.example.com/firecrawl/v2/crawl/abc"},
+		{"sibling prefix root-relative", "https://gw.example.com/firecrawl", "/firecrawl-other/v2/crawl/abc", "https://gw.example.com/firecrawl/firecrawl-other/v2/crawl/abc"},
+		{"sibling prefix absolute", "https://gw.example.com/firecrawl", "https://internal:3002/firecrawl-other/v2/crawl/abc", "https://gw.example.com/firecrawl/firecrawl-other/v2/crawl/abc"},
+		{"sibling prefix protocol-relative", "https://gw.example.com/firecrawl", "//evil.example/firecrawl-other/v2/crawl/abc", "https://gw.example.com/firecrawl/firecrawl-other/v2/crawl/abc"},
+
+		{"multi-segment mount absolute", "https://gw.example.com/proxy/firecrawl", "https://internal:3002/v2/crawl/abc?skip=10", "https://gw.example.com/proxy/firecrawl/v2/crawl/abc?skip=10"},
+		{"multi-segment mount root-relative", "https://gw.example.com/proxy/firecrawl", "/v2/crawl/abc?skip=10", "https://gw.example.com/proxy/firecrawl/v2/crawl/abc?skip=10"},
+		{"multi-segment mount protocol-relative", "https://gw.example.com/proxy/firecrawl", "//evil.example/v2/crawl/abc", "https://gw.example.com/proxy/firecrawl/v2/crawl/abc"},
+		{"multi-segment already prefixed", "https://gw.example.com/proxy/firecrawl", "/proxy/firecrawl/v2/crawl/abc", "https://gw.example.com/proxy/firecrawl/v2/crawl/abc"},
+		{"multi-segment sibling prefix", "https://gw.example.com/proxy/firecrawl", "/proxy/firecrawl-other/v2/crawl/abc", "https://gw.example.com/proxy/firecrawl/proxy/firecrawl-other/v2/crawl/abc"},
+
+		{"trailing slash mount absolute", "https://gw.example.com/firecrawl/", "https://internal:3002/v2/crawl/abc?skip=10", "https://gw.example.com/firecrawl/v2/crawl/abc?skip=10"},
+		{"trailing slash mount root-relative", "https://gw.example.com/firecrawl/", "/v2/crawl/abc?skip=10", "https://gw.example.com/firecrawl/v2/crawl/abc?skip=10"},
+		{"trailing slash mount protocol-relative", "https://gw.example.com/firecrawl/", "//evil.example/v2/crawl/abc", "https://gw.example.com/firecrawl/v2/crawl/abc"},
+		{"trailing slash mount path-relative", "https://gw.example.com/firecrawl/", "v2/crawl/abc?skip=10", "https://gw.example.com/firecrawl/v2/crawl/abc?skip=10"},
+		{"trailing slash mount already prefixed", "https://gw.example.com/firecrawl/", "/firecrawl/v2/crawl/abc?skip=10", "https://gw.example.com/firecrawl/v2/crawl/abc?skip=10"},
+
+		{"root base path-relative", "https://api.firecrawl.dev", "v2/crawl/abc?skip=10", "https://api.firecrawl.dev/v2/crawl/abc?skip=10"},
+		{"root base with slash path-relative", "https://api.firecrawl.dev/", "v2/crawl/abc?skip=10", "https://api.firecrawl.dev/v2/crawl/abc?skip=10"},
+		{"root base with slash absolute", "https://api.firecrawl.dev/", "https://internal:3002/v2/crawl/abc?skip=10", "https://api.firecrawl.dev/v2/crawl/abc?skip=10"},
+		{"root base with slash root-relative", "https://api.firecrawl.dev/", "/v2/crawl/abc?skip=10", "https://api.firecrawl.dev/v2/crawl/abc?skip=10"},
+		{"root base with slash protocol-relative", "https://api.firecrawl.dev/", "//evil.example/v2/crawl/abc", "https://api.firecrawl.dev/v2/crawl/abc"},
+
+		{"escaped mount and next raw path", "https://proxy.example/a%2Fb", "https://internal:3002/v2/c%20rawl/abc?q=a%2Bb#frag", "https://proxy.example/a%2Fb/v2/c%20rawl/abc?q=a%2Bb"},
+		{"escaped mount already prefixed", "https://proxy.example/a%2Fb", "/a%2Fb/v2/c%20rawl/abc?q=a%2Bb", "https://proxy.example/a%2Fb/v2/c%20rawl/abc?q=a%2Bb"},
+		{"escaped mount hex case already prefixed", "https://proxy.example/a%2Fb", "/a%2fb/v2/crawl/abc", "https://proxy.example/a%2fb/v2/crawl/abc"},
+		{"escaped mount sibling prefix", "https://proxy.example/a%2Fb", "/a%2Fb-other/v2/crawl/abc", "https://proxy.example/a%2Fb/a%2Fb-other/v2/crawl/abc"},
+		{"trailing slash escaped mount", "https://proxy.example/a%2Fb/", "https://internal:3002/v2/crawl/abc?skip=10", "https://proxy.example/a%2Fb/v2/crawl/abc?skip=10"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
