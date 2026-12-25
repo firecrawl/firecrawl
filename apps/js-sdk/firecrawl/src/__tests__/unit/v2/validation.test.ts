@@ -372,6 +372,25 @@ describe("v2 utils: validation", () => {
     ).toThrow(/network format cannot be combined with rawBase64/i);
   });
 
+  test.each([
+    "HTTPS://EXAMPLE.COM/*",
+    "HTTP://api.example.com/v1/*",
+    "HtTpS://cdn.example.com/*",
+  ])(
+    "ensureValidFormats: accepts case-insensitive network URL glob %s",
+    (url) => {
+      expect(() =>
+        ensureValidFormats([{ type: "network", urls: [url] }]),
+      ).not.toThrow();
+    },
+  );
+
+  test("ensureValidFormats: rejects non-http schemes regardless of case", () => {
+    expect(() =>
+      ensureValidFormats([{ type: "network", urls: ["FTP://example.com/*"] }]),
+    ).toThrow(/full URL glob/i);
+  });
+
   test("ensureValidParseFormats: rejects network format", () => {
     expect(() =>
       ensureValidParseFormats([{ type: "network", urls: ["https://api.example.com/*"] } as any]),
