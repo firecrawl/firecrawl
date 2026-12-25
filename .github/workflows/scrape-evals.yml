@@ -22,20 +22,19 @@ jobs:
       pull-requests: read
       id-token: write
     steps:
-      - name: Create evals App token
-        id: app_token
+      - name: Create membership check token
+        id: member_token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.SCRAPE_EVALS_APP_CLIENT_ID }}
           repositories: scrape-evals
-          permission-contents: write
           permission-members: read
 
       - name: Check org membership
         id: check-member
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
-          github-token: ${{ steps.app_token.outputs.token }}
+          github-token: ${{ steps.member_token.outputs.token }}
           script: |
             try {
               await github.rest.orgs.checkMembershipForUser({
@@ -47,6 +46,15 @@ jobs:
               if (error.status === 404) return false;
               throw error;
             }
+
+      - name: Create evals App token
+        id: app_token
+        if: steps.check-member.outputs.result == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.SCRAPE_EVALS_APP_CLIENT_ID }}
+          repositories: scrape-evals
+          permission-contents: write
 
       - name: Dispatch quality eval
         if: steps.check-member.outputs.result == 'true'
@@ -105,20 +113,19 @@ jobs:
       pull-requests: read
       id-token: write
     steps:
-      - name: Create evals App token
-        id: app_token
+      - name: Create membership check token
+        id: member_token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.SCRAPE_EVALS_APP_CLIENT_ID }}
           repositories: scrape-evals
-          permission-contents: write
           permission-members: read
 
       - name: Check org membership
         id: check-member
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
-          github-token: ${{ steps.app_token.outputs.token }}
+          github-token: ${{ steps.member_token.outputs.token }}
           script: |
             try {
               await github.rest.orgs.checkMembershipForUser({
@@ -130,6 +137,15 @@ jobs:
               if (error.status === 404) return false;
               throw error;
             }
+
+      - name: Create evals App token
+        id: app_token
+        if: steps.check-member.outputs.result == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.SCRAPE_EVALS_APP_CLIENT_ID }}
+          repositories: scrape-evals
+          permission-contents: write
 
       - name: Dispatch OCR eval
         if: steps.check-member.outputs.result == 'true'
