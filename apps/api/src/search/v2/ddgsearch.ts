@@ -100,11 +100,13 @@ interface SearchOptions {
   timeout?: number;
 }
 
-function cleanUrl(href: string): string {
+export function cleanUrl(href: string): string {
   if (href.includes("uddg=")) {
     const url = new URL(href, "https://duckduckgo.com");
+    // searchParams.get percent-decodes once. Decoding again throws on a
+    // literal "%" (for example "100%off") and corrupts escapes such as "%20".
     const uddg = url.searchParams.get("uddg");
-    return uddg ? decodeURIComponent(uddg) : href;
+    return uddg || href;
   }
   return href;
 }
