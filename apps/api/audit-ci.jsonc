@@ -1,4 +1,18 @@
 {
   "$schema": "https://github.com/IBM/audit-ci/raw/main/docs/schema.json",
   "low": true,
+  "allowlist": [
+    // GHSA-r9w7-75q6-r884: cron-parser <=5.10.0 unbounded cron field expansion
+    // (heap exhaustion DoS). Patched only in cron-parser 5.10.1+; there is no
+    // fixed 4.x release. Every bullmq 5.x (incl. latest 5.81.6) pins
+    // cron-parser 4.9.0, and an override to 5.x would break bullmq because
+    // 5.x removed the parseExpression() API that bullmq 5 calls. Only bullmq 6
+    // (major upgrade) uses cron-parser 5.10.x.
+    // Not reachable here: bullmq only calls cron-parser from Repeat /
+    // JobScheduler (repeatable jobs), and apps/api never uses `repeat` or
+    // upsertJobScheduler, so no user-controlled cron pattern reaches it.
+    // Path-scoped to bullmq>cron-parser only.
+    // Owner: API maintainers. Follow-up: upgrade to bullmq 6. Expires 2027-03-22.
+    "GHSA-r9w7-75q6-r884|bullmq>cron-parser"
+  ]
 }
