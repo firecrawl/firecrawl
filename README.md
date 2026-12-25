@@ -90,6 +90,7 @@ search_result = app.search("firecrawl", limit=5)
 <summary><b>Node.js / cURL / CLI</b></summary>
 
 **Node.js**
+
 ```javascript
 import { Firecrawl } from 'firecrawl';
 
