@@ -240,8 +240,21 @@ internal class FirecrawlHttpClient
 
                 if (response.IsSuccessStatusCode)
                 {
-                    return JsonSerializer.Deserialize<T>(bodyStr, JsonOptions)
-                        ?? throw new FirecrawlException("Failed to deserialize response");
+                    // Drop a leading UTF-8 BOM (U+FEFF) if ReadAsStringAsync left it in the body.
+                    bodyStr = bodyStr.TrimStart('\uFEFF');
+
+                    try
+                    {
+                        return JsonSerializer.Deserialize<T>(bodyStr, JsonOptions)
+                            ?? throw new FirecrawlException("Failed to deserialize response");
+                    }
+                    catch (JsonException ex)
+                    {
+                        var statusCode = (int)response.StatusCode;
+                        throw new FirecrawlException(
+                            $"Failed to deserialize HTTP {statusCode} response as JSON: {ex.Message}",
+                            statusCode);
+                    }
                 }
 
                 var code = (int)response.StatusCode;
