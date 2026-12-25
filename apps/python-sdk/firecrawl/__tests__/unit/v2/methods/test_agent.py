@@ -4,7 +4,7 @@ Unit tests for agent methods with mocked HTTP client.
 
 import pytest
 import time
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from pydantic import BaseModel, Field
 from typing import List, Optional
 
@@ -18,6 +18,43 @@ from firecrawl.v2.methods.agent import (
 )
 from firecrawl.v2.types import AgentListResponse, AgentResponse
 from firecrawl.v2.utils.error_handler import BadRequestError
+from firecrawl.v2.methods.aio import agent as async_agent
+
+
+@pytest.mark.parametrize("timeout,expected_sleeps", [(0, []), (2, [1.5])])
+def test_wait_agent_does_not_poll_after_timeout(timeout, expected_sleeps):
+    client = Mock()
+    client.get.return_value.json.side_effect = [
+        {"id": "job", "status": "processing"},
+        {"id": "job", "status": "completed"},
+    ]
+    with patch("firecrawl.v2.methods.agent.time") as clock:
+        clock.monotonic.side_effect = [0, 0.5, 2]
+        clock.time.side_effect = [1000, 1000.5, 942]  # Wall clock moves back during sleep
+        result = wait_agent(client, "job", poll_interval=10, timeout=timeout)
+
+    assert result.status == "processing"
+    assert client.get.call_count == 1
+    assert [call.args[0] for call in clock.sleep.call_args_list] == expected_sleeps
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout,expected_sleeps", [(0, []), (2, [1.5])])
+async def test_async_wait_agent_does_not_poll_after_timeout(timeout, expected_sleeps):
+    response = Mock(status_code=200)
+    response.json.side_effect = [
+        {"id": "job", "status": "processing"},
+        {"id": "job", "status": "completed"},
+    ]
+    client = Mock(get=AsyncMock(return_value=response))
+    with patch.object(async_agent, "asyncio") as aio:
+        aio.get_event_loop.return_value.time.side_effect = [0, 0.5, 2]
+        aio.sleep = AsyncMock()
+        result = await async_agent.wait_agent(client, "job", poll_interval=10, timeout=timeout)
+
+    assert result.status == "processing"
+    assert client.get.await_count == 1
+    assert [call.args[0] for call in aio.sleep.await_args_list] == expected_sleeps
 
 
 class TestAgentMethods:
@@ -327,8 +364,8 @@ class TestAgentMethods:
         
         self.mock_client.get.return_value = mock_response
         
-        # Mock time.time to simulate timeout
-        with patch('time.time', side_effect=[0, 0, 5]):  # Start at 0, timeout at 5
+        # Mock elapsed time to simulate timeout
+        with patch('time.monotonic', side_effect=[0, 0, 5]):  # Start at 0, timeout at 5
             result = wait_agent(
                 self.mock_client,
                 self.job_id,
