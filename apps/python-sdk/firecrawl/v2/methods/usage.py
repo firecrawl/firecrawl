@@ -10,10 +10,12 @@ def get_concurrency(client: HttpClient) -> ConcurrencyCheck:
     if not body.get("success"):
         raise FirecrawlError(body.get("error", "Unknown error"))
     data = body.get("data", body)
-    return ConcurrencyCheck(
-        concurrency=data.get("concurrency"),
-        max_concurrency=data.get("maxConcurrency", data.get("max_concurrency")),
-    )
+    response_data = {"concurrency": data.get("concurrency")}
+    if "maxConcurrency" in data:
+        response_data["max_concurrency"] = data["maxConcurrency"]
+    elif "max_concurrency" in data:
+        response_data["max_concurrency"] = data["max_concurrency"]
+    return ConcurrencyCheck(**response_data)
 
 
 def get_credit_usage(client: HttpClient) -> CreditUsage:
@@ -59,7 +61,7 @@ def get_queue_status(client: HttpClient) -> QueueStatusResponse:
         jobs_in_queue=data.get("jobsInQueue", 0),
         active_jobs_in_queue=data.get("activeJobsInQueue", 0),
         waiting_jobs_in_queue=data.get("waitingJobsInQueue", 0),
-        max_concurrency=data.get("maxConcurrency", 0),
+        max_concurrency=data.get("maxConcurrency", data.get("max_concurrency", 0)),
         most_recent_success=data.get("mostRecentSuccess", None),
     )
 
