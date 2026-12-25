@@ -1,4 +1,5 @@
 import { config } from "./config";
+import { shouldStartNuqPrefetchWorker } from "./harness-helpers";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -946,19 +947,19 @@ async function startServices(command?: Array<string>): Promise<Services> {
     ),
   );
 
-  const nuqPrefetchWorker =
-    config.NUQ_BACKEND === "fdb"
-      ? undefined
-      : execForward(
-          "nuq-prefetch-worker",
-          roleCommand("nuq-prefetch-worker", "nuq-prefetch-worker:production"),
-          {
-            NUQ_PREFETCH_WORKER_PORT: String(NUQ_PREFETCH_WORKER_PORT),
-            NUQ_REDUCE_NOISE: "true",
-            NUQ_POD_NAME: "nuq-prefetch-worker-0",
-            NUQ_PREFETCH_REPLICAS: String(1),
-          },
-        );
+  // setupNuqRabbitMQ() above sets NUQ_RABBITMQ_URL when it starts RabbitMQ.
+  const nuqPrefetchWorker = shouldStartNuqPrefetchWorker(config)
+    ? execForward(
+        "nuq-prefetch-worker",
+        roleCommand("nuq-prefetch-worker", "nuq-prefetch-worker:production"),
+        {
+          NUQ_PREFETCH_WORKER_PORT: String(NUQ_PREFETCH_WORKER_PORT),
+          NUQ_REDUCE_NOISE: "true",
+          NUQ_POD_NAME: "nuq-prefetch-worker-0",
+          NUQ_PREFETCH_REPLICAS: String(1),
+        },
+      )
+    : undefined;
 
   const nuqReconcilerWorker =
     config.NUQ_BACKEND === "fdb"
