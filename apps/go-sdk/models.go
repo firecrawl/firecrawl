@@ -12,6 +12,7 @@ type Document struct {
 	Metadata       map[string]interface{}   `json:"metadata,omitempty"`
 	Links          []string                 `json:"links,omitempty"`
 	Images         []string                 `json:"images,omitempty"`
+	ImageDetails   []DetailedImage          `json:"imageDetails,omitempty"`
 	Screenshot     string                   `json:"screenshot,omitempty"`
 	Audio          string                   `json:"audio,omitempty"`
 	Video          string                   `json:"video,omitempty"`
@@ -90,6 +91,16 @@ type ProductProfile struct {
 	URL         string           `json:"url"`
 	Description string           `json:"description,omitempty"`
 	Variants    []ProductVariant `json:"variants,omitempty"`
+}
+
+// DetailedImage is metadata returned by the detailed images scrape format.
+type DetailedImage struct {
+	URL            string  `json:"url"`
+	Alt            *string `json:"alt"` // nil when the image has no alt attribute; an empty string is distinct
+	Width          *int    `json:"width,omitempty"`
+	Height         *int    `json:"height,omitempty"`
+	Classification string  `json:"classification,omitempty"`
+	FileURL        string  `json:"fileUrl,omitempty"`
 }
 
 // ProductImage is a single product image.
