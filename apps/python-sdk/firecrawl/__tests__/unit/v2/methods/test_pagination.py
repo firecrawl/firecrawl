@@ -1058,5 +1058,148 @@ class TestPaginationInvalidLaterPage:
         assert client.get.call_count == 2
 
 
+class TestPaginationPreservesCursorOnError:
+    """Auto-pagination must preserve the unread next cursor when a subsequent page fails."""
+
+    job_id = "cursor-error-123"
+    doc1 = {"url": "https://example.com/1", "markdown": "# Page 1", "metadata": {"title": "1"}}
+    doc2 = {"url": "https://example.com/2", "markdown": "# Page 2", "metadata": {"title": "2"}}
+    doc3 = {"url": "https://example.com/3", "markdown": "# Page 3", "metadata": {"title": "3"}}
+
+    def _ok_page(self, data, next_url, *, total=3, async_client=False):
+        response = Mock()
+        if async_client:
+            response.status_code = 200
+        else:
+            response.ok = True
+            response.status_code = 200
+        response.json.return_value = {
+            "success": True,
+            "status": "completed",
+            "completed": total,
+            "total": total,
+            "creditsUsed": total,
+            "expiresAt": "2024-01-01T00:00:00Z",
+            "next": next_url,
+            "data": data,
+        }
+        return response
+
+    def _http_error(self, status_code=503, *, async_client=False):
+        response = Mock()
+        response.status_code = status_code
+        if not async_client:
+            response.ok = False
+        return response
+
+    def _api_error(self, message="Temporary backend failure", *, async_client=False):
+        response = Mock()
+        if async_client:
+            response.status_code = 200
+        else:
+            response.ok = True
+            response.status_code = 200
+        response.json.return_value = {"success": False, "error": message}
+        return response
+
+    @pytest.mark.parametrize(
+        "kind,get_status,get_page",
+        [
+            ("batch/scrape", get_batch_scrape_status, get_batch_scrape_status_page),
+            ("crawl", get_crawl_status, get_crawl_status_page),
+        ],
+    )
+    def test_http_error_on_second_page_preserves_cursor_and_allows_resume(self, kind, get_status, get_page):
+        page2_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=2"
+        client = Mock()
+        client.get.side_effect = [
+            self._ok_page([self.doc1, self.doc2], page2_url),
+            self._http_error(503),
+            self._ok_page([self.doc3], None),
+        ]
+
+        result = get_status(client, self.job_id)
+
+        assert result.status == "completed"
+        assert len(result.data) == 2
+        assert result.total == 3
+        assert result.next == page2_url
+
+        resumed = get_page(client, result.next)
+        assert len(resumed.data) == 1
+        assert resumed.data[0].markdown == "# Page 3"
+        assert resumed.next is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "kind,get_status,get_page",
+        [
+            ("batch/scrape", get_batch_scrape_status_async, get_batch_scrape_status_page_async),
+            ("crawl", get_crawl_status_async, get_crawl_status_page_async),
+        ],
+    )
+    async def test_http_error_on_second_page_preserves_cursor_async(self, kind, get_status, get_page):
+        page2_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=2"
+        client = AsyncMock()
+        client.get.side_effect = [
+            self._ok_page([self.doc1, self.doc2], page2_url, async_client=True),
+            self._http_error(503, async_client=True),
+            self._ok_page([self.doc3], None, async_client=True),
+        ]
+
+        result = await get_status(client, self.job_id)
+
+        assert result.status == "completed"
+        assert len(result.data) == 2
+        assert result.total == 3
+        assert result.next == page2_url
+
+        resumed = await get_page(client, result.next)
+        assert len(resumed.data) == 1
+        assert resumed.data[0].markdown == "# Page 3"
+        assert resumed.next is None
+
+    @pytest.mark.parametrize(
+        "kind,get_status",
+        [("batch/scrape", get_batch_scrape_status), ("crawl", get_crawl_status)],
+    )
+    def test_api_error_on_later_page_preserves_failing_cursor(self, kind, get_status):
+        page2_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=1"
+        page3_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=2"
+        client = Mock()
+        client.get.side_effect = [
+            self._ok_page([self.doc1], page2_url),
+            self._ok_page([self.doc2], page3_url),
+            self._api_error("Page temporarily unavailable"),
+        ]
+
+        result = get_status(client, self.job_id)
+
+        assert result.status == "completed"
+        assert len(result.data) == 2
+        assert result.next == page3_url
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "kind,get_status",
+        [("batch/scrape", get_batch_scrape_status_async), ("crawl", get_crawl_status_async)],
+    )
+    async def test_api_error_on_later_page_preserves_failing_cursor_async(self, kind, get_status):
+        page2_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=1"
+        page3_url = f"https://api.firecrawl.dev/v2/{kind}/{self.job_id}?skip=2"
+        client = AsyncMock()
+        client.get.side_effect = [
+            self._ok_page([self.doc1], page2_url, async_client=True),
+            self._ok_page([self.doc2], page3_url, async_client=True),
+            self._api_error("Page temporarily unavailable", async_client=True),
+        ]
+
+        result = await get_status(client, self.job_id)
+
+        assert result.status == "completed"
+        assert len(result.data) == 2
+        assert result.next == page3_url
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
