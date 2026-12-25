@@ -18,3 +18,10 @@ class TestAsyncMapRequestPreparation:
         assert payload["timeout"] == 15000
         assert payload["integration"] == "_unit-test"
 
+    def test_empty_integration_is_omitted(self):
+        for integration in ("", "   "):
+            payload = _prepare_map_request(
+                "https://example.com", MapOptions(integration=integration)
+            )
+            assert "integration" not in payload
+
