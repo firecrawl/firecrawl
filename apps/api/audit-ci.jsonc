@@ -1,4 +1,16 @@
 {
   "$schema": "https://github.com/IBM/audit-ci/raw/main/docs/schema.json",
   "low": true,
+  "allowlist": [
+    // GHSA-wp8c-jm64-5g84: cheerio 1.2.0 (latest) requires parse5 7.x; no 7.x
+    // patch exists. jsdom 8.x is overridden to 8.1.1. Waiting on upstream
+    // cheerio. Owner: team-engineering-reviewers. Expires 2027-01-22.
+    "GHSA-wp8c-jm64-5g84|cheerio>parse5",
+    "GHSA-wp8c-jm64-5g84|cheerio>parse5-htmlparser2-tree-adapter>parse5",
+    "GHSA-wp8c-jm64-5g84|cheerio>parse5-parser-stream>parse5",
+    // GHSA-r9w7-75q6-r884: bullmq 5.x (latest 5.81.6) depends on cron-parser
+    // 4.9.0; no 4.x patch. Fix is cron-parser >=5.10.1 (major) via bullmq 6.x.
+    // Owner: team-engineering-reviewers. Expires 2027-01-22.
+    "GHSA-r9w7-75q6-r884|bullmq>cron-parser"
+  ]
 }

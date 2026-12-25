@@ -45,3 +45,9 @@ overrides:
   # GHSA-4X64-245J-54H4 / GHSA-2XP8-P559-R942 / GHSA-9J36-46C5-8QFF: css-what
   # vulnerable >=3.0.0 <8.1.0; fixed in 8.1.0. Exact pin; cannot resolve to 9.x.
   "css-what@>=3.0.0 <8.1.0": "8.1.0"
+  # GHSA-wp8c-jm64-5g84: parse5 >=7.0.0 <8.1.1 is affected; fixed in 8.1.1
+  # (no 7.x fix exists). Pin same-major parents that now require parse5 8.x,
+  # plus the 8.x parse5 line. Exact pins cannot resolve to the next major.
+  "hast-util-raw@>=9.0.0 <9.2.2": "9.2.2"
+  "hast-util-from-html@>=2.0.0 <2.1.0": "2.1.0"
+  "parse5@>=8.0.0 <8.1.1": "8.1.1"
