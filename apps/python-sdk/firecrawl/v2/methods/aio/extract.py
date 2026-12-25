@@ -1,5 +1,6 @@
 from typing import Any, Dict, List, Optional
 import asyncio
+import time
 import warnings
 
 from ...types import ExtractResponse, ScrapeOptions, ThreatProtectionOptions
@@ -117,14 +118,18 @@ async def wait_extract(
     poll_interval: int = 2,
     timeout: Optional[int] = None,
 ) -> ExtractResponse:
-    start_ts = asyncio.get_event_loop().time()
+    deadline = time.monotonic() + timeout if timeout is not None else None
+    interval = max(1, poll_interval)
     while True:
         status = await get_extract_status(client, job_id)
         if status.status in ("completed", "failed", "cancelled"):
             return status
-        if timeout is not None and (asyncio.get_event_loop().time() - start_ts) > timeout:
+        delay = interval if deadline is None else min(interval, deadline - time.monotonic())
+        if delay <= 0:
             return status
-        await asyncio.sleep(max(1, poll_interval))
+        await asyncio.sleep(delay)
+        if deadline is not None and time.monotonic() >= deadline:
+            return status
 
 
 async def extract(
