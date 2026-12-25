@@ -40,6 +40,7 @@ import type { SearchRequest } from "../service/request";
 import type { RequestContext } from "../service/request-context";
 import { installedService } from "../service/service";
 import { applySearchPlanHook } from "./plan-hook";
+import { resolveSearchResultRedirects } from "./redirects";
 
 interface SearchOptions {
   query: string;
@@ -295,7 +296,7 @@ export async function executeSearch(
           ctx: context.ctx,
         });
 
-  const searchResponse: SearchV2Response =
+  let searchResponse: SearchV2Response =
     webSearchPromise === null ? {} : await webSearchPromise;
 
   if (Array.isArray(searchState.routedResults)) {
@@ -306,6 +307,11 @@ export async function executeSearch(
         : [...routedWeb]
     ).map((result, index) => ({ ...result, position: index + 1 }));
   }
+
+  searchResponse = await resolveSearchResultRedirects(searchResponse, {
+    timeoutMs: options.timeout,
+    logger,
+  });
 
   const keepOperatorMatches = <
     T extends { url?: string; title?: string; position?: number },

@@ -10,6 +10,7 @@ import type { RequestContext } from "../../service/request-context";
 import { service } from "../../service";
 import type { SearchQuery } from "../../service";
 import { searchWithProvider } from "../../lib/search-metrics";
+import { resolveSearchResultRedirects } from "../redirects";
 
 export async function search({
   query,
@@ -120,7 +121,10 @@ export async function search({
     for (const provider of providers) {
       const result = await searchWithProvider(provider, searchQuery);
       if (result !== null) {
-        return result;
+        return await resolveSearchResultRedirects(result, {
+          timeoutMs: timeout,
+          logger,
+        });
       }
     }
 

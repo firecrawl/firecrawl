@@ -2,7 +2,16 @@ const mocks = vi.hoisted(() => ({
   searxngSearch: vi.fn(),
   ddgSearch: vi.fn(),
   baseLoggerWarn: vi.fn(),
+  fetch: vi.fn(),
 }));
+
+vi.mock("undici", async importOriginal => {
+  const actual = await importOriginal();
+  if (typeof actual === "object" && actual !== null) {
+    return { ...actual, fetch: mocks.fetch };
+  }
+  return { fetch: mocks.fetch };
+});
 
 vi.mock("../../lib/logger", () => ({
   logger: {
@@ -56,6 +65,7 @@ function installSearchService(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.fetch.mockReset();
   config.SEARXNG_ENDPOINT = undefined;
   mocks.ddgSearch.mockResolvedValue({});
   installSearchService();
@@ -476,6 +486,61 @@ describe("service.searchProviders dispatch in v2 search", () => {
       expect(plain.search).toHaveBeenCalledTimes(1);
       expect(mocks.ddgSearch).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("resolves Google redirect wrappers for direct search callers", async () => {
+    const wrapper =
+      "https://www.google.com/goto?url=CAESopaque&gsessionid=session-1";
+    const providerSearch = vi.fn(async () => ({
+      web: [
+        result(
+          "https://www.google.com/url?q=https%3A%2F%2Fexample.com%2Fstatic",
+        ),
+        result(wrapper),
+      ],
+      news: [
+        {
+          url: "https://www.google.com/url?q=https%3A%2F%2Fexample.com%2Fnews",
+          title: "News",
+          snippet: "",
+        },
+      ],
+    }));
+    installSearchService([
+      {
+        name: "custom",
+        searchProviders: [
+          {
+            name: "searxng",
+            priority: 100,
+            enabled: () => true,
+            search: providerSearch,
+          },
+        ],
+      },
+    ]);
+    mocks.fetch.mockResolvedValueOnce({
+      status: 302,
+      headers: new Headers({ location: "https://example.com/resolved" }),
+      body: null,
+    });
+
+    const res = await search({
+      query: "story",
+      logger,
+      timeout: 2000,
+    });
+
+    expect(res.web?.map(r => r.url)).toEqual([
+      "https://example.com/static",
+      "https://example.com/resolved",
+    ]);
+    expect(res.news?.map(r => r.url)).toEqual(["https://example.com/news"]);
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      wrapper,
+      expect.objectContaining({ method: "GET", redirect: "manual" }),
+    );
   });
 
   it("catches provider errors, logs them, and returns an empty response", async () => {
