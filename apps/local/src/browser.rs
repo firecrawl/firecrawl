@@ -13,8 +13,10 @@ use std::{
 use chromiumoxide::{
   browser::{Browser, BrowserConfig},
   cdp::browser_protocol::network::{
-    EventLoadingFailed, EventLoadingFinished, EventRequestWillBeSent, ResourceType,
+    EventLoadingFailed, EventLoadingFinished, EventRequestWillBeSent, EventResponseReceived,
+    ResourceType,
   },
+  error::CdpError,
   page::ScreenshotParams,
 };
 use futures::StreamExt;
@@ -22,6 +24,9 @@ use tokio::sync::{Mutex, Semaphore};
 use url::Url;
 
 use crate::guard::{self, NetworkPolicy};
+
+/// What a render keeps of its time to read a page that was read without its `load`.
+const READ_MARGIN: Duration = Duration::from_secs(2);
 
 /// Counts fetch and XHR calls still in flight, so "the page has settled" can
 /// mean "nothing is still loading", not just "the text stopped changing".
@@ -101,6 +106,8 @@ struct NetWatch {
   /// The address of the latest document request, which after a redirect is
   /// not the address the page was asked for.
   last_document: Arc<StdMutex<Option<String>>>,
+  /// The HTTP status of the main frame's latest document response.
+  document_status: Arc<StdMutex<Option<u16>>>,
   tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -109,7 +116,24 @@ impl NetWatch {
     let in_flight = Arc::new(StdMutex::new(std::collections::HashMap::new()));
     let last_event = Arc::new(StdMutex::new(Instant::now()));
     let last_document = Arc::new(StdMutex::new(None));
+    let document_status = Arc::new(StdMutex::new(None));
     let mut tasks = Vec::new();
+    // Before the page navigates: the main frame keeps its id when it does.
+    let main_frame = page.mainframe().await.ok().flatten();
+    if let Ok(mut events) = page.event_listener::<EventResponseReceived>().await {
+      let status = document_status.clone();
+      tasks.push(tokio::spawn(async move {
+        while let Some(e) = events.next().await {
+          // Never an iframe's: its status would stand for the page's.
+          let main = main_frame.is_some() && e.frame_id == main_frame;
+          if e.r#type == ResourceType::Document && main {
+            if let Ok(mut s) = status.lock() {
+              *s = u16::try_from(e.response.status).ok();
+            }
+          }
+        }
+      }));
+    }
     if let Ok(mut events) = page.event_listener::<EventRequestWillBeSent>().await {
       let (set, last) = (in_flight.clone(), last_event.clone());
       let document = last_document.clone();
@@ -162,12 +186,17 @@ impl NetWatch {
       in_flight,
       last_event,
       last_document,
+      document_status,
       tasks,
     }
   }
 
   fn last_document(&self) -> Option<String> {
     self.last_document.lock().ok().and_then(|d| d.clone())
+  }
+
+  fn document_status(&self) -> Option<u16> {
+    self.document_status.lock().ok().and_then(|s| *s)
   }
 
   /// True when the network has gone quiet: nothing started or finished for
@@ -355,7 +384,11 @@ impl BrowserPool {
         .map_err(|e| format!("could not open a tab: {e}"))?
     };
 
-    let result = tokio::time::timeout(timeout, self.drive(&page, url, wait_for, screenshot)).await;
+    let result = tokio::time::timeout(
+      timeout,
+      self.drive(&page, url, wait_for, timeout, screenshot),
+    )
+    .await;
     let _ = page.close().await;
     match result {
       Ok(r) => r,
@@ -368,6 +401,7 @@ impl BrowserPool {
     page: &chromiumoxide::Page,
     url: &Url,
     wait_for: Duration,
+    timeout: Duration,
     screenshot: bool,
   ) -> Result<Rendered, String> {
     page
@@ -377,7 +411,7 @@ impl BrowserPool {
     let _ = page.evaluate_on_new_document(NETWORK_TRACKER).await;
     let watch = NetWatch::start(page).await;
     let result = self
-      .drive_watched(page, url, wait_for, screenshot, &watch)
+      .drive_watched(page, url, wait_for, timeout, screenshot, &watch)
       .await;
     watch.stop();
     result
@@ -388,32 +422,30 @@ impl BrowserPool {
     page: &chromiumoxide::Page,
     url: &Url,
     wait_for: Duration,
+    timeout: Duration,
     screenshot: bool,
     watch: &NetWatch,
   ) -> Result<Rendered, String> {
-    if let Err(e) = page.goto(url.as_str()).await {
-      // The guard may have refused this address or one it redirected to.
-      let mut reason = crate::netguard::refusal_reason(url, self.policy).await;
-      if reason.is_none() {
-        if let Some(redirected) = watch.last_document().and_then(|u| Url::parse(&u).ok()) {
-          reason = crate::netguard::refusal_reason(&redirected, self.policy).await;
-        }
-      }
-      return Err(reason.unwrap_or_else(|| format!("navigation failed: {e}")));
-    }
-    let response = page.wait_for_navigation_response().await.ok().flatten();
-
+    let started = Instant::now();
     // Which address each connection reaches is enforced by the guard proxy
     // Chrome runs behind, for this response and everything else the page
     // loads, so there is nothing further to check here.
-    let status = response
-      .as_ref()
-      .and_then(|r| r.response.as_ref())
-      .map(|resp| resp.status as u16);
+    let navigated = self.navigate(page, url, timeout, watch).await?;
+    let status = navigated.status;
+    // A page read without its `load` settles in what's left of the render's
+    // time, so what arrived is read before the render runs out.
+    let budget = if navigated.loaded {
+      Duration::from_secs(10)
+    } else {
+      timeout
+        .saturating_sub(started.elapsed())
+        .saturating_sub(READ_MARGIN)
+        .min(Duration::from_secs(10))
+    };
 
     let trace = std::env::var_os("FIRECRAWL_LOCAL_TRACE").is_some();
     let t0 = Instant::now();
-    settle(page, watch, Duration::from_secs(10), true).await;
+    settle(page, watch, budget, true).await;
     if trace {
       eprintln!("[render] first settle {:?}", t0.elapsed());
       if let Ok(open) = watch.in_flight.lock() {
@@ -486,6 +518,61 @@ impl BrowserPool {
     })
   }
 
+  /// Navigate to `url` and wait for the page to load, as `goto` does: until it
+  /// and every frame in it fired `load`.
+  ///
+  /// One embed, ad or thumbnail that never finishes holds `load` back, and
+  /// `goto` gives up after its own fixed 30 seconds, whatever the render's
+  /// `timeout`. A page still loading three quarters into `timeout`, or when
+  /// `goto` gives up, is read anyway once its document is parsed, instead of
+  /// failing for what never arrived. A page that loads in time is read as
+  /// before.
+  async fn navigate(
+    &self,
+    page: &chromiumoxide::Page,
+    url: &Url,
+    timeout: Duration,
+    watch: &NetWatch,
+  ) -> Result<Navigated, String> {
+    // Three quarters of the render's time, without overflowing.
+    let load_by = timeout - timeout / 4;
+    // A page read without its `load` is parsed in time to be read.
+    let parsed_by = Instant::now() + timeout.saturating_sub(READ_MARGIN);
+    match tokio::time::timeout(load_by, page.goto(url.as_str())).await {
+      Ok(Ok(_)) => {
+        let response = page.wait_for_navigation_response().await.ok().flatten();
+        let status = response
+          .as_ref()
+          .and_then(|r| r.response.as_ref())
+          .map(|resp| resp.status as u16);
+        Ok(Navigated {
+          status,
+          loaded: true,
+        })
+      }
+      // Still loading, by the render's clock or by `goto`'s.
+      Err(_) | Ok(Err(CdpError::Timeout)) => {
+        if !wait_until_parsed(page, parsed_by).await {
+          return Err("the page did not finish loading in time".to_string());
+        }
+        Ok(Navigated {
+          status: watch.document_status(),
+          loaded: false,
+        })
+      }
+      Ok(Err(e)) => {
+        // The guard may have refused this address or one it redirected to.
+        let mut reason = crate::netguard::refusal_reason(url, self.policy).await;
+        if reason.is_none() {
+          if let Some(redirected) = watch.last_document().and_then(|u| Url::parse(&u).ok()) {
+            reason = crate::netguard::refusal_reason(&redirected, self.policy).await;
+          }
+        }
+        Err(reason.unwrap_or_else(|| format!("navigation failed: {e}")))
+      }
+    }
+  }
+
   /// Stop Chrome and delete its throwaway profile.
   pub async fn shutdown(&self) {
     if let Some(mut launched) = self.launched.lock().await.take() {
@@ -494,6 +581,36 @@ impl BrowserPool {
       launched.handler.abort();
       let _ = std::fs::remove_dir_all(&launched.profile);
     }
+  }
+}
+
+/// How a navigation ended: with the document's HTTP status, if it came, and
+/// whether the page fired `load`.
+struct Navigated {
+  status: Option<u16>,
+  loaded: bool,
+}
+
+/// Wait until the page's own document is parsed, no longer the blank tab it
+/// opened as and past `loading`, by `deadline`. False if it isn't by then. It
+/// looks at least once, as a document is usually parsed long before.
+async fn wait_until_parsed(page: &chromiumoxide::Page, deadline: Instant) -> bool {
+  let probe = "(() => document.readyState + ' ' + location.href)()";
+  loop {
+    let left = deadline.saturating_duration_since(Instant::now());
+    let ask = left.clamp(Duration::from_millis(500), Duration::from_secs(2));
+    if let Ok(Ok(v)) = tokio::time::timeout(ask, page.evaluate(probe)).await {
+      let state = v.into_value::<String>().unwrap_or_default();
+      if let Some((ready, href)) = state.split_once(' ') {
+        if ready != "loading" && !href.starts_with("about:blank") {
+          return true;
+        }
+      }
+    }
+    if Instant::now() >= deadline {
+      return false;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
   }
 }
 
@@ -778,6 +895,102 @@ fn chrome_start_error(chrome: &std::path::Path, detail: &str) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Pages on loopback: `/` with its text and an iframe at `/never`, whose
+  /// server never answers, so `/` never fires `load`; and `/plain`, which
+  /// loads at once.
+  async fn pages() -> Url {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+      .await
+      .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener.accept().await {
+        tokio::spawn(async move {
+          let mut buf = vec![0u8; 8192];
+          let n = stream.read(&mut buf).await.unwrap_or(0);
+          let request = String::from_utf8_lossy(&buf[..n]);
+          let target = request.split_whitespace().nth(1).unwrap_or("");
+          let embed = if target.ends_with("/never") {
+            // Never answers, and holds the connection open.
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            return;
+          } else if target.ends_with("/plain") {
+            ""
+          } else {
+            "<iframe src=\"/never\"></iframe>"
+          };
+          let body = format!(
+            "<!doctype html><html><head><title>Notices</title></head><body><main>\
+             <h1>Notices</h1><p>The results of the end-semester examination are out.</p>\
+             {embed}</main></body></html>"
+          );
+          let response = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\
+             connection: close\r\n\r\n{body}",
+            body.len()
+          );
+          let _ = stream.write_all(response.as_bytes()).await;
+        });
+      }
+    });
+    Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
+  }
+
+  /// `url` rendered by a pool of its own within `timeout`, with how long it
+  /// took; `None` where Chrome can't run, which says why.
+  async fn render(url: &Url, timeout: Duration) -> Option<(Result<Rendered, String>, Duration)> {
+    let Some(pool) = BrowserPool::new(NetworkPolicy::AllowPrivate, "test", 1) else {
+      eprintln!("skipped: no Chrome on this machine");
+      return None;
+    };
+    // Chrome starts first, so `took` is the render's alone, as its timeout is.
+    let launched = pool.ensure_launched().await;
+    let started = Instant::now();
+    let rendered = match launched {
+      Ok(()) => pool.render(url, Duration::ZERO, timeout, false).await,
+      Err(e) => Err(e),
+    };
+    let took = started.elapsed();
+    pool.shutdown().await;
+    match rendered {
+      Err(e) if e.contains("sandbox") => {
+        eprintln!("skipped: {e}");
+        None
+      }
+      rendered => Some((rendered, took)),
+    }
+  }
+
+  #[tokio::test]
+  async fn a_page_whose_load_never_fires_is_read_once_its_document_is_parsed() {
+    let timeout = Duration::from_secs(8);
+    let Some((rendered, took)) = render(&pages().await, timeout).await else {
+      return;
+    };
+    let rendered = rendered.expect("the page is read without its iframe");
+    assert!(
+      rendered.html.contains("examination are out"),
+      "{}",
+      rendered.html
+    );
+    assert_eq!(rendered.status, Some(200));
+    assert!(took < timeout, "{took:?}");
+  }
+
+  #[tokio::test]
+  async fn a_page_that_loads_is_read_as_before() {
+    let url = pages().await.join("/plain").unwrap();
+    let Some((rendered, took)) = render(&url, Duration::from_secs(8)).await else {
+      return;
+    };
+    let rendered = rendered.expect("the page is read");
+    assert!(rendered.html.contains("examination are out"));
+    assert_eq!(rendered.status, Some(200));
+    // It loads at once: the render doesn't wait out its share for `load`.
+    assert!(took < Duration::from_secs(6), "{took:?}");
+  }
 
   #[test]
   fn a_sandbox_failure_is_explained() {
