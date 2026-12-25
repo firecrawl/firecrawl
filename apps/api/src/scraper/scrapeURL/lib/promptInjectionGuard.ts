@@ -8,13 +8,17 @@ import { service } from "../../../service";
 import { extractionProvider } from "../../../service/llm-providers";
 import type { CostTracking } from "../../../lib/cost-tracking";
 import { CostLimitExceededError } from "../../../lib/cost-tracking";
-import { calculateCost } from "../transformers/llmExtract";
+import {
+  calculateCost,
+  OPENAI_MODEL,
+  openaiProviderOptions,
+} from "../transformers/llmExtract";
 import { PromptInjectionDetectedError } from "../error";
 import type { TeamFlags } from "../../../controllers/v2/types";
 import type { RequestContext } from "../../../service/request-context";
 import { aiTelemetry } from "../../../lib/ai-telemetry";
 
-const GUARD_MODEL = "gpt-4o-mini";
+const GUARD_MODEL = OPENAI_MODEL;
 const GUARD_MAX_CHUNK_CHARS = 32_000;
 const GUARD_CHUNK_OVERLAP_CHARS = 2000;
 const GUARD_CONCURRENCY_LIMIT = 5;
@@ -127,11 +131,10 @@ async function classifyChunk(
       schema: injectionGuardSchema,
       system: buildGuardSystemPrompt(tagName),
       prompt: `<${tagName}>\n${content}\n</${tagName}>\n\nClassify the content between the ${tagName} tags above per your instructions.`,
-      temperature: 0,
+      // The classifier needs some reasoning; sampling settings apply only without it.
+      temperature: modelId === OPENAI_MODEL ? undefined : 0,
       providerOptions: {
-        openai: {
-          strictJsonSchema: true,
-        },
+        openai: openaiProviderOptions(modelId, zeroDataRetention, "low"),
       },
       telemetry: aiTelemetry({
         isEnabled: !zeroDataRetention,
