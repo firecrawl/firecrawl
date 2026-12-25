@@ -186,9 +186,15 @@ class FirecrawlHttpClient {
     }
 
     /**
-     * Resolves url against apiUrl and rewrites it onto apiUrl's scheme, host and port so
-     * credentials never leave the configured API origin. Path and query are kept; the
-     * fragment is dropped.
+     * Resolves url against apiUrl and rewrites it onto apiUrl's scheme, host, port, and
+     * mount-path prefix so credentials never leave the configured API origin. Query is
+     * kept; the fragment is dropped.
+     *
+     * <p>When apiUrl is mounted below a path (for example {@code /firecrawl} or
+     * {@code /proxy/firecrawl}), that prefix is applied to the resolved path unless the
+     * path already starts with it at a segment boundary. A trailing slash on the prefix
+     * is ignored, {@code /firecrawl-other} is not treated as {@code /firecrawl}, and a
+     * path-relative url such as {@code next?skip=10} is not prefixed twice.
      *
      * @throws IllegalArgumentException if apiUrl is not an absolute http(s) URL
      * @throws FirecrawlException if url cannot be resolved against apiUrl
@@ -199,14 +205,58 @@ class FirecrawlHttpClient {
         if (resolved == null) {
             throw new FirecrawlException("Invalid next page URL: " + url);
         }
-        return resolved.newBuilder()
+        HttpUrl.Builder builder = resolved.newBuilder()
                 .scheme(base.scheme())
                 .encodedUsername(base.encodedUsername())
                 .encodedPassword(base.encodedPassword())
                 .host(base.host())
                 .port(base.port())
-                .fragment(null)
-                .build();
+                .fragment(null);
+        String prefixedPath = applyMountPrefix(base.encodedPath(), resolved.encodedPath());
+        if (!prefixedPath.equals(resolved.encodedPath())) {
+            builder.encodedPath(prefixedPath);
+        }
+        return builder.build();
+    }
+
+    /**
+     * Mount path of an API base URL, without a trailing slash. {@code /} and an empty
+     * path have no mount prefix.
+     */
+    private static String mountPrefix(String basePath) {
+        if (basePath.isEmpty() || "/".equals(basePath)) {
+            return "";
+        }
+        String prefix = basePath;
+        while (prefix.endsWith("/") && prefix.length() > 1) {
+            prefix = prefix.substring(0, prefix.length() - 1);
+        }
+        return "/".equals(prefix) ? "" : prefix;
+    }
+
+    /**
+     * True when {@code path} is exactly {@code prefix} or continues it at a new segment
+     * ({@code prefix + "/"}). A longer first segment such as {@code /firecrawl-other}
+     * does not match the prefix {@code /firecrawl}.
+     */
+    private static boolean pathHasMountPrefix(String path, String prefix) {
+        return path.equals(prefix) || path.startsWith(prefix + "/");
+    }
+
+    /**
+     * Prepends {@code basePath}'s mount prefix to {@code resolvedPath} when the resolved
+     * path does not already contain it. Path-relative resolution that already landed
+     * under the prefix is left unchanged.
+     */
+    private static String applyMountPrefix(String basePath, String resolvedPath) {
+        String prefix = mountPrefix(basePath);
+        if (prefix.isEmpty() || pathHasMountPrefix(resolvedPath, prefix)) {
+            return resolvedPath;
+        }
+        if (resolvedPath.startsWith("/")) {
+            return prefix + resolvedPath;
+        }
+        return prefix + "/" + resolvedPath;
     }
 
     /**
