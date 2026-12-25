@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/firecrawl/firecrawl/apps/go-sdk/option"
@@ -315,5 +316,120 @@ func TestGetParseFormatsRejectsMissingFormats(t *testing.T) {
 	var fcErr *FirecrawlError
 	if !errors.As(err, &fcErr) {
 		t.Fatalf("err = %T %v, want *FirecrawlError", err, err)
+	}
+}
+
+func TestParseProtectsMultipartBoundaryFromClientHeaders(t *testing.T) {
+	for _, tc := range []struct {
+		name, header, value string
+		retry               bool
+	}{
+		{name: "no override"},
+		{name: "JSON override", header: "Content-Type", value: "application/json"},
+		{name: "stale boundary", header: "content-type", value: "multipart/form-data; boundary=old"},
+		{name: "empty override", header: "CONTENT-TYPE", value: ""},
+		{name: "retry with JSON override", header: "Content-Type", value: "application/json", retry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempt := attempts.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				reject := func(message string) {
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": message})
+				}
+				if r.Method != http.MethodPost || r.URL.Path != "/v2/parse" {
+					reject("unexpected request")
+					return
+				}
+				if r.Header.Get("X-Trace-ID") != "trace-1" || r.Header.Get("Authorization") != "Bearer custom-key" {
+					reject("lost unrelated client headers")
+					return
+				}
+
+				// Use the actual wire Content-Type and boundary to parse the body.
+				reader, err := r.MultipartReader()
+				if err != nil {
+					reject(err.Error())
+					return
+				}
+				form, err := reader.ReadForm(1024)
+				if err != nil {
+					reject(err.Error())
+					return
+				}
+				defer form.RemoveAll()
+				if len(form.Value["options"]) != 1 || len(form.File["file"]) != 1 {
+					reject("missing multipart options or file")
+					return
+				}
+				var options map[string]any
+				if err := json.Unmarshal([]byte(form.Value["options"][0]), &options); err != nil {
+					reject("invalid options")
+					return
+				}
+				formats, ok := options["formats"].([]any)
+				if !ok || len(formats) != 1 || formats[0] != "markdown" {
+					reject("lost parse formats")
+					return
+				}
+				header := form.File["file"][0]
+				if header.Filename != "page.html" || header.Header.Get("Content-Type") != "text/html" {
+					reject("lost file metadata")
+					return
+				}
+				file, err := header.Open()
+				if err != nil {
+					reject(err.Error())
+					return
+				}
+				defer file.Close()
+				content, err := io.ReadAll(file)
+				if err != nil || string(content) != "<p>hello</p>" {
+					reject("invalid file bytes")
+					return
+				}
+
+				if tc.retry && attempt == 1 {
+					w.WriteHeader(http.StatusBadGateway)
+					_, _ = w.Write([]byte(`{"success":false,"error":"retry"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"success":true,"data":{"markdown":"hello"}}`))
+			}))
+			defer server.Close()
+
+			retries := 0
+			if tc.retry {
+				retries = 1
+			}
+			opts := []option.RequestOption{
+				option.WithAPIKey("fc-test"),
+				option.WithAPIURL(server.URL),
+				option.WithMaxRetries(retries),
+				option.WithBackoffFactor(0),
+				option.WithHeader("X-Trace-ID", "trace-1"),
+				option.WithHeader("Authorization", "Bearer custom-key"),
+			}
+			if tc.header != "" {
+				opts = append(opts, option.WithHeader(tc.header, tc.value))
+			}
+			client, err := NewClient(opts...)
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			file := &ParseFile{Filename: "page.html", Content: []byte("<p>hello</p>"), ContentType: "text/html"}
+			doc, err := client.Parse(context.Background(), file, &ParseOptions{Formats: []string{"markdown"}})
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if doc.Markdown != "hello" {
+				t.Errorf("markdown = %q, want hello", doc.Markdown)
+			}
+			if got, want := attempts.Load(), int32(retries+1); got != want {
+				t.Errorf("attempts = %d, want %d", got, want)
+			}
+		})
 	}
 }
