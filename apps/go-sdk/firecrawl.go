@@ -1228,6 +1228,8 @@ func (c *Client) paginateCrawl(ctx context.Context, job *CrawlJob) (*CrawlJob, e
 		job.Data = append(job.Data, nextPage.Data...)
 		current = &nextPage
 	}
+	// All pages are aggregated; clear the cursor so callers do not re-fetch them.
+	job.Next = ""
 	return job, nil
 }
 
@@ -1248,6 +1250,7 @@ func (c *Client) paginateBatchScrape(ctx context.Context, job *BatchScrapeJob) (
 		job.Data = append(job.Data, nextPage.Data...)
 		current = &nextPage
 	}
+	job.Next = ""
 	return job, nil
 }
 
