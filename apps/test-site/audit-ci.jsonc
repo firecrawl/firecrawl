@@ -1,5 +1,24 @@
 {
     "$schema": "https://github.com/IBM/audit-ci/raw/main/docs/schema.json",
     "low": true,
-    "allowlist": []
+    "allowlist": [
+        // GHSA-42h4-gpjh-8xhf / GHSA-qx47-vpjg-465w / GHSA-f3vc-4w2g-4762 /
+        // GHSA-5pwf-qwq7-cwxj / GHSA-pvqx-4ghw-x6gp / GHSA-67qx-9g9r-35qr:
+        // astro 7.5.2 / svgo 4.1.0 (latest 4.x) require css-select 6.x, which
+        // depends on domutils 3.x. No 3.x patch exists. Patched line is 4.1.0+;
+        // css-select 6 / svgo 4 do not take a 4.x override. Owner:
+        // team-engineering-reviewers. Expires 2027-01-23.
+        "GHSA-42h4-gpjh-8xhf|@astrojs/mdx>astro>svgo>css-select>domutils",
+        "GHSA-42h4-gpjh-8xhf|astro>svgo>css-select>domutils",
+        "GHSA-qx47-vpjg-465w|@astrojs/mdx>astro>svgo>css-select>domutils",
+        "GHSA-qx47-vpjg-465w|astro>svgo>css-select>domutils",
+        "GHSA-f3vc-4w2g-4762|@astrojs/mdx>astro>svgo>css-select>domutils",
+        "GHSA-f3vc-4w2g-4762|astro>svgo>css-select>domutils",
+        "GHSA-5pwf-qwq7-cwxj|@astrojs/mdx>astro>svgo>css-select>domutils",
+        "GHSA-5pwf-qwq7-cwxj|astro>svgo>css-select>domutils",
+        "GHSA-pvqx-4ghw-x6gp|@astrojs/mdx>astro>svgo>css-select>domutils",
+        "GHSA-pvqx-4ghw-x6gp|astro>svgo>css-select>domutils",
+        "GHSA-67qx-9g9r-35qr|@astrojs/mdx>astro>svgo>css-select>domutils",
+        "GHSA-67qx-9g9r-35qr|astro>svgo>css-select>domutils"
+    ]
 }
