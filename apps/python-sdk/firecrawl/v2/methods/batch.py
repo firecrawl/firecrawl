@@ -2,8 +2,9 @@
 Batch scraping functionality for Firecrawl v2 API.
 """
 
+import logging
 import time
-from typing import Optional, List, Callable, Dict, Any, Union
+from typing import Optional, List, Callable, Dict, Any, Union, Set
 from ..types import (
     BatchScrapeRequest,
     BatchScrapeResponse,
@@ -194,6 +195,18 @@ def get_batch_scrape_status_page(
     )
 
 
+def _next_batch_page(page: Dict[str, Any], current_url: str, seen_urls: Set[str]) -> Optional[str]:
+    next_url = page["next"]
+    if not next_url or next_url not in seen_urls:
+        return next_url
+
+    # A running job can point back to its empty page until more results arrive.
+    if next_url == current_url and not page["data"] and page["status"] == "scraping":
+        return None
+    logging.getLogger("firecrawl").warning("Stopping batch pagination on a repeated next URL")
+    return None
+
+
 def _fetch_all_batch_pages(
     client: HttpClient,
     next_url: str,
@@ -223,6 +236,7 @@ def _fetch_all_batch_pages(
     
     start_time = time.monotonic()
     
+    seen_urls = set()
     while current_url:
         # Check pagination limits (treat 0 as a valid limit)
         if (max_pages is not None) and page_count >= max_pages:
@@ -231,12 +245,11 @@ def _fetch_all_batch_pages(
         if (max_wait_time is not None) and (time.monotonic() - start_time) > max_wait_time:
             break
         
-        # Fetch next page
+        seen_urls.add(current_url)
         response = client.get(current_url)
         
         if not response.ok:
             # Log error but continue with what we have
-            import logging
             logger = logging.getLogger("firecrawl")
             logger.warning("Failed to fetch next page", extra={"status_code": response.status_code})
             break
@@ -247,7 +260,6 @@ def _fetch_all_batch_pages(
         try:
             page_payload = _parse_batch_scrape_status_response(page_data)
         except FirecrawlError as error:
-            import logging
             logging.getLogger("firecrawl").warning("Failed to fetch next page", extra={"error": str(error)})
             break
         
@@ -262,10 +274,7 @@ def _fetch_all_batch_pages(
         if max_results is not None and len(documents) >= max_results:
             break
         
-        # A running job repeats its cursor on an empty page until new documents finish.
-        if not page_payload["data"] and page_payload["next"] == current_url:
-            break
-        current_url = page_payload["next"]
+        current_url = _next_batch_page(page_payload, current_url, seen_urls)
         page_count += 1
     
     return documents
