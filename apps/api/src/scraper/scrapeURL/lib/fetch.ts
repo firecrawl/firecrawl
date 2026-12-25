@@ -2,7 +2,7 @@ import type { Logger } from "winston";
 import { z } from "zod";
 import type { MockState } from "./mock";
 import { saveMock } from "./mock";
-import type { RequestInit, Response } from "undici";
+import type { RequestInit } from "undici";
 import { fetch, FormData, Agent, Headers as UndiciHeaders } from "undici";
 import { cacheableLookup } from "./cacheableLookup";
 import dns from "node:dns";
@@ -234,6 +234,7 @@ export async function robustFetch<Schema extends z.ZodType = z.ZodType>({
     tryCount,
     tryCooldown,
     abort,
+    useCacheableLookup,
   };
 
   // omit pdf file content and credentials from logs
@@ -247,7 +248,6 @@ export async function robustFetch<Schema extends z.ZodType = z.ZodType>({
   let response: FetchResponsePayload;
 
   if (mock === null) {
-    let request: Response;
     try {
       const requestHeaders = new UndiciHeaders();
       if (!(body instanceof FormData) && body !== undefined) {
@@ -269,7 +269,18 @@ export async function robustFetch<Schema extends z.ZodType = z.ZodType>({
       } else if (body !== undefined) {
         fetchInit.body = JSON.stringify(body);
       }
-      request = await fetch(url, fetchInit);
+      const request = await fetch(url, fetchInit);
+
+      if (ignoreResponse === true) {
+        return null;
+      }
+
+      const resp = await request.text();
+      response = {
+        status: request.status,
+        headers: request.headers,
+        body: resp,
+      };
     } catch (error: unknown) {
       if (error instanceof AbortManagerThrownError) {
         throw error;
@@ -299,17 +310,6 @@ export async function robustFetch<Schema extends z.ZodType = z.ZodType>({
         return null;
       }
     }
-
-    if (ignoreResponse === true) {
-      return null;
-    }
-
-    const resp = await request.text();
-    response = {
-      status: request.status,
-      headers: request.headers,
-      body: resp, // NOTE: can this throw an exception?
-    };
   } else {
     if (ignoreResponse === true) {
       return null;
