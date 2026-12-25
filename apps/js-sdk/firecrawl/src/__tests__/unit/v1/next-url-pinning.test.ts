@@ -78,4 +78,16 @@ describe("v1 pins next URLs to the api_url origin", () => {
       expectPinned(sent, [`${API_URL}${path}`, `${API_URL}${path}?skip=10`]);
     });
   });
+
+  test.each([
+    ["checkCrawlStatus", "https://gw.example/firecrawl", "/v1/crawl/abc", "https://gw.example/firecrawl/v1/crawl/abc", "https://gw.example/firecrawl/v1/crawl/abc?skip=10"],
+    ["checkBatchScrapeStatus", "https://gw.example/firecrawl", "/v1/batch/scrape/abc", "https://gw.example/firecrawl/v1/batch/scrape/abc", "https://gw.example/firecrawl/v1/batch/scrape/abc?skip=10"],
+    ["checkCrawlStatus", "https://gw.example/v1/", "/v1/crawl/abc", "https://gw.example/v1//v1/crawl/abc", "https://gw.example/v1/v1/crawl/abc?skip=10"],
+  ] as const)("%s preserves mount path for %s", async (method, apiUrl, path, firstExpected, nextExpected) => {
+    const app = new FirecrawlApp({ apiKey: API_KEY, apiUrl });
+    const sent = mockGet(url => (url.searchParams.has("skip") ? lastPage() : completedPage(`http://internal:3002${path}?skip=10`)));
+    const res: any = await app[method]("abc", true);
+    expect(res.data).toHaveLength(2);
+    expect(sent.map(r => r.url)).toEqual([firstExpected, nextExpected]);
+  });
 });
