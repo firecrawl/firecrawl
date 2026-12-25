@@ -1,0 +1,74 @@
+namespace firecrawl
+
+/// How to scrape a list of URLs. An unset field leaves the choice to the API.
+@derive(std.Eq)
+pub struct BatchScrapeOptions {
+    /// How to scrape each page.
+    pub scrape_options: ScrapeOptions = ScrapeOptions {},
+    pub webhook: Option<Webhook> = .None,
+    /// Adds the URLs to this batch scrape instead of starting a new one.
+    pub append_to_id: Option<str> = .None,
+    /// Leaves out invalid URLs, which [[JobStarted.invalid_urls]] then lists, instead of failing.
+    pub ignore_invalid_urls: Option<bool> = .None,
+    pub max_concurrency: Option<u64> = .None,
+    pub zero_data_retention: Option<bool> = .None,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct BatchScrapeRequest {
+    urls: Vec<str>,
+    @std.Json(flatten) caller: Caller,
+    @std.Json(flatten) scrape_options: ScrapeOptions,
+    @std.Json(omit_empty) webhook: Option<Webhook>,
+    @std.Json(omit_empty) append_to_id: Option<str>,
+    @std.Json(omit_empty, rename: "ignoreInvalidURLs") ignore_invalid_urls: Option<bool>,
+    @std.Json(omit_empty) max_concurrency: Option<u64>,
+    @std.Json(omit_empty) zero_data_retention: Option<bool>,
+}
+
+/// Scrapes `urls` and waits for every page.
+pub fn Client.batch_scrape(c: Client, urls: Vec<str>, options: BatchScrapeOptions = BatchScrapeOptions {}, poll: PollOptions = PollOptions {}) -> Job needs { http.Client, std.sys.Clock } fails { Error } {
+    let started = c.start_batch_scrape(urls, options)?
+    c.wait_for_batch_scrape(started.id, poll)?
+}
+
+/// Starts a batch scrape and returns at once.
+pub fn Client.start_batch_scrape(c: Client, urls: Vec<str>, options: BatchScrapeOptions = BatchScrapeOptions {}) -> JobStarted needs { http.Client, std.sys.Clock } fails { Error } {
+    if urls.is_empty() { fail .Invalid { detail: "urls is required" } }
+    let BatchScrapeOptions { scrape_options, webhook, append_to_id, ignore_invalid_urls, max_concurrency, zero_data_retention } = options.clone()
+    let request = BatchScrapeRequest {
+        urls: urls.clone(),
+        caller: caller(c),
+        scrape_options,
+        webhook,
+        append_to_id,
+        ignore_invalid_urls,
+        max_concurrency,
+        zero_data_retention,
+    }
+    read_body<JobStarted>(api_post(c, "/v2/batch/scrape", request, [])?)?
+}
+
+/// Waits for a batch scrape that is already running.
+pub fn Client.wait_for_batch_scrape(c: Client, id: str, poll: PollOptions = PollOptions {}) -> Job needs { http.Client, std.sys.Clock } fails { Error } {
+    let job = segment("id", id)?
+    wait_for_job(c, "/v2/batch/scrape/$job", id, poll)?
+}
+
+/// A batch scrape's progress and its first pages.
+pub fn Client.get_batch_scrape_status(c: Client, id: str) -> Job needs { http.Client, std.sys.Clock } fails { Error } {
+    let job = segment("id", id)?
+    get_job(c, "/v2/batch/scrape/$job", id)?
+}
+
+/// The URLs a batch scrape couldn't scrape.
+pub fn Client.get_batch_scrape_errors(c: Client, id: str) -> JobErrors needs { http.Client, std.sys.Clock } fails { Error } {
+    let job = segment("id", id)?
+    read_body<JobErrors>(api_get(c, "/v2/batch/scrape/$job/errors")?)?
+}
+
+pub fn Client.cancel_batch_scrape(c: Client, id: str) needs { http.Client, std.sys.Clock } fails { Error } {
+    let job = segment("id", id)?
+    ensure_success(api_delete(c, "/v2/batch/scrape/$job")?)?
+}

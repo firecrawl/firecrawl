@@ -1,0 +1,336 @@
+/// Agents: research jobs that find and shape data from a prompt.
+namespace firecrawl
+
+/// How to run an agent. An unset field leaves the choice to the API.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct AgentOptions {
+    /// Pages to start from.
+    @std.Json(omit_empty) pub urls: Vec<str> = [],
+    /// A JSON Schema for the result. Read it with [[AgentRun.data_as]].
+    @std.Json(omit_empty) pub schema: Option<std.json.Value> = .None,
+    /// Stops the run once it has used this many credits.
+    @std.Json(omit_empty) pub max_credits: Option<u64> = .None,
+    /// Never leaves `urls`.
+    @std.Json(omit_empty, rename: "strictConstrainToURLs") pub strict_constrain_to_urls: Option<bool> = .None,
+    @std.Json(omit_empty) pub model: Option<str> = .None,
+    @std.Json(omit_empty) pub effort: Option<AgentEffort> = .None,
+    @std.Json(omit_empty) pub webhook: Option<AgentWebhook> = .None,
+    @std.Json(omit_empty) pub audit_metadata: Option<AuditMetadata> = .None,
+    /// Continues the thread of an earlier run. See [[AgentRun.thread_id]].
+    @std.Json(omit_empty) pub thread_id: Option<str> = .None,
+    @std.Json(omit_empty) pub mode: Option<AgentMode> = .None,
+    @std.Json(omit_empty) pub exchange: Option<AgentExchange> = .None,
+    /// The country every request of the run comes from.
+    @std.Json(omit_empty) pub location: Option<CountryLocation> = .None,
+    /// Leaves explicit content out of the agent's searches.
+    @std.Json(omit_empty) pub safe: Option<bool> = .None,
+    /// Your team needs to have this enabled. It can't be combined with `thread_id`.
+    @std.Json(omit_empty) pub zero_data_retention: Option<bool> = .None,
+}
+
+/// Where to post an agent's events.
+@derive(std.Json, std.Eq)
+pub struct AgentWebhook {
+    pub url: str,
+    @std.Json(omit_empty) pub headers: Map<str, str> = std.Map.new<str, str>(),
+    /// Echoed back in every event.
+    @std.Json(omit_empty) pub metadata: Map<str, str> = std.Map.new<str, str>(),
+    /// Which events to send. Empty sends all of them.
+    @std.Json(omit_empty) pub events: Vec<AgentWebhookEvent> = [],
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum AgentWebhookEvent { Started, Action, Completed, Failed, Cancelled }
+
+/// How much the agent thinks.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum AgentEffort { Low, Medium, High }
+
+/// `.Extract` answers in [[AgentRun.data]] and `.Chat` in [[AgentRun.message]].
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum AgentMode { Extract, Chat }
+
+/// Lets an agent call Alexandria's data providers. In a follow-up turn, an unset field keeps the
+/// earlier turn's value.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct AgentExchange {
+    @std.Json(omit_empty) pub enabled: Option<bool> = .None,
+    /// Up to 5 providers to choose from. `.Some([])` allows every provider the team can use.
+    @std.Json(omit_empty) pub toolkits: Option<Vec<str>> = .None,
+    @std.Json(omit_empty) pub max_calls: Option<u64> = .None,
+    /// Ends the turn with an [[AgentRun.pending_approval]] before a paid call. Needs `.Chat` mode.
+    @std.Json(omit_empty) pub require_approval: Option<bool> = .None,
+    /// Allows what the earlier turn's [[AgentRun.pending_approval]] asked for.
+    @std.Json(omit_empty) pub approve: Option<AgentApproval> = .None,
+    /// Refuses it.
+    @std.Json(omit_empty) pub decline: Option<AgentRefusal> = .None,
+    /// What to do about a provider whose terms the team hasn't accepted.
+    @std.Json(omit_empty) pub on_terms_required: Option<AgentTermsPolicy> = .None,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct AgentApproval {
+    pub approval_id: str,
+    /// The calls to allow. `.None` allows all of them and `.Some([])` none.
+    @std.Json(omit_empty) pub call_ids: Option<Vec<str>> = .None,
+    /// Allows later calls like these too.
+    @std.Json(omit_empty) pub always: Option<bool> = .None,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct AgentRefusal { pub approval_id: str }
+
+/// `.Skip` leaves the provider out, and `.Ask` ends the turn so you can accept its terms.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum AgentTermsPolicy { Skip, Ask }
+
+/// An agent run that was started.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct AgentStarted {
+    pub id: str,
+    pub thread_id: Option<str>,
+    /// This run's place in its thread, from 1.
+    pub thread_turn: Option<u64>,
+}
+
+/// An agent run and its result.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct AgentRun {
+    @std.Json(default: true) pub id: str,
+    /// `processing`, `completed`, `failed` or `cancelled`.
+    pub status: str,
+    /// The result. [[AgentRun.data_as]] reads it as your own type.
+    pub data: Option<std.json.Value>,
+    /// What a failed run had so far. It can miss rows or fields.
+    pub partial: Option<std.json.Value>,
+    /// Whether `partial` matches the schema you sent.
+    pub partial_schema_valid: Option<bool>,
+    /// Why a failed run stopped early, such as `credit_limit_reached`.
+    pub stop_reason: Option<str>,
+    /// The reply of a run in `.Chat` mode.
+    pub message: Option<str>,
+    pub error: Option<str>,
+    pub model: Option<str>,
+    pub effort: Option<str>,
+    pub mode: Option<str>,
+    pub credits_used: Option<u64>,
+    /// When the result is deleted, as an RFC 3339 time.
+    pub expires_at: Option<str>,
+    pub thread_id: Option<str>,
+    pub thread_turn: Option<u64>,
+    @std.Json(default: true) pub suggestions: Vec<AgentSuggestion>,
+    /// What the run needs from you before it can go on. Answer it in the next turn's
+    /// [[AgentExchange]].
+    pub pending_approval: Option<PendingApproval>,
+    /// What the run did with data providers.
+    pub exchange: Option<std.json.Value>,
+}
+
+/// Whether the run has stopped, for better or worse.
+pub fn AgentRun.is_done(r: AgentRun) -> bool { r.is_completed() || r.status == "failed" || r.status == "cancelled" }
+
+pub fn AgentRun.is_completed(r: AgentRun) -> bool { r.status == "completed" }
+
+/// The result as a `T`, such as a struct with `@derive(std.Json)` that matches the schema you sent.
+/// Fails [[Error.Decode]] if there is no result or it has another shape.
+pub fn AgentRun.data_as<T: std.Json>(r: AgentRun) -> T fails { Error } {
+    let .Some(value) = r.data else { fail .Decode { detail: "the agent run has no data" } }
+    read_report<T>(value.encode())?
+}
+
+/// A follow-up the agent offers for the next turn.
+@derive(std.Json, std.Eq, std.Show)
+pub struct AgentSuggestion { pub label: str, pub prompt: str }
+
+/// A question the run ended on. With `kind` `terms` it asks you to accept the providers in `terms`,
+/// and otherwise to allow `calls`.
+@derive(std.Json, std.Eq)
+pub struct PendingApproval {
+    pub id: str,
+    pub kind: Option<str>,
+    pub reason: Option<str>,
+    @std.Json(default: true) pub calls: Vec<PendingCall>,
+    @std.Json(default: true) pub terms: Vec<ProviderTerms>,
+    /// The answer, once a later turn has given one.
+    pub resolution: Option<ApprovalResolution>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct ApprovalResolution {
+    pub approved: bool,
+    @std.Json(default: true) pub call_ids: Vec<str>,
+    /// Whether later calls like these are allowed too.
+    @std.Json(default: true) pub always: bool,
+    /// The run that answered.
+    pub by_run_id: Option<str>,
+}
+
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct PendingCall {
+    pub id: str,
+    pub provider: str,
+    pub capability: str,
+    pub input: Option<std.json.Value>,
+    pub credits_estimate: Option<u64>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ProviderTerms {
+    pub provider: str,
+    pub name: Option<str>,
+    pub capability: Option<str>,
+    /// What the provider adds to the answer.
+    pub adds: Option<str>,
+    pub version: Option<str>,
+    pub url: Option<str>,
+}
+
+/// One page of agent runs, newest first.
+@derive(std.Json, std.Eq)
+pub struct AgentList {
+    @std.Json(default: true) pub agents: Vec<AgentListing>,
+    /// A link to the next page. Pass its `before` and `beforeId` values to [[Client.list_agents]].
+    pub next: Option<str>,
+}
+
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct AgentListing {
+    pub id: str,
+    pub status: str,
+    pub created_at: Option<str>,
+    pub target_hint: Option<str>,
+    pub origin: Option<str>,
+    pub integration: Option<str>,
+    pub settings: Option<AgentListingSettings>,
+    /// The options the run was started with.
+    pub options: Option<std.json.Value>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct AgentListingSettings {
+    @std.Json(default: true) pub hidden: bool,
+    @std.Json(default: true) pub starred: bool,
+    pub label: Option<str>,
+}
+
+/// What an agent run did, step by step.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct AgentTrace {
+    @std.Json(default: true) pub events: Vec<AgentEvent>,
+    pub credits_used: Option<u64>,
+    /// The browsers the agent has open. Set when you ask for `live_view`.
+    @std.Json(default: true) pub active_browser_sessions: Vec<AgentBrowser>,
+}
+
+/// One step. `kind` says which fields are set, such as `tool_call.finished`.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct AgentEvent {
+    @std.Json(rename: "type") pub kind: str,
+    pub schema_version: Option<u64>,
+    pub event_id: Option<str>,
+    pub run_id: Option<str>,
+    /// Orders the events of one agent.
+    pub producer_sequence: Option<u64>,
+    pub occurred_at: Option<str>,
+    pub agent: Option<std.json.Value>,
+    pub message: Option<str>,
+    pub text: Option<str>,
+    pub reason: Option<str>,
+    pub outcome: Option<str>,
+    pub phase: Option<str>,
+    pub duration_ms: Option<u64>,
+    pub session_id: Option<str>,
+    pub tool_call_id: Option<str>,
+    pub tool_name: Option<str>,
+    pub parameters: Option<std.json.Value>,
+    pub result: Option<std.json.Value>,
+    pub artifact: Option<std.json.Value>,
+    pub error: Option<std.json.Value>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct AgentBrowser { pub id: str, pub live_view_url: Option<str> }
+
+@derive(std.Json)
+priv struct AgentRequest {
+    prompt: str,
+    @std.Json(flatten) caller: Caller,
+    @std.Json(flatten) options: AgentOptions,
+}
+
+@derive(std.Json)
+priv struct AgentSnapshot { snapshot: Option<str> }
+
+/// Runs an agent on `prompt` and waits for its result.
+pub fn Client.agent(c: Client, prompt: str, options: AgentOptions = AgentOptions {}, poll: PollOptions = PollOptions {}) -> AgentRun needs { http.Client, std.sys.Clock } fails { Error } {
+    let started = c.start_agent(prompt, options)?
+    c.wait_for_agent(started.id, poll)?
+}
+
+/// Starts an agent and returns at once.
+pub fn Client.start_agent(c: Client, prompt: str, options: AgentOptions = AgentOptions {}) -> AgentStarted needs { http.Client, std.sys.Clock } fails { Error } {
+    require("prompt", prompt)?
+    let request = AgentRequest { prompt: prompt.clone(), caller: caller(c), options: options.clone() }
+    read_body<AgentStarted>(api_post(c, "/v2/agent", request, [])?)?
+}
+
+/// Waits for an agent that is already running.
+pub fn Client.wait_for_agent(c: Client, id: str, poll: PollOptions = PollOptions {}) -> AgentRun needs { http.Client, std.sys.Clock } fails { Error } {
+    let started = std.sys.Clock.now()
+    loop {
+        let run = c.get_agent_status(id)?
+        if run.is_done() { break run }
+        pause(id, started, poll)?
+    }
+}
+
+pub fn Client.get_agent_status(c: Client, id: str) -> AgentRun needs { http.Client, std.sys.Clock } fails { Error } {
+    let run_id = segment("id", id)?
+    let run = read_report<AgentRun>(api_get(c, "/v2/agent/$run_id")?)?
+    if run.id.is_empty() { run.id = id.clone() }
+    run
+}
+
+pub fn Client.cancel_agent(c: Client, id: str) needs { http.Client, std.sys.Clock } fails { Error } {
+    let run_id = segment("id", id)?
+    ensure_success(api_delete(c, "/v2/agent/$run_id")?)?
+}
+
+/// Lists agent runs, 20 at a time. For the next page, pass the `before` and `beforeId` values in
+/// [[AgentList.next]].
+pub fn Client.list_agents(c: Client, before: Option<u64> = .None, before_id: Option<str> = .None) -> AgentList needs { http.Client, std.sys.Clock } fails { Error } {
+    let path = "/v2/agent"
+    add_query_u64(mut path, "before", before)
+    add_query_str(mut path, "beforeId", before_id)
+    read_body<AgentList>(api_get(c, path)?)?
+}
+
+pub fn Client.get_agent_trace(c: Client, id: str, live_view: bool = false) -> AgentTrace needs { http.Client, std.sys.Clock } fails { Error } {
+    let run_id = segment("id", id)?
+    let path = "/v2/agent/$run_id/trace"
+    if live_view { add_query(mut path, "liveView", "true") }
+    read_body<AgentTrace>(api_get(c, path)?)?
+}
+
+/// The content of a snapshot that an `artifact.updated` event names.
+pub fn Client.get_agent_snapshot(c: Client, id: str, snapshot_id: str) -> str needs { http.Client, std.sys.Clock } fails { Error } {
+    let run_id = segment("id", id)?
+    let snapshot = segment("snapshot_id", snapshot_id)?
+    read_body<AgentSnapshot>(api_get(c, "/v2/agent/$run_id/snapshots/$snapshot")?)?.snapshot ?? ""
+}

@@ -1,0 +1,336 @@
+/// The research indexes: papers, proteins and developer sources.
+namespace firecrawl
+
+@derive(std.Eq, std.Show)
+pub struct PaperSearchOptions {
+    /// How many papers to return.
+    pub k: Option<u64> = .None,
+    pub authors: Vec<str> = [],
+    /// arXiv-style categories, such as `cs.CL`.
+    pub categories: Vec<str> = [],
+    /// The earliest creation date, as `YYYY-MM-DD`.
+    pub from: Option<str> = .None,
+    /// The latest creation date, as `YYYY-MM-DD`.
+    pub to: Option<str> = .None,
+    pub sort: Option<PaperSort> = .None,
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum PaperSort {
+    Relevance,
+    /// The newest of the most relevant matches, newest first. It doesn't list every paper in a date
+    /// range: set `from` and `to` for that.
+    Newest,
+}
+
+@derive(std.Eq, std.Show)
+pub struct RelatedPaperOptions {
+    /// How papers are related, such as `similar`, `citers` or `references`.
+    pub mode: Option<str> = .None,
+    pub k: Option<u64> = .None,
+    pub rerank: Option<bool> = .None,
+    /// More papers to start from.
+    pub anchors: Vec<str> = [],
+}
+
+/// A paper that a search found.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Paper {
+    /// The id that [[Client.inspect_paper]] and [[Client.read_paper]] take.
+    pub paper_id: str,
+    pub primary_id: Option<str>,
+    /// The paper's ids elsewhere, such as its DOI.
+    pub ids: Option<std.json.Value>,
+    pub title: Option<str>,
+    @std.Json(rename: "abstract") pub summary: Option<str>,
+    pub score: Option<f64>,
+    pub year: Option<i64>,
+    pub authors: Option<std.json.Value>,
+    pub created_date: Option<str>,
+    pub update_date: Option<str>,
+    pub venue: Option<str>,
+    pub url: Option<str>,
+    /// Why the paper ranks where it does. Set by [[Client.related_papers]].
+    pub signals: Option<PaperSignals>,
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct PaperSignals {
+    /// How strongly citations tie it to the papers you started from.
+    pub structural: Option<f64>,
+    /// How well its abstract matches what you asked for.
+    pub semantic: Option<f64>,
+    /// How central it is among all citations.
+    pub article_rank: Option<f64>,
+    /// How many of the papers you started from it is tied to.
+    pub seed_overlap: Option<u64>,
+}
+
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct PaperDetails {
+    pub paper_id: Option<str>,
+    pub ids: Option<std.json.Value>,
+    pub title: Option<str>,
+    @std.Json(rename: "abstract") pub summary: Option<str>,
+    pub authors: Option<std.json.Value>,
+    pub categories: Option<Vec<str>>,
+    pub created_date: Option<str>,
+    pub update_date: Option<str>,
+}
+
+/// A paper and the passages in it that answer a question.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct PaperReading {
+    pub paper_id: Option<str>,
+    pub query: Option<str>,
+    pub paper: PaperDetails,
+    @std.Json(default: true) pub passages: Vec<Passage>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Passage {
+    pub text: Option<str>,
+    pub section: Option<str>,
+    pub page: Option<u64>,
+    pub score: Option<f64>,
+}
+
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct RelatedPapers {
+    @std.Json(default: true, rename: "results") pub papers: Vec<Paper>,
+    /// How many papers were considered.
+    pub pool_size: Option<u64>,
+    @std.Json(default: true) pub truncated: bool,
+    pub note: Option<str>,
+}
+
+@derive(std.Json)
+priv struct PaperList { @std.Json(default: true) results: Vec<Paper> }
+
+@derive(std.Json)
+priv struct PaperEnvelope { paper: PaperDetails }
+
+/// Searches paper abstracts.
+pub fn Client.search_papers(c: Client, query: str, options: PaperSearchOptions = PaperSearchOptions {}) -> Vec<Paper> needs { http.Client, std.sys.Clock } fails { Error } {
+    require("query", query)?
+    let path = "/v2/search/research/papers"
+    add_query(mut path, "query", query)
+    add_query(mut path, "origin", ORIGIN)
+    add_query_u64(mut path, "k", options.k)
+    for author in options.authors { add_query(mut path, "authors", author) }
+    for category in options.categories { add_query(mut path, "categories", category) }
+    add_query_str(mut path, "from", options.from)
+    add_query_str(mut path, "to", options.to)
+    if options.sort is .Some(sort) { add_query(mut path, "sort", match sort { .Relevance => "relevance", .Newest => "date_desc" }) }
+    read_body<PaperList>(api_get(c, path)?)?.results
+}
+
+/// A paper's title, authors and abstract.
+pub fn Client.inspect_paper(c: Client, paper_id: str) -> PaperDetails needs { http.Client, std.sys.Clock } fails { Error } {
+    let id = segment("paper_id", paper_id)?
+    read_body<PaperEnvelope>(api_get(c, "/v2/search/research/papers/$id")?)?.paper
+}
+
+/// The passages of a paper that answer `question`, best first.
+pub fn Client.read_paper(c: Client, paper_id: str, question: str, k: Option<u64> = .None) -> PaperReading needs { http.Client, std.sys.Clock } fails { Error } {
+    let id = segment("paper_id", paper_id)?
+    require("question", question)?
+    let path = "/v2/search/research/papers/$id"
+    add_query(mut path, "query", question)
+    add_query(mut path, "origin", ORIGIN)
+    add_query_u64(mut path, "k", k)
+    read_body<PaperReading>(api_get(c, path)?)?
+}
+
+/// Papers related to one paper. `intent` says what you want from them.
+pub fn Client.related_papers(c: Client, paper_id: str, intent: str, options: RelatedPaperOptions = RelatedPaperOptions {}) -> RelatedPapers needs { http.Client, std.sys.Clock } fails { Error } {
+    let id = segment("paper_id", paper_id)?
+    require("intent", intent)?
+    let path = "/v2/search/research/papers/$id/similar"
+    add_query(mut path, "intent", intent)
+    add_query(mut path, "origin", ORIGIN)
+    add_query_str(mut path, "mode", options.mode)
+    add_query_u64(mut path, "k", options.k)
+    if options.rerank is .Some(rerank) { add_query(mut path, "rerank", "$rerank") }
+    for anchor in options.anchors { add_query(mut path, "anchor", anchor) }
+    read_body<RelatedPapers>(api_get(c, path)?)?
+}
+
+/// What a protein lookup found. Show `notice`, UniProt's credit and license, with any result you
+/// display.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct ProteinLookup {
+    /// `found` (see `protein`), `ambiguous` (see `candidates`) or `not_found`.
+    @std.Json(rename: "match") pub outcome: str,
+    pub protein: Option<Protein>,
+    @std.Json(default: true) pub candidates: Vec<ProteinCandidate>,
+    pub candidate_count: Option<u64>,
+    /// The UniProt release that was searched.
+    pub release: Option<str>,
+    pub notice: Option<str>,
+}
+
+/// A reviewed UniProtKB/Swiss-Prot entry.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Protein {
+    pub accession: str,
+    pub entry_name: str,
+    pub gene: Option<str>,
+    @std.Json(default: true) pub synonyms: Vec<str>,
+    pub name: str,
+    pub organism: Organism,
+    pub matched_by: Option<str>,
+    pub url: Option<str>,
+    @std.Json(default: true) pub subcellular_location: Vec<ProteinStatement>,
+    @std.Json(default: true) pub function: Vec<ProteinStatement>,
+    @std.Json(default: true) pub go_cellular_component: Vec<GoTerm>,
+    @std.Json(default: true) pub paper_ids: Vec<str>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct ProteinCandidate {
+    pub accession: str,
+    pub entry_name: str,
+    pub gene: Option<str>,
+    pub name: str,
+    pub organism: Organism,
+    pub matched_by: Option<str>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Organism { pub taxon_id: u64, pub scientific_name: str, pub common_name: Option<str> }
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ProteinStatement {
+    pub text: str,
+    /// Whether this is a remark rather than an annotation.
+    @std.Json(default: true) pub note: bool,
+    pub molecule: Option<str>,
+    pub topology: Option<str>,
+    pub orientation: Option<str>,
+    @std.Json(default: true) pub evidence: Vec<ProteinEvidence>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct ProteinEvidence {
+    pub kind: str,
+    pub eco: Option<str>,
+    /// An id that [[Client.inspect_paper]] takes.
+    pub paper_id: Option<str>,
+    pub from_protein: Option<str>,
+}
+
+/// A Gene Ontology term.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct GoTerm {
+    pub id: str,
+    pub term: str,
+    pub code: Option<str>,
+    pub assigned_by: Option<str>,
+    @std.Json(default: true) pub paper_ids: Vec<str>,
+}
+
+/// Looks up a protein by accession, entry name, gene or name. `organism` is an NCBI taxon id or a
+/// name; without one, the lookup is for humans.
+pub fn Client.lookup_protein(c: Client, protein: str, organism: Option<str> = .None) -> ProteinLookup needs { http.Client, std.sys.Clock } fails { Error } {
+    require("protein", protein)?
+    let path = "/v2/search/research/proteins"
+    add_query(mut path, "protein", protein)
+    add_query(mut path, "origin", ORIGIN)
+    add_query_str(mut path, "organism", organism)
+    read_body<ProteinLookup>(api_get(c, path)?)?
+}
+
+/// Which developer sources to search. An unset field leaves the choice to the API.
+@derive(std.Json, std.Eq, std.Show)
+pub struct DeveloperSearchOptions {
+    /// How many results to return, 1 to 100.
+    @std.Json(omit_empty) pub k: Option<u64> = .None,
+    /// How many passages each result has, 1 to 5.
+    @std.Json(omit_empty) pub passages: Option<u64> = .None,
+    @std.Json(omit_empty) pub types: Vec<DeveloperSourceType> = [],
+    /// GitHub repositories, as `owner/name`.
+    @std.Json(omit_empty) pub repos: Vec<str> = [],
+    /// Ids of documentation sources.
+    @std.Json(omit_empty) pub sources: Vec<str> = [],
+    /// The repository's main language.
+    @std.Json(omit_empty) pub language: Option<str> = .None,
+    /// Topics the repository must all have.
+    @std.Json(omit_empty, rename: "topic") pub topics: Vec<str> = [],
+    /// The repository's SPDX license id.
+    @std.Json(omit_empty) pub license: Option<str> = .None,
+    @std.Json(omit_empty) pub min_stars: Option<u64> = .None,
+    @std.Json(omit_empty) pub max_stars: Option<u64> = .None,
+    @std.Json(omit_empty) pub archived: Option<bool> = .None,
+    @std.Json(omit_empty) pub fork: Option<bool> = .None,
+    /// `.Some(.Only)` searches only the files of agent skills.
+    @std.Json(omit_empty) pub skills: Option<SkillFilter> = .None,
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum SkillFilter { Only }
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "snake_case")
+pub enum DeveloperSourceType { Doc, Issue, PullRequest, Readme }
+
+@derive(std.Json, std.Eq)
+pub struct DeveloperResults {
+    /// Whether the search ran out of time, so results may be missing.
+    @std.Json(default: true) pub partial: bool,
+    @std.Json(default: true) pub results: Vec<DeveloperResult>,
+    /// Whether each repository you asked for is indexed.
+    @std.Json(default: true) pub repos: Vec<IndexedRepo>,
+    /// Whether each source you asked for is indexed.
+    @std.Json(default: true) pub sources: Vec<IndexedSource>,
+}
+
+@derive(std.Json, std.Eq)
+pub struct DeveloperResult {
+    pub id: str,
+    pub url: str,
+    pub title: Option<str>,
+    @std.Json(default: true) pub passages: Vec<DeveloperPassage>,
+    /// An SPDX id, or an object that explains the license.
+    pub license: Option<std.json.Value>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct DeveloperPassage { pub text: str, pub citation_url: Option<str> }
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct IndexedRepo { pub repo: str, pub indexed: bool, pub types: Option<IndexedTypes> }
+
+/// Which kinds of a repository's content are indexed.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct IndexedTypes { pub issue: bool, pub pull_request: bool, pub readme: bool }
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct IndexedSource { pub source: str, pub indexed: bool }
+
+@derive(std.Json)
+priv struct DeveloperSearchRequest {
+    query: str,
+    @std.Json(flatten) caller: Caller,
+    @std.Json(flatten) options: DeveloperSearchOptions,
+}
+
+/// Searches documentation and public repositories: issues, merged pull requests and READMEs.
+pub fn Client.developer_search(c: Client, query: str, options: DeveloperSearchOptions = DeveloperSearchOptions {}) -> DeveloperResults needs { http.Client, std.sys.Clock } fails { Error } {
+    require("query", query)?
+    let request = DeveloperSearchRequest { query: query.clone(), caller: caller(c), options: options.clone() }
+    read_body<DeveloperResults>(api_post(c, "/v2/search/developer", request, [])?)?
+}

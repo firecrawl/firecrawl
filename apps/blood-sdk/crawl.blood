@@ -1,0 +1,82 @@
+namespace firecrawl
+
+/// Which pages a crawl visits and how. An unset field leaves the choice to the API.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct CrawlOptions {
+    /// Describes the crawl in words. The API turns it into options, and any you set win.
+    @std.Json(omit_empty) pub prompt: Option<str> = .None,
+    /// Regular expressions for the paths to visit.
+    @std.Json(omit_empty) pub include_paths: Vec<str> = [],
+    @std.Json(omit_empty) pub exclude_paths: Vec<str> = [],
+    /// Matches `include_paths` and `exclude_paths` against the whole URL.
+    @std.Json(omit_empty, rename: "regexOnFullURL") pub regex_on_full_url: Option<bool> = .None,
+    @std.Json(omit_empty) pub max_discovery_depth: Option<u64> = .None,
+    /// The most pages to scrape. The API's default is 10,000, so set it to cap the cost.
+    @std.Json(omit_empty) pub limit: Option<u64> = .None,
+    @std.Json(omit_empty) pub sitemap: Option<SitemapMode> = .None,
+    @std.Json(omit_empty) pub ignore_query_parameters: Option<bool> = .None,
+    @std.Json(omit_empty, rename: "deduplicateSimilarURLs") pub deduplicate_similar_urls: Option<bool> = .None,
+    /// Visits pages that aren't below the starting path.
+    @std.Json(omit_empty) pub crawl_entire_domain: Option<bool> = .None,
+    @std.Json(omit_empty) pub allow_external_links: Option<bool> = .None,
+    @std.Json(omit_empty) pub allow_subdomains: Option<bool> = .None,
+    /// Seconds between two pages.
+    @std.Json(omit_empty) pub delay: Option<f64> = .None,
+    @std.Json(omit_empty) pub max_concurrency: Option<u64> = .None,
+    /// Needs an Enterprise plan with this enabled, and so does `robots_user_agent`.
+    @std.Json(omit_empty) pub ignore_robots_txt: Option<bool> = .None,
+    /// The user agent whose `robots.txt` rules apply.
+    @std.Json(omit_empty) pub robots_user_agent: Option<str> = .None,
+    @std.Json(omit_empty) pub webhook: Option<Webhook> = .None,
+    /// How to scrape each page.
+    @std.Json(omit_empty) pub scrape_options: Option<ScrapeOptions> = .None,
+    @std.Json(omit_empty) pub zero_data_retention: Option<bool> = .None,
+}
+
+/// Whether to find pages through the site's sitemap, through links, or both (`.Include`).
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum SitemapMode { Include, Skip, Only }
+
+@derive(std.Json)
+priv struct CrawlRequest {
+    url: str,
+    @std.Json(flatten) caller: Caller,
+    @std.Json(flatten) options: CrawlOptions,
+}
+
+/// Crawls the site at `url` and waits for every page.
+pub fn Client.crawl(c: Client, url: str, options: CrawlOptions = CrawlOptions {}, poll: PollOptions = PollOptions {}) -> Job needs { http.Client, std.sys.Clock } fails { Error } {
+    let started = c.start_crawl(url, options)?
+    c.wait_for_crawl(started.id, poll)?
+}
+
+/// Starts a crawl and returns at once.
+pub fn Client.start_crawl(c: Client, url: str, options: CrawlOptions = CrawlOptions {}) -> JobStarted needs { http.Client, std.sys.Clock } fails { Error } {
+    require("url", url)?
+    read_body<JobStarted>(api_post(c, "/v2/crawl", CrawlRequest { url: url.clone(), caller: caller(c), options: options.clone() }, [])?)?
+}
+
+/// Waits for a crawl that is already running.
+pub fn Client.wait_for_crawl(c: Client, id: str, poll: PollOptions = PollOptions {}) -> Job needs { http.Client, std.sys.Clock } fails { Error } {
+    let job = segment("id", id)?
+    wait_for_job(c, "/v2/crawl/$job", id, poll)?
+}
+
+/// A crawl's progress and its first pages.
+pub fn Client.get_crawl_status(c: Client, id: str) -> Job needs { http.Client, std.sys.Clock } fails { Error } {
+    let job = segment("id", id)?
+    get_job(c, "/v2/crawl/$job", id)?
+}
+
+/// The URLs a crawl couldn't scrape.
+pub fn Client.get_crawl_errors(c: Client, id: str) -> JobErrors needs { http.Client, std.sys.Clock } fails { Error } {
+    let job = segment("id", id)?
+    read_body<JobErrors>(api_get(c, "/v2/crawl/$job/errors")?)?
+}
+
+pub fn Client.cancel_crawl(c: Client, id: str) needs { http.Client, std.sys.Clock } fails { Error } {
+    let job = segment("id", id)?
+    ensure_success(api_delete(c, "/v2/crawl/$job")?)?
+}

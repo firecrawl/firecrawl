@@ -1,0 +1,110 @@
+/// Parsing files you upload: PDFs, Word documents, spreadsheets, HTML and images.
+namespace firecrawl
+
+/// A file to parse.
+@derive(std.Eq)
+pub struct UploadFile {
+    /// The file's name. Its extension tells the API what the file is.
+    pub name: str,
+    pub content: Vec<u8>,
+    /// The media type. Without one, the extension decides.
+    pub content_type: Option<str> = .None,
+}
+
+/// Reads the file at `path`.
+pub fn UploadFile.open(path: str) -> UploadFile needs { std.sys.Fs } fails { std.sys.IoError } {
+    UploadFile { name: std.path.file_name(path) ?? path.clone(), content: std.sys.Fs.read(path)? }
+}
+
+/// How to parse a file. An unset field leaves the choice to the API. Outputs that need a browser,
+/// such as `.Screenshot` and `.Branding`, don't work here.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct ParseOptions {
+    /// What to return. Empty returns Markdown.
+    @std.Json(omit_empty) pub formats: Vec<Format> = [],
+    /// How to read the file. `.None` reads PDFs and images, and `.Some([])` returns a PDF as Base64.
+    @std.Json(omit_empty) pub parsers: Option<Vec<Parser>> = .None,
+    /// Keeps only these tags, classes and ids of an HTML file.
+    @std.Json(omit_empty) pub include_tags: Vec<str> = [],
+    @std.Json(omit_empty) pub exclude_tags: Vec<str> = [],
+    @std.Json(omit_empty) pub only_main_content: Option<bool> = .None,
+    /// How long the parse may take, in milliseconds.
+    @std.Json(omit_empty) pub timeout: Option<u64> = .None,
+    @std.Json(omit_empty) pub remove_base64_images: Option<bool> = .None,
+    /// Replaces personal data in the output.
+    @std.Json(omit_empty, rename: "redactPII") pub redact_pii: Option<RedactPii> = .None,
+    /// Fails the parse with `SCRAPE_PROMPT_INJECTION_DETECTED` if the file tries to instruct a model.
+    @std.Json(omit_empty) pub check_prompt_injection: Option<bool> = .None,
+    @std.Json(omit_empty) pub audit_metadata: Option<AuditMetadata> = .None,
+    /// Your team needs to have this enabled.
+    @std.Json(omit_empty) pub zero_data_retention: Option<bool> = .None,
+}
+
+/// A kind of file that [[Client.parse]] reads.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct FileFormat {
+    pub format: str,
+    /// `document` or `image`.
+    pub kind: Option<str>,
+    /// With the dot, such as `.pdf`.
+    @std.Json(default: true) pub extensions: Vec<str>,
+    @std.Json(default: true) pub mime_types: Vec<str>,
+    /// Whether this server can read it.
+    @std.Json(default: true) pub available: bool,
+}
+
+@derive(std.Json)
+priv struct FileFormats { formats: Vec<FileFormat> }
+
+@derive(std.Json)
+priv struct ParseRequest {
+    @std.Json(flatten) caller: Caller,
+    @std.Json(flatten) options: ParseOptions,
+}
+
+/// Uploads `file` and returns it as a [[Document]].
+pub fn Client.parse(c: Client, file: UploadFile, options: ParseOptions = ParseOptions {}) -> Document needs { http.Client, std.sys.Clock } fails { Error } {
+    require("name", file.name)?
+    if file.content.is_empty() { fail .Invalid { detail: "${file.name} is empty" } }
+    if file.content_type is .Some(t) && (t.contains("\r") || t.contains("\n")) { fail .Invalid { detail: "content_type can't hold a line break" } }
+    let fields = std.json.encode(ParseRequest { caller: caller(c), options: options.clone() })
+    let boundary = unused_boundary(fields, file.content)
+    let req = new_request(outlasting(c, options.timeout), .Post, "${c.config.api_url}/v2/parse", [("Content-Type", "multipart/form-data; boundary=$boundary")])?
+        .with_bytes_body(multipart(boundary, fields, file))
+    read_data<Document>(send(c, req)?)?
+}
+
+/// The kinds of files that [[Client.parse]] reads.
+pub fn Client.get_parse_formats(c: Client) -> Vec<FileFormat> needs { http.Client, std.sys.Clock } fails { Error } {
+    read_data<FileFormats>(api_get(c, "/v2/parse/formats")?)?.formats
+}
+
+/// A multipart/form-data body with an `options` field and a `file`.
+priv fn multipart(boundary: str, options: str, file: UploadFile) -> Vec<u8> {
+    let trimmed = std.text.trim(file.name)
+    let content_type = file.content_type ?? std.mime.from_path(trimmed) ?? "application/octet-stream"
+    let name = quoted(trimmed)
+    let head = "--$boundary\r\nContent-Disposition: form-data; name=\"options\"\r\n\r\n$options\r\n--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$name\"\r\nContent-Type: $content_type\r\n\r\n"
+    let tail = "\r\n--$boundary--\r\n"
+    let body = Vec.with_capacity<u8>(head.len() + file.content.len() + tail.len())
+    body.push_str(head)
+    body.append_copy(file.content)
+    body.push_str(tail)
+    body
+}
+
+/// `name` as a multipart file name, with the characters that would end it percent-encoded.
+priv fn quoted(name: str) -> str {
+    name.replace("\\", "%5C").replace("\"", "%22").replace("\r", "%0D").replace("\n", "%0A")
+}
+
+/// A boundary that appears in neither part.
+priv fn unused_boundary(options: str, content: [u8]) -> str {
+    loop (n: u64 = 0) {
+        let boundary = "firecrawl-blood-$n"
+        if !options.contains(boundary) && std.bytes.find(content, 0, content.len, boundary) == content.len { break boundary }
+        continue(n + 1)
+    }
+}

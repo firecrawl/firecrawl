@@ -1,0 +1,5 @@
+namespace firecrawl
+
+/// The SDK version, sent with every request. The publish workflow reads it and tags the release
+/// `apps/blood-sdk/v<VERSION>`. It tracks this SDK, not the Firecrawl API, which is v2.
+pub const VERSION: str = "0.1.0"

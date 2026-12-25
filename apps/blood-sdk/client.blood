@@ -1,0 +1,77 @@
+/// A client for the Firecrawl v2 API: search, scrape, parse, crawl, map, interact, agent and monitor.
+///
+/// Every call needs `http.Client` and `std.sys.Clock`, so a program provides them once at its root
+/// and a test can swap in `http.Client.Stub`:
+///
+///     pub fn main() -> u8 {
+///         provide { http.Client.Host } {
+///             try {
+///                 let client = firecrawl.Client.from_env()
+///                 let page = client.scrape("https://firecrawl.dev")?
+///                 std.sys.Stdio.eprintln(page.markdown ?? "")
+///                 0
+///             } catch { e => { std.sys.Stdio.eprintln("$e"); 1 } }
+///         }
+///     }
+namespace firecrawl
+
+/// Where requests go unless [[Config.api_url]] or `FIRECRAWL_API_URL` says otherwise.
+pub const API_URL: str = "https://api.firecrawl.dev"
+
+/// Long-lived settings for a [[Client]].
+pub struct Config {
+    /// Your API key. With an empty key, requests carry no credentials and only the endpoints that
+    /// work without one answer.
+    pub api_key: str = "",
+    pub api_url: str = API_URL,
+    /// How long one HTTP request may take, in milliseconds. A call whose own `timeout` option is
+    /// longer gets the time it needs.
+    pub timeout_ms: u64 = 300_000,
+    /// How often a request that is safe to repeat (`GET` and `DELETE`) is sent again after a network
+    /// failure or a 408, 425, 429, 500, 502, 503 or 504. Requests that start work are sent once, so
+    /// one call is never charged twice.
+    pub max_retries: u64 = 3,
+    /// The first retry's longest wait, in milliseconds. It doubles after every retry.
+    pub backoff_ms: u64 = 500,
+    /// The largest response accepted, in bytes.
+    pub max_response_bytes: u64 = 67_108_864,
+    /// Extra headers for every request.
+    pub headers: Vec<(str, str)> = [],
+    /// The product that embeds this SDK, if you want its requests labeled. The API accepts the names
+    /// it knows, such as `n8n`, and any name that starts with `_`.
+    pub integration: Option<str> = .None,
+}
+
+/// How a call that waits for a job, such as [[Client.crawl]], polls it.
+@derive(std.Eq, std.Show, Copy)
+pub struct PollOptions {
+    pub interval_ms: u64 = 2_000,
+    /// Gives up with [[Error.JobTimeout]] after this long. The job itself keeps running.
+    pub timeout_ms: u64 = 300_000,
+}
+
+/// A Firecrawl v2 API client. It holds only settings, so one value can serve the whole program.
+pub struct Client {
+    priv config: Config,
+}
+
+/// A client for `api_key` with the default [[Config]].
+pub fn Client.new(api_key: str) -> Client {
+    Client.with_config(.{ api_key: api_key.clone() })
+}
+
+/// A client with your own settings.
+pub fn Client.with_config(move config: Config) -> Client {
+    config.api_key = std.text.trim(config.api_key)
+    while config.api_url.ends_with("/") {
+        config.api_url = config.api_url[0..config.api_url.len() - 1].clone()
+    }
+    Client { config }
+}
+
+/// A client that reads `FIRECRAWL_API_KEY`, and `FIRECRAWL_API_URL` when it is set.
+pub fn Client.from_env() -> Client needs { std.sys.Env } {
+    let api_url = std.sys.Env.var("FIRECRAWL_API_URL") ?? ""
+    if api_url.is_empty() { api_url = API_URL }
+    Client.with_config(.{ api_key: std.sys.Env.var("FIRECRAWL_API_KEY") ?? "", api_url })
+}
