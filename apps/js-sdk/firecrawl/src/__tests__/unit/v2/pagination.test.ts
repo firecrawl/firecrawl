@@ -102,6 +102,7 @@ describe("JS SDK v2 pagination", () => {
         .mockImplementationOnce(() => 3000); // second loop check > maxWaitTime
       const res = await getCrawlStatus(http, "jobC", { autoPaginate: true, maxWaitTime: 1 });
       expect(res.data.length).toBe(2); // initial + first page
+      expect(res.next).toBe("https://api/n2");
       expect((http.get as Mock).mock.calls.length).toBe(2); // initial + n1 only
     } finally {
       nowSpy.mockRestore();
@@ -115,6 +116,7 @@ describe("JS SDK v2 pagination", () => {
     const http = makeHttp((url) => (url === next ? stalled : first));
     const res = await getCrawlStatus(http, "jobR");
     expect(res.data.length).toBe(2);
+    expect(res.next).toBe(next);
     expect((http.get as Mock).mock.calls.length).toBe(2);
   });
 
@@ -125,6 +127,7 @@ describe("JS SDK v2 pagination", () => {
     const http = makeHttp((url) => (url === next ? stalled : first));
     const res = await getBatchScrapeStatus(http, "jobR");
     expect(res.data.length).toBe(2);
+    expect(res.next).toBe(next);
     expect((http.get as Mock).mock.calls.length).toBe(2);
   });
 
@@ -144,10 +147,83 @@ describe("JS SDK v2 pagination", () => {
         .mockImplementationOnce(() => 3000); // second loop check > maxWaitTime
       const res = await getBatchScrapeStatus(http, "jobB", { autoPaginate: true, maxWaitTime: 1 });
       expect(res.data.length).toBe(2);
+      expect(res.next).toBe("https://api/b2");
       expect((http.get as Mock).mock.calls.length).toBe(2);
     } finally {
       nowSpy.mockRestore();
     }
+  });
+
+  describe.each(["crawl", "batch", "monitor"] as const)("%s: partial auto-pagination", (kind) => {
+    const firstUrl = "https://api/first";
+    const unreadUrl = "https://api/unread";
+    const item = (value: string) =>
+      kind === "monitor" ? { url: value, status: "same" } : { markdown: value };
+    const page = (value: string, next: string | null) => ({
+      status: 200,
+      data: {
+        success: true,
+        status: "completed",
+        completed: 3,
+        total: 3,
+        next,
+        data: kind === "monitor"
+          ? { id: "check1", monitorId: "mon1", status: "completed", pages: [item(value)], next }
+          : [item(value)],
+      },
+    });
+    const check = async (http: any, pagination?: { maxPages?: number }) => {
+      if (kind === "monitor") {
+        const result = await getMonitorCheck(http, "mon1", "check1", pagination);
+        return { status: result.status, next: result.next, items: result.pages };
+      }
+      const result = kind === "crawl"
+        ? await getCrawlStatus(http, "job", pagination)
+        : await getBatchScrapeStatus(http, "job", pagination);
+      return { status: result.status, next: result.next, items: result.data };
+    };
+
+    test.each(["transport", "HTTP 503", "unsuccessful payload"] as const)(
+      "retains the failed page cursor after %s",
+      async (failure) => {
+        const http = makeHttp((url) => {
+          if (url === unreadUrl) {
+            if (failure === "transport") throw new Error("socket hang up");
+            if (failure === "HTTP 503") {
+              throw Object.assign(new Error("Service unavailable"), {
+                isAxiosError: true,
+                response: { status: 503 },
+              });
+            }
+            return { status: 200, data: { success: false } };
+          }
+          if (url === firstUrl) return page("b", unreadUrl);
+          return page("a", firstUrl);
+        });
+
+        const result = await check(http);
+        expect(result.status).toBe("completed");
+        expect(result.items).toEqual([item("a"), item("b")]);
+        expect(result.next).toBe(unreadUrl);
+        expect(http.get.mock.calls.map(([url]: [string]) => url).slice(1)).toEqual([
+          firstUrl,
+          unreadUrl,
+        ]);
+      },
+    );
+
+    test("retains the next page cursor when maxPages stops aggregation", async () => {
+      const http = makeHttp((url) => {
+        if (url === unreadUrl) return page("c", null);
+        if (url === firstUrl) return page("b", unreadUrl);
+        return page("a", firstUrl);
+      });
+
+      const result = await check(http, { maxPages: 1 });
+      expect(result.items).toEqual([item("a"), item("b")]);
+      expect(result.next).toBe(unreadUrl);
+      expect(http.get).toHaveBeenCalledTimes(2);
+    });
   });
 
   test("followPages: a maxResults stop returns the cursor after the last page read", async () => {
