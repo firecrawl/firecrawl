@@ -241,6 +241,27 @@ pub async fn sitemap_urls(
   extra: &[String],
   cap: usize,
 ) -> Vec<String> {
+  let mut out = Vec::new();
+  if cap > 0 {
+    let mut seen = HashSet::new();
+    visit_sitemaps_until(engine, seed, extra, |url| {
+      if seen.insert(url.clone()) {
+        out.push(url);
+      }
+      out.len() == cap
+    })
+    .await;
+  }
+  out
+}
+
+/// Stop when the caller has collected enough eligible URLs, even inside an index.
+async fn visit_sitemaps_until(
+  engine: &Engine,
+  seed: &Url,
+  extra: &[String],
+  mut enough: impl FnMut(String) -> bool,
+) -> bool {
   let mut queue: VecDeque<String> = VecDeque::new();
   for s in extra {
     queue.push_back(s.clone());
@@ -249,14 +270,12 @@ pub async fn sitemap_urls(
     queue.push_back(u.to_string());
   }
   let mut seen_files = HashSet::new();
-  let mut out = Vec::new();
-  let mut seen_urls = HashSet::new();
   let opts = FetchOptions {
     timeout: Some(Duration::from_secs(15)),
     ..Default::default()
   };
   while let Some(sitemap) = queue.pop_front() {
-    if seen_files.len() >= 50 || out.len() >= cap {
+    if seen_files.len() >= 50 {
       break;
     }
     if !seen_files.insert(sitemap.clone()) {
@@ -283,17 +302,14 @@ pub async fn sitemap_urls(
         }
       } else {
         for u in instruction.urls {
-          if out.len() >= cap {
-            break;
-          }
-          if seen_urls.insert(u.clone()) {
-            out.push(u);
+          if enough(u) {
+            return true;
           }
         }
       }
     }
   }
-  out
+  false
 }
 
 /// Crawl from `start`. `on_page` runs as each page finishes, so callers can
@@ -366,14 +382,17 @@ where
     );
   }
   if opts.sitemap != "skip" {
-    let urls = sitemap_urls(&engine, &seed, &robots.sitemaps, limit * 4).await;
-    for u in urls {
+    // Leave room for failed scrapes. Only queued pages count toward this buffer.
+    let max_frontier = frontier.len().saturating_add(limit.saturating_mul(4));
+    visit_sitemaps_until(&engine, &seed, &robots.sitemaps, |u| {
       if let Ok(parsed) = Url::parse(&u) {
         if scope.allows(&parsed) {
           enqueue(parsed, 1, &mut frontier, &mut visited, &mut robots_blocked);
         }
       }
-    }
+      frontier.len() >= max_frontier
+    })
+    .await;
   }
 
   let mut pages: Vec<Value> = Vec::new();
@@ -470,10 +489,37 @@ pub async fn map(
   let limit = opts.limit.clamp(1, 100_000);
 
   let robots = load_robots(&engine, &seed).await;
-  let mut candidates: Vec<String> = Vec::new();
-
-  if opts.sitemap != "skip" {
-    candidates.extend(sitemap_urls(&engine, &seed, &robots.sitemaps, limit * 2).await);
+  let needle = opts.search.as_ref().map(|s| s.to_ascii_lowercase());
+  let mut seen = HashSet::new();
+  let mut out = Vec::new();
+  let mut add_link = |candidate: String| {
+    let Ok(url) = Url::parse(&candidate) else {
+      return false;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+      return false;
+    }
+    let h = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let on_site =
+      host_key(&h) == seed_host || (opts.include_subdomains && registrable(&h) == seed_domain);
+    if !on_site {
+      return false;
+    }
+    let key = canonical(&url);
+    if let Some(n) = &needle {
+      if !key.to_ascii_lowercase().contains(n) {
+        return false;
+      }
+    }
+    if seen.insert(key.clone()) {
+      out.push(key);
+    }
+    out.len() >= limit
+  };
+  if opts.sitemap != "skip"
+    && visit_sitemaps_until(&engine, &seed, &robots.sitemaps, &mut add_link).await
+  {
+    return Ok(out);
   }
   if opts.sitemap != "only" {
     let page_opts = ScrapeOptions {
@@ -481,35 +527,10 @@ pub async fn map(
       ..Default::default()
     };
     if let Ok((_, links)) = engine.scrape_with_links(seed.as_str(), &page_opts).await {
-      candidates.push(seed.to_string());
-      candidates.extend(links);
-    }
-  }
-
-  let needle = opts.search.as_ref().map(|s| s.to_ascii_lowercase());
-  let mut seen = HashSet::new();
-  let mut out = Vec::new();
-  for c in candidates {
-    let Ok(url) = Url::parse(&c) else { continue };
-    if !matches!(url.scheme(), "http" | "https") {
-      continue;
-    }
-    let h = url.host_str().unwrap_or("").to_ascii_lowercase();
-    let on_site =
-      host_key(&h) == seed_host || (opts.include_subdomains && registrable(&h) == seed_domain);
-    if !on_site {
-      continue;
-    }
-    let key = canonical(&url);
-    if let Some(n) = &needle {
-      if !key.to_ascii_lowercase().contains(n) {
-        continue;
-      }
-    }
-    if seen.insert(key.clone()) {
-      out.push(key);
-      if out.len() >= limit {
-        break;
+      for link in std::iter::once(seed.to_string()).chain(links) {
+        if add_link(link) {
+          break;
+        }
       }
     }
   }
