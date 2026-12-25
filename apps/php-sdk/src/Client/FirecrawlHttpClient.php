@@ -176,11 +176,36 @@ final class FirecrawlHttpClient
                 $responseBody = (string) $response->getBody();
 
                 if ($statusCode >= 200 && $statusCode < 300) {
+                    // A leading UTF-8 BOM makes json_decode throw, so strip it
+                    // before the empty-body check and the decode.
+                    if (str_starts_with($responseBody, "\xEF\xBB\xBF")) {
+                        $responseBody = substr($responseBody, 3);
+                    }
+
                     if ($responseBody === '' || $responseBody === '{}') {
                         return [];
                     }
-                    /** @var array<string, mixed> */
-                    return json_decode($responseBody, true, 512, JSON_THROW_ON_ERROR);
+
+                    try {
+                        $decoded = json_decode($responseBody, true, 512, JSON_THROW_ON_ERROR);
+                    } catch (\JsonException $e) {
+                        throw new FirecrawlException(
+                            'Failed to parse API response: ' . $e->getMessage(),
+                            $statusCode,
+                            previous: $e,
+                        );
+                    }
+
+                    if (!is_array($decoded)) {
+                        $type = get_debug_type($decoded);
+                        throw new FirecrawlException(
+                            'Failed to parse API response: expected a JSON object or array, got ' . $type . '.',
+                            $statusCode,
+                        );
+                    }
+
+                    /** @var array<string, mixed> $decoded */
+                    return $decoded;
                 }
 
                 $errorMessage = $this->extractErrorMessage($responseBody, $statusCode);
