@@ -642,11 +642,15 @@ func (c *Client) Search(ctx context.Context, query string, opts *SearchOptions) 
 		return nil, err
 	}
 	var envelope struct {
-		Warning string `json:"warning"`
+		ID          string   `json:"id"`
+		CreditsUsed *float64 `json:"creditsUsed"`
+		Warning     string   `json:"warning"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return nil, err
 	}
+	data.ID = envelope.ID
+	data.CreditsUsed = envelope.CreditsUsed
 	data.Warning = envelope.Warning
 	return data, nil
 }
