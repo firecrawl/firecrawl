@@ -1,7 +1,7 @@
 import type { Document } from "../../../controllers/v2/types";
 import type { Meta } from "..";
 import { hasFormatOfType } from "../../../lib/format-utils";
-import { executeParseRules } from "../lib/parseRules";
+import { runParseRules } from "../lib/parseRulesThread";
 
 const PARSE_BUDGET_WARNING =
   "Parse rule evaluation reached the maximum node budget; results were truncated.";
@@ -10,7 +10,10 @@ const PARSE_BUDGET_WARNING =
  * Transformer to deterministically extract structured data from filtered HTML
  * using declarative CSS rules.
  */
-export function performParse(meta: Meta, document: Document): Document {
+export async function performParse(
+  meta: Meta,
+  document: Document,
+): Promise<Document> {
   const parseFormat = hasFormatOfType(meta.options.formats, "parse");
 
   if (!parseFormat) {
@@ -23,9 +26,10 @@ export function performParse(meta: Meta, document: Document): Document {
     );
   }
 
-  const { parsed, truncated } = executeParseRules(
+  const { parsed, truncated } = await runParseRules(
     document.html,
     parseFormat.rules,
+    meta.abort.asSignal(),
   );
   document.parsed = parsed;
 

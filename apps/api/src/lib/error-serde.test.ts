@@ -9,6 +9,7 @@ import {
   DocumentPrefetchFailed,
   ExchangeRefusedError,
   JsonExtractionContentTooLargeError,
+  ParseRulesTimeoutError,
   LockdownMissError,
   MarkdownNotAvailableError,
   NoCachedDataError,
@@ -571,6 +572,12 @@ describe("the wire form of every class", () => {
       "SCRAPE_JSON_CONTENT_TOO_LARGE",
       "JsonExtractionContentTooLargeError",
       () => new JsonExtractionContentTooLargeError(),
+      {},
+    ],
+    [
+      "SCRAPE_PARSE_TIMEOUT",
+      "ParseRulesTimeoutError",
+      () => new ParseRulesTimeoutError(),
       {},
     ],
     [

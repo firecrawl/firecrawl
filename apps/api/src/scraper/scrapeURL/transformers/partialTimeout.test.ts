@@ -14,8 +14,15 @@ import { ScrapeJobTimeoutError } from "../../../lib/error";
 import { coreParts, createService, defaultModules } from "../../../service";
 import { withService } from "../../../service/testing";
 import { AbortManager, AbortManagerThrownError } from "../lib/abortManager";
+import { ParseRulesTimeoutError } from "../error";
+import type { runParseRules as runParseRulesFn } from "../lib/parseRulesThread";
+import { runParseRules } from "../lib/parseRulesThread";
 import { executeTransformers } from ".";
 import { performLLMExtract, performSummary } from "./llmExtract";
+
+vi.mock("../lib/parseRulesThread", () => ({
+  runParseRules: vi.fn<typeof runParseRulesFn>(),
+}));
 
 vi.mock("./llmExtract", async importOriginal => {
   const actual = await importOriginal<{
@@ -79,6 +86,16 @@ function buildInputDoc(overrides: Partial<Document> = {}): Document {
   };
 }
 
+function parseOptions(
+  timeoutBehavior: "fail" | "return-partial",
+): Meta["options"] {
+  return {
+    ...applyScrapeOptionsDefaults(scrapeOptions.parse({ timeoutBehavior })),
+    formats: [{ type: "markdown" }, { type: "parse", rules: { title: "h1" } }],
+    onlyMainContent: false,
+  };
+}
+
 describe("executeTransformers partial timeout and action outcomes", () => {
   beforeEach(() => {
     mockedPerformLLMExtract.mockReset();
@@ -127,6 +144,25 @@ describe("executeTransformers partial timeout and action outcomes", () => {
     expect(document.warning).toContain("json");
     expect(document.warning).toContain("summary");
     expect(mockedPerformSummary).not.toHaveBeenCalled();
+  });
+
+  it("fails when parse rules hit their limit, or lists parse as timed out under timeoutBehavior='return-partial'", async () => {
+    vi.mocked(runParseRules).mockRejectedValue(new ParseRulesTimeoutError());
+    await expect(
+      executeTransformers(
+        buildMeta({ options: parseOptions("fail") }),
+        buildInputDoc(),
+      ),
+    ).rejects.toMatchObject({ code: "SCRAPE_PARSE_TIMEOUT", httpStatus: 408 });
+
+    const document = await executeTransformers(
+      buildMeta({ options: parseOptions("return-partial") }),
+      buildInputDoc(),
+    );
+    expect(document.markdown).toBe("# Hello World\n\nBody text");
+    expect(document.parsed).toBeUndefined();
+    expect(document.metadata.partial).toBe(true);
+    expect(document.metadata.timedOutFormats).toEqual(["parse"]);
   });
 
   it("throws on scrape timeout by default (timeoutBehavior='fail' or omitted)", async () => {
