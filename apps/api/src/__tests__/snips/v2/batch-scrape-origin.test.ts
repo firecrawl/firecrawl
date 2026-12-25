@@ -24,7 +24,10 @@ vi.mock("../../../lib/crawl-redis", async importOriginal => ({
 }));
 vi.mock("../../../services/worker/nuq-router", async importOriginal => ({
   ...(await importOriginal<{ crawlGroup: typeof crawlGroup }>()),
-  crawlGroup: { addGroup: vi.fn() },
+  crawlGroup: {
+    addGroup: vi.fn(),
+    getGroup: vi.fn().mockResolvedValue({ status: "active" }),
+  },
   resolveNewGroupBackend: vi.fn().mockResolvedValue(undefined),
 }));
 

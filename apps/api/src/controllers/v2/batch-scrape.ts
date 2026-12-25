@@ -11,7 +11,6 @@ import type { StoredCrawl } from "../../lib/crawl-redis";
 import {
   addCrawlJobs,
   finishCrawlKickoff,
-  getCrawl,
   lockURLs,
   saveCrawl,
 } from "../../lib/crawl-redis";
@@ -34,6 +33,11 @@ import type {} from "../../lib/billing-state";
 import type { BillingMetadata } from "../../lib/billing-types";
 import { summarizeWebhookForLog } from "../../services/webhook/log";
 import { readAgentInterop, readBooleanField } from "./agent-interop";
+import {
+  TERMINAL_BATCH_APPEND_ERROR,
+  validateBatchAppend,
+} from "../../lib/batch-append";
+import { GroupNotActiveError } from "../../services/worker/nuq-group-error";
 import type { InternalOptions } from "../../scraper/scrapeURL";
 
 export async function batchScrapeController(
@@ -56,22 +60,18 @@ export async function batchScrapeController(
     ((req.body.zeroDataRetention ?? false) ||
       readBooleanField(req.body, "lockdown"));
 
-  // Only batch scrapes can be appended to: crawls (including monitor crawls)
-  // carry their own billing and scope.
-  const appendTarget = req.body.appendToId
-    ? await getCrawl(req.body.appendToId)
-    : null;
-  if (
-    req.body.appendToId &&
-    (!appendTarget ||
-      appendTarget.team_id !== req.auth.team_id ||
-      (appendTarget.crawlerOptions !== null &&
-        appendTarget.crawlerOptions !== undefined))
-  ) {
-    return res.status(404).json({
-      success: false,
-      error: "Job not found",
-    });
+  let appendTarget: StoredCrawl | undefined;
+  if (req.body.appendToId) {
+    const append = await validateBatchAppend(
+      req.body.appendToId,
+      req.auth.team_id,
+    );
+    if ("error" in append) {
+      return res
+        .status(append.status)
+        .json({ success: false, error: append.error });
+    }
+    appendTarget = append.crawl;
   }
   // The appended jobs inherit the target's options, so a zero data retention
   // request must never join a batch that retains data.
@@ -347,6 +347,17 @@ export async function batchScrapeController(
     priority: jobPriority,
   }));
 
+  // Request preparation can outlast the original batch. Recheck before adding
+  // any URL/job bookkeeping; this is a precondition check, not an enqueue lock.
+  if (req.body.appendToId) {
+    const append = await validateBatchAppend(id, req.auth.team_id);
+    if ("error" in append) {
+      return res
+        .status(append.status)
+        .json({ success: false, error: append.error });
+    }
+  }
+
   await finishCrawlKickoff(id);
 
   logger.debug("Locking URLs...");
@@ -363,7 +374,16 @@ export async function batchScrapeController(
     logger,
   );
   logger.debug("Adding scrape jobs to BullMQ...");
-  await addScrapeJobs(jobs);
+  try {
+    await addScrapeJobs(jobs, { requireActiveGroup: !!req.body.appendToId });
+  } catch (error) {
+    if (error instanceof GroupNotActiveError) {
+      return res
+        .status(409)
+        .json({ success: false, error: TERMINAL_BATCH_APPEND_ERROR });
+    }
+    throw error;
+  }
 
   if (req.body.webhook) {
     logger.debug("Calling webhook with batch_scrape.started...", {
