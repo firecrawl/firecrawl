@@ -231,6 +231,8 @@ class FirecrawlHttpClient {
     }
 
     private <T> T executeWithRetry(Request request, Class<T> responseType) {
+        // A write may have reached the API before the error came back, so only GETs are replayed.
+        boolean canRetry = "GET".equals(request.method());
         int attempt = 0;
         while (true) {
             try {
@@ -263,7 +265,7 @@ class FirecrawlHttpClient {
                     }
 
                     // Retryable errors: 408, 409, 502, 5xx
-                    if (attempt < maxRetries) {
+                    if (canRetry && attempt < maxRetries) {
                         attempt++;
                         sleepWithBackoff(attempt);
                         continue;
@@ -274,7 +276,7 @@ class FirecrawlHttpClient {
             } catch (FirecrawlException e) {
                 throw e;
             } catch (IOException e) {
-                if (attempt < maxRetries) {
+                if (canRetry && attempt < maxRetries) {
                     attempt++;
                     sleepWithBackoff(attempt);
                     continue;
