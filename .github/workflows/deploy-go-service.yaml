@@ -9,6 +9,7 @@ on:
       - main
     paths:
       - apps/go-html-to-md-service/**
+      - apps/api/sharedLibs/go-html-to-md/**
       - .github/workflows/deploy-go-service.yaml
   workflow_dispatch:
 
@@ -40,6 +41,7 @@ jobs:
       - name: "Build and Push Image"
         uses: useblacksmith/build-push-action@9b0579bbec7a6cad2f171596c57e7ac1e7658850 # v2
         with:
-          context: ./apps/go-html-to-md-service
+          context: ./apps
+          file: ./apps/go-html-to-md-service/Dockerfile
           push: true
           tags: ghcr.io/firecrawl/go-html-to-md-service:latest

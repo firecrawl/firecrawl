@@ -64,7 +64,7 @@ fmt:
 # Build Docker image
 docker-build:
 	@echo "Building Docker image..."
-	docker build -t html-to-markdown-service:latest .
+	docker build -f Dockerfile -t html-to-markdown-service:latest ..
 
 # Run with Docker Compose
 docker-run:
@@ -84,4 +84,3 @@ docker-logs:
 # Run all checks before commit
 pre-commit: fmt lint test
 	@echo "Pre-commit checks passed!"
-

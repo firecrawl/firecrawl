@@ -5,16 +5,18 @@ FROM golang:1.27-alpine AS builder
 RUN apk add --no-cache git
 
 # Set working directory
-WORKDIR /app
+WORKDIR /app/go-html-to-md-service
 
 # Copy go mod files
-COPY go.mod go.sum ./
+COPY api/sharedLibs/go-html-to-md/go.mod /app/api/sharedLibs/go-html-to-md/
+COPY go-html-to-md-service/go.mod go-html-to-md-service/go.sum ./
 
 # Download dependencies
 RUN go mod download
 
 # Copy source code
-COPY . .
+COPY api/sharedLibs/go-html-to-md/markdown /app/api/sharedLibs/go-html-to-md/markdown
+COPY go-html-to-md-service/*.go ./
 
 # Build the application
 RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o html-to-markdown-service .
@@ -28,7 +30,7 @@ RUN apk --no-cache add ca-certificates
 WORKDIR /root/
 
 # Copy the binary from builder
-COPY --from=builder /app/html-to-markdown-service .
+COPY --from=builder /app/go-html-to-md-service/html-to-markdown-service .
 
 # Expose port
 EXPOSE 8080
@@ -39,4 +41,3 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
 
 # Run the application
 CMD ["./html-to-markdown-service"]
-
