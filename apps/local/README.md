@@ -38,7 +38,7 @@ cargo build --release
 Two optional extras unlock more of it.
 
 - **Chrome or Chromium.** Firecrawl Local renders pages that need JavaScript in the browser already installed on your machine. Without one, static pages still work and a page that needed a browser comes back with a warning saying so.
-- **Node.js 22 or newer.** The MCP server is the `firecrawl-mcp` npm package, which Firecrawl Local runs through `npx`.
+- **Node.js 22 or newer, or Bun.** Firecrawl Local runs the `firecrawl-mcp` package through `npx` by default and automatically uses `bunx` when `npx` is not on `PATH`. Set `FIRECRAWL_MCP_RUNNER=bunx` or `FIRECRAWL_MCP_RUNNER=npx` to choose explicitly.
 
 ## Quick start
 
@@ -85,7 +85,7 @@ To add it by hand, register `firecrawl-local mcp` as a stdio MCP server. In a JS
 }
 ```
 
-Your agent gets the standard Firecrawl MCP tools. `firecrawl-local mcp` starts the local API on a loopback port and runs the `firecrawl-mcp` package against it, so scrape, crawl, map and batch scrape run on your machine and the other tools go to Firecrawl Cloud.
+Your agent gets the standard Firecrawl MCP tools. `firecrawl-local mcp` starts the local API on a loopback port and runs the `firecrawl-mcp` package with `npx` or `bunx`, so scrape, crawl, map and batch scrape run on your machine and the other tools go to Firecrawl Cloud.
 
 ## Run the Firecrawl API locally
 
