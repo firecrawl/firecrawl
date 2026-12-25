@@ -830,7 +830,7 @@ class VideoFormat(Format):
 
 _NETWORK_URL_PATTERN_MAX_LENGTH = 2048
 _NETWORK_URLS_MAX_COUNT = 10
-_NETWORK_URL_GLOB_SCHEME_RE = re.compile(r"^(?:https?|\*)://\S+$")
+_NETWORK_URL_GLOB_RE = re.compile(r"(?:https?|\*)://[^\s\x00-\x1f\x7f-\x9f]+")
 
 
 def _validate_network_url_patterns(urls: Any) -> List[str]:
@@ -841,8 +841,7 @@ def _validate_network_url_patterns(urls: Any) -> List[str]:
             not isinstance(u, str)
             or len(u) == 0
             or len(u) > _NETWORK_URL_PATTERN_MAX_LENGTH
-            or not _NETWORK_URL_GLOB_SCHEME_RE.match(u)
-            or any(ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F for ch in u)
+            or not _NETWORK_URL_GLOB_RE.fullmatch(u)
         ):
             raise ValueError(
                 "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// (max 2048 characters, no whitespace or control characters)"
