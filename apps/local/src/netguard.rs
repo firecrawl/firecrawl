@@ -182,9 +182,9 @@ pub async fn refusal_reason(url: &Url, policy: NetworkPolicy) -> Option<String> 
 /// The ports Chrome may ask for when it opens a URL. It can upgrade a plain
 /// http address to https by itself.
 fn chrome_ports(url: &Url) -> Vec<u16> {
-  match url.port_or_known_default() {
-    None | Some(80) => vec![80, 443],
-    Some(port) => vec![port],
+  match url.port_or_known_default().unwrap_or(80) {
+    80 if url.scheme() == "http" => vec![80, 443],
+    port => vec![port],
   }
 }
 
@@ -404,6 +404,7 @@ mod tests {
     let ports = |url: &str| chrome_ports(&Url::parse(url).unwrap());
     assert_eq!(ports("http://example.com/"), [80, 443]);
     assert_eq!(ports("https://example.com/"), [443]);
+    assert_eq!(ports("https://example.com:80/"), [80]);
     assert_eq!(ports("http://example.com:8080/"), [8080]);
   }
 

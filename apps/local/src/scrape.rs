@@ -380,6 +380,8 @@ impl Engine {
           // A plain fetch that fails at the network level (reset, protocol
           // error, timeout) often works in a real browser. A host that takes
           // no connection does not: Chrome would only wait out its timeout.
+          // This asks the address Chrome opens, not one that a redirect or a
+          // refresh led to: Chrome may show the first page, or go elsewhere.
           Err(e @ (FetchError::Network(_) | FetchError::Timeout))
             if can_render && netguard::can_connect(&parsed, self.policy(), REACH_LIMIT).await =>
           {
