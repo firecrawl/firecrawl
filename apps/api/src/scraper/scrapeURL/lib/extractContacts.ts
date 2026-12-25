@@ -79,14 +79,22 @@ const EMAIL_RE =
   /(?<![A-Za-z0-9._%+-])([A-Za-z0-9](?:[A-Za-z0-9._%+-]{0,62}[A-Za-z0-9])?@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+)(?![A-Za-z0-9_%+-]|\.[A-Za-z0-9.])/g;
 
 const URL_STRIP_RE = /\b(?:https?|ftps?):\/\/[^\s<>"'`)\]]+/gi;
+// Group 1 is an angle-bracket destination (`<...>`, no newlines). Group 2 is
+// an unbracketed destination with one level of balanced parentheses, such as
+// `tel:+1(415)5550199`. The branches are disjoint, and each repetition is one
+// character class or a single `(...)` group, so matching stays linear-time.
 const MD_MAILTO_LINK_RE =
-  /\[[^\]]*\]\(\s*<?(mailto:[^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)/gi;
+  /\[[^\]]*\]\(\s*(?:<(mailto:[^>\r\n]*)>|(mailto:(?:[^()\s>]|\([^()\s>]*\))+))(?:\s+["'][^"']*["'])?\s*\)/gi;
 const MD_MAILTO_AUTOLINK_RE = /<(mailto:[^>\s]+)>/gi;
 const MD_TEL_LINK_RE =
-  /\[[^\]]*\]\(\s*<?(tel:[^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)/gi;
+  /\[[^\]]*\]\(\s*(?:<(tel:[^>\r\n]*)>|(tel:(?:[^()\s>]|\([^()\s>]*\))+))(?:\s+["'][^"']*["'])?\s*\)/gi;
 const MD_TEL_AUTOLINK_RE = /<(tel:[^>\s]+)>/gi;
 const MD_LINK_DEST_RE =
   /(\[[^\]]*\])\(\s*(?:<[^>\n]*>|[^)\s]+)(?:\s+["'][^"']*["'])?\s*\)/g;
+
+function markdownContactHref(match: RegExpMatchArray): string {
+  return match[1] ?? match[2] ?? "";
+}
 
 // Valid ITU-T E.164 country calling codes (prefix-free across 1-, 2-, and 3-digit codes).
 const ITU_1_DIGIT_CODES = new Set(["1", "7"]);
@@ -546,7 +554,7 @@ export function extractEmails(
   if (isMarkdownContentType(contentType)) {
     const body = stripMarkdownCode(content);
     for (const match of body.matchAll(MD_MAILTO_LINK_RE)) {
-      extractEmailsFromMailtoHref(match[1], seen, emails);
+      extractEmailsFromMailtoHref(markdownContactHref(match), seen, emails);
     }
     for (const match of body.matchAll(MD_MAILTO_AUTOLINK_RE)) {
       extractEmailsFromMailtoHref(match[1], seen, emails);
@@ -833,7 +841,7 @@ export function extractPhoneNumbers(
   if (isMarkdownContentType(contentType)) {
     const body = stripMarkdownCode(content);
     for (const match of body.matchAll(MD_TEL_LINK_RE)) {
-      pushPhone(normalizeTelHref(match[1]));
+      pushPhone(normalizeTelHref(markdownContactHref(match)));
     }
     for (const match of body.matchAll(MD_TEL_AUTOLINK_RE)) {
       pushPhone(normalizeTelHref(match[1]));
