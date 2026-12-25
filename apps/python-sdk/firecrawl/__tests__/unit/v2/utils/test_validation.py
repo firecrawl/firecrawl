@@ -1186,3 +1186,44 @@ class TestPrepareScrapeOptions:
             prepare_scrape_options(
                 ScrapeOptions(formats=[{"type": "phoneNumbers", "extra": True}])
             )
+
+    def test_network_url_pattern_validation_boundaries(self):
+        from firecrawl.v2.types import NetworkFormat, _validate_network_url_patterns
+
+        patterns = ["*://例え.example/路径/*", "https://example.com/" + "a" * 2028]
+        assert len(patterns[1]) == 2048
+        assert _validate_network_url_patterns(patterns) is patterns
+        assert NetworkFormat(urls=["http://example.com/*"]).urls == ["http://example.com/*"]
+        assert prepare_scrape_options(
+            ScrapeOptions(formats=[{"type": "network", "urls": patterns}])
+        )["formats"][0]["urls"] == patterns
+        assert _validate_network_url_patterns(
+            [f"https://example.com/{i}" for i in range(10)]
+        )
+
+        for invalid in (
+            "https://example.com/" + "a" * 2029,
+            "https://example.com/has space",
+            "https://example.com/has\ttab",
+            "https://example.com/has\nnewline",
+            "https://example.com/a\x00b",
+            "https://example.com/a\x7fb",
+            "https://example.com/a\u0085b",
+            "https://example.com/a\u00a0b",
+            " https://example.com/leading-space",
+            "https://example.com/trailing-space ",
+        ):
+            with pytest.raises(ValueError, match="full URL glob"):
+                _validate_network_url_patterns([invalid])
+
+        for invalid_urls in ([], ["https://example.com"] * 11, "https://example.com"):
+            with pytest.raises(ValueError, match="1 to 10"):
+                _validate_network_url_patterns(invalid_urls)
+        with pytest.raises(ValueError):
+            NetworkFormat(urls=["https://example.com"] * 11)
+        with pytest.raises(ValueError, match="full URL glob"):
+            NetworkFormat(urls=["https://example.com/has\u0085control"])
+        with pytest.raises(ValueError, match="full URL glob"):
+            prepare_scrape_options(
+                ScrapeOptions(formats=[{"type": "network", "urls": ["ftp://example.com"]}])
+            )
