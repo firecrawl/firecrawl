@@ -60,7 +60,7 @@ from .types import (
     MonitorTarget,
     MonitorUpdateRequest,
 )
-from .utils.http_client import HttpClient
+from .utils.http_client import HttpClient, resolve_api_url
 from .utils.http_client_async import AsyncHttpClient
 from .utils.error_handler import CrawlJobTimeoutError
 from .utils.v1_compat import acall_v1
@@ -108,14 +108,25 @@ class AsyncFirecrawlClient:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        api_url: str = "https://api.firecrawl.dev",
+        api_url: Optional[str] = None,
         timeout: Optional[float] = None,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
         origin: Optional[str] = None,
     ):
+        """
+        Initialize the async Firecrawl client.
+
+        Args:
+            api_key: Firecrawl API key (or set FIRECRAWL_API_KEY env var)
+            api_url: Base URL for the Firecrawl API. When omitted or ``None``,
+                ``FIRECRAWL_API_URL`` is used, falling back to
+                ``https://api.firecrawl.dev``. An explicit value always wins
+                over the environment variable.
+        """
         if api_key is None:
             api_key = os.getenv("FIRECRAWL_API_KEY")
+        api_url = resolve_api_url(api_url)
         self.http_client = HttpClient(
             api_key,
             api_url,
