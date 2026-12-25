@@ -372,7 +372,7 @@ for doc in job.data:
 
 [Firecrawl Alexandria](https://alexandria.firecrawl.dev) は、エージェントが呼び出せるデータプロバイダーのライブラリです。Firecrawl Cloud で利用できます。最良の答えは、企業の開示資料、裁判所の判断、研究論文、フライトのリアルタイムな運航状況など、たいてい情報源そのものにあります。そこでエージェントは、その情報を扱ったページではなく情報源へ直接向かい、すべての答えがどこから来たのかを示します。データプロバイダーは、エージェントがそのデータを使うと報酬を受け取ります。すべては、すでにお持ちの Firecrawl のアカウント、キー、クレジットで動きます。Firecrawl プラグインや MCP をすでに使っていますか？ それなら Alexandria もすでにあります。
 
-エージェントはデータツールを見つけ、その入力と価格を確認してから実行します。ツールの発見は無料で、実行するとそのツールに記載されたクレジットを消費します。[alexandria.firecrawl.dev](https://alexandria.firecrawl.dev) から AI エージェントにインストールするか、CLI、MCP、SDK、API での使い方については [Alexandria のドキュメント](https://docs.firecrawl.dev/features/alexandria) をご覧ください。Firecrawl Local は `firecrawl-local login` でサインインすると使えるようになります。
+エージェントはデータツールを見つけ、その入力と価格を確認してから実行します。ツールの発見は無料で、実行するとそのツールに記載されたクレジットを消費します。[alexandria.firecrawl.dev](https://alexandria.firecrawl.dev) から AI エージェントにインストールするか、CLI、MCP、SDK、API での使い方については [Alexandria のドキュメント](https://docs.firecrawl.dev/features/alexandria) をご覧ください。Firecrawl Local でも、`firecrawl-local login` でサインインすれば Alexandria を使えるようになります。
 
 ### AI エージェントを接続する
 
@@ -586,7 +586,7 @@ print(app.scrape("https://firecrawl.dev").markdown)
 | [Alexandria](#alexandria) | `firecrawl-local login` 後に Firecrawl Cloud 経由 | ✅ |
 | [Interact](#interact)、[Agent](#agent)、[Monitor](https://docs.firecrawl.dev/features/monitoring) | | ✅ |
 
-スクレイピング、クロール、マップはマシン上で動きます。デフォルトでは、ローカルで読み込めなかった単一ページのスクレイプは代わりに Firecrawl Cloud が取得し、結果に `"source": "firecrawl-cloud"` と記されます。Cloud への呼び出しはアカウントなしでも回数制限付きで動作し、`firecrawl-local login` を使うと自分の Firecrawl アカウントで利用できます。すべてをマシン内で完結させたい場合は `FIRECRAWL_CLOUD=off` を設定してください。
+スクレイピング、クロール、マップはマシン上で動きます。デフォルトでは、ローカルで読み込めなかった単一ページのスクレイプは代わりに Firecrawl Cloud が取得し、結果に `"source": "firecrawl-cloud"` と記されます。Cloud への呼び出しはアカウントなしでも回数制限付きで動作し、`firecrawl-local login` を使うと自分の Firecrawl アカウントで利用できます。すべてをマシン上で完結させたい場合は `FIRECRAWL_CLOUD=off` を設定してください。Cloud へのアクセスを無効にすると、ローカルで読み込めないページ、Search、Alexandria は利用できなくなります（Cloud 専用のリクエストは 403 を返します）。
 
 ---
 
