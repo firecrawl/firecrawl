@@ -26,6 +26,22 @@ describe("parseMarkdown", () => {
     await expect(parseMarkdown(html)).resolves.toBe(expectedMarkdown);
   });
 
+  it("applies declarative rules to matching HTML elements", async () => {
+    await expect(
+      parseMarkdown('<div class="mw-note"><p>See <strong>this</strong></p></div>', {
+        customRules: [{ selector: "div.mw-note", prefix: "::note\n", suffix: "\n::" }],
+      }),
+    ).resolves.toBe("::note\nSee **this**\n::");
+  });
+
+  it("leaves elements unchanged when custom selectors do not match", async () => {
+    await expect(
+      parseMarkdown('<div class="ordinary">Text</div>', {
+        customRules: [{ selector: "div.mw-note", prefix: "::note\n", suffix: "\n::" }],
+      }),
+    ).resolves.toBe("Text");
+  });
+
   it("should handle various types of invalid HTML gracefully", async () => {
     const invalidHtmls = [
       { html: "<html><p>Unclosed tag", expected: "Unclosed tag" },
