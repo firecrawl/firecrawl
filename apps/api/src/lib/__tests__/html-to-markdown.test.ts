@@ -47,4 +47,13 @@ describe("parseMarkdown", () => {
       await expect(parseMarkdown(html)).resolves.toBe(expected);
     }
   });
+
+  it("should preserve superscript tags instead of joining digits", async () => {
+    await expect(parseMarkdown("<p>10<sup>6</sup></p>")).resolves.toBe(
+      "10<sup>6</sup>",
+    );
+    await expect(parseMarkdown("<p>x<sup>2</sup> + y<sup>2</sup></p>")).resolves.toBe(
+      "x<sup>2</sup> + y<sup>2</sup>",
+    );
+  });
 });

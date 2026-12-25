@@ -186,6 +186,10 @@ export async function parseMarkdown(
       return "[" + content.trim() + "](" + href + title + ")\n";
     },
   });
+  turndownService.addRule("superscript", {
+    filter: node => node.nodeName === "SUP",
+    replacement: content => (content ? `<sup>${content}</sup>` : ""),
+  });
   turndownService.use(gfm);
 
   try {

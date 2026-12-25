@@ -15,6 +15,7 @@ func NewConverter() *Converter {
 	converter := md.NewConverter("", true, nil)
 	converter.Use(plugin.GitHubFlavored())
 	converter.Use(plugin.RobustCodeBlock())
+	converter.Keep("sup")
 
 	return &Converter{
 		converter: converter,

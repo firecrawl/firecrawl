@@ -16,6 +16,7 @@ func ConvertHTMLToMarkdown(html *C.char) *C.char {
 	converter := md.NewConverter("", true, nil)
 	converter.Use(plugin.GitHubFlavored())
 	converter.Use(plugin.RobustCodeBlock())
+	converter.Keep("sup")
 
 	markdown, err := converter.ConvertString(C.GoString(html))
 	if err != nil {
