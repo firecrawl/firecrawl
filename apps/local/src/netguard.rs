@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinSet;
 use url::Url;
 
 use crate::guard::{self, NetworkPolicy};
@@ -156,21 +157,67 @@ enum Target {
   Name(String),
 }
 
+/// The host Chrome would ask the proxy for when it opens a URL.
+fn url_target(url: &Url) -> Option<Target> {
+  let host = url.host_str()?;
+  let bare = host.trim_start_matches('[').trim_end_matches(']');
+  Some(match bare.parse::<IpAddr>() {
+    Ok(ip) => Target::Ip(ip),
+    Err(_) => Target::Name(bare.to_string()),
+  })
+}
+
 /// Why the proxy would refuse a URL's host, if the network policy is the
 /// cause. Chrome reports a refusal only as a failed proxy connection, so the
 /// browser asks here to tell "this target is off limits" from an ordinary
 /// connection failure.
 pub async fn refusal_reason(url: &Url, policy: NetworkPolicy) -> Option<String> {
-  let host = url.host_str()?;
-  let bare = host.trim_start_matches('[').trim_end_matches(']');
-  let target = match bare.parse::<IpAddr>() {
-    Ok(ip) => Target::Ip(ip),
-    Err(_) => Target::Name(bare.to_string()),
-  };
+  let target = url_target(url)?;
   allowed_targets(target, url.port_or_known_default().unwrap_or(80), policy)
     .await
     .err()
     .and_then(|refused| refused.reason)
+}
+
+/// The ports Chrome may ask for when it opens a URL. It can upgrade a plain
+/// http address to https by itself.
+fn chrome_ports(url: &Url) -> Vec<u16> {
+  match url.port_or_known_default().unwrap_or(80) {
+    80 if url.scheme() == "http" => vec![80, 443],
+    port => vec![port],
+  }
+}
+
+/// Whether Chrome could open any connection for a URL through the proxy: the
+/// same lookup and network policy, then every address at once for up to
+/// `limit`. The lookup is not part of the limit, since one lost DNS answer
+/// alone can take 5 seconds. Only the connection counts. A server that accepts
+/// it and then fails, in the TLS handshake for example, may still work in a
+/// browser.
+pub async fn can_connect(url: &Url, policy: NetworkPolicy, limit: Duration) -> bool {
+  let Some(target) = url_target(url) else {
+    return false;
+  };
+  let ports = chrome_ports(url);
+  let allowed = allowed_targets(target, ports[0], policy).await;
+  let mut dials = JoinSet::new();
+  for mut address in allowed.unwrap_or_default() {
+    for port in &ports {
+      address.set_port(*port);
+      dials.spawn(TcpStream::connect(address));
+    }
+  }
+  let connected = async {
+    while let Some(dial) = dials.join_next().await {
+      if matches!(dial, Ok(Ok(_))) {
+        return true;
+      }
+    }
+    false
+  };
+  tokio::time::timeout(limit, connected)
+    .await
+    .unwrap_or(false)
 }
 
 async fn serve(mut client: TcpStream, policy: NetworkPolicy) -> std::io::Result<()> {
@@ -323,6 +370,42 @@ mod tests {
 
     let (code, _) = ask(proxy.addr(), &[1, 169, 254, 169, 254], 80).await;
     assert_eq!(code, REPLY_NOT_ALLOWED);
+  }
+
+  #[tokio::test]
+  async fn a_host_is_in_reach_when_it_accepts_a_connection() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let url = Url::parse(&format!("https://127.0.0.1:{port}/")).unwrap();
+    let policy = NetworkPolicy::AllowPrivate;
+    // It never says a word, so a TLS handshake would stall.
+    assert!(can_connect(&url, policy, Duration::from_secs(5)).await);
+
+    drop(listener);
+    assert!(!can_connect(&url, policy, Duration::from_secs(5)).await);
+    let silent = Url::parse("http://10.255.255.1:81/").unwrap();
+    assert!(!can_connect(&silent, policy, Duration::from_millis(200)).await);
+  }
+
+  #[tokio::test]
+  async fn the_reach_check_never_dials_a_refused_target() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    for host in ["127.0.0.1", "localhost"] {
+      let url = Url::parse(&format!("http://{host}:{port}/")).unwrap();
+      assert!(!can_connect(&url, NetworkPolicy::PublicOnly, Duration::from_secs(5)).await);
+    }
+    let dialled = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+    assert!(dialled.is_err(), "a refused target was dialled");
+  }
+
+  #[test]
+  fn a_plain_http_address_may_be_opened_over_https() {
+    let ports = |url: &str| chrome_ports(&Url::parse(url).unwrap());
+    assert_eq!(ports("http://example.com/"), [80, 443]);
+    assert_eq!(ports("https://example.com/"), [443]);
+    assert_eq!(ports("https://example.com:80/"), [80]);
+    assert_eq!(ports("http://example.com:8080/"), [8080]);
   }
 
   #[tokio::test]

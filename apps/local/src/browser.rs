@@ -268,13 +268,22 @@ pub fn find_chrome() -> Option<PathBuf> {
 impl BrowserPool {
   pub fn new(policy: NetworkPolicy, user_agent: &str, max_pages: usize) -> Option<Arc<Self>> {
     let chrome = find_chrome()?;
-    Some(Arc::new(Self {
+    Some(Self::with_chrome(chrome, policy, user_agent, max_pages))
+  }
+
+  pub(crate) fn with_chrome(
+    chrome: PathBuf,
+    policy: NetworkPolicy,
+    user_agent: &str,
+    max_pages: usize,
+  ) -> Arc<Self> {
+    Arc::new(Self {
       chrome,
       policy,
       user_agent: user_agent.to_string(),
       launched: Mutex::new(None),
       pages: Semaphore::new(max_pages.max(1)),
-    }))
+    })
   }
 
   async fn ensure_launched(&self) -> Result<(), String> {
