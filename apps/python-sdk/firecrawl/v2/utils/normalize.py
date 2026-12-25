@@ -3,7 +3,7 @@ Normalization helpers for v2 API payloads to avoid relying on Pydantic aliases.
 """
 
 from typing import Any, Dict, List
-from ..types import DocumentMetadata
+from ..types import Document, DocumentMetadata
 
 
 def _map_metadata_keys(md: Dict[str, Any]) -> Dict[str, Any]:
@@ -130,3 +130,20 @@ def _map_search_result_keys(result: Dict[str, Any], result_type: str) -> Dict[st
         out[snake] = v
 
     return out
+
+
+# Plain web, news and image hits also carry URL, title and description.
+_SCRAPED_FIELDS = (Document.model_fields.keys() - {"url", "title", "description"}) | {
+    "rawHtml", "changeTracking", "linksWithText", "phoneNumbers",
+}
+
+
+def is_scraped_search_result(item: Dict[str, Any]) -> bool:
+    # The API includes metadata for every scraped result, including empty
+    # output and failures. Keep recognizing older content-only payloads too.
+    return not _SCRAPED_FIELDS.isdisjoint(item)
+
+
+def normalize_search_document_input(item: Dict[str, Any]) -> Dict[str, Any]:
+    # Image/news fields coexist with scraped content in search responses.
+    return normalize_document_input(_map_search_result_keys(item, "images"))
