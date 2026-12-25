@@ -47,7 +47,7 @@ Firecrawl 将你的代理连接到网络，以及 [Alexandria](#alexandria)—�
 
 - **[Firecrawl Local](#firecrawl-local)。** 你自己机器上的一个二进制文件。干净的 Markdown、为你的代理提供的 MCP 服务器，以及 localhost 上的 Firecrawl API。
 - **[Firecrawl Cloud](#firecrawl-cloud)。** Local 所做的一切，大规模运行，无需运行任何内容。Cloud 增加了搜索和 [Alexandria](https://alexandria.firecrawl.dev)。
-- **[自托管](#self-hosting)。** 在你自己的基础设施上从 `apps/api` 部署完整的 Firecrawl 服务器。
+- **[自托管](#自托管)。** 在你自己的基础设施上从 `apps/api` 部署完整的 Firecrawl 服务器。
 
 立即试用，无需注册或 API 密钥：
 
@@ -315,7 +315,7 @@ curl -X POST 'https://api.firecrawl.dev/v2/crawl' \
   }'
 ```
 
-它返回一个作业 ID，[SDK](#sdks) 会为你轮询直到爬取完成。
+它返回一个作业 ID，[SDK](#sdk) 会为你轮询直到爬取完成。
 
 ```json
 {
@@ -568,12 +568,12 @@ print(app.scrape("https://firecrawl.dev").markdown)
 
 | 功能 | Firecrawl Local | Firecrawl Cloud |
 |---------|-----------------|-----------------|
-| [抓取](#scrape) | Markdown、HTML、原始 HTML 和链接 | 添加结构化 JSON、摘要、截图和浏览器操作 |
-| [爬取](#crawl)、[映射](#map) 和 [批量抓取](#batch-scrape) | ✅ | ✅ |
+| [抓取](#抓取) | Markdown、HTML、原始 HTML 和链接 | 添加结构化 JSON、摘要、截图和浏览器操作 |
+| [爬取](#爬取)、[映射](#映射) 和 [批量抓取](#批量抓取) | ✅ | ✅ |
 | PDF 和 Office 文档 | ✅ | ✅，加上用于上传文件的 [Parse](https://docs.firecrawl.dev/features/parse) |
-| [搜索](#search) | 通过 Firecrawl Cloud，无需账户 | ✅ |
+| [搜索](#搜索) | 通过 Firecrawl Cloud，无需账户 | ✅ |
 | [Alexandria](#alexandria) | 通过 `firecrawl-local login` 后的 Firecrawl Cloud | ✅ |
-| [Interact](#interact)、[Agent](#agent) 和 [Monitor](https://docs.firecrawl.dev/features/monitoring) | | ✅ |
+| [Interact](#交互)、[Agent](#代理) 和 [Monitor](https://docs.firecrawl.dev/features/monitoring) | | ✅ |
 
 抓取、爬取和映射在你的机器上运行。默认情况下，无法在那里加载的单页抓取将由 Firecrawl Cloud 获取，并在结果中标记为 `"source": "firecrawl-cloud"`。这些 Cloud 调用无需账户即可按有限速率工作，`firecrawl-local login` 将它们放在你的 Firecrawl 账户上。设置 `FIRECRAWL_CLOUD=off` 以将所有内容保留在你的机器上。
 
