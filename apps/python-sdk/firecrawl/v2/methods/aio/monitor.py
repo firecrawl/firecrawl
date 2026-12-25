@@ -2,6 +2,7 @@ import time
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 
+from ...methods.monitor import _limit_first_page
 from ...types import (
     Monitor,
     MonitorCheck,
@@ -197,6 +198,8 @@ async def get_monitor_check(
     suffix = f"?{'&'.join(params)}" if params else ""
     data = await _monitor_check_data_or_error(await client.get(f"/v2/monitor/{monitor_id}/checks/{check_id}{suffix}"), "get monitor check")
     detail = MonitorCheckDetail(**data)
+    if pagination_config is not None:
+        _limit_first_page(detail, pagination_config)
 
     auto_paginate = pagination_config.auto_paginate if pagination_config else True
     if auto_paginate and detail.next and not (
