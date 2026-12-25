@@ -3,18 +3,13 @@ Unit tests for Firecrawl v2 pagination functionality.
 """
 
 import pytest
-import time
+from types import SimpleNamespace
 from unittest.mock import Mock, patch, AsyncMock
-from typing import Dict, Any, List
 from pydantic import ValidationError
 
-from firecrawl.v2.types import (
-    PaginationConfig, 
-    CrawlJob, 
-    BatchScrapeJob, 
-    Document, 
-    DocumentMetadata
-)
+from pathlib import Path
+
+from firecrawl.v2.types import PaginationConfig, Document
 from firecrawl.v2.methods.crawl import get_crawl_status, get_crawl_status_page, _fetch_all_pages
 from firecrawl.v2.methods.batch import get_batch_scrape_status, get_batch_scrape_status_page, _fetch_all_batch_pages
 from firecrawl.v2.methods.aio.crawl import (
@@ -25,7 +20,6 @@ from firecrawl.v2.methods.aio.crawl import (
 from firecrawl.v2.methods.aio.batch import (
     get_batch_scrape_status as get_batch_scrape_status_async,
     get_batch_scrape_status_page as get_batch_scrape_status_page_async,
-    _fetch_all_batch_pages_async,
 )
 
 
@@ -119,7 +113,9 @@ class TestCrawlPagination:
         timeout_seconds = 5.5
         import firecrawl.v2.methods.crawl as crawl_module
 
-        assert crawl_module.__file__.endswith("firecrawl/v2/methods/crawl.py")
+        assert Path(crawl_module.__file__).as_posix().endswith(
+            "firecrawl/v2/methods/crawl.py"
+        )
         assert crawl_module.get_crawl_status.__kwdefaults__ is not None
         assert "request_timeout" in crawl_module.get_crawl_status.__kwdefaults__
         result = get_crawl_status(
@@ -314,7 +310,10 @@ class TestCrawlPagination:
         # Test with max_wait_time=1 second
         pagination_config = PaginationConfig(auto_paginate=True, max_wait_time=1)
         
-        with patch('firecrawl.v2.methods.crawl.time.monotonic', side_effect=[0, 2]):  # Simulate 2 seconds elapsed
+        import firecrawl.v2.methods.crawl as crawl_module
+
+        clock = SimpleNamespace(monotonic=Mock(side_effect=[0, 2]))
+        with patch.object(crawl_module, "time", clock):
             result = get_crawl_status(self.mock_client, self.job_id, pagination_config)
         
         assert len(result.data) == 1  # Should stop due to timeout
@@ -594,7 +593,9 @@ class TestAsyncPagination:
         timeout_seconds = 3.3
         import firecrawl.v2.methods.aio.crawl as crawl_module_async
 
-        assert crawl_module_async.__file__.endswith("firecrawl/v2/methods/aio/crawl.py")
+        assert Path(crawl_module_async.__file__).as_posix().endswith(
+            "firecrawl/v2/methods/aio/crawl.py"
+        )
         assert crawl_module_async.get_crawl_status.__kwdefaults__ is not None
         assert "request_timeout" in crawl_module_async.get_crawl_status.__kwdefaults__
         result = await get_crawl_status_async(
