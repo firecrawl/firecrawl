@@ -28,6 +28,9 @@ from .types import (
     AlexandriaCall,
     AlexandriaFeedbackRequest,
     AlexandriaFeedbackResponse,
+    EndpointFeedbackRequest,
+    FeedbackResponse,
+    SearchFeedbackRequest,
     AlexandriaScrapeData,
     CrawlResponse,
     CrawlJob,
@@ -167,6 +170,20 @@ class AsyncFirecrawlClient:
         return await async_scrape.scrape_alexandria(
             self.async_http_client, calls, timeout=timeout, integration=integration, request_id=request_id
         )
+
+    async def feedback(
+        self, request: Union[EndpointFeedbackRequest, Dict[str, Any]]
+    ) -> FeedbackResponse:
+        """Submit feedback for a search, scrape, parse, or map job."""
+        return await async_feedback.feedback(self.async_http_client, request)
+
+    async def search_feedback(
+        self,
+        job_id: str,
+        request: Union[SearchFeedbackRequest, Dict[str, Any]],
+    ) -> FeedbackResponse:
+        """Submit feedback for a search job by job ID."""
+        return await async_feedback.search_feedback(self.async_http_client, job_id, request)
 
     async def alexandria_feedback(
         self, request: Union[AlexandriaFeedbackRequest, Dict[str, Any]]
