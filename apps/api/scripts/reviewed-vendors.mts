@@ -66,6 +66,7 @@ export const DEPENDENCIES = {
   koffi: ["not a vendor", "loads local native libraries"],
   marked: ["not a vendor", "local Markdown parsing"],
   multer: ["not a vendor", "multipart upload parsing"],
+  "nth-check": ["not a vendor", "local CSS :nth-* formula parsing"],
   "ollama-ai-provider-v2": [
     "ollama",
     "model client for an operator-hosted Ollama",

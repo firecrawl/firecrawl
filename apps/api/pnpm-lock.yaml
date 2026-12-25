@@ -181,6 +181,9 @@ importers:
       multer:
         specifier: ^2.5.0
         version: 2.5.0
+      nth-check:
+        specifier: ^2.1.1
+        version: 2.1.1
       ollama-ai-provider-v2:
         specifier: ^4.1.0
         version: 4.1.0(ai@7.1.5(zod@4.6.7))(zod@4.6.7)
