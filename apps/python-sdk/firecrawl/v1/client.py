@@ -3084,24 +3084,14 @@ class V1FirecrawlApp:
 
             normalized = dict(obj)
 
+            defs = normalized.pop("$defs", None)
+
             # Handle $ref recursion - preserve as-is for OpenAI compatibility
             if "$ref" in normalized:
+                if isinstance(defs, dict):
+                    normalized["$defs"] = {k: normalize_object(v) for k, v in defs.items()}
                 visited.discard(obj_id)
                 return normalized
-
-            if "$defs" in normalized:
-                defs = normalized.pop("$defs")
-                processed_rest = {}
-                
-                for key, value in normalized.items():
-                    if (isinstance(value, dict) and "$ref" not in value):
-                        processed_rest[key] = normalize_object(value)
-                    else:
-                        processed_rest[key] = value
-                
-                result = {**processed_rest, "$defs": {k: normalize_object(v) for k, v in defs.items()}}
-                visited.discard(obj_id)
-                return result
 
             # Only remove additionalProperties when it's explicitly True
             if (normalized.get("type") == "object" and 
@@ -3123,13 +3113,16 @@ class V1FirecrawlApp:
                 else:
                     del normalized["required"]
 
-            # Handle nested schemas including arrays (anyOf/oneOf/items)
+            # Handle nested schemas including arrays (anyOf/oneOf/allOf/prefixItems/items)
             for key, value in list(normalized.items()):
                 if isinstance(value, dict) and "$ref" not in value:
                     normalized[key] = normalize_object(value)
-                elif isinstance(value, list):
+                elif isinstance(value, list) and key in ("anyOf", "oneOf", "allOf", "prefixItems", "items"):
                     # Handle arrays that might contain schema objects
                     normalized[key] = [normalize_object(item) if isinstance(item, dict) else item for item in value]
+
+            if isinstance(defs, dict):
+                normalized["$defs"] = {k: normalize_object(v) for k, v in defs.items()}
 
             visited.discard(obj_id)
             return normalized
