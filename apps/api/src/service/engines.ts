@@ -18,6 +18,7 @@ export interface Engines {
   wikipedia: true;
   playwright: true;
   fetch: true;
+  flaresolverr: true;
   pdf: true;
   document: true;
 }
