@@ -6,6 +6,7 @@ import { protocolIncluded, checkUrl } from "../../lib/validateUrl";
 import { hasReachableHost } from "../../lib/url-utils";
 import { isPrivateTargetUrl } from "../../lib/privateTarget";
 import { countries } from "../../lib/validate-country";
+import { transformIframeSelector } from "../../lib/iframe-selector";
 import { addPathRegexIssues, pathPatternsSchema } from "../../lib/crawl-regex";
 import { addStrictSchemaIssue } from "../../lib/openai-strict-schema";
 export { addStrictSchemaIssue };
@@ -773,13 +774,6 @@ export function getPDFMode(parsers?: ReadonlyArray<unknown>): PDFMode {
     }
   }
   return "auto";
-}
-
-function transformIframeSelector(selector: string): string {
-  return selector.replaceAll(/(?:^|[\s,])iframe(?=\s|$|[.#[:,])/g, match => {
-    const prefix = match.match(/^[\s,]/)?.[0] || "";
-    return prefix + 'div[data-original-tag="iframe"]';
-  });
 }
 
 const SPECIAL_COUNTRIES = new Set(["us-generic", "us-whitelist"]);
