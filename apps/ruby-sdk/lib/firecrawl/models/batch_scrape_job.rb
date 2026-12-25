@@ -5,8 +5,8 @@ module Firecrawl
     # Status and results of a batch scrape job.
     class BatchScrapeJob
       attr_reader :id, :status, :total, :completed, :credits_used,
-                  :expires_at, :next_url
-      attr_accessor :data
+                  :expires_at
+      attr_accessor :data, :next_url
 
       def initialize(raw)
         @id = raw["id"]

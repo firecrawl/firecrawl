@@ -551,6 +551,78 @@ class ClientTest < Minitest::Test
     assert_equal "cancelled", result["status"]
   end
 
+  def test_crawl_follows_next_and_clears_it_once_every_page_is_read
+    stub_request(:post, "#{BASE_URL}/v2/crawl")
+      .to_return(status: 200, body: JSON.generate(id: "crawl-pages"), headers: { "Content-Type" => "application/json" })
+    stub_request(:get, "#{BASE_URL}/v2/crawl/crawl-pages")
+      .to_return(
+        status: 200,
+        body: JSON.generate(status: "completed", total: 2, completed: 2,
+                            next: "#{BASE_URL}/v2/crawl/crawl-pages?skip=1", data: [{ markdown: "# One" }]),
+        headers: { "Content-Type" => "application/json" }
+      )
+    stub_request(:get, "#{BASE_URL}/v2/crawl/crawl-pages?skip=1")
+      .to_return(
+        status: 200,
+        body: JSON.generate(status: "completed", total: 2, completed: 2, data: [{ markdown: "# Two" }]),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    job = @client.crawl("https://example.com", nil, poll_interval: 0, timeout: 10)
+    assert_equal ["# One", "# Two"], job.data.map(&:markdown)
+    assert_nil job.next_url
+  end
+
+  def test_crawl_stops_when_a_failed_job_keeps_returning_an_empty_page
+    stub_request(:post, "#{BASE_URL}/v2/crawl")
+      .to_return(status: 200, body: JSON.generate(id: "crawl-failed"), headers: { "Content-Type" => "application/json" })
+    stub_request(:get, "#{BASE_URL}/v2/crawl/crawl-failed")
+      .to_return(
+        status: 200,
+        body: JSON.generate(status: "failed", total: 3, completed: 3,
+                            next: "#{BASE_URL}/v2/crawl/crawl-failed?skip=1", data: [{ markdown: "# One" }]),
+        headers: { "Content-Type" => "application/json" }
+      )
+    # The cursor never advances and the page is always empty.
+    cursor = stub_request(:get, "#{BASE_URL}/v2/crawl/crawl-failed?skip=1")
+             .to_return(
+               status: 200,
+               body: JSON.generate(status: "failed", total: 3, completed: 3,
+                                   next: "#{BASE_URL}/v2/crawl/crawl-failed?skip=1", data: []),
+               headers: { "Content-Type" => "application/json" }
+             )
+
+    job = @client.crawl("https://example.com", nil, poll_interval: 0, timeout: 10)
+    assert_equal "failed", job.status
+    assert_equal ["# One"], job.data.map(&:markdown)
+    assert_nil job.next_url
+    assert_requested cursor, times: 1
+  end
+
+  def test_batch_scrape_stops_when_a_cancelled_job_keeps_returning_an_empty_page
+    stub_request(:post, "#{BASE_URL}/v2/batch/scrape")
+      .to_return(status: 200, body: JSON.generate(id: "batch-cancelled"), headers: { "Content-Type" => "application/json" })
+    stub_request(:get, "#{BASE_URL}/v2/batch/scrape/batch-cancelled")
+      .to_return(
+        status: 200,
+        body: JSON.generate(status: "cancelled", total: 2, completed: 2,
+                            next: "#{BASE_URL}/v2/batch/scrape/batch-cancelled?skip=1", data: [{ markdown: "# One" }]),
+        headers: { "Content-Type" => "application/json" }
+      )
+    cursor = stub_request(:get, "#{BASE_URL}/v2/batch/scrape/batch-cancelled?skip=1")
+             .to_return(
+               status: 200,
+               body: JSON.generate(status: "cancelled", total: 2, completed: 2,
+                                   next: "#{BASE_URL}/v2/batch/scrape/batch-cancelled?skip=1", data: []),
+               headers: { "Content-Type" => "application/json" }
+             )
+
+    job = @client.batch_scrape(["https://example.com"], nil, poll_interval: 0, timeout: 10)
+    assert_equal ["# One"], job.data.map(&:markdown)
+    assert_nil job.next_url
+    assert_requested cursor, times: 1
+  end
+
   # ================================================================
   # BATCH SCRAPE
   # ================================================================
