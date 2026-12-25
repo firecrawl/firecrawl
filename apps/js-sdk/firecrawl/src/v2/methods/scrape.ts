@@ -22,6 +22,23 @@ const RESUME_MIN_DELAY_MS = 5 * 1000;
 const RESUME_MAX_DELAY_MS = 10 * 60 * 1000;
 
 /**
+ * RFC 9110 §10.2.3: `Retry-After` is either delay-seconds or an HTTP-date.
+ * A blank string is absent — `Number("")` is `0`, which must not win.
+ * Undefined means the value could not be read; the caller falls back.
+ */
+function parseRetryAfterSeconds(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const n = Number(trimmed);
+  if (Number.isFinite(n)) return n;
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms)) return undefined;
+  return Math.max(0, (ms - Date.now()) / 1000);
+}
+
+/**
  * When a request failed because the document is still processing
  * server-side (large PDFs outlive their request window by design), the
  * error carries `details.state === "processing_continues"` plus a retry
@@ -42,14 +59,12 @@ export function processingContinuesDelayMs(err: unknown): number | undefined {
   ) {
     return undefined;
   }
-  const headerSeconds = Number(response.headers?.["retry-after"]);
+  const headerSeconds = parseRetryAfterSeconds(response.headers?.["retry-after"]);
   const seconds =
     typeof body.details.retryAfterSeconds === "number" &&
     Number.isFinite(body.details.retryAfterSeconds)
       ? body.details.retryAfterSeconds
-      : Number.isFinite(headerSeconds)
-        ? headerSeconds
-        : 60;
+      : (headerSeconds ?? 60);
   return Math.min(RESUME_MAX_DELAY_MS, Math.max(RESUME_MIN_DELAY_MS, seconds * 1000));
 }
 
