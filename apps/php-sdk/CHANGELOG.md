@@ -5,6 +5,18 @@ All notable changes to the Firecrawl PHP SDK will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.18.1] - 2026-12-17
+
+### Fixed
+- Crawl, batch scrape, and monitor-check pagination now pin server-supplied
+  `next` URLs to the configured API origin. Scheme, host, and port are rewritten
+  to match `apiUrl`, path and query are kept, and userinfo and fragments are
+  dropped. Relative and protocol-relative cursors resolve against `apiUrl`
+  (a non-root relative path keeps an API path prefix). Empty, malformed, and
+  non-http(s) cursors are rejected before any request is sent. A reverse proxy
+  that advertises a different scheme or port than `apiUrl` no longer breaks
+  pagination, and the API key is never sent to another host.
+
 ## [1.18.0] - 2026-12-01
 
 ### Added
