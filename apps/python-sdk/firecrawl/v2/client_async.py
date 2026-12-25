@@ -805,7 +805,7 @@ class AsyncFirecrawlClient:
             status = await async_batch.get_batch_scrape_status(self.async_http_client, job_id)
             if status.status in ["completed", "failed", "cancelled"]:
                 return status
-            if timeout and (asyncio.get_event_loop().time() - start) > timeout:
+            if timeout is not None and (asyncio.get_event_loop().time() - start) >= timeout:
                 raise TimeoutError("Batch wait timed out")
             await asyncio.sleep(poll_interval)
 
