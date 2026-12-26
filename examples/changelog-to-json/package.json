@@ -6,5 +6,5 @@
     "start": "node changelog-to-json.js",
     "test": "node --test test/"
   },
-  "engines": { "node": ">=18" }
+  "engines": { "node": ">=18.3" }
 }

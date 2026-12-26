@@ -11,7 +11,7 @@ Turn a public release page or a local changelog into a JSON feed of recent relea
 
 ## Requirements
 
-Use Node.js 18 or later. Only URL mode requires a [Firecrawl API key](https://www.firecrawl.dev/app/api-keys).
+Use Node.js 18.3 or later. Only URL mode requires a [Firecrawl API key](https://www.firecrawl.dev/app/api-keys).
 
 ## Usage
 

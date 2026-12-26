@@ -148,3 +148,50 @@ test('URL mode requests Markdown and resolves links without network access', () 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).entries[0].link, 'https://example.org/docs');
 });
+
+test('code spans keep their visible text and are not treated as links', () => {
+  assert.equal(
+    toSummary('Use the `[text](https://example.com)` syntax'),
+    'Use the [text](https://example.com) syntax',
+  );
+  assert.deepEqual(parseKeepAChangelog('## [1.0.0] - 2025-01-01\n\nExample: `[text](https://code.example)` only in code'), [
+    { version: '1.0.0', date: '2025-01-01', title: null, summary: 'Example: [text](https://code.example) only in code', link: null },
+  ]);
+  const [titled] = parseKeepAChangelog('## [1.2.0] - 2025-01-01\n\n### Added `[link](https://x.example)` helper\n\n- stuff');
+  assert.equal(titled.title, 'Added [link](https://x.example) helper');
+});
+
+test('backslash escapes become the literal characters they escape', () => {
+  assert.equal(toSummary('Fixed \\[critical\\] \\*star\\* bug'), 'Fixed [critical] *star* bug');
+});
+
+test('link destinations keep balanced parentheses', () => {
+  const [entry] = parseKeepAChangelog('## [1.0.0] - 2025-01-01\n\nSee [wiki](https://en.wikipedia.org/wiki/Foo_(bar)) for details');
+  assert.equal(entry.link, 'https://en.wikipedia.org/wiki/Foo_(bar)');
+});
+
+test('headings inside fenced code blocks do not start new entries', () => {
+  const input = [
+    '## [1.0.0] - 2025-01-01',
+    '',
+    'Real release.',
+    '',
+    '```markdown',
+    '## [9.9.9] - 2025-06-06',
+    '',
+    'Fake example entry',
+    '```',
+  ].join('\n');
+  const entries = parseKeepAChangelog(input);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].version, '1.0.0');
+});
+
+test('impossible calendar dates in timestamps become null', () => {
+  for (const published of ['2025-02-30T10:00:00Z', '2025-04-31T23:59:59Z', 'Feb 30, 2025 10:00:00 GMT']) {
+    const [entry] = parseJsonChangelog(JSON.stringify([{ version: '1.0.0', published_at: published }]));
+    assert.equal(entry.date, null, published);
+  }
+  const [valid] = parseJsonChangelog(JSON.stringify([{ version: '1.0.0', published_at: '2025-01-15T10:00:00Z' }]));
+  assert.equal(valid.date, '2025-01-15');
+});

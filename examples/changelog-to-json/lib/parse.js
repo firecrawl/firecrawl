@@ -8,6 +8,7 @@ const inlineDate = new RegExp('\\((' + datePattern.source + ')\\)', 'i');
 const standaloneDate = new RegExp('^(' + datePattern.source + ')$', 'i');
 const dateLine = new RegExp('^(?:released(?: on)?[: ]+)?(' + datePattern.source + ')$', 'i');
 const markdownLink = /!?\[([^\]]*)\]\(([^\s)]+)(?:\s+"[^"]*")?\)/g;
+const markdownEscape = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g;
 
 function clean(value) {
   return value == null ? null : String(value).trim() || null;
@@ -22,18 +23,48 @@ function firstClean(...values) {
 }
 
 function plainText(text) {
+  // Stash code spans and backslash escapes first so their literal text is
+  // never mistaken for markup, then restore them at the end.
+  const stash = [];
+  const keep = value => `\u0000${stash.push(value) - 1}\u0000`;
   return String(text ?? '')
+    .replace(/`+[^`]*`+/g, match => keep(match.replace(/`/g, '')))
+    .replace(markdownEscape, (_, char) => keep(char))
     .replace(/^\s*(?:```.*|~~~.*)$/gm, '')
     .replace(/^\s*(?:#{1,6}|>|[-+*]|\d+\.)\s+/gm, '')
     .replace(markdownLink, '$1')
     .replace(/\*\*|__|~~|`/g, '')
     .replace(/(?<!\w)([*_])(.+?)\1(?!\w)/g, '$2')
+    .replace(/\u0000(\d+)\u0000/g, (_, index) => stash[Number(index)])
     .replace(/\s+/g, ' ').trim();
 }
 
 export function toSummary(text) {
   const chars = Array.from(plainText(text));
   return chars.length > 280 ? chars.slice(0, 279).join('') + '…' : chars.join('') || null;
+}
+
+const monthNumbers = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+
+function realCalendarDate(year, month, day) {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day;
+}
+
+// The calendar date a value states, before any Date parsing normalizes it.
+function statedCalendarDate(raw) {
+  let match = raw.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (match) return [Number(match[1]), Number(match[2]), Number(match[3])];
+  match = raw.match(new RegExp(`(${monthName})\\s+(\\d{1,2}),?\\s+(\\d{4})`, 'i'));
+  if (match) return [Number(match[3]), monthNumbers[match[1].slice(0, 3).toLowerCase()], Number(match[2])];
+  match = raw.match(new RegExp(`(\\d{1,2})\\s+(${monthName})\\s+(\\d{4})`, 'i'));
+  if (match) return [Number(match[3]), monthNumbers[match[2].slice(0, 3).toLowerCase()], Number(match[1])];
+  return null;
 }
 
 function isoDate(value) {
@@ -43,6 +74,9 @@ function isoDate(value) {
     const date = new Date(raw + 'T00:00:00Z');
     return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === raw ? raw : null;
   }
+  // Reject impossible calendar dates instead of letting Date roll them over.
+  const stated = statedCalendarDate(raw);
+  if (stated && !realCalendarDate(...stated)) return null;
   // Keep date-only inputs independent of the host's local time zone.
   const isDateOnly = standaloneDate.test(raw);
   const date = new Date(isDateOnly ? raw + ' UTC' : raw);
@@ -83,12 +117,28 @@ export function normalizeEntries(entries, { limit = 10, baseUrl } = {}) {
 }
 
 // Every level-two heading ends the previous section, even if it isn't a release.
+// Headings inside fenced code blocks are body text, not section boundaries.
 function sections(md) {
-  const parts = md.replace(/\r\n?/g, '\n').split(/^##[ \t]+(.+)$/m);
   const result = [];
-  for (let i = 1; i < parts.length; i += 2) {
-    result.push({ heading: parts[i].trim(), body: parts[i + 1].trim() });
+  let heading = null;
+  let body = [];
+  let fence = null;
+  const flush = () => {
+    if (heading !== null) result.push({ heading: heading.trim(), body: body.join('\n').trim() });
+  };
+  for (const line of md.replace(/\r\n?/g, '\n').split('\n')) {
+    const fenceMark = line.match(/^\s*(`{3,}|~{3,})/)?.[1][0];
+    if (fenceMark) fence = fence === null ? fenceMark : fence === fenceMark ? null : fence;
+    const match = fence === null ? line.match(/^##[ \t]+(.+)$/) : null;
+    if (match) {
+      flush();
+      heading = match[1];
+      body = [];
+    } else if (heading !== null) {
+      body.push(line);
+    }
   }
+  flush();
   return result;
 }
 
@@ -98,8 +148,34 @@ export function detectFormat(text) {
     ? 'keepachangelog' : 'github-release';
 }
 
+// First inline link outside code spans, with balanced parentheses in the
+// destination kept intact.
+function firstLink(body) {
+  const visible = body.replace(/`+[^`]*`+/g, ' ');
+  for (const match of visible.matchAll(/\[([^\]]*)\]\(/g)) {
+    if (visible[match.index - 1] === '!') continue;
+    let depth = 1;
+    let destination = '';
+    for (let i = match.index + match[0].length; i < visible.length && depth > 0; i++) {
+      const char = visible[i];
+      if (char === '\\' && i + 1 < visible.length) destination += char + visible[++i];
+      else if (char === '(') { depth++; destination += char; }
+      else if (char === ')') { depth--; if (depth > 0) destination += char; }
+      else destination += char;
+    }
+    if (depth !== 0) continue;
+    const target = destination.trim();
+    if (target.startsWith('<')) {
+      const end = target.indexOf('>');
+      if (end > 1) return target.slice(1, end);
+    }
+    return target.split(/\s+/)[0] || undefined;
+  }
+  return undefined;
+}
+
 function bodyFields(body) {
-  return { summary: body, link: body.match(/(?<!!)\[[^\]]*\]\(([^\s)]+)/)?.[1] };
+  return { summary: body, link: firstLink(body) };
 }
 
 export function parseKeepAChangelog(md, opts) {

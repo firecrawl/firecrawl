@@ -46,11 +46,14 @@ async function main() {
     options: {
       file: { type: 'string' }, url: { type: 'string' },
       output: { type: 'string' }, stdout: { type: 'boolean' },
-      limit: { type: 'string' }, format: { type: 'string', default: 'auto' },
+      limit: { type: 'string' }, format: { type: 'string' },
       help: { type: 'boolean' },
     },
   });
   if (values.help) return console.log(help);
+  // `default` in parseArgs options needs Node 18.11+; apply it manually so
+  // the CLI works on every Node from 18.3 (the first with parseArgs) up.
+  const formatOption = values.format ?? 'auto';
   const sources = [...positionals, values.file, values.url].filter(x => x !== undefined);
   if (sources.length > 1) throw new Error('Specify only one input.');
   const source = sources[0] ?? process.env.CHANGELOG_URL;
@@ -62,11 +65,11 @@ async function main() {
   if (!/^\d+$/.test(count) || !Number.isSafeInteger(limit) || limit < 1) {
     throw new Error('--limit must be a positive integer.');
   }
-  if (values.format !== 'auto' && !Object.hasOwn(parsers, values.format)) {
+  if (formatOption !== 'auto' && !Object.hasOwn(parsers, formatOption)) {
     throw new Error('Unknown format. See --help.');
   }
   const text = remote ? await scrape(source) : await readFile(source, 'utf8');
-  const format = values.format === 'auto' ? detectFormat(text) : values.format;
+  const format = formatOption === 'auto' ? detectFormat(text) : formatOption;
   const entries = parsers[format](text, { limit, baseUrl: remote ? source : undefined });
   if (!entries.length) throw new Error('No release entries found. Check the input and --format.');
   const json = JSON.stringify({ entries }, null, 2) + '\n';
