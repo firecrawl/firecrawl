@@ -1099,25 +1099,45 @@ pub struct DocumentMetadata {
     pub modified_time: Option<String>,
 
     // Dublin Core namespace
-    #[serde(default, deserialize_with = "deserialize_string_or_array")]
+    #[serde(
+        rename = "dcTermsKeywords",
+        default,
+        deserialize_with = "deserialize_string_or_array"
+    )]
     pub dcterms_keywords: Option<String>,
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
     pub dc_description: Option<String>,
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
     pub dc_subject: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_string_or_array")]
+    #[serde(
+        rename = "dcTermsSubject",
+        default,
+        deserialize_with = "deserialize_string_or_array"
+    )]
     pub dcterms_subject: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_string_or_array")]
+    #[serde(
+        rename = "dcTermsAudience",
+        default,
+        deserialize_with = "deserialize_string_or_array"
+    )]
     pub dcterms_audience: Option<String>,
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
     pub dc_type: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_string_or_array")]
+    #[serde(
+        rename = "dcTermsType",
+        default,
+        deserialize_with = "deserialize_string_or_array"
+    )]
     pub dcterms_type: Option<String>,
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
     pub dc_date: Option<String>,
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
     pub dc_date_created: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_string_or_array")]
+    #[serde(
+        rename = "dcTermsCreated",
+        default,
+        deserialize_with = "deserialize_string_or_array"
+    )]
     pub dcterms_created: Option<String>,
 
     // Response metadata
@@ -1904,6 +1924,44 @@ mod tests {
             assert_eq!(meta.status_code, Some(200));
             assert_eq!(meta.provider, None);
         }
+    }
+
+    #[test]
+    fn test_document_metadata_dublin_core_terms_fields() {
+        let json = json!({
+            "metadata": {
+                "statusCode": 200,
+                "dcTermsKeywords": ["alpha", "beta"],
+                "dcTermsSubject": "History",
+                "dcTermsAudience": "General",
+                "dcTermsType": "Text",
+                "dcTermsCreated": "2024-01-02",
+                "dcDate": "2024-01-03",
+                "dcDateCreated": "2024-01-01",
+                "dcType": "Article",
+                "dcSubject": "History",
+                "dcDescription": "A page"
+            }
+        });
+        let doc: Document = serde_json::from_value(json).unwrap();
+        let meta = doc.metadata.as_ref().unwrap();
+        assert_eq!(meta.dcterms_keywords.as_deref(), Some("alpha, beta"));
+        assert_eq!(meta.dcterms_subject.as_deref(), Some("History"));
+        assert_eq!(meta.dcterms_audience.as_deref(), Some("General"));
+        assert_eq!(meta.dcterms_type.as_deref(), Some("Text"));
+        assert_eq!(meta.dcterms_created.as_deref(), Some("2024-01-02"));
+        assert_eq!(meta.dc_date.as_deref(), Some("2024-01-03"));
+        assert_eq!(meta.dc_date_created.as_deref(), Some("2024-01-01"));
+        assert_eq!(meta.dc_type.as_deref(), Some("Article"));
+        assert_eq!(meta.dc_subject.as_deref(), Some("History"));
+        assert_eq!(meta.dc_description.as_deref(), Some("A page"));
+
+        let reserialized = serde_json::to_value(&doc).unwrap();
+        assert_eq!(reserialized["metadata"]["dcTermsKeywords"], "alpha, beta");
+        assert_eq!(reserialized["metadata"]["dcTermsSubject"], "History");
+        assert_eq!(reserialized["metadata"]["dcTermsAudience"], "General");
+        assert_eq!(reserialized["metadata"]["dcTermsType"], "Text");
+        assert_eq!(reserialized["metadata"]["dcTermsCreated"], "2024-01-02");
     }
 
     #[test]
