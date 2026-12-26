@@ -577,7 +577,9 @@ if found.Next != nil {
     if err != nil {
         return err
     }
-    fmt.Println(page.Alexandria)
+    for _, call := range page.Alexandria {
+        fmt.Println(call.Data, call.Error)
+    }
 }
 ```
 
@@ -586,3 +588,7 @@ result's `Error` and `CreditsCost`. It generates one request ID before retries;
 reuse `AlexandriaOptions.RequestID` for the identical payload after an uncertain
 outcome. Both results and `AlexandriaExecutionError` carry `RequestID`. Find Tools
 costs zero credits; selected tool execution uses the published price.
+
+Each `ScrapeAlexandria` result can carry a `FeedbackToken`, even when that call
+failed. `FindTools` returns the discovery call's token in `found.FeedbackToken`.
+The field is empty when the API issues no token.
