@@ -365,6 +365,7 @@ for doc in job.data:
 
 आपका एजेंट डेटा टूल खोजता है, उसके इनपुट और कीमत की जाँच करता है, और फिर उसे चलाता है। टूल खोजना मुफ़्त है, और टूल चलाने पर उस पर सूचीबद्ध क्रेडिट्स खर्च होते हैं। इसे [alexandria.firecrawl.dev](https://alexandria.firecrawl.dev) से अपने AI एजेंट में इंस्टॉल करें, या CLI, MCP, SDK और API उपयोग के लिए [Alexandria डॉक्यूमेंटेशन](https://docs.firecrawl.dev/features/alexandria) देखें। `firecrawl-local login` से साइन इन करने के बाद Firecrawl Local में Alexandria का उपयोग किया जा सकता है।
 
+<a name="connect-your-ai-agent"></a>
 ### अपने AI एजेंट को कनेक्ट करें
 
 Firecrawl CLI एक ही कमांड से आपके AI एजेंट को हर Cloud टूल उपलब्ध कराता है। यह [Claude Code](https://claude.ai/code), [Antigravity](https://antigravity.google), [OpenCode](https://opencode.ai) आदि के साथ काम करता है, इसलिए इंस्टॉल करने के बाद अपने एजेंट को रीस्टार्ट करें।
@@ -462,6 +463,7 @@ results.data.web.forEach(result => {
 });
 ```
 
+<a name="more-languages"></a>
 #### अन्य भाषाएँ
 
 | भाषा | इंस्टॉल | गाइड |
@@ -474,6 +476,7 @@ results.data.web.forEach(result => {
 | PHP | `composer require firecrawl/firecrawl-sdk` | [PHP SDK](https://docs.firecrawl.dev/sdks/php) |
 | Elixir | `mix.exs` में `{:firecrawl, "~> 1.0"}` | [Elixir SDK](https://docs.firecrawl.dev/sdks/elixir) |
 
+<a name="integrations"></a>
 ### इंटीग्रेशन
 
 **AI एजेंट्स और टूल्स**
@@ -492,6 +495,7 @@ results.data.web.forEach(result => {
 
 **आपका पसंदीदा टूल नहीं मिला?** [एक इश्यू खोलें](https://github.com/firecrawl/firecrawl/issues) और हमें बताएँ!
 
+<a name="resources"></a>
 ### संसाधन
 
 - [डॉक्यूमेंटेशन](https://docs.firecrawl.dev)
@@ -535,6 +539,7 @@ firecrawl-local map https://firecrawl.dev
 
 जिन पेजों को JavaScript की ज़रूरत होती है वे आपकी मशीन पर पहले से मौजूद Chrome या Chromium में रेंडर होते हैं, और PDF तथा Office डॉक्यूमेंट्स भी लोकल रूप से पार्स किए जाते हैं। ब्राउज़र के बिना भी स्टैटिक पेज काम करते हैं, और जिस पेज को ब्राउज़र की ज़रूरत हो वह चेतावनी (warning) के साथ वापस आता है।
 
+<a name="add-it-to-your-ai-agent"></a>
 ### इसे अपने AI एजेंट में जोड़ें
 
 `init` आपकी मशीन पर Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI और Codex को ढूँढता है और हर एक में Firecrawl Local को MCP सर्वर के रूप में जोड़ देता है। यह पहले हर कॉन्फ़िग फ़ाइल का बैकअप लेता है, और MCP सर्वर के लिए Node.js 22 या उससे नया वर्ज़न आवश्यक है।
@@ -545,6 +550,7 @@ firecrawl-local init
 
 इसके बाद अपने AI टूल को रीस्टार्ट करें। इसके scrape, crawl, map और batch scrape टूल्स आपकी मशीन पर चलते हैं, और अन्य Firecrawl टूल्स Firecrawl Cloud पर जाते हैं।
 
+<a name="run-the-firecrawl-api-on-localhost"></a>
 ### localhost पर Firecrawl API चलाएँ
 
 `serve` पोर्ट 3002 पर Firecrawl v2 API का उत्तर देता है, इसलिए Firecrawl के लिए लिखा गया कोड बिना किसी बदलाव के इस पर चलता है और लोकल रूट्स के लिए किसी API की की आवश्यकता नहीं होती।
@@ -566,6 +572,7 @@ print(app.scrape("https://firecrawl.dev").markdown)
 
 ---
 
+<a name="what-runs-where"></a>
 ## कौन-सी सुविधा कहाँ चलती है
 
 | सुविधा | Firecrawl Local | Firecrawl Cloud |
@@ -593,10 +600,12 @@ print(app.scrape("https://firecrawl.dev").markdown)
 
 ---
 
+<a name="contributing"></a>
 ## योगदान करें
 
 Firecrawl ओपन सोर्स है क्योंकि जिन इन्फ्रास्ट्रक्चर पर एजेंट्स निर्भर करते हैं वे ओपन होने चाहिए। इश्यूज़ और पुल रिक्वेस्ट्स का स्वागत है। कृपया कोई भी इश्यू या PR खोलने से पहले [योगदान गाइड](https://github.com/firecrawl/firecrawl/blob/main/CONTRIBUTING.md) पढ़ें।
 
+<a name="contributors"></a>
 ### योगदानकर्ता
 
 <a href="https://github.com/firecrawl/firecrawl/graphs/contributors">
@@ -605,6 +614,7 @@ Firecrawl ओपन सोर्स है क्योंकि जिन इ�
 
 ---
 
+<a name="license"></a>
 ## लाइसेंस
 
 यह प्रोजेक्ट मुख्य रूप से GNU Affero General Public License v3.0 (AGPL-3.0) के तहत लाइसेंस प्राप्त है। SDKs और कुछ UI कंपोनेंट्स MIT License के तहत लाइसेंस प्राप्त हैं। विवरण के लिए संबंधित डायरेक्टरी में मौजूद LICENSE फ़ाइलें देखें।
