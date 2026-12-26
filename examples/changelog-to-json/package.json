@@ -1,0 +1,10 @@
+{
+  "name": "changelog-to-json",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node changelog-to-json.js",
+    "test": "node --test test/"
+  },
+  "engines": { "node": ">=18" }
+}

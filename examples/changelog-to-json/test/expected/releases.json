@@ -1,0 +1,25 @@
+{
+  "entries": [
+    {
+      "version": "v1.4.0",
+      "date": "2025-04-09",
+      "title": "Import archived tracks",
+      "summary": "What's Changed Add a CSV importer for archived tracks.",
+      "link": "https://example.org/releases/v1.4.0"
+    },
+    {
+      "version": "v1.3.1",
+      "date": "2025-03-18",
+      "title": "Faster search",
+      "summary": "Reuse the search index across tabs.",
+      "link": "https://example.org/releases/v1.3.1"
+    },
+    {
+      "version": "v1.3.0",
+      "date": "2025-03-01",
+      "title": "Track sharing",
+      "summary": "Create read-only links from the Share menu.",
+      "link": "https://example.org/releases/v1.3.0"
+    }
+  ]
+}
