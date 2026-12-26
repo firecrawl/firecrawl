@@ -208,7 +208,7 @@ export async function ddgSearch(
 
     const results: Array<WebSearchResult> = [];
     const seenUrls = new Set<string>();
-    const dispatcher = getSecureDispatcher(false);
+    const dispatcher = getSecureDispatcher(false, { allowH2: true });
     let isFirstPage = true;
     let nextPageData: URLSearchParams | null = params;
 
