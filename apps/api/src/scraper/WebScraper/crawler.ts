@@ -33,7 +33,7 @@ import {
 
 type Robot = ReturnType<typeof robotsParser>;
 
-export const SITEMAP_LIMIT = 25;
+export const SITEMAP_LIMIT = config.SITEMAP_MAX_FILES;
 const SITEMAP_FETCH_CONCURRENCY = 3;
 const SITEMAP_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
@@ -95,6 +95,7 @@ export class WebCrawler {
   private regexOnFullURL: boolean;
   private logger: typeof _logger;
   private sitemapsHit: Set<string> = new Set();
+  private sitemapMaxFiles: number;
   private maxDiscoveryDepth: number | undefined;
   private currentDiscoveryDepth: number;
   public readonly zeroDataRetention: boolean;
@@ -114,6 +115,7 @@ export class WebCrawler {
     excludes,
     limit = 10_000,
     maxCrawledDepth = 10,
+    sitemapMaxFiles = SITEMAP_LIMIT,
     allowBackwardCrawling = false,
     allowExternalContentLinks = false,
     allowSubdomains = false,
@@ -136,6 +138,7 @@ export class WebCrawler {
     excludes?: Array<string>;
     limit?: number;
     maxCrawledDepth?: number;
+    sitemapMaxFiles?: number;
     allowBackwardCrawling?: boolean;
     allowExternalContentLinks?: boolean;
     allowSubdomains?: boolean;
@@ -161,6 +164,7 @@ export class WebCrawler {
     this.robotsTxtUrl = `${this.baseUrl}${this.baseUrl.endsWith("/") ? "" : "/"}robots.txt`;
     this.robots = robotsParser(this.robotsTxtUrl, this.robotsTxt);
     this.maxCrawledDepth = maxCrawledDepth ?? 10;
+    this.sitemapMaxFiles = sitemapMaxFiles ?? SITEMAP_LIMIT;
     this.allowBackwardCrawling = allowBackwardCrawling ?? false;
     this.allowExternalContentLinks = allowExternalContentLinks ?? false;
     this.allowSubdomains = allowSubdomains ?? false;
@@ -688,7 +692,7 @@ export class WebCrawler {
       });
 
       // Fetched in batches so children of early sitemap indexes claim
-      // SITEMAP_LIMIT slots before later top-level sitemaps do.
+      // sitemapMaxFiles slots before later top-level sitemaps do.
       const sitemapSources = [this.initialUrl, ...robotsSitemaps];
 
       const fetchSources = async () => {
@@ -696,7 +700,7 @@ export class WebCrawler {
         for (
           let i = 0;
           i < sitemapSources.length &&
-          this.sitemapsHit.size < SITEMAP_LIMIT &&
+          this.sitemapsHit.size < this.sitemapMaxFiles &&
           !fetchAbort.aborted;
           i += SITEMAP_FETCH_CONCURRENCY
         ) {
@@ -974,6 +978,7 @@ export class WebCrawler {
             usOnly: this.usOnly,
             dataPolicy: this.dataPolicy,
             headers: this.headers,
+            sitemapMaxFiles: this.sitemapMaxFiles,
           },
           this.logger,
           this.jobId,
@@ -1077,7 +1082,7 @@ export class WebCrawler {
       }
     }
 
-    if (this.sitemapsHit.size >= SITEMAP_LIMIT) {
+    if (this.sitemapsHit.size >= this.sitemapMaxFiles) {
       this.logger.warn("Sitemap limit hit!", {
         crawlId: this.jobId,
         url: this.baseUrl,
