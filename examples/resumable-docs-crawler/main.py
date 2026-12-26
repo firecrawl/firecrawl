@@ -261,7 +261,7 @@ def crawl_docs(
             entry = existing_index.get(url)
             if entry:
                 existing_file = (output_dir / entry.get("file", "")).resolve()
-                if existing_file.is_relative_to(output_dir.resolve()) and existing_file.is_file():
+                if existing_file.is_relative_to(pages_dir) and existing_file.is_file():
                     stats.skipped += 1
                     print(f"[{idx}/{stats.discovered}] SKIP (already fetched): {url}")
                     continue
