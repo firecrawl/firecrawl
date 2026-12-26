@@ -68,6 +68,28 @@ class TestSyncBatchScrapeDirectKwargs:
         assert data["domainTools"] is True
         assert data["toolDetail"] == "summary"
 
+    def test_start_batch_scrape_maps_structured_redact_pii_to_wire_payload(
+        self, client, monkeypatch
+    ):
+        captured = {}
+
+        def fake_start_batch_scrape(http, urls, **kwargs):
+            captured.update(kwargs)
+            raise ConnectionError("captured")
+
+        monkeypatch.setattr(batch_mod, "start_batch_scrape", fake_start_batch_scrape)
+
+        with pytest.raises(ConnectionError):
+            client.start_batch_scrape(
+                ["https://example.com"],
+                redact_pii=RedactPIIOptions(mode="fast", replace_style="mask"),
+            )
+
+        data = batch_mod.prepare_batch_scrape_request(
+            ["https://example.com"], options=captured["options"]
+        )
+        assert data["redactPII"] == {"mode": "fast", "replaceStyle": "mask"}
+
     def test_batch_scrape_forwards_remaining_scrape_options(self, client, monkeypatch):
         captured = {}
 
