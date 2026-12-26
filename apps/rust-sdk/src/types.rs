@@ -1714,6 +1714,7 @@ pub struct SearchResultWeb {
     pub url: String,
     pub title: Option<String>,
     pub description: Option<String>,
+    pub position: Option<u32>,
     pub category: Option<String>,
 }
 

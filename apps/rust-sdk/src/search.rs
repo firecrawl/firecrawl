@@ -138,6 +138,38 @@ pub struct SkillCard {
     pub similarity: Option<f64>,
 }
 
+/// Fields that only a scraped `Document` carries. A plain web result has
+/// `url`, `title`, `description`, `category`, and `position`.
+const DOCUMENT_ONLY_FIELDS: &[&str] = &[
+    "markdown",
+    "html",
+    "rawHtml",
+    "json",
+    "parsed",
+    "summary",
+    "metadata",
+    "links",
+    "linksWithText",
+    "images",
+    "emails",
+    "phoneNumbers",
+    "screenshot",
+    "audio",
+    "video",
+    "attributes",
+    "actions",
+    "network",
+    "answer",
+    "highlights",
+    "changeTracking",
+    "branding",
+    "product",
+    "menu",
+    "pages",
+    "blocks",
+    "tools",
+];
+
 /// A search result that may be a simple result or a full document.
 ///
 /// Uses custom deserialization to properly distinguish between web results
@@ -160,17 +192,11 @@ impl<'de> serde::Deserialize<'de> for SearchResultOrDocument {
 
         let value = Value::deserialize(deserializer)?;
 
-        // Check for document-specific fields that indicate scraped content
-        // If any of these exist, it's a Document, not a simple WebResult
-        let is_document = value.get("markdown").is_some()
-            || value.get("html").is_some()
-            || value.get("rawHtml").is_some()
-            || value.get("metadata").is_some()
-            || value.get("linksWithText").is_some()
-            || value.get("emails").is_some()
-            || value.get("phoneNumbers").is_some()
-            || value.get("parsed").is_some()
-            || value.get("network").is_some();
+        // Check for document-specific fields that indicate scraped content.
+        // If any of these exist, it's a Document, not a simple WebResult.
+        let is_document = DOCUMENT_ONLY_FIELDS
+            .iter()
+            .any(|field| value.get(*field).is_some());
 
         if is_document {
             Document::deserialize(value)
@@ -658,6 +684,91 @@ mod tests {
                 assert_eq!(doc.parsed, Some(json!({ "heading": "Contact" })));
             }
             SearchResultOrDocument::WebResult(_) => panic!("Expected Document, got WebResult"),
+        }
+    }
+
+    #[test]
+    fn test_search_result_with_scraped_format_fields_is_document() {
+        let cases = [
+            (
+                "json",
+                json!({"url": "https://example.com/json", "json": {"answer": 42}}),
+            ),
+            (
+                "summary",
+                json!({"url": "https://example.com/summary", "summary": "Short"}),
+            ),
+            (
+                "links",
+                json!({"url": "https://example.com/links", "links": ["https://example.com/a"]}),
+            ),
+            (
+                "images",
+                json!({"url": "https://example.com/images", "images": ["https://example.com/a.png"]}),
+            ),
+            (
+                "screenshot",
+                json!({"url": "https://example.com/screenshot", "screenshot": "data:image/png;base64,AA=="}),
+            ),
+            (
+                "changeTracking",
+                json!({"url": "https://example.com/changes", "changeTracking": {"changes": []}}),
+            ),
+            (
+                "answer",
+                json!({"url": "https://example.com/answer", "answer": "42"}),
+            ),
+            (
+                "tools",
+                json!({"url": "https://example.com/tools", "tools": []}),
+            ),
+        ];
+
+        for (field, payload) in cases {
+            match serde_json::from_value::<SearchResultOrDocument>(payload).unwrap() {
+                SearchResultOrDocument::Document(_) => {}
+                SearchResultOrDocument::WebResult(_) => {
+                    panic!("Expected Document for field {field}, got WebResult")
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_search_result_keeps_scraped_json_and_summary() {
+        let entry: SearchResultOrDocument = serde_json::from_value(json!({
+            "url": "https://example.com/extracted",
+            "json": {"answer": 42},
+            "summary": "Short summary"
+        }))
+        .unwrap();
+
+        match entry {
+            SearchResultOrDocument::Document(doc) => {
+                assert_eq!(doc.json, Some(json!({"answer": 42})));
+                assert_eq!(doc.summary.as_deref(), Some("Short summary"));
+            }
+            SearchResultOrDocument::WebResult(_) => panic!("Expected Document, got WebResult"),
+        }
+    }
+
+    #[test]
+    fn test_web_search_result_keeps_position() {
+        let entry: SearchResultOrDocument = serde_json::from_value(json!({
+            "url": "https://example.com/simple",
+            "title": "Simple Result",
+            "description": "Just a search result",
+            "position": 2,
+            "category": "web"
+        }))
+        .unwrap();
+
+        match entry {
+            SearchResultOrDocument::WebResult(r) => {
+                assert_eq!(r.position, Some(2));
+                assert_eq!(r.category.as_deref(), Some("web"));
+            }
+            SearchResultOrDocument::Document(_) => panic!("Expected WebResult, got Document"),
         }
     }
 
