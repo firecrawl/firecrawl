@@ -52,8 +52,16 @@ describe("parseMarkdown", () => {
     await expect(parseMarkdown("<p>10<sup>6</sup></p>")).resolves.toBe(
       "10<sup>6</sup>",
     );
-    await expect(parseMarkdown("<p>x<sup>2</sup> + y<sup>2</sup></p>")).resolves.toBe(
-      "x<sup>2</sup> + y<sup>2</sup>",
-    );
+    await expect(
+      parseMarkdown("<p>x<sup>2</sup> + y<sup>2</sup></p>"),
+    ).resolves.toBe("x<sup>2</sup> \\+ y<sup>2</sup>");
+  });
+
+  it("should strip attributes from preserved superscript tags", async () => {
+    await expect(
+      parseMarkdown(
+        '<p>a<sup onclick="alert(1)" class="foo" onmouseover="x()">1</sup></p>',
+      ),
+    ).resolves.toBe("a<sup>1</sup>");
   });
 });

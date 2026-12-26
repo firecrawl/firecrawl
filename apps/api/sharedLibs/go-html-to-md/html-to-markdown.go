@@ -5,20 +5,37 @@ package main
 */
 import "C"
 import (
+	"strings"
+
+	"github.com/PuerkitoBio/goquery"
 	"unsafe"
 
 	md "github.com/firecrawl/html-to-markdown"
 	"github.com/firecrawl/html-to-markdown/plugin"
 )
 
-//export ConvertHTMLToMarkdown
-func ConvertHTMLToMarkdown(html *C.char) *C.char {
+func convertHTMLToMarkdown(html string) (string, error) {
 	converter := md.NewConverter("", true, nil)
 	converter.Use(plugin.GitHubFlavored())
 	converter.Use(plugin.RobustCodeBlock())
-	converter.Keep("sup")
+	// Preserve <sup> tags but drop all of their attributes, so untrusted
+	// attributes such as event handlers never reach the Markdown output.
+	converter.AddRules(md.Rule{
+		Filter: []string{"sup"},
+		Replacement: func(content string, selec *goquery.Selection, options *md.Options) *string {
+			if strings.TrimSpace(content) == "" {
+				return md.String("")
+			}
+			return md.String("<sup>" + content + "</sup>")
+		},
+	})
 
-	markdown, err := converter.ConvertString(C.GoString(html))
+	return converter.ConvertString(html)
+}
+
+//export ConvertHTMLToMarkdown
+func ConvertHTMLToMarkdown(html *C.char) *C.char {
+	markdown, err := convertHTMLToMarkdown(C.GoString(html))
 	if err != nil {
 		// log.Fatal(err)
 	}
