@@ -160,8 +160,16 @@ export async function getMonitorCheck(
     const detail = dataOrThrow(res, "get monitor check");
     const next = res.data?.next ?? detail.next ?? null;
     const auto = options?.autoPaginate ?? true;
-    if (!auto || !next) {
-      return { ...detail, next };
+    const maxResults = options?.maxResults;
+    const initialPages = detail.pages || [];
+    // The first page arrives before followPages runs, so apply maxResults here.
+    const pages =
+      maxResults != null
+        ? initialPages.slice(0, Math.max(0, maxResults))
+        : initialPages;
+    const reachedMaxResults = maxResults != null && pages.length >= maxResults;
+    if (!auto || !next || reachedMaxResults) {
+      return { ...detail, pages, next: auto ? null : next };
     }
 
     return {
@@ -169,7 +177,7 @@ export async function getMonitorCheck(
       pages: await fetchAllPages<MonitorCheckPage>(
         http,
         next,
-        detail.pages || [],
+        pages,
         options,
       ),
       next: null,
