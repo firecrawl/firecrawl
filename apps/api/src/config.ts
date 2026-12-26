@@ -2,8 +2,6 @@ import "dotenv/config";
 import { z } from "zod";
 import { emptyStringAsUndefined } from "./config-helpers";
 
-export { emptyStringAsUndefined };
-
 /* Codecs */
 const delimitedList = (separator = ",") => {
   return z.codec(z.string(), z.array(z.string()), {
@@ -157,6 +155,19 @@ const configSchema = z.object({
   SERP_SCRAPE_WARNING: emptyStringAsUndefined(z.stringbool()),
   SERP_SCRAPE_WARNING_TEAM_IDS: delimitedList(",").optional(),
   SERP_SCRAPE_WARNING_ROLLOUT_PERCENT: z.coerce
+    .number()
+    .min(0)
+    .max(100)
+    .default(0),
+  // Send a default system prompt with json format extractions that tells the
+  // model to fill fields only from the page
+  // (scraper/scrapeURL/transformers/jsonGroundingPrompt.ts).
+  // JSON_GROUNDING_PROMPT turns it on for every team,
+  // JSON_GROUNDING_PROMPT_TEAM_IDS (comma-separated) for listed teams, and
+  // JSON_GROUNDING_PROMPT_ROLLOUT_PERCENT for a stable share of teams.
+  JSON_GROUNDING_PROMPT: emptyStringAsUndefined(z.stringbool()),
+  JSON_GROUNDING_PROMPT_TEAM_IDS: delimitedList(",").optional(),
+  JSON_GROUNDING_PROMPT_ROLLOUT_PERCENT: z.coerce
     .number()
     .min(0)
     .max(100)

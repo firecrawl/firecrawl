@@ -1,4 +1,4 @@
-import type { ZodTypeAny } from "zod";
+import type { AnyZodSchema } from "../utils/zodSchemaToJson";
 // Public types for Firecrawl JS/TS SDK v2 (camelCase only)
 
 export type FormatString =
@@ -7,6 +7,8 @@ export type FormatString =
   | "rawHtml"
   | "links"
   | "images"
+  | "emails"
+  | "phoneNumbers"
   | "screenshot"
   | "summary"
   | "changeTracking"
@@ -30,9 +32,18 @@ export interface Format {
 export interface JsonFormat extends Format {
   type: "json";
   prompt?: string;
-  schema?: Record<string, unknown> | ZodTypeAny;
+  schema?: Record<string, unknown> | AnyZodSchema;
   /** @deprecated Use the top-level `checkPromptInjection` scrape option. */
   checkPromptInjection?: boolean;
+}
+
+export type ScreenshotImageFormat = "png" | "jpeg" | "webp";
+
+export interface ScreenshotClip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface ScreenshotFormat {
@@ -40,6 +51,10 @@ export interface ScreenshotFormat {
   fullPage?: boolean;
   quality?: number;
   viewport?: Viewport | { width: number; height: number };
+  selector?: string;
+  clip?: ScreenshotClip;
+  format?: ScreenshotImageFormat;
+  settleAnimations?: boolean;
 }
 
 export interface ChangeTrackingFormat extends Format {
@@ -50,7 +65,7 @@ export interface ChangeTrackingFormat extends Format {
    * auto-converted to JSON Schema by the SDK before being sent — see
    * `utils/validation.ts`.
    */
-  schema?: Record<string, unknown> | ZodTypeAny;
+  schema?: Record<string, unknown> | AnyZodSchema;
   prompt?: string;
   tag?: string;
 }
@@ -83,6 +98,69 @@ export interface QuestionFormat {
   question: string;
 }
 
+export interface NetworkFormat {
+  type: "network";
+  urls: string[];
+}
+
+export interface NetworkResponse {
+  url: string;
+  status: number;
+  contentType?: string;
+  body: string;
+  encoding: "utf8" | "base64";
+}
+
+export interface LinksFormat {
+  type: "links";
+  includeText?: boolean;
+}
+
+export interface LinkWithText {
+  url: string;
+  text: string;
+}
+
+export interface EmailsFormat {
+  type: "emails";
+}
+
+export interface PhoneNumbersFormat {
+  type: "phoneNumbers";
+}
+
+export interface ParseRuleObject {
+  selector: string;
+  type?: "item" | "list";
+  output?: "text" | "html" | `@${string}` | ParseRules;
+}
+
+export type ParseRule = string | ParseRuleObject;
+
+export type ParseRules = {
+  [key: string]: ParseRule;
+};
+
+export type ParsedValue =
+  | string
+  | null
+  | ParsedValue[]
+  | { [key: string]: ParsedValue };
+
+export type ParsedResult = {
+  [key: string]: ParsedValue;
+};
+
+/**
+ * Deterministic CSS-rule extraction format (`{ type: "parse", rules }`).
+ * Distinct from the `/v2/parse` file-upload endpoint types (`ParseFormatString`,
+ * `ParseFormatOption`, `ParseFormatInfo`).
+ */
+export interface ParseFormat {
+  type: "parse";
+  rules: ParseRules;
+}
+
 export interface HighlightsFormat {
   type: "highlights";
   query: string;
@@ -98,6 +176,10 @@ export interface QueryFormat {
 export type FormatOption =
   | FormatString
   | Format
+  | LinksFormat
+  | EmailsFormat
+  | PhoneNumbersFormat
+  | ParseFormat
   | JsonFormat
   | ChangeTrackingFormat
   | ScreenshotFormat
@@ -105,19 +187,22 @@ export type FormatOption =
   | VideoFormat
   | QuestionFormat
   | HighlightsFormat
-  | QueryFormat;
+  | QueryFormat
+  | NetworkFormat;
+
+export type SearchFormatOption = Exclude<FormatOption, NetworkFormat>;
 
 export type ParseFormatString = Exclude<
   FormatString,
   "screenshot" | "changeTracking" | "branding" | "audio" | "video"
 >;
 
-export interface ParseFormat {
-  type: ParseFormatString;
-}
-
 export type ParseFormatOption =
   | ParseFormatString
+  | { type: ParseFormatString }
+  | LinksFormat
+  | EmailsFormat
+  | PhoneNumbersFormat
   | ParseFormat
   | JsonFormat
   | AttributesFormat
@@ -141,6 +226,10 @@ export interface ScreenshotAction {
   fullPage?: boolean;
   quality?: number;
   viewport?: Viewport | { width: number; height: number };
+  selector?: string;
+  clip?: ScreenshotClip;
+  format?: ScreenshotImageFormat;
+  settleAnimations?: boolean;
 }
 
 export interface ClickAction {
@@ -268,6 +357,15 @@ export interface PdfPageBlocks {
   items: PdfBlockItem[];
 }
 
+export interface Viewport {
+  width: number;
+  height: number;
+}
+
+export type ColorScheme = "light" | "dark";
+
+export type IncludeFrames = "auto" | boolean;
+
 export interface ScrapeOptions {
   formats?: FormatOption[];
   headers?: Record<string, string>;
@@ -275,8 +373,13 @@ export interface ScrapeOptions {
   excludeTags?: string[];
   onlyMainContent?: boolean;
   timeout?: number;
-  waitFor?: number;
+  waitFor?: number | string;
   mobile?: boolean;
+  viewport?: Viewport;
+  colorScheme?: ColorScheme;
+  dismissCookies?: boolean;
+  dismissPopups?: boolean;
+  includeFrames?: IncludeFrames;
   parsers?: Array<string | PDFParser | ImageParser>;
   actions?: ActionOption[];
   location?: LocationConfig;
@@ -294,6 +397,12 @@ export interface ScrapeOptions {
   minAge?: number;
   storeInCache?: boolean;
   lockdown?: boolean;
+  /**
+   * Opt in to RFC 9421 Web Bot Auth signing (Ed25519) with the verified
+   * FirecrawlAgent/1.0 identity and robots.txt compliance. Default off.
+   * Incompatible with lockdown and stealth/enhanced proxies.
+   */
+  webBotAuth?: boolean;
   /**
    * Scans the page content for prompt injection with any format except
    * rawBase64, before LLM-backed formats run. A detection fails the scrape
@@ -387,12 +496,18 @@ export type ParseOptions = Omit<
   | "formats"
   | "waitFor"
   | "mobile"
+  | "viewport"
+  | "colorScheme"
+  | "dismissCookies"
+  | "dismissPopups"
+  | "includeFrames"
   | "actions"
   | "location"
   | "maxAge"
   | "minAge"
   | "storeInCache"
   | "lockdown"
+  | "webBotAuth"
   | "proxy"
   | "threatProtection"
   | "toolDetail"
@@ -474,6 +589,7 @@ export interface BrandingProfile {
       h1?: string;
       h2?: string;
       h3?: string;
+      h4?: string;
       body?: string;
       small?: string;
       [key: string]: string | undefined;
@@ -520,7 +636,52 @@ export interface BrandingProfile {
       borderRadius?: string;
       [key: string]: string | undefined;
     };
+    card?: {
+      background?: string;
+      textColor?: string;
+      borderColor?: string;
+      borderWidth?: string;
+      borderRadius?: string;
+      borderRadiusCorners?: {
+        topLeft?: string;
+        topRight?: string;
+        bottomRight?: string;
+        bottomLeft?: string;
+      };
+      padding?: string;
+      shadow?: string;
+      [key: string]: unknown;
+    };
     [key: string]: unknown;
+  };
+  shadows?: {
+    sm?: string;
+    md?: string;
+    lg?: string;
+    xl?: string;
+    inner?: string;
+    [key: string]: string | undefined;
+  };
+  logos?: Array<{
+    url: string;
+    type: "logo" | "icon";
+    theme?: "light" | "dark" | "unknown";
+    width?: number;
+    height?: number;
+    alt?: string;
+    href?: string;
+  }>;
+  socials?: Record<string, string>;
+  links?: {
+    pricing?: string;
+    careers?: string;
+    blog?: string;
+    contact?: string;
+    privacy?: string;
+    terms?: string;
+    docs?: string;
+    about?: string;
+    [key: string]: string | undefined;
   };
   icons?: {
     style?: string;
@@ -742,10 +903,14 @@ export interface Document {
   html?: string;
   rawHtml?: string;
   json?: unknown;
+  parsed?: ParsedResult;
   summary?: string;
   metadata?: DocumentMetadata;
   links?: string[];
+  linksWithText?: LinkWithText[];
   images?: string[];
+  emails?: string[];
+  phoneNumbers?: string[];
   screenshot?: string;
   audio?: string;
   video?: string;
@@ -755,6 +920,7 @@ export interface Document {
     values: string[];
   }>;
   actions?: Record<string, unknown>;
+  network?: NetworkResponse[];
   answer?: string;
   highlights?: string;
   warning?: string;
@@ -1126,7 +1292,9 @@ export interface CategoryOption {
 
 export interface SearchRequest {
   query: string;
-  /** Enable or disable automatic supplemental structured enrichment (`data.additionalResults`). */
+  /** `instant` (default) is the standard rate; `ultra` also calls paid sources, up to 20 credits a search. */
+  lane?: "instant" | "ultra";
+  /** @deprecated Use `lane`. */
   enrichment?: boolean;
   /** Include domain-matched tools in tools alongside semantic matches. */
   domainTools?: boolean;
@@ -1162,7 +1330,9 @@ export interface SearchRequest {
   timeout?: number; // ms
   /** Generate query-relevant highlights for search results. Defaults to true. */
   highlights?: boolean;
-  scrapeOptions?: Omit<ScrapeOptions, "toolDetail">;
+  scrapeOptions?: Omit<ScrapeOptions, "toolDetail" | "formats"> & {
+    formats?: SearchFormatOption[];
+  };
   /**
    * Enterprise search options. Use `["zdr"]` for end-to-end Zero Data
    * Retention or `["anon"]` for anonymized search. Must be enabled for

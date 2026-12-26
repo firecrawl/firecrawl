@@ -75,12 +75,38 @@ describeIf(TEST_PRODUCTION || HAS_SEARCH || HAS_PROXY)("Search tests", () => {
     }
   }, 60_000);
 
-  it.concurrent("rejects includeDomains with excludeDomains", async () => {
+  it.concurrent("works with includeDomains and excludeDomains together", async () => {
+    const res = await search(
+      {
+        query: "firecrawl",
+        includeDomains: ["firecrawl.dev"],
+        excludeDomains: ["docs.firecrawl.dev"],
+        limit: 3,
+      },
+      identity,
+    );
+
+    expect(res.web).toBeDefined();
+    expect(res.web?.length).toBeGreaterThan(0);
+    for (const result of res.web ?? []) {
+      expect(result.url).toBeDefined();
+      const hostname = new URL(result.url).hostname.toLowerCase();
+      expect(
+        hostname === "firecrawl.dev" || hostname.endsWith(".firecrawl.dev"),
+      ).toBe(true);
+      expect(
+        hostname === "docs.firecrawl.dev" ||
+          hostname.endsWith(".docs.firecrawl.dev"),
+      ).toBe(false);
+    }
+  }, 60_000);
+
+  it.concurrent("rejects overlapping includeDomains and excludeDomains", async () => {
     const res = await searchWithFailure(
       {
         query: "firecrawl",
         includeDomains: ["firecrawl.dev"],
-        excludeDomains: ["example.com"],
+        excludeDomains: ["firecrawl.dev"],
       },
       identity,
     );

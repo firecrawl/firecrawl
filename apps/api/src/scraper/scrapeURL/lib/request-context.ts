@@ -11,3 +11,24 @@ export function hasCustomRequestContext(
     options.profile !== undefined
   );
 }
+
+export function hasCustomRenderingOptions(
+  options: Pick<
+    Meta["options"],
+    | "viewport"
+    | "colorScheme"
+    | "waitFor"
+    | "dismissCookies"
+    | "dismissPopups"
+    | "includeFrames"
+  >,
+): boolean {
+  return (
+    options.viewport !== undefined ||
+    options.colorScheme !== undefined ||
+    typeof options.waitFor === "string" ||
+    options.dismissCookies === true ||
+    options.dismissPopups === true ||
+    options.includeFrames !== undefined
+  );
+}

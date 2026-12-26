@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  filterQueryOperatorMatches,
   matchesQueryOperators,
   parseQueryOperators,
   planOperatorQuery,
@@ -28,6 +29,18 @@ describe("parseQueryOperators", () => {
     );
     expect(operators.sites).toEqual(["a.com", "b.com/docs"]);
     expect(operators.intitle).toEqual([]);
+  });
+
+  it("strips query strings and fragments from site: paths", () => {
+    expect(
+      parseQueryOperators(
+        "site:help.sap.com/docs/catalog?locale=en-US site:developer.genesys.cloud/api-explorer#get-jobs site:example.com/?a=1",
+      ).sites,
+    ).toEqual([
+      "help.sap.com/docs/catalog",
+      "developer.genesys.cloud/api-explorer",
+      "example.com",
+    ]);
   });
 
   it("reads a leading-dot site: as a domain suffix", () => {
@@ -226,5 +239,74 @@ describe("matchesQueryOperators", () => {
         plan,
       ),
     ).toBe(true);
+  });
+});
+
+describe("filterQueryOperatorMatches", () => {
+  it("keeps only exact path matches when at least one matches", () => {
+    const plan = planOperatorQuery(
+      "cascade delete site:docs.example/v26/objects/delete",
+    );
+    const kept = filterQueryOperatorMatches(
+      [
+        { url: "https://docs.example/v26/objects/delete" },
+        { url: "https://docs.example/v21/objects/delete" },
+        { url: "https://other.example/v26/objects/delete" },
+      ],
+      plan,
+    );
+    expect(kept.map(x => x.url)).toEqual([
+      "https://docs.example/v26/objects/delete",
+    ]);
+  });
+
+  it("falls back to strict host-only matching when site:host/path eliminates all results", () => {
+    const plan = planOperatorQuery(
+      "cascade delete site:docs.example/v26/objects/delete -site:blog.docs.example",
+    );
+    const kept = filterQueryOperatorMatches(
+      [
+        { url: "https://docs.example/v21/objects/delete" },
+        { url: "https://blog.docs.example/v21/objects/delete" },
+        { url: "https://other.example/v26/objects/delete" },
+      ],
+      plan,
+    );
+    expect(kept.map(x => x.url)).toEqual([
+      "https://docs.example/v21/objects/delete",
+    ]);
+  });
+
+  it("keeps -site: path exclusions and inurl:/intitle: strict during host fallback", () => {
+    const plan = planOperatorQuery(
+      "inurl:delete intitle:cascade site:docs.example/v26/objects -site:docs.example/legacy",
+    );
+    const kept = filterQueryOperatorMatches(
+      [
+        {
+          url: "https://docs.example/v21/objects/delete",
+          title: "Cascade Delete Object Record",
+        },
+        {
+          url: "https://docs.example/v21/objects/delete",
+          title: "Soft Delete Object Record",
+        },
+        {
+          url: "https://docs.example/legacy/delete",
+          title: "Cascade Delete Legacy Record",
+        },
+        {
+          url: "https://docs.example/v21/objects/create",
+          title: "Cascade Create Object Record",
+        },
+      ],
+      plan,
+    );
+    expect(kept.map(x => [x.url, x.title])).toEqual([
+      [
+        "https://docs.example/v21/objects/delete",
+        "Cascade Delete Object Record",
+      ],
+    ]);
   });
 });

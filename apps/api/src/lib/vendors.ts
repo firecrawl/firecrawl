@@ -1,4 +1,3 @@
-import { Counter, register } from "prom-client";
 import type { RequestContext } from "../service/request-context";
 import { logger } from "./logger";
 import { contextAllowedVendors, contextUsOnly } from "./request-context";
@@ -11,22 +10,6 @@ export type VendorEvaluation = {
   wouldDeny: boolean;
   reason?: "not_allowed" | "region";
 };
-
-// Fixed labels only: never put team IDs or request data here.
-const VENDOR_CHECK_METRIC = "firecrawl_vendor_check_total";
-type VendorCheckLabel = "vendor" | "would_deny" | "reason";
-
-// Reused when already registered, so re-importing this module does not throw.
-const registeredVendorCheckTotal =
-  register.getSingleMetric(VENDOR_CHECK_METRIC);
-const vendorCheckTotal: Counter<VendorCheckLabel> =
-  registeredVendorCheckTotal instanceof Counter
-    ? registeredVendorCheckTotal
-    : new Counter({
-        name: VENDOR_CHECK_METRIC,
-        help: "Vendor checks by vendor and whether the request context would deny the call",
-        labelNames: ["vendor", "would_deny", "reason"] as const,
-      });
 
 /** Decides whether a resolved region and vendor list would deny a vendor. Pure; operator-hosted vendors skip both the allowed list and the region check, since the operator runs them. */
 function evaluateVendor(
@@ -55,7 +38,7 @@ function evaluateVendor(
 }
 
 /**
- * Evaluates the request context, counts the result and logs a would-deny. Never throws and never blocks the call.
+ * Evaluates the request context and logs a would-deny. Never throws and never blocks the call.
  * `overrides.usOnly` can only add the US-only restriction, and `overrides.teamId` is used when there is no context.
  */
 export function checkVendor(
@@ -73,21 +56,7 @@ export function checkVendor(
       vendor,
     );
   } catch {
-    try {
-      vendorCheckTotal.inc({ vendor, would_deny: "false", reason: "error" });
-    } catch {
-      return { wouldDeny: false };
-    }
     return { wouldDeny: false };
-  }
-  try {
-    vendorCheckTotal.inc({
-      vendor,
-      would_deny: String(evaluation.wouldDeny),
-      reason: evaluation.reason ?? "none",
-    });
-  } catch {
-    // The warn line below still runs when counting fails.
   }
   if (evaluation.wouldDeny) {
     try {

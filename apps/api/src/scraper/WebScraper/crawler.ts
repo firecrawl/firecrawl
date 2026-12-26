@@ -2,7 +2,6 @@ import { config } from "../../config";
 import { load } from "cheerio"; // rustified
 import { URL } from "node:url";
 import { getLinksFromSitemap } from "./sitemap";
-import type { Robot } from "robots-parser";
 import robotsParser from "robots-parser";
 import { getURLDepth } from "./utils/maxDepthUtils";
 import { logger as _logger } from "../../lib/logger";
@@ -31,6 +30,8 @@ import {
   extractLinksFromMarkdown,
   isMarkdownContentType,
 } from "../scrapeURL/lib/extractLinksFromMarkdown";
+
+type Robot = ReturnType<typeof robotsParser>;
 
 export const SITEMAP_LIMIT = config.SITEMAP_MAX_FILES;
 const SITEMAP_FETCH_CONCURRENCY = 3;
@@ -83,8 +84,6 @@ export class WebCrawler {
   private includes: Array<string>;
   private excludes: Array<string>;
   private maxCrawledDepth: number;
-  private visited: Set<string> = new Set();
-  private crawledUrls: Map<string, string> = new Map();
   private limit: number;
   private robotsTxt: string;
   private robotsTxtUrl: string;

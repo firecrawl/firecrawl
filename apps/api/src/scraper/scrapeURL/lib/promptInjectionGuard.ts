@@ -4,6 +4,8 @@ import { z } from "zod";
 import { generateObject, NoObjectGeneratedError } from "ai";
 import { Semaphore } from "async-mutex";
 import { getModel } from "../../../lib/generic-ai";
+import { service } from "../../../service";
+import { extractionProvider } from "../../../service/llm-providers";
 import type { CostTracking } from "../../../lib/cost-tracking";
 import { CostLimitExceededError } from "../../../lib/cost-tracking";
 import { calculateCost } from "../transformers/llmExtract";
@@ -228,7 +230,8 @@ export async function checkForPromptInjection({
     GUARD_CHUNK_OVERLAP_CHARS,
   );
 
-  const model = getModel(GUARD_MODEL, "openai", {
+  const provider = extractionProvider(service.llmProviders);
+  const model = getModel(GUARD_MODEL, provider, {
     ctx,
     teamId: metadata.teamId,
     teamFlags,
