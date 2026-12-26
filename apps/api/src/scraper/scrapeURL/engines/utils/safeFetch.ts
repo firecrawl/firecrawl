@@ -86,7 +86,10 @@ export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeIntercep
     return dispatch(options, handler);
   };
 
-function createBaseAgent(skipTlsVerification: boolean) {
+function createBaseAgent(
+  skipTlsVerification: boolean,
+  allowH2: boolean = false,
+) {
   const baseAgent = config.PROXY_SERVER
     ? new ProxyAgent({
         uri: config.PROXY_SERVER.includes("://")
@@ -95,11 +98,14 @@ function createBaseAgent(skipTlsVerification: boolean) {
         token: config.PROXY_USERNAME
           ? `Basic ${Buffer.from(config.PROXY_USERNAME + ":" + (config.PROXY_PASSWORD ?? "")).toString("base64")}`
           : undefined,
+        allowH2,
         requestTls: {
+          allowH2,
           rejectUnauthorized: !skipTlsVerification, // Only bypass SSL verification if explicitly requested
         },
       })
     : new Agent({
+        allowH2,
         connect: {
           rejectUnauthorized: !skipTlsVerification, // Only bypass SSL verification if explicitly requested
         },
@@ -139,8 +145,11 @@ function attachSecurityCheck(agent: Dispatcher) {
   });
 }
 
-function makeSecureDispatcher(skipTlsVerification: boolean) {
-  const agent = createBaseAgent(skipTlsVerification);
+function makeSecureDispatcher(
+  skipTlsVerification: boolean,
+  allowH2: boolean = false,
+) {
+  const agent = createBaseAgent(skipTlsVerification, allowH2);
   attachSecurityCheck(agent);
   return agent;
 }
@@ -154,14 +163,24 @@ function makeSecureDispatcherNoCookies(skipTlsVerification: boolean) {
 
 const secureDispatcher = makeSecureDispatcher(false);
 const secureDispatcherSkipTlsVerification = makeSecureDispatcher(true);
+const secureDispatcherH2 = makeSecureDispatcher(false, true);
+const secureDispatcherSkipTlsVerificationH2 = makeSecureDispatcher(true, true);
 const secureDispatcherNoCookies = makeSecureDispatcherNoCookies(false);
 const secureDispatcherNoCookiesSkipTlsVerification =
   makeSecureDispatcherNoCookies(true);
 
-export const getSecureDispatcher = (skipTlsVerification: boolean = false) => {
-  const dispatcher = skipTlsVerification
-    ? secureDispatcherSkipTlsVerification
-    : secureDispatcher;
+export const getSecureDispatcher = (
+  skipTlsVerification: boolean = false,
+  options: { allowH2?: boolean } = {},
+) => {
+  const { allowH2 = false } = options;
+  const dispatcher = allowH2
+    ? skipTlsVerification
+      ? secureDispatcherSkipTlsVerificationH2
+      : secureDispatcherH2
+    : skipTlsVerification
+      ? secureDispatcherSkipTlsVerification
+      : secureDispatcher;
 
   return dispatcher.compose(cookie({ jar: new CookieJar() }));
 };
