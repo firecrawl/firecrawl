@@ -43,7 +43,10 @@ func TestToolDiscoveryAndExecution(t *testing.T) {
 			w.Write([]byte(`{"error":"retry"}`))
 			return
 		}
-		w.Write([]byte(`{"success":true,"scrape_id":"scrape-1","data":{"alexandria":[{"provider":"p","capability":"a","creditsCost":2,"data":{"nested":[1,2]}},{"provider":"p","capability":"b","error":{"code":"unavailable","message":"unavailable"}}],"creditsCost":2}}`))
+		w.Write([]byte(`{"success":true,"scrape_id":"scrape-1","data":{"alexandria":[
+			{"provider":"p","capability":"a","creditsCost":2,"data":{"nested":[1,2]},"feedbackToken":"token-a"},
+			{"provider":"p","capability":"b","error":{"code":"unavailable","message":"unavailable"},"feedbackToken":"token-b"}
+		],"creditsCost":2}}`))
 	}))
 	defer server.Close()
 	client, err := NewClient(option.WithAPIKey("fc-test"), option.WithAPIURL(server.URL))
@@ -80,6 +83,9 @@ func TestToolDiscoveryAndExecution(t *testing.T) {
 	if result.RequestID != "retry-1" || result.CreditsCost != 2 || !result.Alexandria[1].Failed() {
 		t.Fatalf("lost result: %+v", result)
 	}
+	if result.Alexandria[0].FeedbackToken != "token-a" || result.Alexandria[1].FeedbackToken != "token-b" {
+		t.Fatalf("lost per-call feedback tokens: %+v", result.Alexandria)
+	}
 	ids := []string{<-idsReceived, <-idsReceived}
 	if ids[0] != "retry-1" || ids[1] != ids[0] {
 		t.Fatalf("retry IDs: %v", ids)
@@ -96,6 +102,28 @@ func TestToolDiscoveryAndExecution(t *testing.T) {
 	<-bodiesReceived // Search request.
 	if _, ok := (<-bodiesReceived)["requestId"]; ok {
 		t.Fatal("requestId leaked into body")
+	}
+}
+
+func TestFindToolsPreservesFeedbackToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"success":true,"data":{"creditsCost":0,"alexandria":[{
+			"provider":"firecrawl","capability":"find-tools","creditsCost":0,"feedbackToken":"token-discovery",
+			"data":{"level":"providers","items":[],"total":0,"next":null}
+		}]}}`))
+	}))
+	defer server.Close()
+	client, err := NewClient(option.WithAPIKey("fc-test"), option.WithAPIURL(server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := client.FindTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found.Level != "providers" || found.FeedbackToken != "token-discovery" {
+		t.Fatalf("unexpected Find Tools result: %+v", found)
 	}
 }
 
