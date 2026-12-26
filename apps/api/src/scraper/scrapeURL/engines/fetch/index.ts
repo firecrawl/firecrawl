@@ -19,6 +19,7 @@ import {
 } from "../utils/safeFetch";
 import type { MockState } from "../../lib/mock";
 import { saveMock } from "../../lib/mock";
+import { buildHeadersWithUserAgent } from "../../lib/user-agent";
 import { TextDecoder } from "node:util";
 
 interface DecodedHtmlResult {
@@ -361,9 +362,11 @@ export async function scrapeURLWithFetch(
     }
   } else {
     try {
-      const requestHeaders = withMarkdownNegotiationHeaders(
-        meta.options.headers,
-        meta.options.formats,
+      const requestHeaders = buildHeadersWithUserAgent(
+        withMarkdownNegotiationHeaders(
+          meta.options.headers,
+          meta.options.formats,
+        ),
       );
       const x = await undiciFetch(meta.rewrittenUrl ?? meta.url, {
         dispatcher: getSecureDispatcher(meta.options.skipTlsVerification),
