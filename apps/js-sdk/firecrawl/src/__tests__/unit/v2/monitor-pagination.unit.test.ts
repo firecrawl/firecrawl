@@ -129,4 +129,16 @@ describe("JS SDK v2 monitor check pagination", () => {
     expect(res.next).toBe(NEXT);
     expect(http.get).toHaveBeenCalledTimes(1);
   });
+
+  test.each([NaN, Infinity, 2.5, -1])(
+    "rejects a non-integer or non-finite maxResults (%s)",
+    async maxResults => {
+      const http = makeHttp(() => checkResponse(["a", "b", "c"], NEXT));
+
+      await expect(
+        getMonitorCheck(http, "mon1", "check1", { maxResults }),
+      ).rejects.toThrow("maxResults must be a non-negative integer");
+      expect(http.get).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -153,6 +153,15 @@ export async function getMonitorCheck(
   options?: GetMonitorCheckOptions,
 ): Promise<MonitorCheckDetail> {
   try {
+    const maxResults = options?.maxResults;
+    if (
+      maxResults != null &&
+      (!Number.isFinite(maxResults) ||
+        !Number.isInteger(maxResults) ||
+        maxResults < 0)
+    ) {
+      throw new Error("maxResults must be a non-negative integer");
+    }
     const { autoPaginate: _autoPaginate, maxPages: _maxPages, maxResults: _maxResults, maxWaitTime: _maxWaitTime, ...query } = options ?? {};
     const res = await http.get<ApiResponse<MonitorCheckDetail>>(
       `/v2/monitor/${monitorId}/checks/${checkId}${queryString(query as Record<string, unknown>)}`,
@@ -160,13 +169,10 @@ export async function getMonitorCheck(
     const detail = dataOrThrow(res, "get monitor check");
     const next = res.data?.next ?? detail.next ?? null;
     const auto = options?.autoPaginate ?? true;
-    const maxResults = options?.maxResults;
     const initialPages = detail.pages || [];
     // The first page arrives before followPages runs, so apply maxResults here.
     const pages =
-      maxResults != null
-        ? initialPages.slice(0, Math.max(0, maxResults))
-        : initialPages;
+      maxResults != null ? initialPages.slice(0, maxResults) : initialPages;
     const reachedMaxResults = maxResults != null && pages.length >= maxResults;
     if (!auto || !next || reachedMaxResults) {
       return { ...detail, pages, next: auto ? null : next };
