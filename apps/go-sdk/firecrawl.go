@@ -876,6 +876,29 @@ func (c *Client) GetAgentStatus(ctx context.Context, jobID string) (*AgentStatus
 	return &resp, nil
 }
 
+// GetAgentThread retrieves a conversation by its thread ID, with the oldest turn first.
+// Set includeData to request the extracted data for each run.
+func (c *Client) GetAgentThread(ctx context.Context, threadID string, includeData bool) (*AgentThreadResponse, error) {
+	if threadID == "" {
+		return nil, &FirecrawlError{Message: "thread ID is required"}
+	}
+
+	path := "/v2/agent/threads/" + url.PathEscape(threadID)
+	if includeData {
+		path += "?includeData=true"
+	}
+	raw, err := c.http.get(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+
+	var resp AgentThreadResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, &FirecrawlError{Message: fmt.Sprintf("failed to decode response: %v", err)}
+	}
+	return &resp, nil
+}
+
 // ListAgents lists agent runs, most recent first.
 //
 // Pages are fixed at 20 runs. To fetch the next page, pass the before value
