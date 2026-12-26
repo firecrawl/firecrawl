@@ -399,6 +399,10 @@ impl Client {
         &self,
         paper_id: impl AsRef<str>,
     ) -> Result<PaperMetadataResponse, FirecrawlError> {
+        let query = vec![(
+            "origin".to_string(),
+            format!("rust-sdk@{}", env!("CARGO_PKG_VERSION")),
+        )];
         let response = self
             .client
             .get(self.url(&format!(
@@ -406,6 +410,7 @@ impl Client {
                 path_escape(paper_id.as_ref())
             )))
             .headers(self.prepare_headers(None))
+            .query(&query)
             .send()
             .await
             .map_err(|e| FirecrawlError::HttpError("inspect paper".to_string(), e))?;
@@ -592,6 +597,38 @@ impl Client {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn test_inspect_paper_sends_origin() {
+        let mut server = mockito::Server::new_async().await;
+
+        let mock = server
+            .mock("GET", "/v2/search/research/papers/pmid%3A12345678")
+            .match_query(mockito::Matcher::UrlEncoded(
+                "origin".into(),
+                format!("rust-sdk@{}", env!("CARGO_PKG_VERSION")),
+            ))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "success": true,
+                    "paper": {
+                        "paperId": "12345678",
+                        "title": "Example"
+                    }
+                })
+                .to_string(),
+            )
+            .create();
+
+        let client = Client::new_selfhosted(server.url(), Some("test_key")).unwrap();
+        let response = client.inspect_paper("pmid:12345678").await.unwrap();
+
+        assert!(response.success);
+        assert_eq!(response.paper.paper_id.as_deref(), Some("12345678"));
+        mock.assert();
+    }
 
     #[tokio::test]
     async fn test_developer_search_posts_query_and_options() {
