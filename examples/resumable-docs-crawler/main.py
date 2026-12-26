@@ -66,21 +66,43 @@ def normalize_url(url: str) -> str:
 
 
 def url_to_relative_path(url: str) -> Path:
-    """Map a URL to a deterministic, filesystem-safe relative ``.md`` path."""
-    parsed = urlparse(normalize_url(url))
+    """Map a URL to a deterministic, collision-free, safe relative ``.md`` path."""
+    norm = normalize_url(url)
+    parsed = urlparse(norm)
     raw_path = parsed.path.strip("/")
     if not raw_path:
         slug = "index"
     else:
-        segments = [re.sub(r"[^a-zA-Z0-9._-]+", "-", seg).strip("-") or "page" for seg in raw_path.split("/")]
+        segments = []
+        for seg in raw_path.split("/"):
+            cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", seg).strip("-")
+            if cleaned in ("", ".", ".."):
+                cleaned = "page"
+            segments.append(cleaned)
         slug = "/".join(segments)
 
-    # Append a short hash when query parameters exist or the slug is very long.
-    if parsed.query or len(slug) > 120:
-        digest = hashlib.sha256(normalize_url(url).encode("utf-8")).hexdigest()[:8]
-        slug = f"{slug[:110]}-{digest}"
+    # Always include a URL-derived hash suffix so distinct URLs never collide.
+    digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:8]
+    return Path(f"{slug[:110]}-{digest}.md")
 
-    return Path(f"{slug}.md")
+
+def _extract_title_from_markdown(markdown: str, fallback_url: str) -> str:
+    """Extract the first Markdown H1 heading if present, otherwise return fallback_url."""
+    for line in markdown.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("# "):
+            heading = stripped[2:].strip()
+            if heading:
+                return heading
+    return fallback_url
+
+
+def _write_text_atomic(target_file: Path, content: str) -> None:
+    """Atomically write a UTF-8 file via a temporary file and ``os.replace``."""
+    target_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_file.with_suffix(f"{target_file.suffix}.tmp")
+    tmp_path.write_text(content, encoding="utf-8")
+    os.replace(tmp_path, target_file)
 
 
 def load_index(index_path: Path) -> Dict[str, Dict[str, str]]:
@@ -176,6 +198,8 @@ def scrape_with_retry(
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> Any:
     """Scrape a single URL to Markdown with exponential backoff on rate limits."""
+    if max_retries < 0:
+        raise ValueError("max_retries must be >= 0.")
     for attempt in range(max_retries + 1):
         try:
             return client.scrape(url, formats=["markdown"], only_main_content=True)
@@ -208,11 +232,13 @@ def crawl_docs(
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> CrawlStats:
     """Discover documentation pages and scrape un-fetched ones to Markdown."""
+    if max_retries < 0:
+        raise ValueError("max_retries must be >= 0.")
     output_dir.mkdir(parents=True, exist_ok=True)
-    pages_dir = output_dir / "pages"
+    pages_dir = (output_dir / "pages").resolve()
     index_path = output_dir / "index.json"
 
-    existing_index = {} if force else load_index(index_path)
+    existing_index = load_index(index_path)
 
     print(f"Mapping up to {limit} URLs from {start_url} ...")
     map_result = client.map(
@@ -226,13 +252,36 @@ def crawl_docs(
     print(f"Discovered {stats.discovered} URL(s).")
 
     for idx, url in enumerate(urls, start=1):
-        entry = existing_index.get(url)
-        if entry:
-            existing_file = output_dir / entry.get("file", "")
-            if existing_file.is_file():
-                stats.skipped += 1
-                print(f"[{idx}/{stats.discovered}] SKIP (already fetched): {url}")
-                continue
+        rel_path = Path("pages") / url_to_relative_path(url)
+        target_file = (output_dir / rel_path).resolve()
+        if not target_file.is_relative_to(pages_dir):
+            raise ValueError(f"Refusing to write outside pages directory: {target_file}")
+
+        if not force:
+            entry = existing_index.get(url)
+            if entry:
+                existing_file = (output_dir / entry.get("file", "")).resolve()
+                if existing_file.is_relative_to(output_dir.resolve()) and existing_file.is_file():
+                    stats.skipped += 1
+                    print(f"[{idx}/{stats.discovered}] SKIP (already fetched): {url}")
+                    continue
+
+            # Adopt an atomically completed .md file if interrupted before index.json update.
+            if target_file.is_file() and target_file.stat().st_size > 0:
+                existing_md = target_file.read_text(encoding="utf-8")
+                if existing_md.strip():
+                    existing_index[url] = {
+                        "url": url,
+                        "title": _extract_title_from_markdown(existing_md, fallback_url=url),
+                        "file": rel_path.as_posix(),
+                        "fetched_at": datetime.fromtimestamp(
+                            target_file.stat().st_mtime, tz=timezone.utc
+                        ).isoformat(),
+                    }
+                    save_index_atomic(index_path, existing_index)
+                    stats.skipped += 1
+                    print(f"[{idx}/{stats.discovered}] SKIP (adopted existing file): {url}")
+                    continue
 
         if dry_run:
             print(f"[{idx}/{stats.discovered}] WOULD SCRAPE: {url}")
@@ -245,10 +294,7 @@ def crawl_docs(
             if not markdown.strip():
                 raise FirecrawlError("Empty markdown returned by Firecrawl.")
 
-            rel_path = Path("pages") / url_to_relative_path(url)
-            target_file = output_dir / rel_path
-            target_file.parent.mkdir(parents=True, exist_ok=True)
-            target_file.write_text(markdown, encoding="utf-8")
+            _write_text_atomic(target_file, markdown)
 
             existing_index[url] = {
                 "url": url,
@@ -310,7 +356,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     load_dotenv()
     args = parse_args(argv)
 
-    api_key = os.getenv("FIRECRAWL_API_KEY")
+    api_key = (os.getenv("FIRECRAWL_API_KEY") or "").strip()
     if not api_key:
         print(
             "Error: FIRECRAWL_API_KEY is not set. Copy .env.example to .env and add your key.",
@@ -320,6 +366,10 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
 
     if args.limit < 1:
         print("Error: --limit must be >= 1.", file=sys.stderr)
+        return 1
+
+    if args.max_retries < 0:
+        print("Error: --max-retries must be >= 0.", file=sys.stderr)
         return 1
 
     client = Firecrawl(api_key=api_key)
