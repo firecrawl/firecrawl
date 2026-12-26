@@ -135,6 +135,9 @@ const ensureUtf8String = (data: unknown): string | undefined => {
 
 type JobKind = "crawl" | "batch";
 
+// setTimeout clamps or overflows delays above this limit (2^31 - 1 ms).
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
 export interface WatcherOptions {
   kind?: JobKind;
   pollInterval?: number; // seconds
@@ -211,15 +214,7 @@ export class Watcher extends Emitter {
     if (timeoutMs !== undefined) {
       // The server sends nothing while a crawl keeps scraping, so waiting for
       // onmessage to check the clock would never enforce the timeout then.
-      this.timeoutTimer = setTimeout(() => {
-        this.timeoutTimer = undefined;
-        if (this.closed) return;
-        try {
-          this.emit("error", { status: "failed", data: [], error: "Watcher timeout", id: this.jobId });
-        } finally {
-          this.close();
-        }
-      }, timeoutMs);
+      this.scheduleTimeoutTimer(startTs + timeoutMs);
     }
     ws.onmessage = (ev: MessageEvent) => {
       try {
@@ -273,6 +268,25 @@ export class Watcher extends Emitter {
         this.pollLoop();
       }
     };
+  }
+
+  private scheduleTimeoutTimer(deadline: number) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      this.timeoutTimer = undefined;
+      if (this.closed) return;
+      try {
+        this.emit("error", { status: "failed", data: [], error: "Watcher timeout", id: this.jobId });
+      } finally {
+        this.close();
+      }
+      return;
+    }
+    this.timeoutTimer = setTimeout(() => {
+      this.timeoutTimer = undefined;
+      if (this.closed) return;
+      this.scheduleTimeoutTimer(deadline);
+    }, Math.min(remaining, MAX_TIMER_DELAY_MS));
   }
 
   private documentKey(doc: Document): string {

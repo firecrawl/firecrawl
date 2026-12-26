@@ -81,4 +81,46 @@ describe("v2 Watcher timeout", () => {
     expect(errors).toEqual([]);
     expect(doneEvents).toHaveLength(1);
   });
+
+  it("treats an infinite timeout as unbounded", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+
+    const watcher = new Watcher(http, "job-inf", { timeout: Number.POSITIVE_INFINITY });
+    const errors: unknown[] = [];
+    watcher.on("error", (payload) => errors.push(payload));
+
+    const done = watcher.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(errors).toEqual([]);
+    expect(FakeWebSocket.instances[0]?.closed).toBe(false);
+
+    FakeWebSocket.instances[0]?.sendMessage({
+      type: "done",
+      data: { status: "completed", data: [] },
+    });
+    await done;
+  });
+
+  it("enforces a timeout longer than the maximum timer delay", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+
+    const timeoutSeconds = 2_147_483.648; // ms exceeds 2^31 - 1
+    const watcher = new Watcher(http, "job-long", { timeout: timeoutSeconds });
+    const errors: unknown[] = [];
+    watcher.on("error", (payload) => errors.push(payload));
+
+    const done = watcher.start();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(errors).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(timeoutSeconds * 1000);
+    await done;
+
+    expect(errors).toEqual([
+      { status: "failed", data: [], error: "Watcher timeout", id: "job-long" },
+    ]);
+    expect(FakeWebSocket.instances[0]?.closed).toBe(true);
+  });
 });
