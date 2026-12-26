@@ -161,6 +161,7 @@ const DOCUMENT_ONLY_FIELDS: &[&str] = &[
     "network",
     "answer",
     "highlights",
+    "warning",
     "changeTracking",
     "branding",
     "product",
@@ -193,10 +194,10 @@ impl<'de> serde::Deserialize<'de> for SearchResultOrDocument {
         let value = Value::deserialize(deserializer)?;
 
         // Check for document-specific fields that indicate scraped content.
-        // If any of these exist, it's a Document, not a simple WebResult.
+        // A field explicitly set to `null` is not document evidence.
         let is_document = DOCUMENT_ONLY_FIELDS
             .iter()
-            .any(|field| value.get(*field).is_some());
+            .any(|field| value.get(*field).is_some_and(|value| !value.is_null()));
 
         if is_document {
             Document::deserialize(value)
@@ -719,6 +720,10 @@ mod tests {
                 json!({"url": "https://example.com/answer", "answer": "42"}),
             ),
             (
+                "warning",
+                json!({"url": "https://example.com/warning", "warning": "Partial scrape"}),
+            ),
+            (
                 "tools",
                 json!({"url": "https://example.com/tools", "tools": []}),
             ),
@@ -739,7 +744,8 @@ mod tests {
         let entry: SearchResultOrDocument = serde_json::from_value(json!({
             "url": "https://example.com/extracted",
             "json": {"answer": 42},
-            "summary": "Short summary"
+            "summary": "Short summary",
+            "warning": "Partial scrape"
         }))
         .unwrap();
 
@@ -747,6 +753,7 @@ mod tests {
             SearchResultOrDocument::Document(doc) => {
                 assert_eq!(doc.json, Some(json!({"answer": 42})));
                 assert_eq!(doc.summary.as_deref(), Some("Short summary"));
+                assert_eq!(doc.warning.as_deref(), Some("Partial scrape"));
             }
             SearchResultOrDocument::WebResult(_) => panic!("Expected Document, got WebResult"),
         }
@@ -766,6 +773,27 @@ mod tests {
         match entry {
             SearchResultOrDocument::WebResult(r) => {
                 assert_eq!(r.position, Some(2));
+                assert_eq!(r.category.as_deref(), Some("web"));
+            }
+            SearchResultOrDocument::Document(_) => panic!("Expected WebResult, got Document"),
+        }
+    }
+
+    #[test]
+    fn test_web_search_result_ignores_explicit_null_document_fields() {
+        let entry: SearchResultOrDocument = serde_json::from_value(json!({
+            "url": "https://example.com/null-fields",
+            "title": "Web Result",
+            "summary": null,
+            "markdown": null,
+            "position": 3,
+            "category": "web"
+        }))
+        .unwrap();
+
+        match entry {
+            SearchResultOrDocument::WebResult(r) => {
+                assert_eq!(r.position, Some(3));
                 assert_eq!(r.category.as_deref(), Some("web"));
             }
             SearchResultOrDocument::Document(_) => panic!("Expected WebResult, got Document"),
