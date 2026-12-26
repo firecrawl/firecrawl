@@ -1,0 +1,16 @@
+{
+  "name": "changelog-to-json",
+  "version": "1.0.0",
+  "description": "Extract recent changelog / release-notes entries from any public URL into JSON using Firecrawl",
+  "type": "module",
+  "main": "changelog-to-json.js",
+  "scripts": {
+    "start": "node changelog-to-json.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "firecrawl": "^4.61.0"
+  }
+}
