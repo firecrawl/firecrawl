@@ -1,0 +1,25 @@
+{
+  "entries": [
+    {
+      "version": "v1.4.0",
+      "date": "2025-04-09",
+      "title": "What's Changed",
+      "summary": "What's Changed Add a CSV importer for archived tracks.",
+      "link": "https://example.org/pull/81"
+    },
+    {
+      "version": "1.3.1",
+      "date": "2025-03-18",
+      "title": "Faster search",
+      "summary": "Reuse the search index across tabs.",
+      "link": null
+    },
+    {
+      "version": "v1.3.0",
+      "date": "2025-03-01",
+      "title": "Track sharing",
+      "summary": "Track sharing Create read-only links from the share menu.",
+      "link": "../docs/sharing"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+[
+  {
+    "tag_name": "v1.4.0",
+    "name": "Import archived tracks",
+    "published_at": "2025-04-09T16:30:00Z",
+    "body": "### What's Changed\n- Add a [CSV importer](https://example.org/pull/81) for archived tracks.",
+    "html_url": "https://example.org/releases/v1.4.0"
+  },
+  {
+    "tag_name": "v1.3.1",
+    "name": "Faster search",
+    "published_at": "2025-03-18T09:45:00Z",
+    "body": "- Reuse the **search index** across tabs.",
+    "html_url": "https://example.org/releases/v1.3.1"
+  },
+  {
+    "tag_name": "v1.3.0",
+    "name": "Track sharing",
+    "published_at": "2025-03-01T11:00:00Z",
+    "body": "Create read-only links from the `Share` menu.",
+    "html_url": "https://example.org/releases/v1.3.0"
+  }
+]
