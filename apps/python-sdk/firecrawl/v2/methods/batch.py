@@ -3,7 +3,7 @@ Batch scraping functionality for Firecrawl v2 API.
 """
 
 import time
-from typing import Optional, List, Callable, Dict, Any, Union
+from typing import Optional, List, Callable, Dict, Any, Union, Tuple
 from ..types import (
     BatchScrapeRequest,
     BatchScrapeResponse,
@@ -136,13 +136,16 @@ def get_batch_scrape_status(
 
     # Handle pagination if requested
     auto_paginate = pagination_config.auto_paginate if pagination_config else True
-    if auto_paginate and payload["next"] and (documents or payload["status"] == "completed"):
-        documents = _fetch_all_batch_pages(
-            client, 
-            payload["next"], 
-            documents, 
-            pagination_config
+    next_url = payload["next"]
+    if auto_paginate and next_url and (documents or payload["status"] == "completed"):
+        documents, next_url = _fetch_all_batch_pages_with_cursor(
+            client,
+            next_url,
+            documents,
+            pagination_config,
         )
+    elif auto_paginate:
+        next_url = None
 
     return BatchScrapeJob(
         status=payload["status"],
@@ -150,7 +153,7 @@ def get_batch_scrape_status(
         total=payload["total"],
         credits_used=payload["credits_used"],
         expires_at=payload["expires_at"],
-        next=payload["next"] if not auto_paginate else None,
+        next=next_url,
         data=documents,
     )
 
@@ -212,8 +215,28 @@ def _fetch_all_batch_pages(
     Returns:
         List of all documents from all pages
     """
+    documents, _ = _fetch_all_batch_pages_with_cursor(
+        client,
+        next_url,
+        initial_documents,
+        pagination_config,
+    )
+    return documents
+
+
+def _fetch_all_batch_pages_with_cursor(
+    client: HttpClient,
+    next_url: str,
+    initial_documents: List[Document],
+    pagination_config: Optional[PaginationConfig] = None
+) -> Tuple[List[Document], Optional[str]]:
+    """
+    Fetch all pages of batch scrape results, returning any unread page URL if a
+    page request fails so callers do not lose the continuation cursor.
+    """
     documents = initial_documents.copy()
     current_url = next_url
+    failed_next_url: Optional[str] = None
     page_count = 0
     
     # Apply pagination limits
@@ -235,10 +258,11 @@ def _fetch_all_batch_pages(
         response = client.get(current_url)
         
         if not response.ok:
-            # Log error but continue with what we have
+            # Log error and preserve the unread page URL for retry
             import logging
             logger = logging.getLogger("firecrawl")
             logger.warning("Failed to fetch next page", extra={"status_code": response.status_code})
+            failed_next_url = current_url
             break
         
         page_data = response.json()
@@ -249,6 +273,7 @@ def _fetch_all_batch_pages(
         except FirecrawlError as error:
             import logging
             logging.getLogger("firecrawl").warning("Failed to fetch next page", extra={"error": str(error)})
+            failed_next_url = current_url
             break
         
         # Add documents from this page
@@ -268,7 +293,7 @@ def _fetch_all_batch_pages(
         current_url = page_payload["next"]
         page_count += 1
     
-    return documents
+    return documents, failed_next_url
 
 
 def cancel_batch_scrape(

@@ -512,6 +512,30 @@ class TestBatchScrapePagination:
         assert len(result) == 4
         assert self.mock_client.get.call_count == 2  # Should fetch 2 pages
 
+    def test_get_batch_scrape_status_preserves_next_on_page_error(self):
+        """Auto-pagination preserves the unread cursor when a later page fails."""
+        page2_url = "https://api.firecrawl.dev/v2/batch/scrape/test-batch-123?page=2"
+        page1 = Mock()
+        page1.ok = True
+        page1.json.return_value = {
+            "success": True,
+            "status": "completed",
+            "completed": 3,
+            "total": 3,
+            "data": [self.sample_doc, self.sample_doc],
+            "next": page2_url,
+        }
+        page2 = Mock()
+        page2.ok = False
+        page2.status_code = 503
+        self.mock_client.get.side_effect = [page1, page2]
+
+        result = get_batch_scrape_status(self.mock_client, "test-batch-123")
+
+        assert result.status == "completed"
+        assert len(result.data) == 2
+        assert result.next == page2_url
+
 
 class TestAsyncPagination:
     """Test async pagination functionality."""
@@ -1056,6 +1080,60 @@ class TestPaginationInvalidLaterPage:
             await get_status(client, self.job_id)
 
         assert client.get.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_get_batch_scrape_status_async_preserves_next_on_page_error(self):
+        """Async auto-pagination preserves the unread cursor when a later page fails."""
+        page2_url = f"https://api.firecrawl.dev/v2/batch/scrape/{self.job_id}?page=2"
+        page1 = Mock()
+        page1.status_code = 200
+        page1.json.return_value = {
+            "success": True,
+            "status": "completed",
+            "completed": 3,
+            "total": 3,
+            "data": [self.valid_doc, self.valid_doc],
+            "next": page2_url,
+        }
+        page2 = Mock()
+        page2.status_code = 503
+        client = AsyncMock()
+        client.get.side_effect = [page1, page2]
+
+        result = await get_batch_scrape_status_async(client, self.job_id)
+
+        assert result.status == "completed"
+        assert len(result.data) == 2
+        assert result.next == page2_url
+
+    @pytest.mark.asyncio
+    async def test_get_batch_scrape_status_async_preserves_next_on_api_error(self):
+        """Async auto-pagination preserves the unread cursor on API-reported page errors."""
+        page2_url = f"https://api.firecrawl.dev/v2/batch/scrape/{self.job_id}?page=2"
+        page1 = Mock()
+        page1.status_code = 200
+        page1.json.return_value = {
+            "success": True,
+            "status": "completed",
+            "completed": 3,
+            "total": 3,
+            "data": [self.valid_doc, self.valid_doc],
+            "next": page2_url,
+        }
+        page2 = Mock()
+        page2.status_code = 200
+        page2.json.return_value = {
+            "success": False,
+            "error": "temporary failure",
+        }
+        client = AsyncMock()
+        client.get.side_effect = [page1, page2]
+
+        result = await get_batch_scrape_status_async(client, self.job_id)
+
+        assert result.status == "completed"
+        assert len(result.data) == 2
+        assert result.next == page2_url
 
 
 if __name__ == "__main__":
