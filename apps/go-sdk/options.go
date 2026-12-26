@@ -236,7 +236,13 @@ type AgentOptions struct {
 	// Exchange lets the agent call Exchange data providers. Nil on a follow-up
 	// turn inherits the previous turn's settings.
 	Exchange *AgentExchangeOptions `json:"exchange,omitempty"`
+	// Location sets the proxy country for scrapes and browser sessions
+	// and localizes search results to that country.
+	Location *AgentLocation `json:"location,omitempty"`
 }
+
+// AgentLocation selects a country by its ISO 3166-1 alpha-2 code.
+type AgentLocation = BrowserLocation
 
 // AgentExchangeOptions configures Exchange for an agent run. Every field is
 // optional and the server owns the defaults.
