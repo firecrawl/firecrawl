@@ -1108,6 +1108,47 @@ type AgentSnapshotResponse struct {
 	Error      string `json:"error,omitempty"`
 }
 
+// AgentThreadResponse is returned by GetAgentThread.
+type AgentThreadResponse struct {
+	Success bool         `json:"success"`
+	Thread  *AgentThread `json:"thread,omitempty"`
+	Error   string       `json:"error,omitempty"`
+}
+
+// AgentThread contains the runs in a conversation, oldest turn first.
+type AgentThread struct {
+	ID        string           `json:"id"`
+	CreatedAt string           `json:"createdAt"`
+	UpdatedAt string           `json:"updatedAt"`
+	Status    string           `json:"status"`
+	Runs      []AgentThreadRun `json:"runs"`
+}
+
+// AgentThreadRun describes one turn. The thread endpoint uses its own run
+// statuses, including "succeeded", "refused" and "credit_limit_reached".
+type AgentThreadRun struct {
+	ID          string          `json:"id"`
+	Turn        int             `json:"turn"`
+	Mode        string          `json:"mode"`
+	Prompt      string          `json:"prompt"`
+	URLs        []string        `json:"urls,omitempty"`
+	Schema      json.RawMessage `json:"schema,omitempty"`
+	Effort      string          `json:"effort,omitempty"`
+	Status      string          `json:"status"`
+	CreatedAt   string          `json:"createdAt"`
+	FinishedAt  *string         `json:"finishedAt"`
+	CreditsUsed *int            `json:"creditsUsed"`
+	Message     *string         `json:"message"`
+	// Data is only returned when includeData is true. Decode it using the turn's schema.
+	Data               json.RawMessage       `json:"data,omitempty"`
+	Partial            json.RawMessage       `json:"partial,omitempty"`
+	PartialSchemaValid *bool                 `json:"partialSchemaValid,omitempty"`
+	StopReason         string                `json:"stopReason,omitempty"`
+	Suggestions        []AgentSuggestion     `json:"suggestions,omitempty"`
+	PendingApproval    *AgentPendingApproval `json:"pendingApproval,omitempty"`
+	Exchange           *AgentExchangeSummary `json:"exchange,omitempty"`
+}
+
 // ListAgentsOptions controls agent list pagination.
 type ListAgentsOptions struct {
 	// Before only returns agent runs created before this unix millisecond
