@@ -60,8 +60,13 @@ def _prepare(urls: List[str], *, options: Optional[ScrapeOptions] = None, **kwar
 
 
 async def start_batch_scrape(client: AsyncHttpClient, urls: List[str], **kwargs) -> BatchScrapeResponse:
+    idempotency_key = kwargs.pop("idempotency_key", None)
     payload = _prepare(urls, **kwargs)
-    response = await client.post("/v2/batch/scrape", payload)
+    # Match the sync SDK: deduplicate starts through the idempotency header.
+    if idempotency_key:
+        response = await client.post("/v2/batch/scrape", payload, headers={"x-idempotency-key": idempotency_key})
+    else:
+        response = await client.post("/v2/batch/scrape", payload)
     if response.status_code >= 400:
         handle_response_error(response, "start batch scrape")
     body = response.json()
