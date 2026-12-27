@@ -117,6 +117,26 @@ class TestAsyncExtractParity:
             await get_extract_status(error_client, "missing")
 
     @pytest.mark.asyncio
+    async def test_get_extract_status_returns_failed_job_response(self):
+        client = _FakeAsyncClient(
+            get_response=_FakeAsyncResponse(
+                200,
+                {
+                    "success": False,
+                    "id": "extract-1",
+                    "status": "failed",
+                    "error": "Extraction failed",
+                },
+            )
+        )
+
+        result = await get_extract_status(client, "extract-1")
+
+        assert result.success is False
+        assert result.status == "failed"
+        assert result.error == "Extraction failed"
+
+    @pytest.mark.asyncio
     async def test_extract_waits_and_forwards_agent(self):
         client = _FakeAsyncClient(
             post_response=_FakeAsyncResponse(
