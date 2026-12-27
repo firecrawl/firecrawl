@@ -4,6 +4,7 @@ use serde::{de, ser, Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
+use crate::error::RequiresAction;
 use crate::serde_helpers::{deserialize_or_none, deserialize_string_or_array};
 
 /// Available output formats for scraping operations.
@@ -1754,6 +1755,8 @@ pub struct CrawlError {
     pub url: String,
     pub code: Option<String>,
     pub error: String,
+    /// Set when the page needs provider terms accepted first.
+    pub requires_action: Option<RequiresAction>,
 }
 
 /// Crawl errors response.
@@ -2408,6 +2411,50 @@ mod tests {
 
         let reserialized = serde_json::to_value(&doc).unwrap();
         assert_eq!(reserialized, fixture);
+    }
+
+    #[test]
+    fn test_crawl_errors_preserve_requires_action() {
+        let response: CrawlErrorsResponse = serde_json::from_value(json!({
+            "errors": [
+                {
+                    "id": "job-terms",
+                    "url": "https://profiles.example/person/example-person",
+                    "code": "THIRD_PARTY_DATA_TERMS_REQUIRED",
+                    "error": "An organization admin must accept the acme provider's terms.",
+                    "requiresAction": {
+                        "type": "accept_terms",
+                        "terms": "acme",
+                        "version": "2026-01-01",
+                        "url": "https://www.firecrawl.dev/app/alexandria/acme"
+                    }
+                },
+                {
+                    "id": "job-site",
+                    "url": "https://down.example/",
+                    "error": "The connection was reset by the peer."
+                }
+            ],
+            "robotsBlocked": []
+        }))
+        .unwrap();
+
+        let action = response.errors[0]
+            .requires_action
+            .as_ref()
+            .expect("requiresAction should deserialize");
+        assert_eq!(action.kind, "accept_terms");
+        assert_eq!(action.terms.as_deref(), Some("acme"));
+        assert_eq!(action.version.as_deref(), Some("2026-01-01"));
+        assert_eq!(
+            action.url.as_deref(),
+            Some("https://www.firecrawl.dev/app/alexandria/acme")
+        );
+        assert!(response.errors[1].requires_action.is_none());
+        assert!(serde_json::to_value(&response.errors[1])
+            .unwrap()
+            .get("requiresAction")
+            .is_none());
     }
 }
 
