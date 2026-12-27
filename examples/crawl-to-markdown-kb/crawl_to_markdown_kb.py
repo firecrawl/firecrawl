@@ -272,6 +272,13 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         parser.error("--retries must be 0 or more")
     if not (0 <= args.retry_delay < float("inf")):
         parser.error("--retry-delay must be finite and 0 or more")
+    for flag in ("include", "exclude"):
+        pattern = getattr(args, flag)
+        if pattern is not None:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                parser.error(f"invalid --{flag} regex: {exc}")
     return args
 
 
