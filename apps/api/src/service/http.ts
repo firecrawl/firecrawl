@@ -8,7 +8,7 @@ import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { v7 as uuidv7 } from "uuid";
 import type { Document } from "../controllers/v2/types";
 import { z } from "zod";
-import { withStep } from "../lib/request-steps";
+import { identifyRequest, withStep } from "../lib/request-steps";
 import { UNSUPPORTED_SITE_MESSAGE } from "../lib/strings";
 import type {
   Refusal,
@@ -291,6 +291,7 @@ export function openRequest<K extends RequestKind>(
       req.rawRequestBody = rawBody;
       const id = req.requestId ?? uuidv7();
       req.requestId = id;
+      identifyRequest(id);
 
       let parsedBody: RequestBodies[K];
       try {

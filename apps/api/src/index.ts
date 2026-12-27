@@ -197,6 +197,7 @@ const HOST = config.HOST;
 function startAdminInternalServer(port: number) {
   const adminApp = express();
   adminApp.disable("x-powered-by");
+  adminApp.use(trackRequest);
   adminApp.use(bodyParser.json({ limit: "10mb" }));
 
   const internalBullBoard = new TypedExpressAdapter();

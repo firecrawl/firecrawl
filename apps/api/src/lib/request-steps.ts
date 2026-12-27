@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 /** A request being followed, and what to do when its current step changes. */
 export interface TrackedRequest {
   /** Steps running now, oldest first. */
-  readonly steps: Array<string>;
+  readonly steps: Array<{ name: string; startedAt: number }>;
   id?: string;
   onChange: () => void;
 }
@@ -14,11 +14,12 @@ export function runTracked<T>(request: TrackedRequest, fn: () => T): T {
   return storage.run(request, fn);
 }
 
-/** Names the request after its job, for routes that set no `req.requestId`. */
+/** Names the current request after its job. The first name given stays. */
 export function identifyRequest(id: string): void {
   const request = storage.getStore();
-  if (request) {
-    request.id ??= id;
+  if (request && request.id === undefined) {
+    request.id = id;
+    request.onChange();
   }
 }
 
@@ -35,12 +36,13 @@ export async function withStep<T>(
   if (!request) {
     return fn();
   }
-  request.steps.push(name);
+  const step = { name, startedAt: Date.now() };
+  request.steps.push(step);
   request.onChange();
   try {
     return await fn();
   } finally {
-    request.steps.splice(request.steps.lastIndexOf(name), 1);
+    request.steps.splice(request.steps.indexOf(step), 1);
     request.onChange();
   }
 }

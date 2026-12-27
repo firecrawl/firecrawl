@@ -980,10 +980,13 @@ export async function executeTransformers(
       const childLogger = meta.logger.child({
         method: "executeTransformers/scrape.document.derived",
       });
-      document = await hooks.transform(
-        "scrape.document.derived",
-        document,
-        toScrapeMeta(meta, childLogger),
+      const input = document;
+      document = await withStep("transform.scrape.document.derived", () =>
+        hooks.transform(
+          "scrape.document.derived",
+          input,
+          toScrapeMeta(meta, childLogger),
+        ),
       );
     }
     return coerceFieldsToFormats(meta, document);
@@ -995,10 +998,13 @@ export async function executeTransformers(
       const childLogger = meta.logger.child({
         method: "executeTransformers/scrape.document.final",
       });
-      document = await hooks.transform(
-        "scrape.document.final",
-        document,
-        toScrapeMeta(meta, childLogger),
+      const input = document;
+      document = await withStep("transform.scrape.document.final", () =>
+        hooks.transform(
+          "scrape.document.final",
+          input,
+          toScrapeMeta(meta, childLogger),
+        ),
       );
     }
     return coerceFieldsToFormats(meta, document);
@@ -1047,18 +1053,23 @@ export async function executeTransformers(
             const racedCopy = cloneDocumentForRace(document);
             document = await runWithAbortRace(
               () =>
-                hooks.transform(
-                  step.hook,
-                  racedCopy,
-                  toScrapeMeta(meta, childLogger),
+                withStep(`transform.${step.hook}`, () =>
+                  hooks.transform(
+                    step.hook,
+                    racedCopy,
+                    toScrapeMeta(meta, childLogger),
+                  ),
                 ),
               meta.abort,
             );
           } else {
-            document = await hooks.transform(
-              step.hook,
-              document,
-              toScrapeMeta(meta, childLogger),
+            const input = document;
+            document = await withStep(`transform.${step.hook}`, () =>
+              hooks.transform(
+                step.hook,
+                input,
+                toScrapeMeta(meta, childLogger),
+              ),
             );
           }
         } catch (error: unknown) {

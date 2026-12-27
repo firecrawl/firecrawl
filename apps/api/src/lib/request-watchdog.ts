@@ -28,6 +28,7 @@ interface RequestState {
   step: string;
   startedAt: number;
   stepAt: number;
+  changedAt: number;
   respondedAt: number | undefined;
 }
 
@@ -63,7 +64,7 @@ function writeLine(entry) {
 function report(reason, stalledMs, rss) {
   const now = Date.now();
   const inFlight = [...requests.values()]
-    .sort((a, b) => b.stepAt - a.stepAt)
+    .sort((a, b) => b.changedAt - a.changedAt)
     .map(r => ({
       id: r.id,
       endpoint: r.endpoint.slice(0, 60),
@@ -105,7 +106,7 @@ setInterval(() => {
   lastBeat = currentBeat;
 
   for (const [key, r] of requests) {
-    if (r.respondedAt !== undefined && Date.now() - r.stepAt > options.abandonedMs) {
+    if (r.respondedAt !== undefined && Date.now() - r.changedAt > options.abandonedMs) {
       requests.delete(key);
     }
   }
@@ -133,9 +134,9 @@ let nextKey = 0;
  */
 export function startRequestWatchdog(
   overrides: Partial<typeof DEFAULTS> = {},
-): () => void {
+): () => Promise<unknown> {
   if (watchdog) {
-    return () => {};
+    return () => Promise.resolve();
   }
   const options = { ...DEFAULTS, ...overrides };
   try {
@@ -165,11 +166,11 @@ export function startRequestWatchdog(
     watchdog = worker;
     return () => {
       stop();
-      void worker.terminate();
+      return worker.terminate();
     };
   } catch (error: unknown) {
     logger.warn("Request watchdog did not start", { error });
-    return () => {};
+    return () => Promise.resolve();
   }
 }
 
@@ -208,15 +209,17 @@ export function trackRequest(
     steps: [],
     onChange: () => {
       const step = request.steps.at(-1);
+      const now = Date.now();
       try {
         const state: RequestState = {
           key,
           done: respondedAt !== undefined && step === undefined,
           id: req.requestId ?? jobIdParam(req) ?? request.id,
           endpoint: endpointOf(req),
-          step: step ?? "handler",
+          step: step?.name ?? "handler",
           startedAt,
-          stepAt: Date.now(),
+          stepAt: step?.startedAt ?? now,
+          changedAt: now,
           respondedAt,
         };
         watchdog?.postMessage(state);

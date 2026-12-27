@@ -1,4 +1,10 @@
-import { mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -49,14 +55,15 @@ const serve = async (handler: (req: Request, res: Response) => void) => {
 describe("request watchdog", () => {
   let dir: string;
   let logPath: string;
-  let stop: (() => void) | undefined;
+  let logFd: number;
+  let stop: (() => Promise<unknown>) | undefined;
 
   const start = (memoryBytes: number) => {
     stop = startRequestWatchdog({
       tickMs: 50,
       stallMs: 300,
       memoryBytes,
-      logFd: openSync(logPath, "a"),
+      logFd,
     });
   };
   const reports = () =>
@@ -68,11 +75,13 @@ describe("request watchdog", () => {
   beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), "request-watchdog-"));
     logPath = path.join(dir, "log");
+    logFd = openSync(logPath, "a");
   });
 
-  afterEach(() => {
-    stop?.();
+  afterEach(async () => {
+    await stop?.();
     stop = undefined;
+    closeSync(logFd);
     rmSync(dir, { recursive: true, force: true });
   });
 
