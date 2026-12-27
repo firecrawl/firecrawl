@@ -8,6 +8,7 @@ import type {
 import type { AgentInteropStatus } from "../controllers/v2/types";
 import type { RateLimiterMode } from "../types";
 import { requestContext } from "../lib/request-context";
+import { withStep } from "../lib/request-steps";
 import { logger } from "../lib/logger";
 import {
   httpRequestDurationSeconds,
@@ -221,7 +222,9 @@ export function authMiddleware(
         route.hostedMcpRateLimit = options.hostedMcpRateLimit;
       }
 
-      const result = await service.modules.auth.authenticate(req, route);
+      const result = await withStep("auth", () =>
+        service.modules.auth.authenticate(req, route),
+      );
 
       if (!result.ok) {
         if (result.teamId && req.requestTiming) {

@@ -8,6 +8,7 @@ import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { v7 as uuidv7 } from "uuid";
 import type { Document } from "../controllers/v2/types";
 import { z } from "zod";
+import { withStep } from "../lib/request-steps";
 import { UNSUPPORTED_SITE_MESSAGE } from "../lib/strings";
 import type {
   Refusal,
@@ -88,7 +89,9 @@ export function authenticate(
   return (req: Request, res: Response, next: NextFunction) => {
     const route: AuthRoute = options ? { ...options, kind } : { kind };
     Promise.resolve()
-      .then(() => service.modules.auth.authenticate(req, route))
+      .then(() =>
+        withStep("auth", () => service.modules.auth.authenticate(req, route)),
+      )
       .then(result => {
         if (!result.ok) {
           if (result.teamId && req.requestTiming) {

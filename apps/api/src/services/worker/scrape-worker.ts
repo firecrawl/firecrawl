@@ -86,6 +86,7 @@ import {
   withZeroDataRetention,
   setSpanAttributes,
 } from "../../lib/otel-tracer";
+import { identifyRequest } from "../../lib/request-steps";
 import type { ScrapeUrlResponse } from "../../scraper/scrapeURL";
 import type { FeatureFlag } from "../../scraper/scrapeURL/engines";
 import { createScrapeFinishedEmitter } from "../../scraper/scrapeURL/hooks";
@@ -1866,6 +1867,7 @@ async function processKickoffSitemapJob(
 }
 
 export const processJobInternal = async (job: NuQJob<ScrapeJobData>) => {
+  identifyRequest(job.id);
   const ctx = jobContext(job.data);
   const logger = _logger.child({
     module: "queue-worker",

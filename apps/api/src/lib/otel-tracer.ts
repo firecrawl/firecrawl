@@ -40,6 +40,8 @@ import {
 } from "@opentelemetry/resources";
 import { ATTR_SERVICE_NAME } from "@opentelemetry/semantic-conventions";
 
+import { withStep } from "./request-steps";
+
 export { SpanKind } from "@opentelemetry/api";
 export type { Span } from "@opentelemetry/api";
 
@@ -369,7 +371,7 @@ export async function withSpan<T>(
       { kind: options?.kind, attributes: cleanAttributes(options?.attributes) },
       async span => {
         try {
-          const result = await fn(span);
+          const result = await withStep(name, () => fn(span));
           if (!erroredSpans.has(span)) {
             span.setStatus({ code: SpanStatusCode.OK });
           }

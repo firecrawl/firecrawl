@@ -21,6 +21,7 @@ import { getPrecrawlQueue } from "./services/queue-service";
 import { bindBullBoard } from "./lib/bull-board-registry";
 import { livenessController, readinessController } from "./controllers/health";
 import { startNodeRuntimeMetrics } from "./lib/node-runtime-metrics";
+import { startRequestWatchdog, trackRequest } from "./lib/request-watchdog";
 import os from "node:os";
 import { logger } from "./lib/logger";
 import { adminInternalRouter, adminRouter } from "./routes/admin";
@@ -102,6 +103,7 @@ const contributedAdminRouter = express.Router();
 const contributedAdminInternalRouter = express.Router();
 let contributedRoutesMounted = false;
 
+app.use(trackRequest);
 app.use(responseTime());
 app.use(contributedRootRawRouter);
 
@@ -257,6 +259,7 @@ async function startServer(port = DEFAULT_PORT) {
 
     logger.info(`Worker ${process.pid} listening on port ${port}`);
   });
+  startRequestWatchdog();
 
   for (const provider of service.searchProviders.all()) {
     logger.info("Search provider registered", {

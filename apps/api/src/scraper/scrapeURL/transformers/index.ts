@@ -29,6 +29,7 @@ import { ScrapeJobTimeoutError } from "../../../lib/error";
 import { AbortManagerThrownError } from "../lib/abortManager";
 import type { AbortManager } from "../lib/abortManager";
 import { scrapeHooks, toScrapeMeta } from "../hooks";
+import { withStep } from "../../../lib/request-steps";
 import {
   applyMarkdownFormatOptions,
   isDirectMarkdownContentType,
@@ -1107,11 +1108,17 @@ export async function executeTransformers(
         if (canReturnPartial) {
           const racedCopy = cloneDocumentForRace(document);
           document = await runWithAbortRace(
-            () => step.fn(_meta, racedCopy),
+            () =>
+              withStep(`transform.${step.name}`, () =>
+                step.fn(_meta, racedCopy),
+              ),
             meta.abort,
           );
         } else {
-          document = await step.fn(_meta, document);
+          const input = document;
+          document = await withStep(`transform.${step.name}`, () =>
+            step.fn(_meta, input),
+          );
         }
       } catch (error: unknown) {
         if (canReturnPartial && isScrapeTimeoutError(error, meta.abort)) {
