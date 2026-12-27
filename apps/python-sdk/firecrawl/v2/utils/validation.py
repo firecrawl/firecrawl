@@ -1025,6 +1025,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_action["fullPage"] = action_value
                             elif action_key == "settle_animations":
                                 converted_action["settleAnimations"] = action_value
+                            elif action_key == "max_scrolls":
+                                converted_action["maxScrolls"] = action_value
                             else:
                                 converted_action[action_key] = action_value
                         converted_actions.append(converted_action)
@@ -1040,6 +1042,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                                 converted_action["fullPage"] = action_value
                             elif action_key == "settle_animations":
                                 converted_action["settleAnimations"] = action_value
+                            elif action_key == "max_scrolls":
+                                converted_action["maxScrolls"] = action_value
                             else:
                                 converted_action[action_key] = action_value
                         converted_actions.append(converted_action)
