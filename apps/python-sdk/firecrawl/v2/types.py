@@ -15,6 +15,7 @@ except ImportError:  # Python 3.8
     from typing_extensions import Annotated
 import logging
 from pydantic import (
+    AliasChoices,
     BaseModel,
     Field,
     field_validator,
@@ -2922,14 +2923,18 @@ class PDFParser(BaseModel):
 
     type: Literal["pdf"] = "pdf"
     mode: Optional[Literal["fast", "auto", "ocr"]] = None
-    max_pages: Optional[int] = None
+    max_pages: Optional[int] = Field(
+        default=None, validation_alias=AliasChoices("max_pages", "maxPages")
+    )
     pages: Optional[bool] = None
     blocks: Optional[bool] = None
     # Join PDF pages in document markdown with `\n\n---\n\n<!-- page N -->\n\n`
     # (N = 1-based physical page of the content that follows). Markers appear
     # between pages only, and numbering may skip pages merged by cross-page
     # stitching — use `pages=True` when every physical page is needed.
-    page_markers: Optional[bool] = None
+    page_markers: Optional[bool] = Field(
+        default=None, validation_alias=AliasChoices("page_markers", "pageMarkers")
+    )
 
     @model_validator(mode="before")
     @classmethod
