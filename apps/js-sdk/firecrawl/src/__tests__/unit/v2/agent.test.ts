@@ -4,7 +4,35 @@ import { describe, test, expect } from "vitest";
 // Since the function is internal, we'll test the behavior through type checking
 // and verify the types are properly exported.
 
-import type { AgentWebhookConfig, AgentWebhookEvent } from "../../../v2/types";
+import type {
+  AgentListItem,
+  AgentStatusResponse,
+  AgentWebhookConfig,
+  AgentWebhookEvent,
+} from "../../../v2/types";
+
+describe("v2 types: agent status types", () => {
+  test("AgentStatusResponse accepts cancelled status", () => {
+    const status: AgentStatusResponse = {
+      success: true,
+      status: "cancelled",
+      expiresAt: "2026-08-31T12:00:00.000Z",
+    };
+    expect(status.status).toBe("cancelled");
+  });
+
+  test("AgentListItem accepts cancelled status", () => {
+    const item: AgentListItem = {
+      id: "agent-1",
+      createdAt: "2026-08-31T12:00:00.000Z",
+      targetHint: "https://example.com",
+      origin: "api",
+      settings: { hidden: false, starred: false },
+      status: "cancelled",
+    };
+    expect(item.status).toBe("cancelled");
+  });
+});
 
 describe("v2 types: Agent webhook types", () => {
   test("AgentWebhookConfig accepts string webhook", () => {

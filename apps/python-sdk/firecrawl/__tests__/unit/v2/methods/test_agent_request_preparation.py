@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from typing import List, Optional
 
 from firecrawl.v2.methods.agent import _prepare_agent_request
-from firecrawl.v2.types import AgentResponse, AgentWebhookConfig
+from firecrawl.v2.types import AgentListItem, AgentResponse, AgentWebhookConfig
 
 
 class TestAgentRequestPreparation:
@@ -368,6 +368,23 @@ class TestAgentResponseParsing:
         )
 
         assert response.model == "spark-3"
+
+    def test_status_payload_parses_cancelled(self):
+        """A cancelled run's status must parse; wait_agent treats it as terminal."""
+        response = AgentResponse(success=True, id="job-1", status="cancelled")
+
+        assert response.status == "cancelled"
+
+    def test_list_item_parses_cancelled(self):
+        """Agent list entries can carry the cancelled status."""
+        item = AgentListItem(
+            id="agent-1",
+            createdAt="2026-08-31T12:00:00.000Z",
+            targetHint="https://example.com",
+            status="cancelled",
+        )
+
+        assert item.status == "cancelled"
 
 
 class TestAgentEffort:
