@@ -33,20 +33,32 @@ class TestAsyncMapRequestPreparation:
         assert payload["location"] == {"country": "US", "languages": ["en"]}
 
     @pytest.mark.asyncio
-    async def test_async_client_forwards_ignore_query_parameters_and_location(self):
+    @pytest.mark.parametrize(
+        ("kwargs", "expected_key", "expected_value"),
+        [
+            ({"ignore_query_parameters": True}, "ignoreQueryParameters", True),
+            (
+                {"location": Location(country="US", languages=["en"])},
+                "location",
+                {"country": "US", "languages": ["en"]},
+            ),
+        ],
+    )
+    async def test_async_client_forwards_option_independently(
+        self, kwargs, expected_key, expected_value
+    ):
         client = AsyncFirecrawlClient(api_key="fc-test")
         response = Mock(status_code=200)
         response.json.return_value = {"success": True, "links": []}
         client.async_http_client.post = AsyncMock(return_value=response)
 
-        await client.map(
-            "https://example.com",
-            ignore_query_parameters=True,
-            location=Location(country="US", languages=["en"]),
-        )
+        await client.map("https://example.com", **kwargs)
 
         path, body = client.async_http_client.post.call_args[0]
         assert path == "/v2/map"
-        assert body["ignoreQueryParameters"] is True
-        assert body["location"] == {"country": "US", "languages": ["en"]}
+        assert body == {
+            "url": "https://example.com",
+            "sitemap": "include",
+            expected_key: expected_value,
+        }
 
