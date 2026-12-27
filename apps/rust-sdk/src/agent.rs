@@ -112,6 +112,12 @@ pub struct AgentStatusResponse {
     pub error: Option<String>,
     /// Extracted data (if schema was provided) or task results.
     pub data: Option<Value>,
+    /// Best-effort result on a failed run; never a completed `data` value.
+    pub partial: Option<Value>,
+    /// Schema validity of `partial`, when a schema was supplied.
+    pub partial_schema_valid: Option<bool>,
+    /// Why the run stopped early, such as `credit_limit_reached`.
+    pub stop_reason: Option<String>,
     /// Model used for the agent task.
     pub model: Option<AgentModel>,
     /// Reasoning effort the task ran with, if one was requested.
@@ -127,10 +133,22 @@ pub struct AgentStatusResponse {
     pub mode: Option<AgentMode>,
     /// Text reply. Chat-mode runs answer here instead of in `data`.
     pub message: Option<String>,
+    /// Follow-up prompts the agent offers for the next turn of the thread.
+    pub suggestions: Option<Vec<AgentSuggestion>>,
     /// Set when the turn ended waiting for the caller to answer it.
     pub pending_approval: Option<AgentPendingApproval>,
     /// What the run did with Exchange, when it was enabled.
     pub exchange: Option<AgentExchangeSummary>,
+}
+
+/// A follow-up the agent offers for the next turn of the thread.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct AgentSuggestion {
+    /// Short label shown on the suggestion control.
+    pub label: Option<String>,
+    /// Prompt sent to the agent if the suggestion is chosen.
+    pub prompt: Option<String>,
 }
 
 /// A turn that ended waiting for the caller. Answer it on the next turn of
@@ -1929,6 +1947,56 @@ mod tests {
         assert_eq!(action.providers.len(), 1);
         assert!(action.providers[0].digest.is_none());
         assert_eq!(action.providers[0].accept["capability"], "terms/accept");
+        mock.assert();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_get_agent_status_preserves_partial_results_and_suggestions(
+    ) -> Result<(), FirecrawlError> {
+        let mut server = mockito::Server::new_async().await;
+
+        let mock = server
+            .mock("GET", "/v2/agent/agent-partial")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "success": true,
+                    "status": "failed",
+                    "stopReason": "credit_limit_reached",
+                    "partial": {"companies": [{"name": "Acme"}]},
+                    "partialSchemaValid": false,
+                    "suggestions": [{
+                        "label": "Retry with fewer URLs",
+                        "prompt": "Retry with only the pricing page"
+                    }]
+                })
+                .to_string(),
+            )
+            .create();
+
+        let client = Client::new_selfhosted(server.url(), Some("test_key"))?;
+        let status = client.get_agent_status("agent-partial").await?;
+
+        assert_eq!(status.status, AgentStatus::Failed);
+        assert!(status.data.is_none());
+        assert_eq!(status.stop_reason.as_deref(), Some("credit_limit_reached"));
+        assert_eq!(
+            status.partial,
+            Some(json!({"companies": [{"name": "Acme"}]}))
+        );
+        assert_eq!(status.partial_schema_valid, Some(false));
+        let suggestions = status.suggestions.unwrap_or_default();
+        assert_eq!(suggestions.len(), 1);
+        assert_eq!(
+            suggestions[0].label.as_deref(),
+            Some("Retry with fewer URLs")
+        );
+        assert_eq!(
+            suggestions[0].prompt.as_deref(),
+            Some("Retry with only the pricing page")
+        );
         mock.assert();
         Ok(())
     }
