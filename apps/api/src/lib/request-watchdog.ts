@@ -134,7 +134,7 @@ let nextKey = 0;
  */
 export function startRequestWatchdog(
   overrides: Partial<typeof DEFAULTS> = {},
-): () => Promise<unknown> {
+): () => Promise<void> {
   if (watchdog) {
     return () => Promise.resolve();
   }
@@ -164,9 +164,9 @@ export function startRequestWatchdog(
     heartbeat.unref();
     worker.unref();
     watchdog = worker;
-    return () => {
+    return async () => {
       stop();
-      return worker.terminate();
+      await worker.terminate();
     };
   } catch (error: unknown) {
     logger.warn("Request watchdog did not start", { error });

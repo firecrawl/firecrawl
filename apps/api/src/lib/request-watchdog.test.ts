@@ -56,7 +56,7 @@ describe("request watchdog", () => {
   let dir: string;
   let logPath: string;
   let logFd: number;
-  let stop: (() => Promise<unknown>) | undefined;
+  let stop: (() => Promise<void>) | undefined;
 
   const start = (memoryBytes: number) => {
     stop = startRequestWatchdog({
