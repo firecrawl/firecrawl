@@ -85,6 +85,22 @@ describe("extractEmails", () => {
     ]);
   });
 
+  it("ignores hidden subtrees and resumes after them", () => {
+    const html = `
+      <svg><svg></svg><text>nested@example.com</text></svg>
+      <noscript><a href="mailto:noscript@example.com">x</a> noscript@example.com</noscript>
+      <template><p>template@example.com</p></template>
+      <script>const a = "<p>script@example.com</p>";</script>
+      <p>after@example.com</p>
+      <a href="mailto:link&#64;example.com">link</a>
+    `;
+
+    expect(extractEmails(html)).toEqual([
+      "link@example.com",
+      "after@example.com",
+    ]);
+  });
+
   it("returns an empty array when no valid emails exist", () => {
     expect(extractEmails("<p>No contact addresses here.</p>")).toEqual([]);
   });

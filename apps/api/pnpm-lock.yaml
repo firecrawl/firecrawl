@@ -157,6 +157,9 @@ importers:
       he:
         specifier: ^1.2.0
         version: 1.2.0
+      htmlparser2:
+        specifier: ^10.1.0
+        version: 10.1.0
       http-cookie-agent:
         specifier: ^7.0.4
         version: 7.0.4(tough-cookie@4.1.4)(undici@7.30.5)
