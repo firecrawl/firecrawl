@@ -1128,6 +1128,8 @@ export interface SearchAdditionalResult {
 
 export interface SearchData {
   agent_hints?: string[];
+  /** Search job id. Pass it to `searchFeedback`. */
+  id?: string;
   warning?: string;
   web?: Array<SearchResultWeb | Document>;
   news?: Array<SearchResultNews | Document>;

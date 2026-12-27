@@ -106,6 +106,7 @@ export async function search(
   try {
     const res = await http.post<{
       success: boolean;
+      id?: string;
       data?: Record<string, unknown>;
       error?: string;
       warning?: string;
@@ -121,6 +122,7 @@ export async function search(
     }
     const data = (res.data.data || {}) as Record<string, any>;
     const out: SearchData = { ...agentHintMetadata(res.data) };
+    if (res.data.id) out.id = res.data.id;
     if (res.data.warning) out.warning = res.data.warning;
     if (data.web) out.web = transformArray<SearchResultWeb>(data.web);
     if (data.news) out.news = transformArray<SearchResultNews>(data.news);
