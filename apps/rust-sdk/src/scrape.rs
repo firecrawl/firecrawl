@@ -310,6 +310,8 @@ pub struct ScrapeExecuteOptions {
 pub struct ScrapeExecuteResponse {
     /// Whether the request succeeded.
     pub success: bool,
+    /// Chrome DevTools Protocol URL for the browser session.
+    pub cdp_url: Option<String>,
     /// Live-view URL for the browser session.
     pub live_view_url: Option<String>,
     /// Interactive live-view URL for the browser session.
@@ -326,6 +328,8 @@ pub struct ScrapeExecuteResponse {
     pub exit_code: Option<i32>,
     /// Whether execution was killed by timeout or system.
     pub killed: Option<bool>,
+    /// Whether the captured output was truncated.
+    pub truncated: Option<bool>,
     /// Error message when execution fails.
     pub error: Option<String>,
 }
@@ -337,6 +341,8 @@ pub struct ScrapeExecuteResponse {
 pub struct ScrapeBrowserDeleteResponse {
     /// Whether the delete request succeeded.
     pub success: bool,
+    /// Session status after deletion.
+    pub status: Option<String>,
     /// Session duration in milliseconds when available.
     pub session_duration_ms: Option<u64>,
     /// Credits billed when available.
@@ -1316,12 +1322,14 @@ mod tests {
             .with_body(
                 json!({
                     "success": true,
+                    "cdpUrl": "wss://browser.example.com/cdp",
                     "output": "Clicked the login button",
                     "liveViewUrl": "https://live.example.com/view",
                     "interactiveLiveViewUrl": "https://live.example.com/interactive",
                     "stdout": "",
                     "exitCode": 0,
-                    "killed": false
+                    "killed": false,
+                    "truncated": true
                 })
                 .to_string(),
             )
@@ -1341,6 +1349,10 @@ mod tests {
 
         assert!(response.success);
         assert_eq!(
+            response.cdp_url,
+            Some("wss://browser.example.com/cdp".to_string())
+        );
+        assert_eq!(
             response.output,
             Some("Clicked the login button".to_string())
         );
@@ -1352,6 +1364,7 @@ mod tests {
             response.interactive_live_view_url,
             Some("https://live.example.com/interactive".to_string())
         );
+        assert_eq!(response.truncated, Some(true));
         mock.assert();
     }
 
@@ -1366,6 +1379,7 @@ mod tests {
             .with_body(
                 json!({
                     "success": true,
+                    "status": "destroyed",
                     "sessionDurationMs": 1200,
                     "creditsBilled": 3
                 })
@@ -1377,6 +1391,7 @@ mod tests {
         let response = client.stop_interaction("job-123").await.unwrap();
 
         assert!(response.success);
+        assert_eq!(response.status, Some("destroyed".to_string()));
         assert_eq!(response.session_duration_ms, Some(1200));
         assert_eq!(response.credits_billed, Some(3));
         mock.assert();
