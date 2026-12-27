@@ -54,3 +54,42 @@ def test_scroll_action_accepts_camel_case_max_scrolls_dict():
     assert _actions_payload(
         {"type": "scroll", "direction": "down", "maxScrolls": 2}
     ) == [{"type": "scroll", "direction": "down", "maxScrolls": 2}]
+
+
+def test_scroll_action_omitted_direction_is_accepted():
+    assert _actions_payload(ScrollAction()) == [{"type": "scroll"}]
+    assert _actions_payload({"type": "scroll"}) == [{"type": "scroll"}]
+
+
+def test_scroll_action_accepts_boundary_bounds():
+    assert _actions_payload(
+        ScrollAction(direction="down", amount=1, max_scrolls=1)
+    ) == [{"type": "scroll", "direction": "down", "amount": 1, "maxScrolls": 1}]
+    assert _actions_payload(
+        ScrollAction(direction="down", amount=100_000, max_scrolls=50)
+    ) == [
+        {
+            "type": "scroll",
+            "direction": "down",
+            "amount": 100_000,
+            "maxScrolls": 50,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "action_factory",
+    [
+        lambda: ScrollAction(amount=0),
+        lambda: ScrollAction(amount=100_001),
+        lambda: ScrollAction(max_scrolls=0),
+        lambda: ScrollAction(max_scrolls=51),
+        lambda: {"type": "scroll", "amount": 0},
+        lambda: {"type": "scroll", "amount": 100_001},
+        lambda: {"type": "scroll", "maxScrolls": 0},
+        lambda: {"type": "scroll", "maxScrolls": 51},
+    ],
+)
+def test_scroll_action_rejects_out_of_range_bounds(action_factory):
+    with pytest.raises(ValueError):
+        _actions_payload(action_factory())
