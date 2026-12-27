@@ -59,6 +59,28 @@ pub fn exceeds_element_depth(xml: &str, limit: usize) -> bool {
   false
 }
 
+/// Byte index just past the root element's name, where an attribute can be
+/// inserted. Comments, processing instructions and a DOCTYPE before the root
+/// are skipped.
+pub fn root_name_end(xml: &str) -> Option<usize> {
+  let mut i = 0;
+  loop {
+    i += xml[i..].find('<')?;
+    let rest = &xml[i..];
+    i += if rest.starts_with("<!--") {
+      rest.find("-->")? + 3
+    } else if rest.starts_with("<?") {
+      rest.find("?>")? + 2
+    } else if rest.starts_with("<!DOCTYPE") {
+      doctype_end(rest)? + 1
+    } else {
+      return rest
+        .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+        .map(|end| i + end);
+    };
+  }
+}
+
 /// Index of the `>` closing the DOCTYPE declaration at the start of `decl`.
 /// An internal subset (`[...]`) may hold comments, processing instructions
 /// and quoted literals, which are skipped as units so their contents cannot
@@ -170,6 +192,17 @@ mod tests {
     let doctype = "<!DOCTYPE a [ <?pi ] > <a><a> ?> <!ELEMENT a ANY> ]>";
     assert!(!exceeds_element_depth(&format!("{doctype}<a/>"), 1));
     assert!(exceeds_element_depth(&format!("{doctype}{}", nested(2)), 1));
+  }
+
+  #[test]
+  fn finds_the_end_of_the_root_name() {
+    let prolog = "<?xml version=\"1.0\"?><!-- <a> --><!DOCTYPE a [ <!ELEMENT a ANY> ]>\n";
+    for rest in [">x</a>", " b=\"c\"/>", "/>"] {
+      let xml = format!("{prolog}<a{rest}");
+      assert_eq!(root_name_end(&xml), Some(prolog.len() + 2));
+    }
+    assert_eq!(root_name_end("no markup"), None);
+    assert_eq!(root_name_end("<!-- never closed <a>"), None);
   }
 
   #[test]

@@ -32,6 +32,10 @@ interface SitemapScrapeOptionsInput {
   headers?: Record<string, string>;
 }
 
+// xml2js runs on the main thread and builds the whole document in memory, so
+// it only gets documents it can finish without stalling the process.
+export const MAX_XML2JS_SITEMAP_LENGTH = 5 * 1024 * 1024;
+
 const xml2jsSitemapEntrySchema = z.object({
   loc: z.array(z.unknown()),
 });
@@ -262,16 +266,25 @@ export async function getLinksFromSitemap(
       try {
         parsed = await parseSitemapXml(content);
       } catch (parseError: unknown) {
+        const parseErrorDetails = {
+          method: "getLinksFromSitemap",
+          sitemapUrl,
+          contentLength: content.length,
+          error:
+            parseError instanceof Error
+              ? parseError.message
+              : String(parseError),
+        };
+        if (content.length > MAX_XML2JS_SITEMAP_LENGTH) {
+          logger.warn(
+            "Rust XML parsing failed and the sitemap is too large for the JavaScript parser, skipping it",
+            parseErrorDetails,
+          );
+          return 0;
+        }
         logger.warn(
           "Rust XML parsing failed, falling back to JavaScript logic",
-          {
-            method: "getLinksFromSitemap",
-            sitemapUrl,
-            error:
-              parseError instanceof Error
-                ? parseError.message
-                : String(parseError),
-          },
+          parseErrorDetails,
         );
         parsed = parseXml2jsSitemap(await parseStringPromise(content));
       }
