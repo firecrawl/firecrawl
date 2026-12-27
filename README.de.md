@@ -41,13 +41,13 @@
 
 **Wissensinfrastruktur, um Ihre Agenten intelligenter zu machen.**
 
-Firecrawl verbindet Ihre Agenten mit dem Web und mit [Alexandria](#alexandria), unserer Bibliothek für alles andere. Im Web kann Ihr Agent suchen, jede Seite lesen und darauf agieren. In Alexandria ruft er Datenanbieter für Unternehmensregistrierungen, Gerichtsakten, Forschungsarbeiten und mehr auf und erhält die Antwort aus der Quelle. Es ist ein Schlüssel, und er funktioniert in den Tools, die Ihre Agenten bereits verwenden.
+Firecrawl verbindet Ihre Agenten mit dem Web und mit [Alexandria](#alexandria), unserer Bibliothek für alles andere. Im Web kann Ihr Agent suchen, jede Seite lesen und damit interagieren. In Alexandria ruft er Datenanbieter auf, um Unternehmensmeldungen, Gerichtsakten, Forschungsarbeiten und mehr abzurufen, und erhält die Antwort direkt von der Quelle. Ein einziger Schlüssel genügt und funktioniert mit den Tools, die Ihre Agenten bereits verwenden.
 
 Sie können Firecrawl auf drei Arten nutzen. Dieses Repository enthält den Code für Firecrawl Local und den selbst gehosteten Server sowie SDKs, die mit allen drei funktionieren.
 
-- **[Firecrawl Local](#firecrawl-local).** Eine einzelne Binärdatei auf Ihrem eigenen Rechner. Sauberes Markdown, ein MCP-Server für Ihren Agenten und die Firecrawl API auf localhost.
+- **[Firecrawl Local](#firecrawl-local).** Eine einzelne Binärdatei auf Ihrem eigenen Rechner. Sauberes Markdown, ein MCP-Server für Ihren Agenten und die Firecrawl-API auf localhost.
 - **[Firecrawl Cloud](#firecrawl-cloud).** Alles, was Local macht, im großen Maßstab, ohne dass Sie etwas betreiben müssen. Cloud fügt Suche und [Alexandria](https://alexandria.firecrawl.dev) hinzu.
-- **[Self-Hosting](#self-hosting).** Deployment des vollständigen Firecrawl-Servers aus `apps/api` auf Ihrer eigenen Infrastruktur.
+- **[Self-Hosting](#self-hosting).** Stellen Sie den vollständigen Firecrawl-Server aus `apps/api` auf Ihrer eigenen Infrastruktur bereit.
 
 Probieren Sie es jetzt aus, ohne Registrierung oder API-Schlüssel:
 
@@ -55,7 +55,7 @@ Probieren Sie es jetzt aus, ohne Registrierung oder API-Schlüssel:
 npx -y firecrawl-cli@latest scrape https://firecrawl.dev
 ```
 
-_Psst. Hey, Sie, werden Sie Stargazer :)_
+_Psst! Geben Sie uns einen Stern und unterstützen Sie unser Projekt :)_
 
 <a href="https://github.com/firecrawl/firecrawl">
   <img src="https://img.shields.io/github/stars/firecrawl/firecrawl.svg?style=social&label=Star&maxAge=2592000" alt="GitHub stars">
@@ -65,14 +65,14 @@ _Psst. Hey, Sie, werden Sie Stargazer :)_
 
 ## Firecrawl Cloud
 
-Firecrawl Cloud führt alles aus, was Firecrawl Local macht, im großen Maßstab, ohne dass Sie einen eigenen Browser oder Rechner verwalten müssen. Es fügt auch Suche, [Alexandria](#alexandria), Interact und Agent hinzu, alles über eine einzige API.
+Firecrawl Cloud bietet sämtliche Funktionen von Firecrawl Local in großem Maßstab, ohne dass Sie einen eigenen Browser oder Rechner verwalten müssen. Hinzu kommen Suche, [Alexandria](#alexandria), Interact und Agent – alles über eine einzige API.
 
 - **Funktioniert im echten Web.** Verarbeitet JavaScript-lastige Seiten und dynamische Apps.
 - **Schnell.** Entwickelt für Echtzeit-KI-Agenten.
-- **Aus der Quelle.** Mit [Alexandria](#alexandria) ruft Ihr Agent Datenanbieter für Unternehmensregistrierungen, Gerichtsakten, Forschungsarbeiten und mehr auf.
+- **Direkt von der Quelle.** Mit [Alexandria](#alexandria) ruft Ihr Agent Datenanbieter auf, um Unternehmensmeldungen, Gerichtsakten, Forschungsarbeiten und mehr abzurufen.
 - **Sauberes Markdown oder strukturierte Daten.** Plus Screenshots und mehr, damit Ihre KI-Agenten weniger Token verbrauchen.
 
-[Firecrawl Keyless](https://www.firecrawl.dev/blog/firecrawl-keyless-launch) funktioniert ohne API-Schlüssel oder Registrierung über MCP, CLI und API, begrenzt pro IP-Adresse pro Tag. Ein kostenloses Konto fügt 1.000 Credits pro Monat hinzu. Für einen API-Schlüssel registrieren Sie sich bei [firecrawl.dev](https://firecrawl.dev) und probieren Sie es im [Playground](https://firecrawl.dev/playground) aus.
+[Firecrawl Keyless](https://www.firecrawl.dev/blog/firecrawl-keyless-launch) funktioniert ohne API-Schlüssel oder Registrierung über MCP, CLI und API, mit einem Tageslimit je IP-Adresse. Ein kostenloses Konto bietet zusätzlich 1.000 Credits pro Monat. Um einen API-Schlüssel zu erhalten, registrieren Sie sich bei [firecrawl.dev](https://firecrawl.dev) und probieren Sie ihn im [Playground](https://firecrawl.dev/playground) aus.
 
 ### Suche
 
@@ -174,7 +174,7 @@ firecrawl https://firecrawl.dev --only-main-content
 ```
 # Firecrawl
 
-Firecrawl hilft KI-Agenten, im Web zu suchen, Daten zu scrapen und zu interagieren.
+Firecrawl hilft KI-Agenten, im Web zu suchen, Daten zu extrahieren und mit dem Web zu interagieren.
 
 ## Funktionen
 - Suche: Informationen im gesamten Web finden
@@ -185,7 +185,7 @@ Firecrawl hilft KI-Agenten, im Web zu suchen, Daten zu scrapen und zu interagier
 
 ### Interact
 
-Scrapen Sie eine Seite, dann interagieren Sie mit ihr über KI-Prompts oder Code.
+Extrahieren Sie Daten aus einer Seite und interagieren Sie anschließend mithilfe von KI-Prompts oder Code mit ihr.
 
 ```python
 from firecrawl import Firecrawl
@@ -251,7 +251,7 @@ firecrawl interact exec --prompt "Click the first result"
 
 ### Agent
 
-Beschreiben Sie, was Sie brauchen, und unser KI-Agent sucht, navigiert und ruft es ab, ohne dass URLs erforderlich sind.
+Beschreiben Sie, was Sie benötigen. Unser KI-Agent sucht danach, navigiert und ruft die Informationen ab, ohne dass Sie URLs angeben müssen.
 
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/agent' \
@@ -296,7 +296,7 @@ result = app.agent(
 print(result.data)
 ```
 
-Die [Agent-Dokumentation](https://docs.firecrawl.dev/features/agent) behandelt Start-URLs, Aufwandsebenen und das `spark-2`-Modell.
+Die [Agent-Dokumentation](https://docs.firecrawl.dev/features/agent) behandelt Start-URLs, Aufwandsstufen und das `spark-2`-Modell.
 
 ### Crawl
 
@@ -304,18 +304,18 @@ Crawlen Sie eine gesamte Website und erhalten Sie Inhalte von allen Seiten.
 
 ```bash
 curl -X POST 'https://api.firecrawl.dev/v2/crawl' \
--H 'Authorization: Bearer fc-YOUR_API_KEY' \
--H 'Content-Type: application/json' \
--d '{
-  "url": "https://docs.firecrawl.dev",
-  "limit": 100,
-  "scrapeOptions": {
-    "formats": ["markdown"]
-  }
-}'
+  -H 'Authorization: Bearer fc-YOUR_API_KEY' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "url": "https://docs.firecrawl.dev",
+    "limit": 100,
+    "scrapeOptions": {
+      "formats": ["markdown"]
+    }
+  }'
 ```
 
-Gibt eine Job-ID zurück, und die [SDKs](#sdks) fragen sie ab, bis der Crawl abgeschlossen ist.
+Der Aufruf gibt eine Job-ID zurück, und die [SDKs](#sdks) fragen den Status für Sie ab, bis der Crawl abgeschlossen ist.
 
 ```json
 {
@@ -335,7 +335,7 @@ from firecrawl import Firecrawl
 app = Firecrawl(api_key="fc-YOUR_API_KEY")
 
 result = app.map("https://firecrawl.dev", search="pricing")
-# Gibt URLs sortiert nach Relevanz zu "pricing" zurück
+# Gibt URLs nach Relevanz für "pricing" sortiert zurück
 ```
 
 ### Batch Scrape
@@ -359,11 +359,11 @@ for doc in job.data:
 
 ### Alexandria
 
-[Firecrawl Alexandria](https://alexandria.firecrawl.dev) ist eine Bibliothek von Datenanbietern, die Ihre Agenten aufrufen können. Verfügbar auf Firecrawl Cloud. Die beste Antwort liegt normalerweise an der Quelle, wie Registrierungen eines Unternehmens, ein Gerichtsurteil, eine Forschungsarbeit oder der Live-Status eines Fluges. Ihr Agent geht also zur Quelle statt zu einer Seite darüber, und jede Antwort zeigt, woher sie kam. Datenanbieter werden bezahlt, wenn Agenten ihre Daten nutzen. Alles läuft über das Firecrawl-Konto, den Schlüssel und die Credits, die Sie bereits haben. Verwenden Sie bereits das Firecrawl-Plugin oder MCP? Sie haben bereits Alexandria.
+[Firecrawl Alexandria](https://alexandria.firecrawl.dev) ist eine Bibliothek von Datenanbietern, die Ihre Agenten aufrufen können. Sie ist in Firecrawl Cloud verfügbar. Die beste Antwort findet sich meist an der Quelle, etwa in Unternehmensmeldungen, einer Gerichtsentscheidung, einer Forschungsarbeit oder dem aktuellen Status eines Fluges. Ihr Agent greift deshalb auf die Quelle zu statt auf eine Seite, die darüber berichtet. Jede Antwort weist ihre Quelle aus. Datenanbieter werden bezahlt, wenn Agenten ihre Daten nutzen. Alles läuft über das Firecrawl-Konto, den Schlüssel und die Credits, die Sie bereits haben. Nutzen Sie bereits das Firecrawl-Plugin oder MCP? Dann haben Sie auch Alexandria.
 
-Ihr Agent entdeckt ein Datentool, prüft seine Eingaben und seinen Preis, dann führt er es aus. Die Entdeckung ist kostenlos, und das Ausführen eines Tools verbraucht die darin aufgeführten Credits. Installieren Sie es in Ihrem KI-Agenten von [alexandria.firecrawl.dev](https://alexandria.firecrawl.dev), oder sehen Sie sich die [Alexandria-Dokumentation](https://docs.firecrawl.dev/features/alexandria) für CLI-, MCP-, SDK- und API-Nutzung an. Firecrawl Local kann es nutzen, sobald Sie sich mit `firecrawl-local login` anmelden.
+Ihr Agent findet ein Datentool, prüft dessen Eingabeparameter und Preis und führt es anschließend aus. Das Auffinden von Tools ist kostenlos; ihre Ausführung verbraucht die jeweils angegebene Anzahl an Credits. Installieren Sie es in Ihrem KI-Agenten über [alexandria.firecrawl.dev](https://alexandria.firecrawl.dev), oder lesen Sie die [Alexandria-Dokumentation](https://docs.firecrawl.dev/features/alexandria) zur Verwendung mit CLI, MCP, SDK und API. Firecrawl Local kann es nutzen, sobald Sie sich mit `firecrawl-local login` anmelden.
 
-### Connect your AI agent
+### Verbinden Sie Ihren KI-Agenten
 
 Die Firecrawl CLI gibt Ihrem KI-Agenten alle Cloud-Tools mit einem einzigen Befehl. Sie funktioniert mit [Claude Code](https://claude.ai/code), [Antigravity](https://antigravity.google), [OpenCode](https://opencode.ai) und mehr, also starten Sie Ihren Agenten nach der Installation neu.
 
@@ -393,11 +393,11 @@ Ein KI-Agent kann seinen Benutzer registrieren und einen API-Schlüssel erhalten
 curl -s https://firecrawl.dev/agent-onboarding/SKILL.md
 ```
 
-Siehe die [Skill- und CLI-Dokumentation](https://docs.firecrawl.dev/sdks/cli) für jeden Befehl, und [firecrawl-mcp-server](https://github.com/firecrawl/firecrawl-mcp-server) für MCP.
+Alle Befehle finden Sie in der [Skill- und CLI-Dokumentation](https://docs.firecrawl.dev/sdks/cli); Informationen zu MCP finden Sie unter [firecrawl-mcp-server](https://github.com/firecrawl/firecrawl-mcp-server).
 
 ### SDKs
 
-Die SDKs decken jede Firecrawl-Funktion ab und fragen asynchrone Jobs für Sie ab. Sie funktionieren mit Firecrawl Cloud und mit Firecrawl Local, sobald Sie die API-URL auf `http://localhost:3002` setzen.
+Die SDKs decken sämtliche Firecrawl-Funktionen ab und fragen den Status asynchroner Jobs für Sie ab. Sie funktionieren mit Firecrawl Cloud und mit Firecrawl Local, sobald Sie die API-URL auf `http://localhost:3002` setzen.
 
 #### Python
 
@@ -439,21 +439,21 @@ import { Firecrawl } from 'firecrawl';
 
 const app = new Firecrawl({ apiKey: 'fc-YOUR_API_KEY' });
 
-// Scrape a single URL
+// Daten aus einer einzelnen URL extrahieren
 const doc = await app.scrape('https://firecrawl.dev', { formats: ['markdown'] });
 console.log(doc.markdown);
 
-// Use the Agent for autonomous data gathering
+// Den Agenten zur autonomen Datensammlung verwenden
 const result = await app.agent({ prompt: 'Find the founders of Stripe' });
 console.log(result.data);
 
-// Crawl a website (automatically waits for completion)
+// Eine Website crawlen (wartet automatisch auf den Abschluss)
 const docs = await app.crawl('https://docs.firecrawl.dev', { limit: 50 });
 docs.data.forEach(doc => {
     console.log(doc.metadata.sourceURL, doc.markdown.substring(0, 100));
 });
 
-// Search the web
+// Im Web suchen
 const results = await app.search('best AI data tools 2024', { limit: 10 });
 results.data.web.forEach(result => {
     console.log(`${result.title}: ${result.url}`);
@@ -501,57 +501,57 @@ Die Build-Skills zur Integration von Firecrawl in Produktcode befinden sich in d
 
 ## Firecrawl Local
 
-[Firecrawl Local](apps/local) scrapet, crawlt und mappt von Ihrem eigenen Rechner ohne Datenbank, Queue oder Container und erreicht Firecrawl Cloud, wenn Ihre KI-Agenten Suche oder Alexandria benötigen. Es wird von crates.io installiert. Sie benötigen Rust und einen C-Compiler, was auf macOS `xcode-select --install` und auf Debian oder Ubuntu `build-essential` bedeutet.
+[Firecrawl Local](apps/local) führt Scraping, Crawling und Mapping auf Ihrem eigenen Rechner aus, ohne Datenbank, Warteschlange oder Container. Wenn Ihre KI-Agenten die Suche oder Alexandria benötigen, greift Firecrawl Local auf Firecrawl Cloud zu. Die Installation erfolgt über crates.io. Sie benötigen Rust und einen C-Compiler; unter macOS installieren Sie diesen mit `xcode-select --install`, unter Debian oder Ubuntu benötigen Sie `build-essential`.
 
 ```bash
 cargo install firecrawl-local
 ```
 
-Wenn Sie kein Rust haben, führt [Firecrawl Cloud](#firecrawl-cloud) denselben Scrape ohne Build und ohne Registrierung aus.
+Wenn Rust nicht installiert ist, führt [Firecrawl Cloud](#firecrawl-cloud) denselben Scrape aus, ohne dass Sie etwas kompilieren oder sich registrieren müssen.
 
 ```bash
 npx -y firecrawl-cli@latest scrape https://firecrawl.dev
 ```
 
-Scrapen Sie eine Seite und drucken Sie ihr Markdown.
+Extrahieren Sie die Daten einer Seite und geben Sie deren Markdown aus.
 
 ```bash
 firecrawl-local scrape https://firecrawl.dev --markdown
 ```
 
-Crawlen Sie eine Site und speichern Sie eine Markdown-Datei pro Seite.
+Crawlen Sie eine Website und speichern Sie pro Seite eine Markdown-Datei.
 
 ```bash
 firecrawl-local crawl https://docs.firecrawl.dev --limit 50 --out ./pages
 ```
 
-Listen Sie jede URL auf einer Site auf.
+Listen Sie sämtliche URLs einer Website auf.
 
 ```bash
 firecrawl-local map https://firecrawl.dev
 ```
 
-Seiten, die JavaScript benötigen, rendern in Chrome oder Chromium, das bereits auf Ihrem Rechner installiert ist, und PDFs und Office-Dokumente werden ebenfalls lokal geparst. Ohne Browser funktionieren statische Seiten weiterhin und eine Seite, die einen benötigte, kommt mit einer Warnung zurück.
+Seiten, die JavaScript benötigen, werden mit dem bereits auf Ihrem Rechner installierten Chrome oder Chromium gerendert. PDFs und Office-Dokumente werden ebenfalls lokal ausgewertet. Ohne Browser funktionieren statische Seiten weiterhin; für eine Seite, die einen Browser benötigt, wird das Ergebnis mit einem Warnhinweis zurückgegeben.
 
 ### Fügen Sie es zu Ihrem KI-Agenten hinzu
 
-`init` findet Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI und Codex auf Ihrem Rechner und fügt Firecrawl Local zu jedem als MCP-Server hinzu. Es sichert jede Konfigurationsdatei zuerst, und der MCP-Server selbst benötigt Node.js 22 oder neuer.
+`init` findet Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI und Codex auf Ihrem Rechner und fügt Firecrawl Local jeweils als MCP-Server hinzu. Zuvor sichert der Befehl alle Konfigurationsdateien. Der MCP-Server selbst benötigt Node.js 22 oder neuer.
 
 ```bash
 firecrawl-local init
 ```
 
-Starten Sie Ihr KI-Tool anschließend neu. Seine Scrape-, Crawl-, Map- und Batch-Scrape-Tools laufen auf Ihrem Rechner, und die anderen Firecrawl-Tools gehen an Firecrawl Cloud.
+Starten Sie anschließend Ihr KI-Tool neu. Die Tools für Scrape, Crawl, Map und Batch Scrape laufen auf Ihrem Rechner; die übrigen Firecrawl-Tools greifen auf Firecrawl Cloud zu.
 
-### Führen Sie die Firecrawl API auf localhost aus
+### Führen Sie die Firecrawl-API auf localhost aus
 
-`serve` antwortet auf die Firecrawl v2 API auf Port 3002, sodass Code, der für Firecrawl geschrieben wurde, unverändert dagegen läuft und lokale Routen keinen API-Schlüssel benötigen.
+`serve` stellt die Firecrawl-v2-API auf Port 3002 bereit. Dadurch funktioniert für Firecrawl geschriebener Code unverändert, und lokale API-Endpunkte benötigen keinen API-Schlüssel.
 
 ```bash
 firecrawl-local serve
 ```
 
-Richten Sie jedes Firecrawl SDK darauf, indem Sie die API-URL setzen.
+Verbinden Sie ein beliebiges Firecrawl-SDK mit dem Server, indem Sie die API-URL festlegen.
 
 ```python
 from firecrawl import Firecrawl
@@ -560,7 +560,7 @@ app = Firecrawl(api_url="http://localhost:3002")
 print(app.scrape("https://firecrawl.dev").markdown)
 ```
 
-Das [Firecrawl Local README](apps/local) behandelt jeden Befehl und jede Option, die Sicherheitsdefaults für `serve` und das Ausführen in Docker. Wechseln Sie zu [Firecrawl Cloud](#firecrawl-cloud), wenn Sie strukturiertes JSON, Interact, den Agenten oder Skalierung über einen Rechner hinaus benötigen.
+Das [Firecrawl Local README](apps/local) beschreibt alle Befehle und Optionen sowie die Sicherheitseinstellungen, die für `serve` standardmäßig gelten, und den Betrieb in Docker. Wechseln Sie zu [Firecrawl Cloud](#firecrawl-cloud), wenn Sie strukturiertes JSON, Interact, den Agenten oder eine Skalierung über einen einzelnen Rechner hinaus benötigen.
 
 ---
 
@@ -568,32 +568,32 @@ Das [Firecrawl Local README](apps/local) behandelt jeden Befehl und jede Option,
 
 | Funktion | Firecrawl Local | Firecrawl Cloud |
 |----------|-----------------|-----------------|
-| [Scrape](#scrape) | Markdown, HTML, raw HTML und Links | Fügt strukturiertes JSON, Zusammenfassungen, Screenshots und Browser-Aktionen hinzu |
+| [Scrape](#scrape) | Markdown, HTML, unverarbeitetes HTML und Links | Ergänzt strukturiertes JSON, Zusammenfassungen, Screenshots und Browseraktionen |
 | [Crawl](#crawl), [Map](#map) und [Batch Scrape](#batch-scrape) | ✅ | ✅ |
 | PDFs und Office-Dokumente | ✅ | ✅, plus [Parse](https://docs.firecrawl.dev/features/parse) für hochgeladene Dateien |
 | [Suche](#suche) | Über Firecrawl Cloud, kein Konto erforderlich | ✅ |
 | [Alexandria](#alexandria) | Über Firecrawl Cloud nach `firecrawl-local login` | ✅ |
 | [Interact](#interact), [Agent](#agent) und [Monitor](https://docs.firecrawl.dev/features/monitoring) | | ✅ |
 
-Scraping, Crawling und Mapping laufen auf Ihrem Rechner. Standardmäßig wird ein Single-Page-Scrape, der dort nicht geladen werden kann, stattdessen von Firecrawl Cloud abgerufen und im Ergebnis als `"source": "firecrawl-cloud"` markiert. Diese Cloud-Aufrufe funktionieren ohne Konto mit begrenzter Rate, und `firecrawl-local login` setzt sie auf Ihr Firecrawl-Konto. Setzen Sie `FIRECRAWL_CLOUD=off`, um alles auf Ihrem Rechner zu halten.
+Scraping, Crawling und Mapping laufen auf Ihrem Rechner. Kann beim Scraping einer einzelnen Seite diese lokal nicht geladen werden, ruft Firecrawl Cloud sie standardmäßig ab und kennzeichnet das Ergebnis mit `"source": "firecrawl-cloud"`. Solche Cloud-Aufrufe sind ohne Konto mit begrenzter Aufrufrate möglich; mit `firecrawl-local login` werden sie Ihrem Firecrawl-Konto zugeordnet. Setzen Sie `FIRECRAWL_CLOUD=off`, damit alles auf Ihrem Rechner bleibt.
 
 ---
 
 ## Self-Hosting
 
-![Open Source vs Cloud](https://raw.githubusercontent.com/firecrawl/firecrawl/main/img/open-source-cloud.png)
+![Open Source im Vergleich zur Cloud](https://raw.githubusercontent.com/firecrawl/firecrawl/main/img/open-source-cloud.png)
 
-[Firecrawl Local](#firecrawl-local) ist der einfachste Weg, Firecrawl selbst zu betreiben. Wenn Sie wirklich den vollständigen Firecrawl-Server mit eigenen Queues, Workern und Datenbanken wollen, lebt alles noch in diesem Repository und Sie können es auf Ihrer eigenen Infrastruktur betreiben. Wenn Sie lieber nichts selbst betreiben möchten, bietet [Firecrawl Cloud](#firecrawl-cloud) jede Funktion ohne Setup.
+[Firecrawl Local](#firecrawl-local) ist die einfachste Möglichkeit, Firecrawl selbst zu betreiben. Wenn Sie den vollständigen Firecrawl-Server mit eigenen Warteschlangen, Workern und Datenbanken betreiben möchten, finden Sie weiterhin alles in diesem Repository und können es auf Ihrer eigenen Infrastruktur ausführen. Wenn Sie lieber nichts selbst betreiben möchten, bietet [Firecrawl Cloud](#firecrawl-cloud) sämtliche Funktionen ohne Einrichtung.
 
-Der Server läuft mit Docker Compose neben Redis, PostgreSQL und einem Browserservice, und der [Self-Hosting-Guide](https://docs.firecrawl.dev/contributing/self-host) führt Sie von Checkout zu Ihrem ersten Scrape.
+Der Server läuft mit Docker Compose zusammen mit Redis, PostgreSQL und einem Browserdienst. Die [Self-Hosting-Anleitung](https://docs.firecrawl.dev/contributing/self-host) führt Sie vom Auschecken des Repositorys bis zum ersten Scrape.
 
-[SELF_HOST.md](SELF_HOST.md) listet die Services und Einstellungen für die Revision, die Sie ausgecheckt haben, und größere Deployments können von den [Kubernetes-Manifesten](examples/kubernetes/cluster-install) oder dem [Helm-Chart](examples/kubernetes/firecrawl-helm) starten. Alexandria läuft auf Firecrawl Cloud, daher enthält der selbst gehostete Server es nicht.
+[SELF_HOST.md](SELF_HOST.md) listet die Dienste und Einstellungen für die ausgecheckte Revision auf. Für größere Installationen können Sie die [Kubernetes-Manifeste](examples/kubernetes/cluster-install) oder das [Helm-Chart](examples/kubernetes/firecrawl-helm) als Ausgangspunkt verwenden. Alexandria läuft in Firecrawl Cloud und ist daher im selbst gehosteten Server nicht enthalten.
 
 ---
 
 ## Mitwirken
 
-Firecrawl ist Open Source, weil die Infrastruktur, von der Agenten abhängen, offen sein sollte. Issues und Pull Requests sind willkommen. Bitte lesen Sie den [Contributing Guide](https://github.com/firecrawl/firecrawl/blob/main/CONTRIBUTING.md), bevor Sie einen öffnen.
+Firecrawl ist Open Source, weil die Infrastruktur, auf die Agenten angewiesen sind, offen sein sollte. Issues und Pull Requests sind willkommen. Bitte lesen Sie den [Leitfaden für Beiträge](https://github.com/firecrawl/firecrawl/blob/main/CONTRIBUTING.md), bevor Sie ein Issue oder einen Pull Request öffnen.
 
 ### Mitwirkende
 
@@ -605,16 +605,14 @@ Firecrawl ist Open Source, weil die Infrastruktur, von der Agenten abhängen, of
 
 ## Lizenz
 
-Dieses Projekt ist primär unter der GNU Affero General Public License v3.0 (AGPL-3.0) lizenziert. Die SDKs und einige UI-Komponenten sind unter der MIT-Lizenz lizenziert. Siehe die LICENSE-Dateien in bestimmten Verzeichnissen für Details.
+Dieses Projekt steht hauptsächlich unter der GNU Affero General Public License v3.0 (AGPL-3.0). Die SDKs und einige UI-Komponenten stehen unter der MIT-Lizenz. Einzelheiten finden Sie in den LICENSE-Dateien der jeweiligen Verzeichnisse.
 
 ---
 
-**Es liegt in der alleinigen Verantwortung der Endbenutzer, die Richtlinien von Websites beim Scraping zu respektieren.** Benutzer werden aufgefordert, geltende Datenschutzrichtlinien und Nutzungsbedingungen einzuhalten. Standardmäßig respektiert Firecrawl robots.txt-Direktiven. Durch die Nutzung von Firecrawl stimmen Sie diesen Bedingungen zu.
+**Es liegt in der alleinigen Verantwortung der Endnutzer, beim Scraping die Richtlinien der Websites zu beachten.** Nutzern wird empfohlen, geltende Datenschutzrichtlinien und Nutzungsbedingungen einzuhalten. Standardmäßig beachtet Firecrawl die robots.txt-Anweisungen. Durch die Nutzung von Firecrawl erklären Sie sich mit diesen Bedingungen einverstanden.
 
 <p align="right" style="font-size: 14px; color: #555; margin-top: 20px;">
   <a href="#readme-top" style="text-decoration: none; color: #007bff; font-weight: bold;">
     ↑ Zurück nach oben ↑
   </a>
 </p>
-EOF
-echo "created"
