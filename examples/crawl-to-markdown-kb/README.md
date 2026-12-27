@@ -15,7 +15,7 @@ re-spend credits on pages you already have.
    content only).
 3. Writes one `.md` file per successfully scraped page and an `index.json` with
    `url`, `title`, `file`, `fetched_at` and `status`.
-4. Retries batches on rate limits / transient errors with exponential backoff, and
+4. Retries `map()` and batches on rate limits / transient errors with exponential backoff, and
    records per-page failures without aborting the whole crawl.
 5. Prints a summary: `succeeded`, `failed`, `skipped`.
 
@@ -97,8 +97,14 @@ were never reached.
 
 ## Rate limits and errors
 
-- Batches that fail with a rate limit or a transient error are retried with
-  exponential backoff (`--retry-delay`, `--retries`).
+- Page discovery (`map()`) and batches that fail with a rate limit or a transient error
+  are retried with exponential backoff (`--retry-delay`, `--retries`). If `map()` still
+  fails after the retries, the script exits with status `1`.
+- `--batch-size` and `--limit` must be at least `1`; `--retries` and `--retry-delay` must
+  be `0` or more (`--retry-delay` also rejects `nan`/`inf`).
+- Exit status is `0` when at least one page succeeded or was skipped, `1` when nothing
+  succeeded or skipped (or `map()` failed), and `2` for invalid arguments or a missing
+  `FIRECRAWL_API_KEY`.
 - If a batch still fails, its URLs are marked `failed` and the crawl continues with
   the next batch.
 - A page that comes back without Markdown is recorded as failed instead of writing an

@@ -76,12 +76,21 @@ def slug_for(url: str, taken: Iterable[str]) -> str:
     return name
 
 
+def _meta_get(meta: Any, key: str) -> Any:
+    if meta is None:
+        return None
+    if isinstance(meta, dict):
+        return meta.get(key)
+    return getattr(meta, key, None)
+
+
 def page_url(doc: Any, fallback: str) -> str:
     """Best-effort URL for a returned document."""
     meta = getattr(doc, "metadata", None)
     for value in (
-        getattr(meta, "source_url", None) if meta is not None else None,
-        getattr(meta, "url", None) if meta is not None else None,
+        _meta_get(meta, "source_url"),
+        _meta_get(meta, "sourceURL"),
+        _meta_get(meta, "url"),
         getattr(doc, "url", None),
     ):
         if isinstance(value, str) and value:
@@ -93,7 +102,7 @@ def page_title(doc: Any, url: str) -> str:
     meta = getattr(doc, "metadata", None)
     for value in (
         getattr(doc, "title", None),
-        getattr(meta, "title", None) if meta is not None else None,
+        _meta_get(meta, "title"),
     ):
         if isinstance(value, str) and value.strip():
             return value.strip()
@@ -101,9 +110,27 @@ def page_title(doc: Any, url: str) -> str:
     return path.rsplit("/", 1)[-1] or url
 
 
-def discover(client: Any, start_url: str, limit: int, include: Optional[str], exclude: Optional[str]) -> List[str]:
+def discover(
+    client: Any,
+    start_url: str,
+    limit: int,
+    include: Optional[str],
+    exclude: Optional[str],
+    retries: int = 2,
+    retry_delay: float = DEFAULT_RETRY_DELAY,
+) -> List[str]:
     """Ask Firecrawl for the site map and return the URLs worth scraping."""
-    mapped = client.map(start_url, limit=limit, sitemap="include")
+    mapped = None
+    for attempt in range(retries + 1):
+        try:
+            mapped = client.map(start_url, limit=limit, sitemap="include")
+            break
+        except Exception as exc:  # noqa: BLE001 - retry transient map failures
+            if attempt >= retries or not _is_retryable(exc):
+                raise RuntimeError(f"map({start_url!r}) failed: {exc}") from exc
+            wait = retry_delay * (2 ** attempt)
+            print(f"[warn] map failed ({type(exc).__name__}: {exc}); retrying in {wait:.0f}s", file=sys.stderr)
+            time.sleep(wait)
     links = getattr(mapped, "links", None) or []
     urls: List[str] = []
     seen = set()
@@ -169,7 +196,7 @@ def run(
     index["start_url"] = start_url
     pages: Dict[str, Any] = index["pages"]
 
-    urls = discover(client, start_url, limit, include, exclude)
+    urls = discover(client, start_url, limit, include, exclude, retries=retries, retry_delay=retry_delay)
     if not urls:
         print("No pages found by map(); nothing to do.")
         return {"succeeded": 0, "failed": 0, "skipped": 0}
@@ -243,8 +270,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         parser.error("--batch-size must be at least 1")
     if args.retries < 0:
         parser.error("--retries must be 0 or more")
-    if args.retry_delay < 0:
-        parser.error("--retry-delay must be 0 or more")
+    if not (0 <= args.retry_delay < float("inf")):
+        parser.error("--retry-delay must be finite and 0 or more")
     return args
 
 
@@ -255,17 +282,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("Set FIRECRAWL_API_KEY before running this script.", file=sys.stderr)
         return 2
     client = Firecrawl(api_key=api_key)
-    summary = run(
-        client,
-        start_url=args.url,
-        out_dir=Path(args.out),
-        limit=args.limit,
-        include=args.include,
-        exclude=args.exclude,
-        batch_size=args.batch_size,
-        retries=args.retries,
-        retry_delay=args.retry_delay,
-    )
+    try:
+        summary = run(
+            client,
+            start_url=args.url,
+            out_dir=Path(args.out),
+            limit=args.limit,
+            include=args.include,
+            exclude=args.exclude,
+            batch_size=args.batch_size,
+            retries=args.retries,
+            retry_delay=args.retry_delay,
+        )
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     print(
         "done: succeeded={succeeded} failed={failed} skipped={skipped} -> {out}/index.json".format(
             out=args.out, **summary
