@@ -15,6 +15,13 @@ import {
   normalizeAxiosError,
 } from "../utils/errorHandler";
 
+/** Whether a domain is in both lists, compared trimmed and lowercased as the API compares them. */
+function hasOverlappingDomains(includeDomains?: string[], excludeDomains?: string[]): boolean {
+  if (!includeDomains?.length || !excludeDomains?.length) return false;
+  const excluded = new Set(excludeDomains.map(d => String(d).trim().toLowerCase()));
+  return includeDomains.some(d => excluded.has(String(d).trim().toLowerCase()));
+}
+
 function prepareSearchPayload(req: SearchRequest): Record<string, unknown> {
   if (!req.query || !req.query.trim()) throw new Error("Query cannot be empty");
   ensureNoV1Options(req, "search");
@@ -22,9 +29,9 @@ function prepareSearchPayload(req: SearchRequest): Record<string, unknown> {
     throw new Error("limit must be positive");
   if (req.timeout != null && req.timeout <= 0)
     throw new Error("timeout must be positive");
-  if (req.includeDomains?.length && req.excludeDomains?.length)
+  if (hasOverlappingDomains(req.includeDomains, req.excludeDomains))
     throw new Error(
-      "includeDomains and excludeDomains cannot both be specified",
+      "includeDomains and excludeDomains cannot contain the same domain",
     );
   const payload: Record<string, unknown> = {
     query: req.query,

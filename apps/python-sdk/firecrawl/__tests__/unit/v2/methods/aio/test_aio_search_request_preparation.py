@@ -76,15 +76,25 @@ class TestAsyncSearchRequestPreparation:
         data = _prepare_search_request(request)
         assert "country" not in data
 
-    def test_domain_filters_are_mutually_exclusive(self):
+    def test_domain_filters_can_be_combined(self):
+        request = SearchRequest(
+            query="test",
+            include_domains=["firecrawl.dev"],
+            exclude_domains=["docs.firecrawl.dev"],
+        )
+        data = _prepare_search_request(request)
+        assert data["includeDomains"] == ["firecrawl.dev"]
+        assert data["excludeDomains"] == ["docs.firecrawl.dev"]
+
+    def test_domain_filters_reject_the_same_domain_in_both_lists(self):
         with pytest.raises(
             ValueError,
-            match="include_domains and exclude_domains cannot both be specified",
+            match="include_domains and exclude_domains cannot contain the same domain",
         ):
             SearchRequest(
                 query="test",
-                include_domains=["firecrawl.dev"],
-                exclude_domains=["example.com"],
+                include_domains=["firecrawl.dev", "example.com"],
+                exclude_domains=[" Example.COM "],
             )
 
     def test_empty_scrape_options(self):

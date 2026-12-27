@@ -4,6 +4,7 @@ from ...types import (
     SkillCard,
     SearchAdditionalResult,
     SearchRequest,
+    _has_overlapping_domains,
     SearchData,
     Document,
     SearchResultWeb,
@@ -141,9 +142,9 @@ def _validate_search_request(request: SearchRequest) -> SearchRequest:
                 if source.type not in valid_sources:
                     raise ValueError(f"Invalid source type: {source.type}. Valid types: {valid_sources}")
 
-    if request.include_domains and request.exclude_domains:
+    if _has_overlapping_domains(request.include_domains, request.exclude_domains):
         raise ValueError(
-            "include_domains and exclude_domains cannot both be specified"
+            "include_domains and exclude_domains cannot contain the same domain"
         )
 
     if request.location is not None:

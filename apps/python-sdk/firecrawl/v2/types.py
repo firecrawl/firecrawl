@@ -3088,6 +3088,16 @@ class GovSearchResponse(BaseModel):
     data: GovSearchData
 
 
+def _has_overlapping_domains(
+    include_domains: Optional[List[str]], exclude_domains: Optional[List[str]]
+) -> bool:
+    """True when a domain is in both lists, compared as the API compares them (trimmed, lowercased)."""
+    if not include_domains or not exclude_domains:
+        return False
+    excluded = {d.strip().lower() for d in exclude_domains}
+    return any(d.strip().lower() in excluded for d in include_domains)
+
+
 class SearchRequest(BaseModel):
     """Request for search operations."""
 
@@ -3158,10 +3168,10 @@ class SearchRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_domain_filters(self):
-        """Validate mutually exclusive search domain filters."""
-        if self.include_domains and self.exclude_domains:
+        """Reject a domain that is both included and excluded."""
+        if _has_overlapping_domains(self.include_domains, self.exclude_domains):
             raise ValueError(
-                "include_domains and exclude_domains cannot both be specified"
+                "include_domains and exclude_domains cannot contain the same domain"
             )
         return self
 
