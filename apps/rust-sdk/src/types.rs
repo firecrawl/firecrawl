@@ -1067,16 +1067,44 @@ pub struct DocumentHeading {
 }
 
 /// How the returned markdown was produced.
-#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MarkdownSource {
     /// Converted from the page HTML.
     HtmlConversion,
     /// Served directly as `text/markdown`.
     MarkdownDirect,
     /// A source this SDK release does not know about.
-    #[serde(other)]
-    Unknown,
+    ///
+    /// Keeps the raw wire value so reserializing a document does not replace an
+    /// unrecognized source with `"unknown"`.
+    Unknown(String),
+}
+
+impl Serialize for MarkdownSource {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            MarkdownSource::HtmlConversion => serializer.serialize_str("html-conversion"),
+            MarkdownSource::MarkdownDirect => serializer.serialize_str("markdown-direct"),
+            MarkdownSource::Unknown(source) => serializer.serialize_str(source),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MarkdownSource {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let source = String::deserialize(deserializer)?;
+        Ok(match source.as_str() {
+            "html-conversion" => MarkdownSource::HtmlConversion,
+            "markdown-direct" => MarkdownSource::MarkdownDirect,
+            _ => MarkdownSource::Unknown(source),
+        })
+    }
 }
 
 /// Document metadata returned from scrape operations.

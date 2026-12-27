@@ -105,8 +105,12 @@ fn document_metadata_accepts_unknown_markdown_source() {
     .unwrap();
 
     assert_eq!(
-        doc.metadata.unwrap().markdown_source,
-        Some(MarkdownSource::Unknown)
+        doc.metadata.as_ref().unwrap().markdown_source,
+        Some(MarkdownSource::Unknown("future-source".to_string()))
+    );
+    assert_eq!(
+        serde_json::to_value(&doc).unwrap(),
+        json!({ "metadata": { "markdownSource": "future-source" } })
     );
 }
 
