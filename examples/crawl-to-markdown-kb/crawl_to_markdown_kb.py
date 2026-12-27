@@ -31,7 +31,12 @@ except ImportError:  # pragma: no cover - shown to the user on a fresh machine
 
 DEFAULT_BATCH_SIZE = 10
 DEFAULT_RETRY_DELAY = 2.0
-RETRYABLE_HINTS = ("rate limit", "429", "timeout", "timed out", "temporarily", "502", "503", "504")
+RETRYABLE_HINTS = ("rate limit", "429", "timeout", "timed out", "temporarily", "500", "502", "503", "504")
+RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
+
+
+class BatchJobError(Exception):
+    """The batch job finished in a failed/cancelled state instead of completed."""
 
 
 def utc_now() -> str:
@@ -44,7 +49,7 @@ def load_index(out_dir: Path) -> Dict[str, Any]:
     if path.exists():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data.get("pages"), dict):
+            if isinstance(data, dict) and isinstance(data.get("pages"), dict):
                 return data
         except (ValueError, OSError):
             print(f"[warn] could not read {path}; starting a fresh index", file=sys.stderr)
@@ -118,6 +123,11 @@ def discover(client: Any, start_url: str, limit: int, include: Optional[str], ex
 
 
 def _is_retryable(exc: Exception) -> bool:
+    if isinstance(exc, BatchJobError):
+        return True
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and status in RETRYABLE_STATUS:
+        return True
     text = f"{type(exc).__name__} {exc}".lower()
     return any(hint in text for hint in RETRYABLE_HINTS)
 
@@ -128,6 +138,9 @@ def scrape_batch(client: Any, urls: List[str], retries: int, retry_delay: float)
     for attempt in range(retries + 1):
         try:
             job = client.batch_scrape(urls, formats=["markdown"], only_main_content=True)
+            status = getattr(job, "status", None)
+            if status in ("failed", "cancelled"):
+                raise BatchJobError(f"batch job ended with status={status!r}")
             return list(getattr(job, "data", None) or [])
         except Exception as exc:  # noqa: BLE001 - one bad batch must not kill the crawl
             last_error = exc
@@ -223,7 +236,16 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="URLs per batch scrape (default: 10)")
     parser.add_argument("--retries", type=int, default=2, help="Retries per batch on rate limits/errors (default: 2)")
     parser.add_argument("--retry-delay", type=float, default=DEFAULT_RETRY_DELAY, help="Base backoff delay in seconds")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.limit < 1:
+        parser.error("--limit must be at least 1")
+    if args.batch_size < 1:
+        parser.error("--batch-size must be at least 1")
+    if args.retries < 0:
+        parser.error("--retries must be 0 or more")
+    if args.retry_delay < 0:
+        parser.error("--retry-delay must be 0 or more")
+    return args
 
 
 def main(argv: Optional[List[str]] = None) -> int:

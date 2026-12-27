@@ -13,8 +13,8 @@ re-spend credits on pages you already have.
    include/exclude regexes).
 2. Scrapes the not-yet-fetched pages in batches with `batch_scrape()` (Markdown, main
    content only).
-3. Writes one `.md` file per page and an `index.json` with `url`, `title`, `file`,
-   `fetched_at` and `status`.
+3. Writes one `.md` file per successfully scraped page and an `index.json` with
+   `url`, `title`, `file`, `fetched_at` and `status`.
 4. Retries batches on rate limits / transient errors with exponential backoff, and
    records per-page failures without aborting the whole crawl.
 5. Prints a summary: `succeeded`, `failed`, `skipped`.
@@ -22,6 +22,7 @@ re-spend credits on pages you already have.
 ## Setup
 
 ```bash
+cd examples/crawl-to-markdown-kb
 pip install -r requirements.txt
 export FIRECRAWL_API_KEY="fc-your-key"
 ```
@@ -61,7 +62,6 @@ python crawl_to_markdown_kb.py --url https://docs.firecrawl.dev --limit 50
 ```
 markdown-kb/
 ├── index.json
-├── index.md
 ├── sdk-python.md
 └── sdk-python-crawl.md
 ```
