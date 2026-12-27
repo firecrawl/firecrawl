@@ -466,7 +466,7 @@ if (next) console.log(await firecrawl.scrape({ alexandria: next }));
 ```
 
 Execute a selected contract with `scrape({ alexandria, requestId })`, where `alexandria`
-is one `{ provider, capability, options }` call or an array of up to ten calls:
+is one `{ provider, capability, options }` call or an array of up to 20 calls:
 
 ```ts
 const requestId = crypto.randomUUID();

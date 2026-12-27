@@ -305,7 +305,7 @@ class FirecrawlClient:
         request_id: Optional[str] = None,
     ) -> AlexandriaScrapeData:
         """
-        Execute up to 10 Alexandria capabilities in one request.
+        Execute up to 20 Alexandria capabilities in one request.
 
         Args:
             calls: Alexandria calls, each with provider, capability and optional options

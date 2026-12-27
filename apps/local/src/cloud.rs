@@ -566,7 +566,7 @@ impl Cloud {
 
 impl Cloud {
   /// Run one or more Alexandria provider calls. `calls` is one call object
-  /// or an array of up to ten: `{provider, capability, options}`. Needs an
+  /// or an array of up to 20: `{provider, capability, options}`. Needs an
   /// account: providers cost Firecrawl money per call.
   pub async fn alexandria(&self, calls: &Value) -> Result<Value, CloudError> {
     if self.mode == CloudMode::Off {
