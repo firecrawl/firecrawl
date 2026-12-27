@@ -36,7 +36,12 @@ def search(
         if not response_data.get("success"):
             handle_response_error(response, "search")
         data = response_data.get("data", {}) or {}
-        out = SearchData(warning=response_data.get("warning"), **agent_hint_metadata(response_data))
+        out = SearchData(
+            id=response_data.get("id"),
+            credits_used=response_data.get("creditsUsed"),
+            warning=response_data.get("warning"),
+            **agent_hint_metadata(response_data),
+        )
         if "web" in data:
             out.web = _transform_array(data["web"], SearchResultWeb)
         if "news" in data:
