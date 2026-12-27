@@ -85,3 +85,14 @@ git push
 GitHub actions will do the rest job for you.
 
 > WARN: Don't run `npm publish` manually.
+
+### extract_grant_info.js
+This script scrapes a public grant page and extracts the title, amount, deadline, summary, and source URL to structured JSON.
+
+To run the script, use the following command:
+
+```bash
+node crates/firecrawl-core/examples/extract_grant_info.js
+```
+
+Make sure to replace `'https://example.com/grant'` with the actual URL of the grant page you want to scrape.
