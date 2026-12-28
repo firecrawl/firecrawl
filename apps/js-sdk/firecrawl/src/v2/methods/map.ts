@@ -45,6 +45,7 @@ export async function map(
       id?: string;
       error?: string;
       links?: Array<string | SearchResultWeb>;
+      sitemapFound?: boolean;
     }>(
       "/v2/map",
       payload,
@@ -66,7 +67,14 @@ export async function map(
           description: (item as any).description,
         });
     }
-    return { id: res.data.id, links, ...agentHintMetadata(res.data) };
+    return {
+      id: res.data.id,
+      links,
+      ...(typeof res.data.sitemapFound === "boolean" && {
+        sitemapFound: res.data.sitemapFound,
+      }),
+      ...agentHintMetadata(res.data),
+    };
   } catch (err: any) {
     if (err?.isAxiosError) return normalizeAxiosError(err, "map");
     throw err;

@@ -1524,6 +1524,7 @@ export type MapResponse =
       success: true;
       id: string;
       links?: Array<MapDocument>;
+      sitemapFound?: boolean;
       warning?: string;
     };
 

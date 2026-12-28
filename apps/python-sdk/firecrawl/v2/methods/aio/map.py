@@ -70,4 +70,8 @@ async def map(client: AsyncHttpClient, url: str, options: Optional[MapOptions] =
         elif isinstance(item, str):
             result_links.append(LinkResult(url=item))
 
-    return MapData(links=result_links, **agent_hint_metadata(body))
+    return MapData(
+        links=result_links,
+        sitemap_found=body.get("sitemapFound"),
+        **agent_hint_metadata(body),
+    )
