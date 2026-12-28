@@ -77,6 +77,7 @@ const response = () => ({
 before(async () => {
   process.env.MAX_CONCURRENT_PAGES = '1';
   process.env.CLOSE_TIMEOUT_MS = '1000';
+  process.env.HEALTH_STALL_THRESHOLD_MS = '180000';
   process.env.ALLOW_LOCAL_WEBHOOKS = 'true';
   process.env.BLOCK_MEDIA = 'false';
   delete process.env.PROXY_SERVER;
