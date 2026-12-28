@@ -56,6 +56,21 @@ describe("removeBase64Images", () => {
     );
   });
 
+  it("keeps an unfinished image separate from a link and a titled image", () => {
+    const first = "![Draft](data:image/png;base64,abc";
+    const link = `[Download](${png})`;
+    expect(transform(`${first} ${link} ![Icon](${png} "Icon")`)).toBe(
+      `${first} ${link} ![Icon](<Base64-Image-Removed>)`,
+    );
+  });
+
+  it("strips the next image after an unfinished one on the same line", () => {
+    const first = "![Draft](data:image/png;base64,abc";
+    expect(transform(`${first} ![Map](${png})`)).toBe(
+      `${first} ![Map](<Base64-Image-Removed>)`,
+    );
+  });
+
   it("leaves embedded images alone when disabled", () => {
     const image = `![Icon](${png})`;
     expect(transform(image, false)).toBe(image);

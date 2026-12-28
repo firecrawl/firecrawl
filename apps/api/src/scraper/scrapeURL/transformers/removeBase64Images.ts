@@ -9,30 +9,33 @@ export function stripBase64Images(markdown: string): string {
   // A link can wrap an image. Only strip the destination immediately after
   // the closing bracket of an image label, even when labels are nested.
   const imageLabels: boolean[] = [];
-  const destination = /\(data:image\/[^(),\r\n]*;base64,[^)\r\n]*\)?/y;
+  // Stop at the end of the payload. An unfinished image must not borrow the
+  // closing parenthesis of a later link or image on the same line.
+  const payload = /\(data:image\/[^(),\r\n]*;base64,[\w+/=%-]*/y;
+  const end =
+    /(?:[ \t]+(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\((?:[^()\\\r\n]|\\.)*\)))?[ \t]*\)/y;
   let output = "";
   let start = 0;
 
   // Labels can span lines but not paragraphs. Count CRLF as one line break.
   const tokens = /\\[^\r\n]|!?\[|\]|(?:\n|\r(?!\n))[ \t]*[\r\n]/g;
   for (const match of markdown.matchAll(tokens)) {
-    // Skip the whole data URI even when it ends at a newline without a
-    // closing parenthesis. Keep unfinished destinations in the output.
-    if (match.index < destination.lastIndex) continue;
+    if (match.index < start) continue;
     const token = match[0];
     if (token[0] === "\n" || token[0] === "\r") {
       imageLabels.length = 0;
     } else if (token === "[" || token === "![") {
       imageLabels.push(token === "![");
     } else if (token === "]" && imageLabels.pop()) {
-      destination.lastIndex = match.index + 1;
-      if (
-        destination.test(markdown) &&
-        markdown[destination.lastIndex - 1] === ")"
-      ) {
+      payload.lastIndex = match.index + 1;
+      if (!payload.test(markdown)) continue;
+
+      // Allow a Markdown title between the payload and closing parenthesis.
+      end.lastIndex = payload.lastIndex;
+      if (end.test(markdown)) {
         output +=
           markdown.slice(start, match.index + 1) + "(<Base64-Image-Removed>)";
-        start = destination.lastIndex;
+        start = end.lastIndex;
       }
     }
   }
