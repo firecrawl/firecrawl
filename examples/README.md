@@ -1,6 +1,6 @@
 # Firecrawl examples
 
-Runnable examples built on Firecrawl, grouped by use case. Each folder is self-contained — see its README for setup.
+Runnable examples built on Firecrawl, grouped by use case. Each folder is self-contained — check the files inside for setup and entry points.
 
 ## Web crawlers & extractors (by model/framework)
 
