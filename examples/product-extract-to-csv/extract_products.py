@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import csv
 import logging
+import math
 import os
 import sys
 import time
@@ -54,6 +55,18 @@ def as_dict(value: object) -> dict:
     return {}
 
 
+def is_retryable(exc: Exception) -> bool:
+    """Return False for failures that will not succeed on retry."""
+    if isinstance(exc, ValueError):  # e.g. an invalid URL
+        return False
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(exc, "status", None)
+    if isinstance(status, int) and 400 <= status < 500 and status != 429:
+        return False
+    return True
+
+
 def extract_product(
     client: Firecrawl,
     url: str,
@@ -61,7 +74,11 @@ def extract_product(
     max_retries: int,
     retry_delay: float,
 ) -> dict:
-    """Scrape a product page and return the extracted JSON object."""
+    """Scrape a product page and return the extracted JSON object.
+
+    Transient failures (rate limits, 5xx, transport errors) are retried with
+    exponential backoff; deterministic 4xx errors and bad URLs are raised.
+    """
     schema = {"type": "json", "schema": Product}
     attempt = 0
     while True:
@@ -76,7 +93,7 @@ def extract_product(
             return result
         except Exception as exc:  # noqa: BLE001 - SDK raises several error types
             attempt += 1
-            if attempt > max_retries:
+            if attempt > max_retries or not is_retryable(exc):
                 raise
             delay = retry_delay * (2 ** (attempt - 1))
             status = getattr(exc, "status_code", None)
@@ -144,9 +161,15 @@ def main() -> int:
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    api_key = os.getenv("FIRECRAWL_API_KEY")
+    api_key = (os.getenv("FIRECRAWL_API_KEY") or "").strip()
     if not api_key:
         logger.error("FIRECRAWL_API_KEY is not set. Copy .env.example to .env and add your key.")
+        return 2
+    if args.max_retries < 0:
+        logger.error("--max-retries must be zero or greater")
+        return 2
+    if not math.isfinite(args.retry_delay) or args.retry_delay < 0:
+        logger.error("--retry-delay must be a non-negative finite number")
         return 2
 
     client = Firecrawl(api_key=api_key)
