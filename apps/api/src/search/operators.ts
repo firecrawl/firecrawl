@@ -173,6 +173,12 @@ export function siteHostnames(sites: Array<string>): Array<string> {
   return [...hosts];
 }
 
+function normalizeSitePath(path: string): string {
+  // Decode escape sequences separately so a stray % later in the URL cannot
+  // break a prefix match. Keep %25 encoded to distinguish %252F from %2F.
+  return path.replace(/(?:%(?!25)[0-9a-f]{2})+/gi, decodedUrl).toLowerCase();
+}
+
 function matchesSite(url: URL, site: string, matchSitePath = true): boolean {
   const slash = site.indexOf("/");
   const host = slash === -1 ? site : site.slice(0, slash);
@@ -181,7 +187,12 @@ function matchesSite(url: URL, site: string, matchSitePath = true): boolean {
   if (hostname !== host && !hostname.endsWith("." + host)) {
     return false;
   }
-  return !matchSitePath || !path || url.pathname.toLowerCase().startsWith(path);
+  // URL.pathname is percent-encoded, but site: can contain literal text.
+  return (
+    !matchSitePath ||
+    !path ||
+    normalizeSitePath(url.pathname).startsWith(normalizeSitePath(path))
+  );
 }
 
 /** True when the URL's host is, or is under, an included domain and no excluded one. */

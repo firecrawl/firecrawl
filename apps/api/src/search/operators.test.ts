@@ -231,6 +231,17 @@ describe("matchesQueryOperators", () => {
     ).toBe(false);
   });
 
+  it.each([
+    ["café", "caf%C3%A9/100%", true],
+    ["caf%C3%A9/maps", "café/maps", true],
+    ["café/maps", "café%2Fmaps", false],
+    ["a%2Fb", "a%252Fb", false],
+  ])("matches site: path %s against %s", (site, path, expected) => {
+    const plan = planOperatorQuery(`site:docs.example/${site}`);
+    const result = { url: `https://docs.example/${path}` };
+    expect(matchesQueryOperators(result, plan)).toBe(expected);
+  });
+
   it("leaves results alone when the query has no site: operator", () => {
     const plan = planOperatorQuery("inurl:earnings Contoso");
     expect(
@@ -243,6 +254,31 @@ describe("matchesQueryOperators", () => {
 });
 
 describe("filterQueryOperatorMatches", () => {
+  it.each([
+    ["site:docs.example/इतिहास", "इतिहास"],
+    ["site:docs.example/café", "café"],
+    ['site:"docs.example/user guide"', "user guide"],
+  ])("keeps just the matching path for %s", (query, path) => {
+    const match = { url: `https://docs.example/${encodeURIComponent(path)}/a` };
+    const other = { url: "https://docs.example/news" };
+    const kept = filterQueryOperatorMatches(
+      [other, match],
+      planOperatorQuery(query),
+    );
+    expect(kept).toEqual([match]);
+  });
+
+  it("honors a Unicode -site: path during host-only fallback", () => {
+    const plan = planOperatorQuery(
+      "site:docs.example/v2 -site:docs.example/café",
+    );
+    const allowed = { url: "https://docs.example/v1" };
+    const excluded = { url: "https://docs.example/caf%C3%A9/archive" };
+    expect(filterQueryOperatorMatches([allowed, excluded], plan)).toEqual([
+      allowed,
+    ]);
+  });
+
   it("keeps only exact path matches when at least one matches", () => {
     const plan = planOperatorQuery(
       "cascade delete site:docs.example/v26/objects/delete",
