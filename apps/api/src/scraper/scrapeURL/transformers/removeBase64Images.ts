@@ -13,10 +13,12 @@ function stripEmbeddedImages(markdown: string): string {
   let output = "";
   let start = 0;
 
-  for (const match of markdown.matchAll(/\\[^\r\n]|!?\[|\]|[\r\n]/g)) {
+  // Labels can span lines but not paragraphs. Count CRLF as one line break.
+  const tokens = /\\[^\r\n]|!?\[|\]|(?:\n|\r(?!\n))[ \t]*[\r\n]/g;
+  for (const match of markdown.matchAll(tokens)) {
     if (match.index < start) continue;
     const token = match[0];
-    if (token === "\n" || token === "\r") {
+    if (token[0] === "\n" || token[0] === "\r") {
       imageLabels.length = 0;
     } else if (token === "[" || token === "![") {
       imageLabels.push(token === "![");

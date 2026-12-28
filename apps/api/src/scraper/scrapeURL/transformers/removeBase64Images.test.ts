@@ -33,6 +33,22 @@ describe("removeBase64Images", () => {
     );
   });
 
+  it.each(["\n", "\r\n", "\r"])(
+    "strips images with a line break in the label (%j)",
+    eol => {
+      const alt = `World${eol}map`;
+      const link = `[Download](${png})`;
+      expect(transform(`![${alt}](${png}) ${link}`)).toBe(
+        `![${alt}](<Base64-Image-Removed>) ${link}`,
+      );
+    },
+  );
+
+  it("does not join an unfinished label across paragraphs", () => {
+    const text = `![World\n  \nmap](${png})`;
+    expect(transform(text)).toBe(text);
+  });
+
   it("leaves embedded images alone when disabled", () => {
     const image = `![Icon](${png})`;
     expect(transform(image, false)).toBe(image);
