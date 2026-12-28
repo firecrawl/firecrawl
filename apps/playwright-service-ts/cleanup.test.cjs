@@ -1,5 +1,8 @@
 const assert = require('node:assert/strict');
-const { before, test, mock } = require('node:test');
+const { before, test } = require('node:test');
+
+// Service logs on stdout can corrupt Node 22's test runner messages.
+console.log = () => {};
 
 // Exercise the real Express handlers without opening sockets or Chromium.
 // Only their I/O boundaries are replaced; semaphore and cleanup code are real.
@@ -52,6 +55,12 @@ const browser = {
   },
 };
 
+// Seed the require cache so api.ts loads these instead of the real packages.
+const stub = (name, exports) => {
+  const id = require.resolve(name);
+  require.cache[id] = { id, filename: id, loaded: true, exports };
+};
+
 const response = () => ({
   statusCode: 200,
   body: undefined,
@@ -84,19 +93,15 @@ before(async () => {
     },
   });
   express.json = () => () => {};
-  mock.module('express', { defaultExport: express });
-  mock.module('dotenv', { defaultExport: { config() {} } });
-  mock.module('playwright', {
-    namedExports: { chromium: { launch: async () => browser } },
-  });
-  mock.module('proxy-chain', {
-    namedExports: {
-      Server: class {
-        port = 12345;
-        async listen() {}
-      },
-      RequestError: class extends Error {},
+  stub('express', express);
+  stub('dotenv', { config() {} });
+  stub('playwright', { chromium: { launch: async () => browser } });
+  stub('proxy-chain', {
+    Server: class {
+      port = 12345;
+      async listen() {}
     },
+    RequestError: class extends Error {},
   });
   require('./api.ts');
   await new Promise((resolve) => setImmediate(resolve));

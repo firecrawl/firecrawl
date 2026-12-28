@@ -3,6 +3,9 @@ const net = require('node:net');
 const { after, before, test } = require('node:test');
 const { chromium } = require('playwright');
 
+// Service logs on stdout can corrupt Node 22's test runner messages.
+console.log = () => {};
+
 // Runs the real Express app over HTTP; only the Chromium launch is replaced.
 let launch;
 let origin;

@@ -7,7 +7,7 @@
     "start": "node dist/api.js",
     "build": "tsc",
     "dev": "tsx api.ts",
-    "test": "node --experimental-test-module-mocks --import tsx --test --test-force-exit helpers/*.spec.ts *.test.cjs"
+    "test": "node --import tsx --test --test-force-exit helpers/*.spec.ts browser-manager.test.cjs cleanup.test.cjs launch-failure.test.cjs"
   },
   "keywords": [],
   "author": "Jeff Pereira",
