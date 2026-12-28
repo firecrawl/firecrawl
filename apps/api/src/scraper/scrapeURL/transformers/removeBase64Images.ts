@@ -9,11 +9,19 @@ export function stripBase64Images(markdown: string): string {
   // A link can wrap an image. Only strip the destination immediately after
   // the closing bracket of an image label, even when labels are nested.
   const imageLabels: boolean[] = [];
-  // Stop at the end of the payload. An unfinished image must not borrow the
-  // closing parenthesis of a later link or image on the same line.
-  const payload = /\(data:image\/[^(),\r\n]*;base64,[\w+/=%-]*/y;
-  const end =
-    /(?:[ \t]+(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\((?:[^()\\\r\n]|\\.)*\)))?[ \t]*\)/y;
+
+  // Markdown allows a single line ending around the destination and title.
+  const space = /[ \t]*(?:(?:\r\n?|\n)[ \t]*)?/y;
+  const payload = /data:image\/[^(),\r\n]*;base64,[\w+/=%-]*/y;
+  const title =
+    /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\((?:[^()\\]|\\[\s\S])*\)/y;
+
+  function skipSpace(index: number): number {
+    space.lastIndex = index;
+    space.test(markdown);
+    return space.lastIndex;
+  }
+
   let output = "";
   let start = 0;
 
@@ -27,15 +35,24 @@ export function stripBase64Images(markdown: string): string {
     } else if (token === "[" || token === "![") {
       imageLabels.push(token === "![");
     } else if (token === "]" && imageLabels.pop()) {
-      payload.lastIndex = match.index + 1;
+      if (markdown[match.index + 1] !== "(") continue;
+      payload.lastIndex = skipSpace(match.index + 2);
       if (!payload.test(markdown)) continue;
 
-      // Allow a Markdown title between the payload and closing parenthesis.
-      end.lastIndex = payload.lastIndex;
-      if (end.test(markdown)) {
+      // An unfinished image must not borrow a later link's closing parenthesis.
+      let end = skipSpace(payload.lastIndex);
+      if (end > payload.lastIndex && markdown[end] !== ")") {
+        title.lastIndex = end;
+        const caption = title.exec(markdown);
+        if (!caption || /(?:\n|\r(?!\n))[ \t]*[\r\n]/.test(caption[0])) {
+          continue;
+        }
+        end = skipSpace(title.lastIndex);
+      }
+      if (markdown[end] === ")") {
         output +=
           markdown.slice(start, match.index + 1) + "(<Base64-Image-Removed>)";
-        start = end.lastIndex;
+        start = end + 1;
       }
     }
   }

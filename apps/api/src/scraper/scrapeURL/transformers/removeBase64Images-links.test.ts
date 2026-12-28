@@ -71,6 +71,22 @@ describe("removeBase64Images", () => {
     );
   });
 
+  it.each(["\n", "\r\n", "\r"])(
+    "allows line breaks around an image title (%j)",
+    eol => {
+      const image = `![Map](${png}${eol}  "World map"${eol})`;
+      const link = `[Download](${png})`;
+      expect(transform(`${image} ${link}`)).toBe(
+        `![Map](<Base64-Image-Removed>) ${link}`,
+      );
+    },
+  );
+
+  it("does not join a title to an image across a blank line", () => {
+    const text = `![Map](${png}\n \n"World map")`;
+    expect(transform(text)).toBe(text);
+  });
+
   it("leaves embedded images alone when disabled", () => {
     const image = `![Icon](${png})`;
     expect(transform(image, false)).toBe(image);
