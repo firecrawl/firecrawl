@@ -157,3 +157,42 @@ test('rejects every waiter when a shared relaunch yields a disconnected browser'
   assert.equal(launches, 3);
   assert.deepEqual(settled.map(({ status }) => status), ['rejected', 'rejected', 'rejected']);
 });
+
+test('closing waits for a pending launch and closes its browser', async () => {
+  const browser = new FakeBrowser();
+  let closeCalls = 0;
+  browser.close = async () => {
+    closeCalls++;
+  };
+  let resolveLaunch;
+  let launches = 0;
+  const manager = createBrowserManager(() => {
+    launches++;
+    return new Promise((resolve) => { resolveLaunch = resolve; });
+  });
+
+  const waiter = manager.getBrowser();
+  await Promise.resolve();
+  let closed = false;
+  const closing = manager.closeBrowser().then(() => { closed = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(closed, false);
+
+  resolveLaunch(browser);
+  await Promise.all([waiter, closing]);
+  assert.equal(closeCalls, 1);
+  await assert.rejects(manager.getBrowser(), /shutting down/);
+  assert.equal(launches, 1);
+});
+
+test('closing succeeds when the pending launch fails', async () => {
+  let rejectLaunch;
+  const manager = createBrowserManager(
+    () => new Promise((_, reject) => { rejectLaunch = reject; }),
+  );
+  const waiter = assert.rejects(manager.getBrowser(), /launch failed/);
+  await Promise.resolve();
+  const closing = manager.closeBrowser();
+  rejectLaunch(new Error('launch failed'));
+  await Promise.all([waiter, closing]);
+});

@@ -3,8 +3,10 @@ import type { Browser } from 'playwright';
 export const createBrowserManager = (launch: () => Promise<Browser>) => {
   let browser: Browser | undefined;
   let launching: Promise<Browser> | undefined;
+  let closing = false;
 
   const getBrowser = async (): Promise<Browser> => {
+    if (closing) throw new Error('Browser is shutting down');
     if (browser?.isConnected()) return browser;
     browser = undefined;
 
@@ -33,7 +35,11 @@ export const createBrowserManager = (launch: () => Promise<Browser>) => {
     return launching;
   };
 
+  // Final: later getBrowser() calls are rejected rather than relaunching.
   const closeBrowser = async (): Promise<void> => {
+    closing = true;
+    // A launch still in flight would otherwise outlive the shutdown.
+    if (launching) await launching.catch(() => {});
     const current = browser;
     browser = undefined;
     if (current) await current.close();
