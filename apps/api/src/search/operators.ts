@@ -173,10 +173,21 @@ export function siteHostnames(sites: Array<string>): Array<string> {
   return [...hosts];
 }
 
+// Match one UTF-8 character at a time so a malformed byte cannot spoil a
+// valid prefix. Leave %25 encoded to distinguish %252F from %2F.
+const CONTINUATION_BYTE = "%[89ab][0-9a-f]";
+const SITE_PATH_ESCAPE = new RegExp(
+  [
+    "%(?!25)[0-7][0-9a-f]",
+    `%[cd][0-9a-f]${CONTINUATION_BYTE}`,
+    `%e[0-9a-f](?:${CONTINUATION_BYTE}){2}`,
+    `%f[0-4](?:${CONTINUATION_BYTE}){3}`,
+  ].join("|"),
+  "gi",
+);
+
 function normalizeSitePath(path: string): string {
-  // Decode escape sequences separately so a stray % later in the URL cannot
-  // break a prefix match. Keep %25 encoded to distinguish %252F from %2F.
-  return path.replace(/(?:%(?!25)[0-9a-f]{2})+/gi, decodedUrl).toLowerCase();
+  return path.replace(SITE_PATH_ESCAPE, decodeUrl).toLowerCase();
 }
 
 function matchesSite(url: URL, site: string, matchSitePath = true): boolean {
@@ -217,11 +228,11 @@ export function matchesDomains(
   );
 }
 
-function decodedUrl(url: string): string {
+function decodeUrl(url: string): string {
   try {
-    return decodeURI(url).toLowerCase();
+    return decodeURI(url);
   } catch {
-    return url.toLowerCase();
+    return url;
   }
 }
 
@@ -264,7 +275,7 @@ export function matchesQueryOperators(
     return true;
   }
 
-  const url = decodedUrl(result.url);
+  const url = decodeUrl(result.url).toLowerCase();
   const title = (result.title ?? "").toLowerCase();
   return (
     operators.inurl.every(term => inUrl(url, term)) &&

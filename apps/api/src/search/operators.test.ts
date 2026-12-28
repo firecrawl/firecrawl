@@ -233,6 +233,7 @@ describe("matchesQueryOperators", () => {
 
   it.each([
     ["café", "caf%C3%A9/100%", true],
+    ["इतिहास", "इतिहास%FF", true],
     ["caf%C3%A9/maps", "café/maps", true],
     ["café/maps", "café%2Fmaps", false],
     ["a%2Fb", "a%252Fb", false],
