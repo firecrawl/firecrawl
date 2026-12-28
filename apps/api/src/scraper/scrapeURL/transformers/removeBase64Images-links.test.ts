@@ -1,4 +1,4 @@
-import { removeBase64Images } from "./removeBase64Images";
+import { removeBase64Images, stripBase64Images } from "./removeBase64Images";
 
 const png = "data:image/png;base64,iVBORw0KGgo=";
 
@@ -47,6 +47,13 @@ describe("removeBase64Images", () => {
   it("does not join an unfinished label across paragraphs", () => {
     const text = `![World\n  \nmap](${png})`;
     expect(transform(text)).toBe(text);
+  });
+
+  it("preserves an unfinished destination and strips the next line's image", () => {
+    const line = "![Draft](data:image/png;base64,abc";
+    expect(stripBase64Images(`${line}\n![Icon](${png})`)).toBe(
+      `${line}\n![Icon](<Base64-Image-Removed>)`,
+    );
   });
 
   it("leaves embedded images alone when disabled", () => {
