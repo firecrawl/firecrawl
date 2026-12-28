@@ -79,12 +79,12 @@ Second run after the page changed:
 When nothing changed:
 
 ```
-2026-12-27 13:00:00 INFO No changes for https://example.com/pricing (checked 20261227T120000Z)
+2026-12-27 13:00:00 INFO No changes for https://example.com/pricing (checked 20261227T120000123456Z)
 ```
 
 ## How it works
 
-1. `scrape_markdown()` calls `Firecrawl.scrape(url, formats=["markdown"])` and retries failed calls with exponential backoff.
+1. `scrape_markdown()` calls `Firecrawl.scrape(url, formats=["markdown"])` and retries only transient failures (rate limits, 5xx, transport errors) with exponential backoff; deterministic 4xx errors are raised immediately.
 2. `check_once()` normalizes the Markdown, hashes it, and compares the digest with `state.json`.
 3. On the first call, or when the digest changed, the previous snapshot (`latest.md`) and the current one are passed to `difflib.unified_diff`, and the new snapshot is written to `.monitor/history/`.
 4. With `--interval 0` the script exits after one check, so it can be driven by cron, systemd timers, or any scheduler.

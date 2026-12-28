@@ -17,6 +17,7 @@ import difflib
 import hashlib
 import json
 import logging
+import math
 import os
 import sys
 import time
@@ -33,7 +34,8 @@ logger = logging.getLogger("page-change-monitor")
 # helpers
 # --------------------------------------------------------------------------- #
 def utc_stamp() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    # Microseconds keep rapid checks from overwriting the same history file.
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
 
 
 def sha256(text: str) -> str:
@@ -65,6 +67,18 @@ def normalize(text: str, ignore_whitespace: bool) -> str:
 # --------------------------------------------------------------------------- #
 # Firecrawl
 # --------------------------------------------------------------------------- #
+def is_retryable(exc: Exception) -> bool:
+    """Return False for failures that will not succeed on retry."""
+    if isinstance(exc, ValueError):  # e.g. an invalid URL
+        return False
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(exc, "status", None)
+    if isinstance(status, int) and 400 <= status < 500 and status != 429:
+        return False
+    return True
+
+
 def scrape_markdown(
     client: Firecrawl,
     url: str,
@@ -85,7 +99,7 @@ def scrape_markdown(
             return markdown
         except Exception as exc:  # noqa: BLE001 - SDK raises several error types
             attempt += 1
-            if attempt > max_retries:
+            if attempt > max_retries or not is_retryable(exc):
                 raise
             delay = retry_delay * (2 ** (attempt - 1))
             status = getattr(exc, "status_code", None)
@@ -100,14 +114,14 @@ def scrape_markdown(
 # diff
 # --------------------------------------------------------------------------- #
 def build_diff(previous: str, current: str, url: str) -> str:
+    # keepends preserves trailing-newline differences that the digest sees.
     diff = difflib.unified_diff(
-        previous.splitlines(),
-        current.splitlines(),
+        previous.splitlines(keepends=True),
+        current.splitlines(keepends=True),
         fromfile=f"{url} (previous)",
         tofile=f"{url} (current)",
-        lineterm="",
     )
-    return "\n".join(diff)
+    return "".join(diff).rstrip("\n")
 
 
 # --------------------------------------------------------------------------- #
@@ -131,7 +145,9 @@ def check_once(
     digest = sha256(comparison)
 
     state = load_state(state_dir)
-    previous_digest = state.get("digest")
+    # Ignore a previous snapshot that belongs to a different URL.
+    same_url = state.get("url") == url
+    previous_digest = state.get("digest") if same_url else None
     latest_path = state_dir / "latest.md"
 
     if previous_digest == digest:
@@ -211,15 +227,24 @@ def main() -> int:
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    api_key = os.getenv("FIRECRAWL_API_KEY")
+    api_key = (os.getenv("FIRECRAWL_API_KEY") or "").strip()
     if not api_key:
         logger.error("FIRECRAWL_API_KEY is not set. Copy .env.example to .env and add your key.")
+        return 2
+    if args.max_retries < 0:
+        logger.error("--max-retries must be zero or greater")
+        return 2
+    if not math.isfinite(args.retry_delay) or args.retry_delay < 0:
+        logger.error("--retry-delay must be a non-negative finite number")
+        return 2
+    if args.once:
+        args.interval = 0
+    if not math.isfinite(args.interval) or args.interval < 0:
+        logger.error("--interval must be a non-negative finite number")
         return 2
 
     client = Firecrawl(api_key=api_key)
     args.state_dir.mkdir(parents=True, exist_ok=True)
-    if args.once:
-        args.interval = 0
 
     try:
         while True:
