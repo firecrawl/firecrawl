@@ -1390,7 +1390,7 @@ class ScrapeOptions(BaseModel):
             ]
         ]
     ] = None
-    location: Optional["ScrapeLocation"] = None
+    location: Optional[Union["ScrapeLocation", "Location"]] = None
     skip_tls_verification: Optional[bool] = None
     remove_base64_images: Optional[bool] = None
     fast_mode: Optional[bool] = None
