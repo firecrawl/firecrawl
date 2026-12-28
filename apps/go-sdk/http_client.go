@@ -395,14 +395,52 @@ func extractErrorDetails(parsed map[string]interface{}) *ErrorDetails {
 	if !ok {
 		return nil
 	}
-	details := &ErrorDetails{}
+	details := &ErrorDetails{Raw: raw}
 	if state, ok := raw["state"].(string); ok {
 		details.State = state
 	}
 	if seconds, ok := raw["retryAfterSeconds"].(float64); ok && !math.IsNaN(seconds) && !math.IsInf(seconds, 0) {
 		details.RetryAfterSeconds = &seconds
 	}
+	if jobID, ok := raw["jobId"].(string); ok {
+		details.JobID = jobID
+	}
+	if status, ok := raw["status"].(string); ok {
+		details.Status = status
+	}
+	if est, ok := firstFloat(raw, "estimatedSeconds", "estimatedRemainingSeconds", "estimateSeconds"); ok {
+		details.EstimatedSeconds = &est
+	}
+	if total, ok := firstInt(raw, "pagesTotal", "totalPages", "pageCount"); ok {
+		details.PagesTotal = &total
+	}
+	if done, ok := firstInt(raw, "pagesProcessed", "processedPages"); ok {
+		details.PagesProcessed = &done
+	}
+	if risk, ok := raw["processingWindowRisk"].(bool); ok {
+		details.ProcessingWindowRisk = &risk
+	}
 	return details
+}
+
+// firstFloat returns the first finite numeric field among the candidate keys.
+func firstFloat(raw map[string]interface{}, keys ...string) (float64, bool) {
+	for _, k := range keys {
+		if v, ok := raw[k].(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+// firstInt returns the first whole-number field among the candidate keys.
+func firstInt(raw map[string]interface{}, keys ...string) (int, bool) {
+	for _, k := range keys {
+		if v, ok := raw[k].(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v == math.Trunc(v) {
+			return int(v), true
+		}
+	}
+	return 0, false
 }
 
 // isProcessingContinues reports the API's explicit "the document is still

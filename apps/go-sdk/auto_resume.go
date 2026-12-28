@@ -23,6 +23,20 @@ const (
 	processingContinues = "processing_continues"
 )
 
+// scrapeRequestContext bounds one scrape HTTP attempt. The server-side Timeout
+// may exceed the default 5-minute scrape wall; the client must wait that long
+// plus headroom so the processing_continues signal is not lost to a local abort.
+func scrapeRequestContext(ctx context.Context, opts *ScrapeOptions) (context.Context, context.CancelFunc) {
+	timeout := defaultTimeout
+	if opts != nil && opts.Timeout != nil && *opts.Timeout > 0 {
+		requested := time.Duration(*opts.Timeout)*time.Second + defaultTimeout - 5*time.Minute
+		if requested > timeout {
+			timeout = requested
+		}
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
 // processingContinuesDelay returns the delay to sleep before re-issuing a
 // scrape whose document is still processing server-side, or ok=false for every
 // other error. Only an HTTP 408 carrying code SCRAPE_TIMEOUT and

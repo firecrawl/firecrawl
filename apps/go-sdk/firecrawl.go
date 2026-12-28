@@ -101,7 +101,9 @@ func (c *Client) Scrape(ctx context.Context, url string, opts *ScrapeOptions) (*
 	var waited time.Duration
 
 	for {
-		raw, err := c.http.post(ctx, "/v2/scrape", body, nil)
+		reqCtx, cancel := scrapeRequestContext(ctx, opts)
+		raw, err := c.http.post(reqCtx, "/v2/scrape", body, nil)
+		cancel()
 		if err == nil {
 			return decodeScrapeResponse(raw)
 		}

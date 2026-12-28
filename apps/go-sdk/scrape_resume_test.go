@@ -51,11 +51,11 @@ func newResumeTestClient(t *testing.T, server *httptest.Server, extra ...option.
 
 func TestScrapeAutoResumesProcessingContinuesToSuccess(t *testing.T) {
 	var calls atomic.Int32
-	var bodies []map[string]interface{}
+	bodiesCh := make(chan map[string]interface{}, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]interface{}
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		bodies = append(bodies, body)
+		bodiesCh <- body
 		w.Header().Set("Content-Type", "application/json")
 		if calls.Add(1) == 1 {
 			w.WriteHeader(http.StatusRequestTimeout)
@@ -83,8 +83,14 @@ func TestScrapeAutoResumesProcessingContinuesToSuccess(t *testing.T) {
 	if len(*delays) != 1 || (*delays)[0] != 30*time.Second {
 		t.Errorf("sleeps = %v, want [30s]", *delays)
 	}
-	if len(bodies) != 2 {
-		t.Fatalf("recorded %d bodies, want 2", len(bodies))
+	bodies := make([]map[string]interface{}, 0, 2)
+	for len(bodies) < 2 {
+		select {
+		case b := <-bodiesCh:
+			bodies = append(bodies, b)
+		case <-time.After(time.Second):
+			t.Fatalf("recorded %d bodies, want 2", len(bodies))
+		}
 	}
 	if bodies[0]["url"] != bodies[1]["url"] {
 		t.Errorf("resume changed the url: %v vs %v", bodies[0]["url"], bodies[1]["url"])

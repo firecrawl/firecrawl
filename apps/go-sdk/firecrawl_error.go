@@ -23,6 +23,21 @@ type ErrorDetails struct {
 	// RetryAfterSeconds is the server-provided wait before re-issuing, when the
 	// payload carried a finite number; nil means use the Retry-After header.
 	RetryAfterSeconds *float64
+	// JobID is the in-flight scrape job the server is still working on, when sent.
+	JobID string
+	// Status is the job status reported alongside the processing signal, when sent.
+	Status string
+	// EstimatedSeconds is the server's remaining-time estimate, when sent.
+	EstimatedSeconds *float64
+	// PagesTotal is the document's page count, when sent.
+	PagesTotal *int
+	// PagesProcessed is how many pages the server had finished, when sent.
+	PagesProcessed *int
+	// ProcessingWindowRisk reports that the document may outlive the processing
+	// window (so a resume may still not finish it), when sent.
+	ProcessingWindowRisk *bool
+	// Raw preserves the full details object for fields not modeled above.
+	Raw map[string]interface{}
 }
 
 // FirecrawlError represents an error returned by the Firecrawl API.
