@@ -24,6 +24,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import requests
 from dotenv import load_dotenv
 from firecrawl import Firecrawl
 
@@ -68,15 +69,13 @@ def normalize(text: str, ignore_whitespace: bool) -> str:
 # Firecrawl
 # --------------------------------------------------------------------------- #
 def is_retryable(exc: Exception) -> bool:
-    """Return False for failures that will not succeed on retry."""
-    if isinstance(exc, ValueError):  # e.g. an invalid URL
-        return False
+    """Return True only for transient failures (transport errors, 408/429/5xx)."""
     status = getattr(exc, "status_code", None)
     if status is None:
         status = getattr(exc, "status", None)
-    if isinstance(status, int) and 400 <= status < 500 and status != 429:
-        return False
-    return True
+    if isinstance(status, int):
+        return status in (408, 429) or 500 <= status < 600
+    return isinstance(exc, (OSError, requests.exceptions.RequestException))
 
 
 def scrape_markdown(
