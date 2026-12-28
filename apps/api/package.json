@@ -152,6 +152,7 @@
     "cacheable-lookup": "^6.1.0",
     "cheerio": "^1.2.0",
     "cors": "^2.8.6",
+    "css-what": "^8.1.0",
     "dotenv": "^16.6.1",
     "escape-html": "^1.0.3",
     "express": "5.3.0",

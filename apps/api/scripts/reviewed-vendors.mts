@@ -45,6 +45,7 @@ export const DEPENDENCIES = {
   "cacheable-lookup": ["not a vendor", "local DNS cache"],
   cheerio: ["not a vendor", "local HTML parsing"],
   cors: ["not a vendor", "Express middleware"],
+  "css-what": ["not a vendor", "local CSS selector parsing"],
   dotenv: ["not a vendor", "loads local .env files"],
   "escape-html": ["not a vendor", "local string escaping"],
   express: ["not a vendor", "HTTP server"],
