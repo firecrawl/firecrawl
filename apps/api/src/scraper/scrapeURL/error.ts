@@ -408,10 +408,11 @@ export class ProxySelectionError extends TransportableError {
     return true;
   }
 
-  constructor() {
+  constructor(message?: string) {
     super(
       "SCRAPE_PROXY_SELECTION_ERROR",
-      "The specified proxy location could not be selected for this scrape request. This happens when the requested geographic location or proxy type is not available or is incompatible with other options in your request. To fix this: (1) Try a different location value (e.g., 'US', 'GB', 'DE'), (2) Remove the location parameter to use the default, or (3) Check that your proxy settings are compatible with other scrape options you've specified.",
+      message ??
+        "The specified proxy location could not be selected for this scrape request. This happens when the requested geographic location or proxy type is not available or is incompatible with other options in your request. To fix this: (1) Try a different location value (e.g., 'US', 'GB', 'DE'), (2) Remove the location parameter to use the default, or (3) Check that your proxy settings are compatible with other scrape options you've specified.",
     );
   }
 
@@ -425,7 +426,7 @@ export class ProxySelectionError extends TransportableError {
     _: ErrorCode,
     data: ReturnType<typeof this.prototype.serialize>,
   ) {
-    const x = new ProxySelectionError();
+    const x = new ProxySelectionError(data.message);
     x.stack = data.stack;
     return x;
   }

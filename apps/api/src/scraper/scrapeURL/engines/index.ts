@@ -21,7 +21,11 @@ import {
 import { hasFormatOfType } from "../../../lib/format-utils";
 import { isRawBase64Only, prefersMarkdownDirect } from "../lib/markdownOptions";
 import type { PdfMetadata } from "./pdf/types";
-import { AgentIndexOnlyError, NoCachedDataError } from "../error";
+import {
+  AgentIndexOnlyError,
+  NoCachedDataError,
+  ProxySelectionError,
+} from "../error";
 import {
   hasCustomRenderingOptions,
   hasCustomRequestContext,
@@ -318,6 +322,24 @@ function isRawBase64CapableEngine(engine: Engine): boolean {
   return registered?.cache !== true;
 }
 
+/**
+ * The country a strict-location request must exit in. Cached results are
+ * skipped since their exit country is unknown. A re-run that only parses a
+ * file already fetched under the request is exempt.
+ */
+function strictLocationCountry(meta: Meta): string | undefined {
+  const location = meta.options.location;
+  if (
+    location?.strict !== true ||
+    meta.pdfPrefetch !== undefined ||
+    meta.documentPrefetch !== undefined ||
+    meta.imagePrefetch !== undefined
+  ) {
+    return undefined;
+  }
+  return location.country;
+}
+
 export async function buildFallbackList(
   meta: Meta,
 ): Promise<Array<FallbackEngineEntry>> {
@@ -337,6 +359,20 @@ export async function buildFallbackList(
 
   if (hasFormatOfType(meta.options.formats, "rawBase64") !== undefined) {
     selected = selected.filter(entry => isRawBase64CapableEngine(entry.engine));
+  }
+
+  const strictCountry = strictLocationCountry(meta);
+  if (strictCountry !== undefined) {
+    selected = selected.filter(
+      entry =>
+        !entry.unsupportedFeatures.has("location") &&
+        service.engines.get(entry.engine)?.cache !== true,
+    );
+    if (selected.length === 0) {
+      throw new ProxySelectionError(
+        `location.strict is set, but no scrape engine available for this request can guarantee an exit in ${strictCountry.toUpperCase()}. Remove location.strict to allow other countries.`,
+      );
+    }
   }
 
   meta.logger.info("Selected engines", {

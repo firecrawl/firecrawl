@@ -2961,6 +2961,8 @@ class Location(BaseModel):
 
     country: Optional[str] = None
     languages: Optional[List[str]] = None
+    # Fail instead of using an exit outside `country` when none in it is available.
+    strict: Optional[bool] = None
 
 
 DeveloperSearchType = Literal["doc", "issue", "pull_request", "readme"]

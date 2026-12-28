@@ -213,6 +213,8 @@ export type ParseFormatOption =
 export interface LocationConfig {
   country?: string;
   languages?: string[];
+  /** Fail instead of using an exit outside `country` when none in it is available. */
+  strict?: boolean;
 }
 
 export interface WaitAction {
