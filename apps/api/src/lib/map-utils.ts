@@ -34,6 +34,8 @@ export interface MapResult {
   job_id: string;
   time_taken: number;
   mapResults: Array<MapDocument>;
+  /** Whether a sitemap with at least one URL was read; unset when sitemaps were not checked. */
+  sitemapFound?: boolean;
   state?: MapState;
 }
 
@@ -550,6 +552,8 @@ export async function getMapResults({
     crawlerOptions: {
       ...crawlerOptions,
       limit: crawlerOptions.sitemapOnly ? 10_000_000 : limit,
+      // Map never follows links, so a discovery depth must not filter sitemap URLs.
+      maxDiscoveryDepth: undefined,
       scrapeOptions: undefined,
     },
     scrapeOptions: scrapeOptions.parse(rawScrapeOptions),
@@ -567,6 +571,8 @@ export async function getMapResults({
   } catch {
     // Robots.txt fetch failed, continue without it
   }
+
+  let sitemapFound: boolean | undefined;
 
   // If sitemapOnly is true, only get links from sitemap
   if (crawlerOptions.sitemap === "only") {
@@ -586,6 +592,10 @@ export async function getMapResults({
       ignoreCache ? 0 : undefined,
     );
 
+    if (!indexOnly) {
+      sitemapFound = sitemap > 0;
+    }
+
     if (sitemap > 0) {
       const normalizedResults: Array<MapDocument> = [];
       for (const x of mapResults) {
@@ -601,8 +611,9 @@ export async function getMapResults({
       mapResults = normalizedResults;
     }
   } else if (crawlerOptions.sitemap === "include" && !indexOnly) {
+    sitemapFound = false;
     try {
-      await crawler.tryGetSitemap(
+      const sitemap = await crawler.tryGetSitemap(
         urls => {
           mapResults.push(
             ...urls.map(x => ({
@@ -617,6 +628,7 @@ export async function getMapResults({
         undefined,
         ignoreCache ? 0 : undefined,
       );
+      sitemapFound = sitemap > 0;
     } catch {
       // Silently handle sitemap errors
     }
@@ -703,6 +715,7 @@ export async function getMapResults({
     mapResults,
     job_id: id,
     time_taken: totalTimeMs,
+    ...(sitemapFound !== undefined && { sitemapFound }),
     state: mapState,
   };
 }

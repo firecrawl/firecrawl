@@ -49,6 +49,7 @@ vi.mock("../../lib/validateUrl", async importOriginal => {
   };
 });
 
+import { crawlToCrawler } from "../../lib/crawl-redis";
 import { jsonRecordSchema } from "../../lib/json-types";
 import type { JsonObject } from "../../lib/json-types";
 import {
@@ -550,6 +551,91 @@ describe("map lifecycle hooks", () => {
     );
     expect(mocks.crawler.getRobotsTxt).toHaveBeenCalledTimes(1);
     expect(mocks.crawler.tryGetSitemap).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports sitemapFound per sitemap mode and never applies maxDiscoveryDepth", async () => {
+    installHooks();
+    mocks.crawler.tryGetSitemap.mockImplementation(
+      async (cb: (urls: Array<string>) => void) => {
+        cb(["https://example.com/docs/page"]);
+        return 1;
+      },
+    );
+
+    const found = await postMap({
+      url: "https://example.com",
+      sitemap: "include",
+      maxDiscoveryDepth: 0,
+    });
+
+    expect(found.status).toBe(200);
+    expect(found.body.sitemapFound).toBe(true);
+    expect(found.body.links).toEqual([
+      { url: "https://example.com/docs/page" },
+    ]);
+    expect(found.body.warning).toEqual(
+      expect.stringContaining(
+        "remove them from the request: maxDiscoveryDepth.",
+      ),
+    );
+    const storedCrawl = vi.mocked(crawlToCrawler).mock.calls[0]?.[1];
+    expect(storedCrawl?.crawlerOptions?.maxDiscoveryDepth).toBeUndefined();
+
+    mocks.crawler.tryGetSitemap.mockResolvedValue(0);
+    const missing = await postMap({
+      url: "https://example.com",
+      sitemap: "only",
+    });
+
+    expect(missing.status).toBe(200);
+    expect(missing.body.sitemapFound).toBe(false);
+    expect(missing.body.links).toEqual([]);
+
+    const emptyInclude = await postMap({
+      url: "https://example.com",
+      sitemap: "include",
+    });
+
+    expect(emptyInclude.status).toBe(200);
+    expect(emptyInclude.body.sitemapFound).toBe(false);
+
+    const skipped = await postMap({
+      url: "https://example.com",
+      sitemap: "skip",
+    });
+
+    expect(skipped.status).toBe(200);
+    expect(skipped.body).not.toHaveProperty("sitemapFound");
+  });
+
+  it("omits sitemapFound for index-only lockdown requests", async () => {
+    installHooks();
+    mocks.crawler.tryGetSitemap.mockResolvedValue(1);
+    const ctx = {
+      ...requestContext({ teamId: "team-map-1", zeroDataRetention: false }),
+      lockdown: true,
+    };
+
+    const include = await getMapResults({
+      url: "https://example.com",
+      teamId: "team-map-1",
+      flags: null,
+      crawlerOptions: { sitemap: "include" },
+      ctx,
+    });
+
+    expect(include).not.toHaveProperty("sitemapFound");
+    expect(mocks.crawler.tryGetSitemap).not.toHaveBeenCalled();
+
+    const only = await getMapResults({
+      url: "https://example.com",
+      teamId: "team-map-1",
+      flags: null,
+      crawlerOptions: { sitemap: "only" },
+      ctx,
+    });
+
+    expect(only).not.toHaveProperty("sitemapFound");
   });
 
   it("refuses same-domain redirects when the resolved URL is blocked", async () => {
