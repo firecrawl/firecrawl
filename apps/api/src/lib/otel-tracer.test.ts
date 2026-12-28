@@ -262,6 +262,37 @@ describe("otel-tracer", () => {
     expect(worker.parentSpanContext?.spanId).toBe(apiSpanId);
   });
 
+  it("redacts worker exceptions when a scrape trace crosses the queue boundary", async () => {
+    let serialized: SerializedTraceContext = {};
+    await withSpan(
+      "api.scrape.request",
+      async () => {
+        serialized = serializeTraceContext();
+      },
+      { redactExceptionDetails: true },
+    );
+
+    await expect(
+      withTraceContextAsync(serialized, () =>
+        withSpan(
+          "worker.scrape.process",
+          async () => {
+            throw new Error("https://example.invalid/private?query=sample");
+          },
+          { redactExceptionDetails: true },
+        ),
+      ),
+    ).rejects.toThrow();
+
+    const worker = (await exportedSpans()).find(
+      span => span.name === "worker.scrape.process",
+    )!;
+    expect(worker.status).toEqual({ code: SpanStatusCode.ERROR });
+    expect(worker.events[0].attributes?.["exception.message"]).toBe(
+      "[redacted]",
+    );
+  });
+
   it("keeps a continued zero-data-retention trace unrecorded", async () => {
     let serialized: SerializedTraceContext = {};
     await withSpan(
