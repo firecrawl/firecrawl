@@ -63,6 +63,40 @@ describe("safeMarkdownToHtml", () => {
     expect(htmlTable.length).toBeGreaterThan(0);
   });
 
+  it("gives the same HTML as marked", async () => {
+    const { parse } = await vi.importActual<MarkedModule>("marked");
+    const markdown = [
+      "# A *title* with `code`",
+      'See [docs](http://a.b/c_d "t"), [ref], [ref][Ref], ![i](x.png) <b>x</b>',
+      String.raw`\*not em\* **bold _nested_** ***both*** a*b*c __x__ snake_case ~~gone~~ ~5`,
+      "\\\u{1F600}*a* \u{1F600}**b** \\\\ `` a ` b `` www.x.com me@x.co &amp; <http://y.z>",
+      "| a \\| b | *c* |\n| --- | :-: |\n| `x` | [y](z) |",
+      "- one *two\n  three*\n  1. four  \n     five\n\n> quote **here**\n> ```js\n> a\n> ```",
+      '[ref]: http://r.s "title"',
+    ].join("\n\n");
+
+    expect(await safeMarkdownToHtml(markdown, noopLogger, "test-same")).toBe(
+      await parse(markdown, { async: true }),
+    );
+  });
+
+  it("converts a megabyte of text with many tags and escapes in one block", async () => {
+    const markdown = String.raw`a <b>c</b> \_d [e](f) `.repeat(50_000);
+    const html = await safeMarkdownToHtml(markdown, noopLogger, "test-block");
+    expect(html.match(/<b>c<\/b> _d <a href="f">e<\/a>/g)).toHaveLength(50_000);
+  });
+
+  it("lets other work run while converting a large table", async () => {
+    const table =
+      "| a | b |\n| --- | --- |\n" + "| *c* | d |\n".repeat(100_000);
+    let otherWorkRan = false;
+    setImmediate(() => {
+      otherWorkRan = true;
+    });
+    await safeMarkdownToHtml(table, noopLogger, "test-turns");
+    expect(otherWorkRan).toBe(true);
+  });
+
   it("falls back to escaped <pre> and logs a warning when marked.parse throws", async () => {
     markedOverride.parse = () => {
       throw new RangeError("Maximum call stack size exceeded");
