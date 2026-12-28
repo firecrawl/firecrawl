@@ -616,3 +616,48 @@ This project is primarily licensed under the GNU Affero General Public License v
     ↑ Back to Top ↑
   </a>
 </p>
+
+## Batch Scrape CSV to JSONL Example
+
+This example demonstrates how to batch-scrape URLs from a CSV file using the Firecrawl Python SDK. It reads URLs from a CSV, scrapes each URL to Markdown, deduplicates results by normalized URL and content hash, and writes the results to a JSONL file.
+
+### Setup
+
+1. Install the Firecrawl Python SDK:
+   ```bash
+   pip install firecrawl
+   ```
+
+2. Set your Firecrawl API key as an environment variable:
+   ```bash
+   export FIRECRAWL_API_KEY=your_api_key_here
+   ```
+
+3. Prepare a CSV file with URLs. For example, `urls.csv`:
+   ```csv
+   url
+   https://example.com
+   https://example.org
+   ```
+
+4. Run the example script:
+   ```bash
+   python examples/batch_scrape_csv_to_jsonl.py
+   ```
+
+### Example Output
+
+The output will be a JSONL file (`output.jsonl`) with each line containing a JSON object with the following fields:
+
+- `url`: The original URL.
+- `final_url`: The final URL after any redirects.
+- `title`: The title of the page.
+- `markdown`: The scraped content in Markdown format.
+- `scraped_at`: The timestamp when the URL was scraped.
+- `status`: The status of the scrape operation (`success` or `failure` with an error message).
+
+### Notes
+
+- This example handles per-URL error handling, so one failure does not kill the batch.
+- It deduplicates results by normalized URL and content hash to avoid exporting repeated or redirected pages.
+- Ensure you respect site terms and robots.txt when scraping.
