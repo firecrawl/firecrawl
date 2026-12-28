@@ -8,7 +8,7 @@
     "build": "tsc",
     "dev": "tsx api.ts",
     "test": "node --import tsx --test --test-force-exit helpers/*.spec.ts",
-    "test:media": "node --experimental-test-module-mocks --import tsx --test media.test.cjs"
+    "test:media": "node --import tsx --test media.test.cjs"
   },
   "keywords": [],
   "author": "Jeff Pereira",

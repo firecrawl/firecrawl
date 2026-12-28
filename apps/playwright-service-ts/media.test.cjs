@@ -1,9 +1,12 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { once } = require('node:events');
-const { after, test, mock } = require('node:test');
+const { after, test } = require('node:test');
 const { chromium } = require('playwright');
 const proxyChain = require('proxy-chain');
+
+// Service logs on stdout can corrupt Node 22's test runner messages.
+console.log = () => {};
 
 const handlers = new Map();
 const browsers = [];
@@ -22,39 +25,39 @@ const express = () => ({
 });
 express.json = () => () => {};
 
-mock.module('express', { defaultExport: express });
-mock.module('dotenv', { defaultExport: { config() {} } });
-mock.module('playwright', {
-  namedExports: {
-    chromium: {
-      async launch(options) {
-        const browser = await chromium.launch({
-          ...options,
-          executablePath:
-            process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
-        });
-        browsers.push(browser);
-        return browser;
-      },
+// Seed the require cache so api.ts loads these instead of the real packages.
+const stub = (name, exports) => {
+  const id = require.resolve(name);
+  require.cache[id] = { id, filename: id, loaded: true, exports };
+};
+stub('express', express);
+stub('dotenv', { config() {} });
+stub('playwright', {
+  chromium: {
+    async launch(options) {
+      const browser = await chromium.launch({
+        ...options,
+        executablePath:
+          process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
+      });
+      browsers.push(browser);
+      return browser;
     },
   },
 });
-mock.module('proxy-chain', {
-  namedExports: {
-    ...proxyChain,
-    Server: class extends proxyChain.Server {
-      constructor(options) {
-        super(options);
-        proxies.push(this);
-      }
-    },
+stub('proxy-chain', {
+  ...proxyChain,
+  Server: class extends proxyChain.Server {
+    constructor(options) {
+      super(options);
+      proxies.push(this);
+    }
   },
 });
 
 after(async () => {
   await Promise.all(browsers.map((browser) => browser.close()));
   await Promise.all(proxies.map((proxy) => proxy.close(true)));
-  mock.restoreAll();
 });
 
 for (const blockMedia of [true, false]) {
