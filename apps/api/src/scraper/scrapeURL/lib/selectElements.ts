@@ -6,8 +6,9 @@ import type { AnyNode } from "domhandler";
 const FOLLOWS_MATCH = "follows-match";
 
 // These depend on the order elements were found in, or on where the query
-// started, so splitting a selector around them could change its result.
-const CONTEXT_PSEUDOS = new Set([
+// started, so splitting a selector around them could change its result. A
+// caller's own use of the internal name has to stay an unknown pseudo-class.
+const UNSPLITTABLE_PSEUDOS = new Set([
   "first",
   "last",
   "eq",
@@ -17,15 +18,16 @@ const CONTEXT_PSEUDOS = new Set([
   "even",
   "odd",
   "scope",
+  FOLLOWS_MATCH,
 ]);
 
-function dependsOnContext(groups: Array<Array<Selector>>): boolean {
+function isUnsplittable(groups: Array<Array<Selector>>): boolean {
   return groups.some(tokens =>
     tokens.some(
       token =>
         token.type === SelectorType.Pseudo &&
-        (CONTEXT_PSEUDOS.has(token.name) ||
-          (Array.isArray(token.data) && dependsOnContext(token.data))),
+        (UNSPLITTABLE_PSEUDOS.has(token.name) ||
+          (Array.isArray(token.data) && isUnsplittable(token.data))),
     ),
   );
 }
@@ -50,7 +52,7 @@ export function selectElements(
   } catch {
     return soup(selector);
   }
-  if (dependsOnContext(groups)) {
+  if (isUnsplittable(groups)) {
     return soup(selector);
   }
 

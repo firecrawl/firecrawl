@@ -44,6 +44,7 @@ describe("selectElements", () => {
     const soup = load(HTML);
     expect(() => selectElements(soup, "h2:unknown ~ p")).toThrow();
     expect(() => selectElements(soup, "h2 ~ p[")).toThrow();
+    expect(() => selectElements(soup, "h2 ~ p:follows-match(0)")).toThrow();
   });
 
   it("handles sibling selectors on very long lists in linear time", () => {
