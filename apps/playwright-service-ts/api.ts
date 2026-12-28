@@ -39,10 +39,10 @@ const CLOSE_TIMEOUT_MS = Math.max(
 
 // Having zero available permits is normal: callers routinely have more scrapes
 // in flight than MAX_CONCURRENT_PAGES, and requests queue. What is not normal
-// is zero permits with no permit changing hands for longer than any single
-// scrape could legitimately take. /scrape defaults to a 15s timeout and callers
-// pass larger values plus wait_after_load, so the default here is deliberately
-// generous -- saturation alone must never be reported as unhealthy.
+// is every permit being held by a scrape that has outlived the time its caller
+// allowed for it. This is the grace period added to that allowance, covering
+// context setup, content extraction and cleanup -- saturation alone, however
+// long the requested timeouts are, must never be reported as unhealthy.
 const HEALTH_STALL_THRESHOLD_MS = Math.max(
   1000,
   Number.parseInt(process.env.HEALTH_STALL_THRESHOLD_MS ?? '180000', 10) ||
@@ -167,6 +167,29 @@ class Semaphore {
 }
 const pageSemaphore = new Semaphore(MAX_CONCURRENT_PAGES);
 
+// Time by which each scrape holding a permit should have finished.
+const scrapeDeadlines = new Map<symbol, number>();
+
+const getScrapeDeadline = (
+  timeout: number,
+  waitAfterLoad: number,
+  checkSelector: string | undefined,
+): number => {
+  // Playwright treats a timeout of 0 as "wait forever", so such a scrape is
+  // never overdue.
+  if (!(timeout > 0)) return Infinity;
+  // Navigation and the selector wait each get the full timeout.
+  const allowance =
+    timeout * (checkSelector ? 2 : 1) + Math.max(0, waitAfterLoad || 0);
+  return Date.now() + allowance + HEALTH_STALL_THRESHOLD_MS;
+};
+
+const isStalled = (): boolean => {
+  if (pageSemaphore.getAvailablePermits() > 0) return false;
+  const now = Date.now();
+  return [...scrapeDeadlines.values()].every((deadline) => now > deadline);
+};
+
 const AD_SERVING_DOMAINS = [
   'doubleclick.net',
   'adservice.google.com',
@@ -283,12 +306,13 @@ const shutdownBrowser = async () => {
 
 // Close a page or context without ever propagating a failure or blocking
 // indefinitely. Both are cleanup-only operations, and a rejection or a hang
-// here must not stop the caller from releasing its semaphore permit.
+// here must not stop the caller from releasing its semaphore permit. Resolves
+// to whether the close succeeded.
 const closeQuietly = async (
   what: string,
   closable: { close: () => Promise<void> } | null,
-): Promise<void> => {
-  if (!closable) return;
+): Promise<boolean> => {
+  if (!closable) return true;
 
   let timer: NodeJS.Timeout | undefined;
   const timedOut = new Promise<void>((_, reject) => {
@@ -299,11 +323,26 @@ const closeQuietly = async (
 
   try {
     await Promise.race([closable.close(), timedOut]);
+    return true;
   } catch (error) {
-    console.warn(`Failed to close ${what}:`, error);
+    console.warn('Failed to close Playwright resource', { what, error });
+    return false;
   } finally {
     clearTimeout(timer);
   }
+};
+
+// Closed concurrently so a wedged renderer holds its permit for at most one
+// CLOSE_TIMEOUT_MS.
+const closePageAndContext = async (
+  page: Page | null,
+  context: BrowserContext | null,
+): Promise<boolean> => {
+  const closed = await Promise.all([
+    closeQuietly('page', page),
+    closeQuietly('browser context', context),
+  ]);
+  return closed.every(Boolean);
 };
 
 const isValidUrl = (urlString: string): boolean => {
@@ -398,29 +437,36 @@ app.get('/health', async (req: Request, res: Response) => {
   const availablePermits = pageSemaphore.getAvailablePermits();
   const msSinceLastPermitChange =
     Date.now() - pageSemaphore.getLastPermitChangeAt();
-  // Saturation is healthy; saturation with no progress is not.
-  const stalled =
-    availablePermits <= 0 &&
-    msSinceLastPermitChange > HEALTH_STALL_THRESHOLD_MS;
+  const capacity = {
+    maxConcurrentPages: MAX_CONCURRENT_PAGES,
+    activePages: MAX_CONCURRENT_PAGES - availablePermits,
+    availablePermits,
+    queuedRequests: pageSemaphore.getQueueLength(),
+    msSinceLastPermitChange,
+  };
 
+  // Answer before probing: a wedged renderer could hang the probe as well.
+  if (isStalled()) {
+    return res.status(503).json({ status: 'stalled', ...capacity });
+  }
+
+  let testContext: BrowserContext | null = null;
+  let testPage: Page | null = null;
+  let closed = false;
   try {
     if (!browser) {
       await initializeBrowser();
     }
 
-    const { context: testContext } = await createContext();
-    const testPage = await testContext.newPage();
-    await testPage.close();
-    await testContext.close();
+    try {
+      ({ context: testContext } = await createContext());
+      testPage = await testContext.newPage();
+    } finally {
+      closed = await closePageAndContext(testPage, testContext);
+    }
+    if (!closed) throw new Error('Browser failed to close the health probe');
 
-    res.status(stalled ? 503 : 200).json({
-      status: stalled ? 'stalled' : 'healthy',
-      maxConcurrentPages: MAX_CONCURRENT_PAGES,
-      activePages: MAX_CONCURRENT_PAGES - availablePermits,
-      availablePermits,
-      queuedRequests: pageSemaphore.getQueueLength(),
-      msSinceLastPermitChange,
-    });
+    res.status(200).json({ status: 'healthy', ...capacity });
   } catch (error) {
     console.error('Health check failed:', error);
     res.status(503).json({
@@ -481,6 +527,11 @@ app.post('/scrape', async (req: Request, res: Response) => {
   }
 
   await pageSemaphore.acquire();
+  const scrapeId = Symbol('scrape');
+  scrapeDeadlines.set(
+    scrapeId,
+    getScrapeDeadline(timeout, wait_after_load, check_selector),
+  );
 
   let requestContext: BrowserContext | null = null;
   let securityState: ContextSecurityState | null = null;
@@ -615,8 +666,8 @@ app.post('/scrape', async (req: Request, res: Response) => {
       .status(500)
       .json({ error: 'An error occurred while fetching the page.' });
   } finally {
-    await closeQuietly('page', page);
-    await closeQuietly('browser context', requestContext);
+    await closePageAndContext(page, requestContext);
+    scrapeDeadlines.delete(scrapeId);
     pageSemaphore.release();
   }
 });
