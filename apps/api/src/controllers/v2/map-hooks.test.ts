@@ -591,6 +591,14 @@ describe("map lifecycle hooks", () => {
     expect(missing.body.sitemapFound).toBe(false);
     expect(missing.body.links).toEqual([]);
 
+    const emptyInclude = await postMap({
+      url: "https://example.com",
+      sitemap: "include",
+    });
+
+    expect(emptyInclude.status).toBe(200);
+    expect(emptyInclude.body.sitemapFound).toBe(false);
+
     const skipped = await postMap({
       url: "https://example.com",
       sitemap: "skip",
@@ -598,6 +606,36 @@ describe("map lifecycle hooks", () => {
 
     expect(skipped.status).toBe(200);
     expect(skipped.body).not.toHaveProperty("sitemapFound");
+  });
+
+  it("omits sitemapFound for index-only lockdown requests", async () => {
+    installHooks();
+    mocks.crawler.tryGetSitemap.mockResolvedValue(1);
+    const ctx = {
+      ...requestContext({ teamId: "team-map-1", zeroDataRetention: false }),
+      lockdown: true,
+    };
+
+    const include = await getMapResults({
+      url: "https://example.com",
+      teamId: "team-map-1",
+      flags: null,
+      crawlerOptions: { sitemap: "include" },
+      ctx,
+    });
+
+    expect(include).not.toHaveProperty("sitemapFound");
+    expect(mocks.crawler.tryGetSitemap).not.toHaveBeenCalled();
+
+    const only = await getMapResults({
+      url: "https://example.com",
+      teamId: "team-map-1",
+      flags: null,
+      crawlerOptions: { sitemap: "only" },
+      ctx,
+    });
+
+    expect(only).not.toHaveProperty("sitemapFound");
   });
 
   it("refuses same-domain redirects when the resolved URL is blocked", async () => {
