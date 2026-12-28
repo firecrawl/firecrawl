@@ -36,6 +36,9 @@ function maskMatches(
 /** How long to parse a large document before letting other requests run. */
 const MAX_PAUSE_MS = 50;
 
+/** Shorter blocks go through marked's own code, which is faster for them. */
+const LARGE_BLOCK_CHARS = 10_000;
+
 const maskBrackets = (match: string) => `[${"a".repeat(match.length - 2)}]`;
 
 /**
@@ -50,7 +53,7 @@ class LargeDocumentLexer extends Lexer {
     super(getDefaults());
   }
 
-  /** Like `lex`, but lets the event loop run while lexing the text of blocks. */
+  /** Like `lex`, but lets the event loop run between the tokens in a block. */
   async lexInTurns(markdown: string): Promise<TokensList> {
     const blocks: NonNullable<typeof this.deferred> = [];
     this.deferred = blocks;
@@ -59,10 +62,12 @@ class LargeDocumentLexer extends Lexer {
 
     let turnStartedAt = performance.now();
     for (const block of blocks) {
-      this.inlineTokens(block.src, block.tokens);
-      if (performance.now() - turnStartedAt > MAX_PAUSE_MS) {
-        await nextEventLoopTurn();
-        turnStartedAt = performance.now();
+      const steps = this.inlineSteps(block.src, block.tokens);
+      while (!steps.next().done) {
+        if (performance.now() - turnStartedAt > MAX_PAUSE_MS) {
+          await nextEventLoopTurn();
+          turnStartedAt = performance.now();
+        }
       }
     }
     return tokens;
@@ -72,6 +77,20 @@ class LargeDocumentLexer extends Lexer {
     if (this.deferred) {
       this.deferred.push({ src, tokens });
       return tokens;
+    }
+    const steps = this.inlineSteps(src, tokens);
+    while (!steps.next().done) {
+      continue;
+    }
+    return tokens;
+  }
+
+  /** Adds the inline tokens of `src` to `tokens`, in short steps. */
+  private *inlineSteps(src: string, tokens: Array<Token>): Generator<void> {
+    if (src.length < LARGE_BLOCK_CHARS) {
+      super.inlineTokens(src, tokens);
+      yield;
+      return;
     }
 
     const tokenizer = (this.options.tokenizer ??= new Tokenizer());
@@ -90,6 +109,12 @@ class LargeDocumentLexer extends Lexer {
     maskedSrc = maskMatches(maskedSrc, blockSkip, maskBrackets);
     maskedSrc = maskMatches(maskedSrc, anyPunctuation, () => "++");
 
+    // marked searches the rest of the block for each "~" that is never closed.
+    let lastClosingTilde = -1;
+    for (const match of src.matchAll(/(?<=\\.|[^\s~])~/g)) {
+      lastClosingTilde = match.index;
+    }
+
     let rest = src;
     let prevChar = "";
     while (rest) {
@@ -101,7 +126,9 @@ class LargeDocumentLexer extends Lexer {
         tokenizer.emStrong(rest, maskedSrc, prevChar) ??
         tokenizer.codespan(rest) ??
         tokenizer.br(rest) ??
-        tokenizer.del(rest) ??
+        (src.length - rest.length < lastClosingTilde
+          ? tokenizer.del(rest)
+          : undefined) ??
         tokenizer.autolink(rest) ??
         (this.state.inLink ? undefined : tokenizer.url(rest));
       if (token) {
@@ -124,8 +151,8 @@ class LargeDocumentLexer extends Lexer {
       } else {
         tokens.push(token);
       }
+      yield;
     }
-    return tokens;
   }
 }
 
