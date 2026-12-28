@@ -14,15 +14,26 @@ export function isMarkdownContentType(contentType?: string): boolean {
   return MARKDOWN_CONTENT_TYPES.has(mediaType);
 }
 
-const IMAGE = /!\[([^\]]*)\]\([^)]*\)/g;
+// A link destination may contain balanced parentheses (up to two levels of
+// nesting, as in CommonMark), e.g. https://en.wikipedia.org/wiki/Mercury_(planet).
+// Stopping at the first ")" truncates such URLs to ".../Mercury_(planet".
+const BALANCED_DESTINATION =
+  String.raw`(?:[^()\s]+|\((?:[^()\s]+|\([^()\s]*\))*\))+`;
+const IMAGE = new RegExp(
+  String.raw`!\[([^\]]*)\]\(\s*(?:<[^>\n]*>|${BALANCED_DESTINATION})?(?:\s+["'][^"'\n]*["'])?\s*\)`,
+  "g",
+);
 const INLINE_CODE = /(`+)(?:(?!\1)[^\n])*\1/g;
-const INLINE_LINK =
-  /\[([^\]\n]*)\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+["'][^"'\n]*["'])?\s*\)/g;
+const INLINE_LINK = new RegExp(
+  String.raw`\[([^\]\n]*)\]\(\s*(<[^>\n]*>|${BALANCED_DESTINATION})(?:\s+["'][^"'\n]*["'])?\s*\)`,
+  "g",
+);
 const REFERENCE_DEFINITION =
   /^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(<[^>\n]+>|\S+)/gm;
 const REFERENCE_LINK = /\[([^\]\n]+)\]\[([^\]\n]*)\]/g;
 const AUTOLINK = /<((?:https?:\/\/|mailto:)[^>\s]+)>/g;
-const BARE_URL = /(?:^|[\s(<])(https?:\/\/[^\s<>"'`)\]]+)/g;
+const BARE_URL =
+  /(?:^|[\s(<])(https?:\/\/(?:[^\s<>"'`()\[\]]+|\((?:[^\s<>"'`()\[\]]+|\([^\s<>"'`()\[\]]*\))*\))+)/g;
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 
 interface TextRange {
