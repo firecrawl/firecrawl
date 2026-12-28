@@ -39,7 +39,6 @@ class Product(BaseModel):
     price: Optional[str] = None
     currency: Optional[str] = None
     availability: Optional[str] = None
-    url: Optional[str] = None
 
 
 def as_dict(value: object) -> dict:
@@ -105,13 +104,14 @@ def extract_product(
 
 
 def to_row(data: dict, url: str) -> dict:
-    """Keep only the CSV columns, filling missing or null values with ''."""
+    """Keep the CSV columns; missing values become '', url is the requested page."""
     row = {}
     for field in FIELDS:
+        if field == "url":
+            continue
         value = data.get(field)
         row[field] = "" if value is None else str(value).strip()
-    if not row["url"]:
-        row["url"] = url
+    row["url"] = url
     return row
 
 

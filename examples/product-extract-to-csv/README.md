@@ -6,7 +6,7 @@ A self-contained example that extracts structured product data from one or more 
 
 - Scrapes product pages with a small JSON schema (`name`, `price`, `currency`, `availability`, `url`)
 - Writes a clean CSV with the same columns for every page
-- Fills missing or `null` fields with empty strings; if the extracted `url` is empty, the requested page URL is used
+- Fills missing or `null` fields with empty strings; the `url` column is always the requested page URL
 - Retries transient failures with exponential backoff, including HTTP 429 responses
 - Keeps going when one URL fails and exits non-zero so a scheduler can notice
 - Appends to an existing CSV when `--append` is passed
@@ -82,7 +82,7 @@ Console:
 ## How it works
 
 1. `extract_product()` calls `Firecrawl.scrape(url, formats=[{"type": "json", "schema": Product}])` and retries transient failures with exponential backoff.
-2. `to_row()` keeps only the CSV columns, turns missing values into empty strings, and falls back to the requested URL when the extracted `url` is empty.
+2. `to_row()` keeps only the CSV columns, turns missing values into empty strings, and always sets `url` to the requested page URL.
 3. `write_rows()` writes the header when creating a new file; it appends rows only when `--append` is supplied for an existing file.
 4. A failed page is logged and skipped; the script exits non-zero if any page failed so schedulers can notice.
 
