@@ -323,21 +323,41 @@ function isRawBase64CapableEngine(engine: Engine): boolean {
 }
 
 /**
- * The country a strict-location request must exit in. Cached results are
- * skipped since their exit country is unknown. A re-run that only parses a
- * file already fetched under the request is exempt.
+ * The country a strict-location request must exit in. A re-run that only
+ * parses a file already fetched under the request is exempt.
  */
 function strictLocationCountry(meta: Meta): string | undefined {
   const location = meta.options.location;
   if (
     location?.strict !== true ||
-    meta.pdfPrefetch !== undefined ||
-    meta.documentPrefetch !== undefined ||
-    meta.imagePrefetch !== undefined
+    (meta.pdfPrefetch !== undefined && meta.pdfPrefetch !== null) ||
+    (meta.documentPrefetch !== undefined && meta.documentPrefetch !== null) ||
+    (meta.imagePrefetch !== undefined && meta.imagePrefetch !== null)
   ) {
     return undefined;
   }
   return location.country;
+}
+
+/**
+ * Under location.strict, keeps only engines that pick an in-country exit.
+ * Cached results are dropped since their exit country is unknown.
+ */
+export function filterStrictLocationEngines(
+  meta: Meta,
+  entries: Array<FallbackEngineEntry>,
+): Array<FallbackEngineEntry> {
+  if (strictLocationCountry(meta) === undefined) {
+    return entries;
+  }
+  return entries.filter(entry => {
+    const registered = service.engines.get(entry.engine);
+    return (
+      registered !== undefined &&
+      hasFeature(registered.features, "location") &&
+      registered.cache !== true
+    );
+  });
 }
 
 export async function buildFallbackList(
@@ -363,11 +383,7 @@ export async function buildFallbackList(
 
   const strictCountry = strictLocationCountry(meta);
   if (strictCountry !== undefined) {
-    selected = selected.filter(
-      entry =>
-        !entry.unsupportedFeatures.has("location") &&
-        service.engines.get(entry.engine)?.cache !== true,
-    );
+    selected = filterStrictLocationEngines(meta, selected);
     if (selected.length === 0) {
       throw new ProxySelectionError(
         `location.strict is set, but no scrape engine available for this request can guarantee an exit in ${strictCountry.toUpperCase()}. Remove location.strict to allow other countries.`,

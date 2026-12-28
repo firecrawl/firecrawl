@@ -106,6 +106,7 @@ from .v2.types import (
 
     # Location and format types
     Location,
+    ScrapeLocation,
     
     # Error types
     ErrorDetails,
@@ -224,6 +225,7 @@ __all__ = [
     
     # Location and format types
     'Location',
+    'ScrapeLocation',
     
     # Error types
     'ErrorDetails',

@@ -18,6 +18,7 @@ import { logger as _logger } from "../../lib/logger";
 import type { Engine, EngineScrapeResult, FeatureFlag } from "./engines";
 import {
   buildFallbackList,
+  filterStrictLocationEngines,
   getEngineMaxReasonableTime,
   resolveCandidateEngines,
   scrapeURLWithEngine,
@@ -1244,14 +1245,12 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
                 const eligibleCandidates = resolvedPlan.candidates.filter(
                   engine => !attempted.has(engine),
                 );
-                const resolved = resolveCandidateEngines(
+                const resolved = filterStrictLocationEngines(
                   meta,
-                  eligibleCandidates,
-                  existing,
-                  {
+                  resolveCandidateEngines(meta, eligibleCandidates, existing, {
                     suppressUnsupportedWarnings:
                       resolvedPlan.suppressUnsupportedWarnings,
-                  },
+                  }),
                 );
                 remainingEngines.splice(
                   0,

@@ -1390,7 +1390,7 @@ class ScrapeOptions(BaseModel):
             ]
         ]
     ] = None
-    location: Optional["Location"] = None
+    location: Optional["ScrapeLocation"] = None
     skip_tls_verification: Optional[bool] = None
     remove_base64_images: Optional[bool] = None
     fast_mode: Optional[bool] = None
@@ -2961,6 +2961,11 @@ class Location(BaseModel):
 
     country: Optional[str] = None
     languages: Optional[List[str]] = None
+
+
+class ScrapeLocation(Location):
+    """Location configuration for scrape, crawl and batch scrape requests."""
+
     # Fail instead of using an exit outside `country` when none in it is available.
     strict: Optional[bool] = None
 
