@@ -131,6 +131,12 @@ type ScrapeOptions struct {
 	// the scrape with SCRAPE_PROMPT_INJECTION_DETECTED. Adds 4 credits when the
 	// check scans the whole page.
 	CheckPromptInjection *bool `json:"checkPromptInjection,omitempty"`
+	// AutoResume is SDK-only behavior and is never sent to the API. When true
+	// (the default) a scrape whose document outlives the request window
+	// (HTTP 408, code SCRAPE_TIMEOUT, details.state "processing_continues") waits
+	// the server-provided delay and re-issues the same request, up to 5 resumes
+	// or 20 minutes of total wait. Set false to surface the timeout error at once.
+	AutoResume *bool `json:"-"`
 }
 
 // MarshalJSON preserves string formats while allowing object formats such as QuestionFormat.

@@ -14,6 +14,17 @@ type RequiresAction struct {
 	URL string `json:"url,omitempty"`
 }
 
+// ErrorDetails is the structured `details` object from an API error response.
+// For a scrape whose document is still processing server-side it carries
+// State "processing_continues" and the server-provided RetryAfterSeconds.
+type ErrorDetails struct {
+	// State is the server-side processing state, such as "processing_continues".
+	State string
+	// RetryAfterSeconds is the server-provided wait before re-issuing, when the
+	// payload carried a finite number; nil means use the Retry-After header.
+	RetryAfterSeconds *float64
+}
+
 // FirecrawlError represents an error returned by the Firecrawl API.
 type FirecrawlError struct {
 	// StatusCode is the HTTP status code (0 if not an HTTP error).
@@ -24,6 +35,10 @@ type FirecrawlError struct {
 	Message string
 	// RequiresAction is set when the API needs an out-of-band step first, such as accepting provider terms.
 	RequiresAction *RequiresAction
+	// Details is the API error's structured `details` object, when present.
+	Details *ErrorDetails
+	// RetryAfter is the raw Retry-After response header, when the API sent one.
+	RetryAfter string
 
 	cause error
 }
