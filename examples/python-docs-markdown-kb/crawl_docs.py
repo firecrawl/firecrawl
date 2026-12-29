@@ -3,11 +3,11 @@
 
 Unlike a map-then-scrape loop, this example uses Firecrawl's native
 asynchronous crawl job (``start_crawl`` / ``get_crawl_status``). The job ID
-is persisted to ``<output-dir>/.crawl-state.json`` as soon as the job is
-created, so killing this process (Ctrl+C, a crash, a closed laptop) never
-loses work and never re-spends credits: re-running the same command
-re-attaches to the same server-side job and only writes pages whose content
-actually changed.
+is persisted to ``<output-dir>/.crawl-state.json`` immediately after the job
+is created, so killing this process (Ctrl+C, a crash, a closed laptop)
+during polling never loses work and never re-spends credits: re-running the
+same command re-attaches to the same server-side job and only writes pages
+whose content actually changed.
 
 Output layout::
 
@@ -65,11 +65,15 @@ def canonicalize_url(url: str) -> str:
     Lower-cases scheme/host, drops the fragment and default ports, sorts
     query parameters, and removes a trailing slash (except for the root).
     """
-    parts = urlsplit(url.strip())
-    if parts.scheme not in {"http", "https"} or not parts.netloc:
+    try:
+        parts = urlsplit(url.strip())
+        hostname = parts.hostname
+        port = parts.port  # raises ValueError for an out-of-range port
+    except ValueError as exc:
+        raise CrawlDocsError(f"Not a valid URL: {url!r} ({exc})") from exc
+    if parts.scheme not in {"http", "https"} or not hostname:
         raise CrawlDocsError(f"Not an http(s) URL: {url!r}")
-    host = (parts.hostname or "").lower()
-    port = parts.port
+    host = f"[{hostname.lower()}]" if ":" in hostname else hostname.lower()  # IPv6
     if port and not ((parts.scheme == "https" and port == 443) or (parts.scheme == "http" and port == 80)):
         host = f"{host}:{port}"
     path = parts.path or "/"
@@ -226,7 +230,7 @@ class PageRecord:
     url: str
     title: str
     path: str  # POSIX-style, relative to the output dir
-    sha256: str
+    sha256: str  # hash of title + markdown (excludes the crawled_at stamp)
     bytes: int
 
 
@@ -243,12 +247,17 @@ class KnowledgeBase:
             # Reserved for the generated table of contents; the site root
             # (and any literal /index page) lives next to it instead.
             rel = Path("index-page.md")
-        owner = self._claimed_paths.get(rel.as_posix())
-        if owner is not None and owner != url:
-            digest = hashlib.sha1(url.encode("utf-8")).hexdigest()[:8]
-            rel = rel.with_name(f"{rel.stem}-{digest}.md")
-        self._claimed_paths[rel.as_posix()] = url
-        return rel
+        candidate = rel
+        attempt = 1
+        while self._claimed_paths.get(candidate.as_posix()) not in (None, url):
+            if attempt == 1:
+                digest = hashlib.sha1(url.encode("utf-8")).hexdigest()[:8]
+                candidate = rel.with_name(f"{rel.stem}-{digest}.md")
+            else:
+                candidate = rel.with_name(f"{rel.stem}-{digest}-{attempt}.md")
+            attempt += 1
+        self._claimed_paths[candidate.as_posix()] = url
+        return candidate
 
     def add_document(self, doc: Any, crawled_at: str) -> bool:
         """Store one crawled document. Returns True if a file was written."""
@@ -273,11 +282,13 @@ class KnowledgeBase:
         if not title:
             heading = re.search(r"^#\s+(.+)$", markdown, flags=re.MULTILINE)
             title = heading.group(1).strip() if heading else url
-        content = render_page(url, title, markdown, crawled_at)
-        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        # Hash the content, not the rendered file: crawled_at changes on
+        # every poll and must not make an unchanged page look new.
+        digest = hashlib.sha256(f"{title}\n{markdown.strip()}".encode("utf-8")).hexdigest()
         existing = self.pages.get(url)
         if existing is not None and existing.sha256 == digest:
             return False  # already on disk from an earlier poll / run
+        content = render_page(url, title, markdown, crawled_at)
         rel = Path(existing.path) if existing else self._claim_path(url)
         target = (self.output_dir / rel).resolve()
         if self.output_dir.resolve() not in target.parents:
@@ -403,7 +414,9 @@ def run_crawl(
         if not job_id:
             raise CrawlDocsError(f"Firecrawl did not return a crawl job ID: {response!r}")
         job_id = str(job_id)
-        # Persist BEFORE polling: from here on, any interruption is resumable.
+        # Persist immediately, before polling: from here on, any
+        # interruption is resumable. (A kill in the tiny window between
+        # the API creating the job and this write would orphan that job.)
         _save_state(
             output_dir,
             {
@@ -417,7 +430,9 @@ def run_crawl(
         print(f"Started crawl job {job_id} for {args.url} (limit {args.limit}).")
 
     kb = KnowledgeBase(output_dir)
-    _seed_from_manifest(kb)
+    if not args.force_new:
+        # A fresh crawl must not inherit pages from the previous one.
+        _seed_from_manifest(kb)
     deadline = now() + args.timeout
     status = "scraping"
     while True:
@@ -437,6 +452,16 @@ def run_crawl(
                 ) from exc
             raise
         status = str(_get(job, "status") or "unknown")
+        if status == "completed" and _get(job, "next", "next_url"):
+            # The SDK auto-paginates, but a failed follow-up page can leave
+            # a partial result that still looks completed. Never present
+            # that as a finished knowledge base; the state file lets the
+            # user resume and fetch the rest.
+            raise CrawlDocsError(
+                f"Crawl job {job_id} completed but its results could not be "
+                "fully downloaded (pagination incomplete). Re-run the same "
+                "command to resume and fetch the remaining pages."
+            )
         crawled_at = datetime.now(timezone.utc).isoformat()
         written = sum(1 for doc in (_get(job, "data") or []) if kb.add_document(doc, crawled_at))
         completed, total = _get(job, "completed"), _get(job, "total")
@@ -505,7 +530,7 @@ def parse_args(argv: Optional[Iterable[str]] = None) -> argparse.Namespace:
 
 def build_client() -> Any:
     load_dotenv()
-    api_key = os.environ.get("FIRECRAWL_API_KEY")
+    api_key = (os.environ.get("FIRECRAWL_API_KEY") or "").strip()
     if not api_key:
         raise CrawlDocsError(
             "FIRECRAWL_API_KEY is not set. Get a key at https://firecrawl.dev, "
