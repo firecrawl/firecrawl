@@ -131,6 +131,29 @@ class ParseLlmsTxtTests(unittest.TestCase):
         self.assertEqual(links[0].url, "https://docs.example.com/api")
         self.assertEqual(links[0].title, "API")
 
+    def test_does_not_count_an_image_as_a_page(self):
+        text = "![logo](https://docs.example.com/logo.png)\n"
+        self.assertEqual(checker.parse_llms_txt(text), [])
+
+    def test_reads_single_quoted_and_parenthesised_link_titles(self):
+        links = checker.parse_llms_txt(
+            "- [API](https://docs.example.com/api 'the API')\n"
+            "- [Guides](https://docs.example.com/guides (the guides))\n"
+        )
+        self.assertEqual(
+            [link.url for link in links],
+            ["https://docs.example.com/api", "https://docs.example.com/guides"],
+        )
+
+    def test_strips_sentence_punctuation_after_a_bare_url(self):
+        links = checker.parse_llms_txt(
+            "See https://docs.example.com/api! Is it in https://docs.example.com/guides?\n"
+        )
+        self.assertEqual(
+            [link.key for link in links],
+            ["docs.example.com/api", "docs.example.com/guides"],
+        )
+
     def test_skips_fenced_code_blocks(self):
         text = "```\n- [Example](https://docs.example.com/example)\n```\n- [Real](https://docs.example.com/real)\n"
         links = checker.parse_llms_txt(text)
@@ -341,6 +364,23 @@ class RunCheckTests(unittest.TestCase):
         )
         self.assertEqual(seen, ["https://docs.example.com/llms-full.txt"])
 
+    def test_include_path_narrows_both_sides(self):
+        # /blog is outside the prefix, so it must not be reported as stale.
+        client = FakeClient(["https://docs.example.com/guides/one"])
+        text = (
+            "- [One](https://docs.example.com/guides/one)\n"
+            "- [Blog](https://docs.example.com/blog/two)\n"
+        )
+        report = checker.run_check(
+            "https://docs.example.com",
+            client,
+            include_paths=["/guides"],
+            fetcher=fetcher_for(text),
+        )
+        self.assertEqual(report.not_in_map, [])
+        self.assertEqual(report.missing_from_llms, [])
+        self.assertEqual(report.llms_entries, 1)
+
     def test_a_fetch_failure_is_an_error_not_a_report(self):
         client = FakeClient(["https://docs.example.com/start"])
         with self.assertRaises(checker.CheckError):
@@ -384,6 +424,11 @@ class HttpFetchTests(unittest.TestCase):
     def test_other_statuses_are_errors(self):
         error = checker.urllib.error.HTTPError("https://a.test/llms.txt", 500, "Boom", {}, None)
         with mock.patch("urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(checker.CheckError):
+                checker.http_fetch("https://a.test/llms.txt")
+
+    def test_a_socket_timeout_is_an_error_not_a_crash(self):
+        with mock.patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
             with self.assertRaises(checker.CheckError):
                 checker.http_fetch("https://a.test/llms.txt")
 

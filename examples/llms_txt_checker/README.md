@@ -66,7 +66,7 @@ per `--fail-on`, `2` the check could not run.
 ```markdown
 # /llms.txt check for https://docs.example.com
 
-Map returned 214 URL(s); `https://docs.example.com/llms.txt` lists 208 entr(y/ies).
+Map returned 214 URL(s); `https://docs.example.com/llms.txt` lists 209 entr(y/ies).
 
 ## Missing from /llms.txt (6)
 
@@ -110,8 +110,8 @@ the CLI's output formats and exit codes.
 - Map returns what it can reach, so a page behind a login, a paywall or `robots.txt`
   will look missing even when `/llms.txt` lists it correctly. Read the
   "listed but not found" section with that in mind.
-- `--include-path` filters the report after the Map call, so it does not reduce
-  the credits that call spends. Lower `--limit` to spend less.
+- `--include-path` filters both sides of the report after the Map call, so it
+  does not reduce the credits that call spends. Lower `--limit` to spend less.
 - `/llms.txt` is a convention, not a standard: some sites publish it at another
   path (use `--llms-url`) and some publish `llms-full.txt` instead.
 - One Map call per run, no crawling: this checks whether the file matches the

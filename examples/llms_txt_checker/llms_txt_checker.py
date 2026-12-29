@@ -31,9 +31,12 @@ EXIT_OK = 0
 EXIT_INCONSISTENT = 1
 EXIT_ERROR = 2
 
-# [Title](https://example.com/page) with an optional "title" after the target.
+# [Title](https://example.com/page) with an optional title after the target, in
+# any of the three delimiters Markdown allows. The leading (?<!!) keeps image
+# syntax (![alt](src)) out: an image is an asset, not a page.
 _MARKDOWN_LINK = re.compile(
-    r"\[(?P<title>[^\]]*)\]\((?P<url>[^)\s]+)(?:\s+\"[^\"]*\")?\)"
+    r"(?<!!)\[(?P<title>[^\]]*)\]\((?P<url>[^)\s]+)"
+    r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\)"
 )
 # A bare URL, not preceded by "(" or "]" so Markdown targets are not counted twice.
 _BARE_URL = re.compile(r"(?<![\](])https?://[^\s)>\]\"']+")
@@ -200,7 +203,8 @@ def parse_llms_txt(text: str) -> List[Link]:
             title = match.group("title").strip() or None
             links.append(Link(url=url, key=key, line=number, title=title))
         for match in _BARE_URL.finditer(masked):
-            url = match.group(0).rstrip(".,;:")
+            # Sentence punctuation right after a URL is not part of it.
+            url = match.group(0).rstrip(".,;:!?'\"")
             key = normalize_url(url)
             if key is None:
                 continue
@@ -286,6 +290,10 @@ def http_fetch(url: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> str:
         raise CheckError("{} answered HTTP {}".format(url, error.code)) from error
     except urllib.error.URLError as error:
         raise CheckError("{} could not be fetched: {}".format(url, error.reason)) from error
+    except OSError as error:
+        # A socket timeout or a dropped connection is an OSError, not a
+        # URLError, and must become a reportable error rather than a traceback.
+        raise CheckError("{} could not be fetched: {}".format(url, error)) from error
 
 
 def _path_matches(url: str, prefix: str) -> bool:
@@ -359,11 +367,20 @@ def run_check(
             llms_links=[],
             llms_found=False,
         )
+    links = parse_llms_txt(text)
+    if include_paths:
+        # The same prefixes have to narrow both sides, or an entry outside the
+        # selection would be reported as stale for no reason.
+        links = [
+            link
+            for link in links
+            if any(_path_matches(link.url, prefix) for prefix in include_paths)
+        ]
     return build_report(
         base_url=base_url,
         llms_url=target,
         map_urls=map_urls,
-        llms_links=parse_llms_txt(text),
+        llms_links=links,
     )
 
 
