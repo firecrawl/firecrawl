@@ -643,6 +643,36 @@ export function getTimeoutProcessingDetails(
   return undefined;
 }
 
+export interface SiteErrorDetails {
+  browserErrorCode: string;
+  retryable: boolean;
+  origin: "provider_proxy" | "target_site";
+}
+
+const siteErrorDetailsSchema = z.object({
+  browserErrorCode: z.string().min(1),
+  retryable: z.boolean(),
+  origin: z.enum(["provider_proxy", "target_site"]),
+});
+
+/** Safe accessor for structured browser cause details on a (possibly
+ * deserialized) SCRAPE_SITE_ERROR error. */
+export function getSiteErrorDetails(
+  e: unknown,
+): SiteErrorDetails | undefined {
+  if (
+    isTransportableError(e) &&
+    e.code === "SCRAPE_SITE_ERROR" &&
+    "siteErrorDetails" in e
+  ) {
+    const parsed = siteErrorDetailsSchema.safeParse(e.siteErrorDetails);
+    if (parsed.success) {
+      return parsed.data;
+    }
+  }
+  return undefined;
+}
+
 export class ScrapeJobTimeoutError extends TransportableError {
   static readonly codes: ReadonlyArray<ErrorCode> = ["SCRAPE_TIMEOUT"];
 

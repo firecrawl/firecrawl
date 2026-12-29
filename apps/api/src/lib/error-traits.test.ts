@@ -37,6 +37,7 @@ import {
   FormatUnavailableError,
   getErrorHttpResponse,
   getErrorScrapeLog,
+  getSiteErrorDetails,
   isFormatUnavailable,
   ScrapeJobTimeoutError,
   shouldPropagateFromExtraction,
@@ -607,5 +608,52 @@ describe("UnsupportedFileError message", () => {
       "The URL returned a file type that Firecrawl cannot process: application/zip.",
     );
     expect(getErrorHttpResponse(error)).toBeUndefined();
+  });
+});
+
+describe("getSiteErrorDetails", () => {
+  it("marks proxy error codes as retryable provider_proxy errors", () => {
+    for (const code of [
+      "ERR_TUNNEL_CONNECTION_FAILED",
+      "ERR_PROXY_CONNECTION_FAILED",
+    ]) {
+      const error = new SiteError(code);
+      expect(getSiteErrorDetails(error)).toEqual({
+        browserErrorCode: code,
+        retryable: true,
+        origin: "provider_proxy",
+      });
+
+      const revived = SiteError.deserialize(
+        "SCRAPE_SITE_ERROR",
+        error.serialize(),
+      );
+      expect(getSiteErrorDetails(revived)).toEqual({
+        browserErrorCode: code,
+        retryable: true,
+        origin: "provider_proxy",
+      });
+    }
+  });
+
+  it("marks non-proxy error codes as target_site errors", () => {
+    const error = new SiteError("ERR_CONNECTION_RESET");
+    expect(getSiteErrorDetails(error)).toEqual({
+      browserErrorCode: "ERR_CONNECTION_RESET",
+      retryable: false,
+      origin: "target_site",
+    });
+  });
+
+  it("returns undefined for other errors and malformed details", () => {
+    expect(getSiteErrorDetails(new Error("plain"))).toBeUndefined();
+    expect(getSiteErrorDetails(new ScrapeJobTimeoutError())).toBeUndefined();
+    expect(
+      getSiteErrorDetails(
+        Object.assign(new TransportableError("SCRAPE_SITE_ERROR", "bad"), {
+          siteErrorDetails: { browserErrorCode: "" },
+        }),
+      ),
+    ).toBeUndefined();
   });
 });

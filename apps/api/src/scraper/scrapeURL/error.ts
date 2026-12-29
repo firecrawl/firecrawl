@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { ErrorCode, ErrorScrapeLog } from "../../lib/error";
+import type {
+  ErrorCode,
+  ErrorScrapeLog,
+  SiteErrorDetails,
+} from "../../lib/error";
 import type { JsonObject } from "../../lib/json-types";
 import { TransportableError } from "../../lib/error";
 import { logsMessages } from "../../service/defaults";
@@ -380,6 +384,16 @@ export class SiteError extends TransportableError {
   /** True when the proxy failed, not the site. */
   get isProxyError(): boolean {
     return isProxyErrorCode(this.errorCode);
+  }
+
+  /** Structured cause metadata exposed on v2 scrape error responses. */
+  get siteErrorDetails(): SiteErrorDetails {
+    const isProxyError = this.isProxyError;
+    return {
+      browserErrorCode: this.errorCode,
+      retryable: isProxyError,
+      origin: isProxyError ? "provider_proxy" : "target_site",
+    };
   }
 
   serialize() {
