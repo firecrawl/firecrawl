@@ -211,6 +211,16 @@ class SafeCellTests(unittest.TestCase):
         self.assertEqual(tracker.safe_cell("+1 555 0100"), "'+1 555 0100")
         self.assertEqual(tracker.safe_cell("@import"), "'@import")
 
+    def test_neutralises_a_formula_behind_a_leading_control_character(self):
+        # A cell that begins with a line feed, carriage return or tab is still
+        # evaluated as a formula by some spreadsheets, so the prefix has to
+        # cover them the same way it covers "=".
+        for prefix in ("\n", "\r", "\t"):
+            with self.subTest(prefix=repr(prefix)):
+                self.assertEqual(
+                    tracker.safe_cell(prefix + "=cmd"), "'" + prefix + "=cmd"
+                )
+
     def test_leaves_ordinary_text_alone(self):
         self.assertEqual(tracker.safe_cell("Aeropress Go"), "Aeropress Go")
         self.assertEqual(tracker.safe_cell("in stock"), "in stock")

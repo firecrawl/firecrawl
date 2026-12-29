@@ -66,7 +66,7 @@ _CURRENCY_SYMBOLS = "$€£₹¥₽₩₺R$"
 # A cell that starts with one of these runs as a formula when the ledger is
 # opened in a spreadsheet, and product names and availability text come from
 # the page.
-_CSV_INJECTION_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_CSV_INJECTION_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 # "1,299.00", "1.299,00", "1 299,00", "1299"
 _NUMBER = re.compile(r"[0-9][0-9.,\s']*")
 
