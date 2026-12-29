@@ -123,6 +123,25 @@ describe("parseMarkdown with the Go parser", () => {
     expect(logStub.error).toHaveBeenCalled();
   });
 
+  it("clears its timer when the native call throws synchronously", async () => {
+    vi.useFakeTimers();
+    try {
+      goCall.async.mockImplementation(() => {
+        throw new Error("binding exploded");
+      });
+
+      const parseMarkdown = await loadParseMarkdown();
+      const markdown = await parseMarkdown(HTML);
+
+      expect(markdown).toContain("Hello");
+      // A pending timer here means the executor rejected without clearing it.
+      expect(vi.getTimerCount()).toBe(0);
+      expect(logStub.error).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("falls back to Turndown when the shared library is missing", async () => {
     statMock.stat.mockRejectedValue(new Error("ENOENT"));
 

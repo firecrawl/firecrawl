@@ -110,18 +110,28 @@ class GoMarkdownConverter {
       }, timeoutMs);
       timer.unref?.();
 
-      this.convert.async(html, (err: Error | null, res: string) => {
-        if (settled) {
-          return;
+      try {
+        this.convert.async(html, (err: Error | null, res: string) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
+          if (err) {
+            reject(err);
+          } else {
+            resolve(res);
+          }
+        });
+      } catch (error: unknown) {
+        // A binding failure throws here rather than calling back, so the
+        // timer has to be cleared by hand or it stays pending.
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(error);
         }
-        settled = true;
-        clearTimeout(timer);
-        if (err) {
-          reject(err);
-        } else {
-          resolve(res);
-        }
-      });
+      }
     });
   }
 }
