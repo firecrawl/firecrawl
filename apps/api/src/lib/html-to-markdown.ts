@@ -57,6 +57,34 @@ const gfmPluginModuleSchema = z.union([
     .transform(m => m.default.gfm),
 ]);
 
+// Some pages split prose into per-word spans separated by whitespace-only
+// "gap" spans. The markdown converters drop those spans, running the words
+// together, so turn them into a plain space before converting. Whitespace
+// inside pre/code/script/style/textarea is significant and left alone.
+const WHITESPACE_ONLY_SPAN = /<span\b[^>]*>[ \t\r\n\f]+<\/span\s*>/gi;
+const PROTECTED_BLOCK =
+  /(<(?:pre|code|script|style|textarea)\b[^>]*>[\s\S]*?<\/(?:pre|code|script|style|textarea)\s*>)/gi;
+
+export function preserveWhitespaceOnlySpans(html: string): string {
+  if (!/<span\b[^>]*>[ \t\r\n\f]+<\/span\s*>/i.test(html)) {
+    return html;
+  }
+  return html
+    .split(PROTECTED_BLOCK)
+    .map(part => {
+      if (/^<(?:pre|code|script|style|textarea)\b/i.test(part)) {
+        return part;
+      }
+      let previous: string;
+      do {
+        previous = part;
+        part = part.replaceAll(WHITESPACE_ONLY_SPAN, " ");
+      } while (part !== previous);
+      return part;
+    })
+    .join("");
+}
+
 // TODO: add a timeout to the Go parser
 
 class GoMarkdownConverter {
@@ -110,6 +138,8 @@ export async function parseMarkdown(
   if (!html) {
     return "";
   }
+
+  html = preserveWhitespaceOnlySpans(html);
 
   const contextLogger = context?.logger || logger;
   const requestId = context?.requestId;

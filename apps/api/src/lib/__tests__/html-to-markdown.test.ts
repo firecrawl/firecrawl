@@ -1,4 +1,7 @@
-import { parseMarkdown } from "../html-to-markdown";
+import {
+  parseMarkdown,
+  preserveWhitespaceOnlySpans,
+} from "../html-to-markdown";
 
 describe("parseMarkdown", () => {
   it("should correctly convert simple HTML to Markdown", async () => {
@@ -12,6 +15,15 @@ describe("parseMarkdown", () => {
       "<div><p>Hello <strong>bold</strong> world!</p><ul><li>List item</li></ul></div>";
     const expectedMarkdown = "Hello **bold** world!\n\n- List item";
     await expect(parseMarkdown(html)).resolves.toBe(expectedMarkdown);
+  });
+
+  it("should keep spaces between per-word spans separated by gap spans", async () => {
+    const html =
+      '<p><span>Agents</span><span class="j-gap"> </span><span>interact</span>' +
+      "<span> </span><span>with</span><span>\n</span><span>tools</span></p>";
+    await expect(parseMarkdown(html)).resolves.toBe(
+      "Agents interact with tools",
+    );
   });
 
   it("should return empty string when input is empty", async () => {
@@ -46,5 +58,21 @@ describe("parseMarkdown", () => {
     for (const { html, expected } of invalidHtmls) {
       await expect(parseMarkdown(html)).resolves.toBe(expected);
     }
+  });
+});
+
+describe("preserveWhitespaceOnlySpans", () => {
+  it("turns whitespace-only spans into a plain space", () => {
+    expect(
+      preserveWhitespaceOnlySpans(
+        '<span>Agents</span><span class="j-gap"> </span><span>interact</span>',
+      ),
+    ).toBe("<span>Agents</span> <span>interact</span>");
+  });
+
+  it("leaves spans with text and whitespace inside code untouched", () => {
+    const html =
+      "<p><span> word </span></p><pre><code><span>  </span>indented</code></pre>";
+    expect(preserveWhitespaceOnlySpans(html)).toBe(html);
   });
 });
