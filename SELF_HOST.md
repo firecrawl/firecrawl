@@ -93,9 +93,12 @@ The probes open two Redis connections of their own, one per dependency, instead
 of borrowing the connections that serve requests. Those refuse to queue a
 command while they are disconnected, so a probe during an outage cannot pile up
 pings that replay when Redis returns; the probe budget also bounds how long one
-probe waits. A connection failure is reported as `Redis ping failed`, with the
-client's own message kept in the logs, because the endpoint is unauthenticated
-and that message can name internal hosts.
+probe waits. A probe that arrives before the connection exists, or while it is
+reconnecting, waits for it to be ready inside that budget instead of reporting
+the instance unready for a dependency that is about to come back. A connection
+failure is reported as `Redis ping failed`, with the client's own message kept
+in the logs, because the endpoint is unauthenticated and that message can name
+internal hosts.
 
 ## Admin routes
 

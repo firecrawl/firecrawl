@@ -24,12 +24,74 @@ const pings = vi.hoisted(() => ({
   rateLimit: vi.fn<() => Promise<string>>(),
 }));
 
+type FakeClient = {
+  url: string;
+  status: string;
+  connect: ReturnType<typeof vi.fn>;
+  ping: ReturnType<typeof vi.fn>;
+  emitReady: () => void;
+  emitEnd: () => void;
+};
+
+const fakes = vi.hoisted(() => ({ created: [] as Array<FakeClient> }));
+
 vi.mock("ioredis", () => ({
-  default: class FakeRedis {
-    readonly on = vi.fn();
-    constructor(public readonly url: string) {}
-    ping() {
+  default: class FakeRedis implements FakeClient {
+    // A lazy ioredis client starts here: connected to nothing.
+    status = "wait";
+    private handlers: Record<string, Array<() => void>> = {};
+
+    readonly connect = vi.fn(async () => {
+      this.status = "ready";
+    });
+
+    readonly ping = vi.fn(() => {
+      // With the offline queue disabled, a real client rejects a command sent
+      // while it is not connected.
+      if (this.status !== "ready") {
+        return Promise.reject(
+          new Error(
+            "Stream isn't writeable and enableOfflineQueue options is false",
+          ),
+        );
+      }
       return this.url === QUEUE_URL ? pings.queue() : pings.rateLimit();
+    });
+
+    constructor(public readonly url: string) {
+      fakes.created.push(this);
+    }
+
+    on(event: string, handler: () => void) {
+      (this.handlers[event] ??= []).push(handler);
+    }
+
+    once(event: string, handler: () => void) {
+      const wrapped = () => {
+        this.off(event, wrapped);
+        handler();
+      };
+      this.on(event, wrapped);
+    }
+
+    off(event: string, handler: () => void) {
+      this.handlers[event] = (this.handlers[event] ?? []).filter(
+        existing => existing !== handler,
+      );
+    }
+
+    emitReady() {
+      this.status = "ready";
+      for (const handler of this.handlers.ready ?? []) {
+        handler();
+      }
+    }
+
+    emitEnd() {
+      this.status = "end";
+      for (const handler of this.handlers.end ?? []) {
+        handler();
+      }
     }
   },
 }));
@@ -50,6 +112,7 @@ async function loadHealth(): Promise<HealthModule> {
   // The probe clients and the in-flight map live in module state, so each test
   // gets a fresh module graph.
   vi.resetModules();
+  fakes.created.length = 0;
   const health: HealthModule = await import("./health.js");
   return health;
 }
@@ -59,6 +122,14 @@ function app(health: HealthModule) {
   instance.get("/health/liveness", health.livenessController);
   instance.get("/health/readiness", health.readinessController);
   return instance;
+}
+
+function fakeFor(url: string): FakeClient {
+  const client = fakes.created.find(candidate => candidate.url === url);
+  if (client === undefined) {
+    throw new Error(`no probe client created for ${url}`);
+  }
+  return client;
 }
 
 beforeEach(() => {
@@ -94,6 +165,36 @@ describe("GET /health/readiness", () => {
       checks: { queueRedis: { ok: true }, rateLimitRedis: { ok: true } },
     });
   });
+
+  it("connects a lazy client before the first ping", async () => {
+    const health = await loadHealth();
+
+    const response = await request(app(health)).get("/health/readiness");
+
+    expect(response.status).toBe(200);
+    const client = fakeFor(QUEUE_URL);
+    expect(client.connect).toHaveBeenCalledTimes(1);
+    expect(client.connect.mock.invocationCallOrder[0]).toBeLessThan(
+      client.ping.mock.invocationCallOrder[0] ?? Infinity,
+    );
+  });
+
+  it("waits for a reconnecting client instead of failing it", async () => {
+    const health = await loadHealth();
+    const server = app(health);
+    // One probe to open the connections, then put the queue client back into a
+    // reconnect and let it come back shortly after the next probe starts.
+    await request(server).get("/health/readiness");
+    pings.queue.mockClear();
+    const client = fakeFor(QUEUE_URL);
+    client.status = "reconnecting";
+    setTimeout(() => client.emitReady(), 10);
+
+    const response = await request(server).get("/health/readiness");
+
+    expect(response.status).toBe(200);
+    expect(pings.queue).toHaveBeenCalledTimes(1);
+  }, 10_000);
 
   it("reports a queue Redis failure without repeating what the client said", async () => {
     const health = await loadHealth();
@@ -175,31 +276,79 @@ describe("GET /health/readiness", () => {
     });
   }, 10_000);
 
-  it("shares one in-flight check between concurrent probes", async () => {
+  it("is unready when the connection never becomes ready", async () => {
     const health = await loadHealth();
     const server = app(health);
+    await request(server).get("/health/readiness");
+    pings.queue.mockClear();
+    const client = fakeFor(QUEUE_URL);
+    client.status = "reconnecting";
 
-    // Hold both pings open so the two probes really overlap in the handler.
+    const response = await request(server).get("/health/readiness");
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      status: "unready",
+      checks: {
+        queueRedis: {
+          ok: false,
+          error: `no answer within ${health.READINESS_CHECK_TIMEOUT_MS}ms`,
+        },
+        rateLimitRedis: { ok: true },
+      },
+    });
+    // Nothing is sent on a connection that is not ready.
+    expect(pings.queue).not.toHaveBeenCalled();
+  }, 10_000);
+
+  it("shares one in-flight check between concurrent probes", async () => {
+    const health = await loadHealth();
+
+    // Arrival barrier: the first check's pings stay open until the second probe
+    // has reached the handler, so the two checks overlap without a sleep.
+    let arrivals = 0;
+    let secondArrived!: () => void;
+    const bothArrived = new Promise<void>(resolve => {
+      secondArrived = resolve;
+    });
+    const server = express();
+    server.use((_req, _res, next) => {
+      arrivals += 1;
+      if (arrivals === 2) {
+        secondArrived();
+      }
+      next();
+    });
+    server.get("/health/readiness", health.readinessController);
+
     const queue = deferred();
     const rateLimit = deferred();
-    pings.queue.mockReturnValue(queue.promise);
-    pings.rateLimit.mockReturnValue(rateLimit.promise);
-
-    const probes = Promise.all([
-      request(server).get("/health/readiness"),
-      request(server).get("/health/readiness"),
-    ]);
-    await new Promise<void>(resolve => {
-      setTimeout(() => resolve(), 50);
+    pings.queue.mockImplementation(async () => {
+      await bothArrived;
+      return queue.promise;
     });
+    pings.rateLimit.mockImplementation(async () => {
+      await bothArrived;
+      return rateLimit.promise;
+    });
+
+    // Attach the handlers so both requests are actually sent now, before the
+    // barrier is awaited.
+    const first = request(server)
+      .get("/health/readiness")
+      .then(response => response);
+    const second = request(server)
+      .get("/health/readiness")
+      .then(response => response);
+    await bothArrived;
     queue.release();
     rateLimit.release();
-    const [first, second] = await probes;
+    const [a, b] = await Promise.all([first, second]);
 
-    expect(first.status).toBe(200);
-    expect(second.status).toBe(200);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
     // Two probes arriving together must not send two pings per dependency.
     expect(pings.queue).toHaveBeenCalledTimes(1);
     expect(pings.rateLimit).toHaveBeenCalledTimes(1);
-  });
+  }, 10_000);
 });

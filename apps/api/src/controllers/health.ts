@@ -24,8 +24,6 @@ export type ReadinessChecks = {
   rateLimitRedis: DependencyCheck;
 };
 
-type PingableClient = { ping: () => Promise<string> };
-
 /** A dependency that did not answer inside the budget. */
 class ReadinessTimeoutError extends Error {
   constructor(timeoutMs: number) {
@@ -60,7 +58,7 @@ function probeClient(url: string | undefined): IORedis {
 
 const probeClients: Partial<Record<keyof ReadinessChecks, IORedis>> = {};
 
-function clientFor(name: keyof ReadinessChecks): PingableClient {
+function clientFor(name: keyof ReadinessChecks): IORedis {
   probeClients[name] ??= probeClient(
     name === "queueRedis" ? config.REDIS_URL : config.REDIS_RATE_LIMIT_URL,
   );
@@ -72,21 +70,91 @@ const inFlight: Partial<
   Record<keyof ReadinessChecks, Promise<DependencyCheck>>
 > = {};
 
+/** Races a promise against the remaining probe budget. */
+function withDeadline<T>(
+  promise: Promise<T>,
+  deadline: number,
+  timeoutMs: number,
+): Promise<T> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    return Promise.reject(new ReadinessTimeoutError(timeoutMs));
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new ReadinessTimeoutError(timeoutMs)),
+      remaining,
+    );
+    timer.unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  });
+}
+
+/**
+ * Waits until the probe connection can carry a command.
+ *
+ * A lazy client has no connection until something asks for one, and with the
+ * offline queue disabled a ping sent before that would fail even though Redis
+ * is fine. So the first probe starts the connection, and a probe that lands
+ * mid-reconnect waits for "ready" instead of reporting the instance unready
+ * for a dependency that is about to come back.
+ */
+function awaitConnection(
+  client: IORedis,
+  deadline: number,
+  timeoutMs: number,
+): Promise<void> {
+  if (client.status === "ready") {
+    return Promise.resolve();
+  }
+  if (client.status === "wait") {
+    return client.connect().then(() => undefined);
+  }
+  return new Promise<void>((resolve, reject) => {
+    function cleanup() {
+      clearTimeout(timer);
+      client.off("ready", onReady);
+      client.off("end", onEnd);
+    }
+    const onReady = () => {
+      cleanup();
+      resolve();
+    };
+    const onEnd = () => {
+      cleanup();
+      reject(new Error("Redis connection ended"));
+    };
+    const timer = setTimeout(
+      () => {
+        cleanup();
+        reject(new ReadinessTimeoutError(timeoutMs));
+      },
+      Math.max(1, deadline - Date.now()),
+    );
+    timer.unref?.();
+    client.once("ready", onReady);
+    client.once("end", onEnd);
+  });
+}
+
 async function runCheck(
   name: keyof ReadinessChecks,
   timeoutMs: number,
 ): Promise<DependencyCheck> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = Date.now() + timeoutMs;
   try {
-    const ping = clientFor(name).ping();
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(
-        () => reject(new ReadinessTimeoutError(timeoutMs)),
-        timeoutMs,
-      );
-      timer.unref?.();
-    });
-    await Promise.race([ping, timeout]);
+    const client = clientFor(name);
+    await withDeadline(
+      awaitConnection(client, deadline, timeoutMs),
+      deadline,
+      timeoutMs,
+    );
+    await withDeadline(client.ping(), deadline, timeoutMs);
     return { ok: true };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
@@ -100,10 +168,6 @@ async function runCheck(
           ? message
           : PUBLIC_FAILURE_REASON,
     };
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
   }
 }
 
