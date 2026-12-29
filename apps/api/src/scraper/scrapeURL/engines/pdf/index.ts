@@ -34,6 +34,7 @@ import {
 import { withSpan, setSpanAttributes } from "../../../../lib/otel-tracer";
 import { hasFilePrefetchEngine } from "../utils/specialtyHandler";
 import { scrapePDFWithParsePDF } from "./pdfParse";
+import { isPdfOcrConfigured, ocrPdfWithService, shouldUsePdfOcr } from "./ocr";
 import { reconcilePageCountWithPdfParse } from "./pageCount";
 import { isPdfBuffer, PDF_SNIFF_WINDOW } from "./pdfUtils";
 import { completeTruncatedHandoff } from "./truncatedHandoff";
@@ -241,6 +242,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
     }
 
     let result: PDFProcessorResult | null = null;
+    let nativePdfType: string | undefined;
     let effectivePageCount = 0;
     let totalPageCount: number | undefined;
     let metadataTitle: string | undefined;
@@ -277,6 +279,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
           mode,
         });
 
+        nativePdfType = detection.pdfType;
         totalPageCount = detection.pageCount;
         effectivePageCount = maxPages
           ? Math.min(detection.pageCount, maxPages)
@@ -331,6 +334,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
           mode,
         });
 
+        nativePdfType = pdfResult.pdfType;
         totalPageCount = pdfResult.pageCount;
         effectivePageCount = maxPages
           ? Math.min(pdfResult.pageCount, maxPages)
@@ -376,6 +380,32 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
           error,
           url: meta.rewrittenUrl ?? meta.url,
         });
+      }
+    }
+
+    // Opt-in self-hosted OCR. A failure here leaves `result` null and the
+    // pdf-parse fallback below still runs.
+    if (
+      shouldUsePdfOcr({
+        configured: isPdfOcrConfigured(),
+        mode,
+        hasResult: result !== null,
+        nativePdfType,
+      })
+    ) {
+      result = await ocrPdfWithService(
+        meta,
+        tempFilePath,
+        maxPages ?? undefined,
+      );
+      // OCR reports the pages it processed, so it can lower a known native
+      // count but never raise it. An unknown native count (0) stays unknown,
+      // and without a reported count the request's own cap is the bound.
+      if (result !== null && effectivePageCount > 0) {
+        const processed = result.pagesProcessed ?? maxPages;
+        if (processed !== undefined) {
+          effectivePageCount = Math.min(effectivePageCount, processed);
+        }
       }
     }
 

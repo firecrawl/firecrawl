@@ -76,6 +76,29 @@ security, availability, capacity, upgrades, data retention, and compliance.
 Treat the Kubernetes and Helm examples as versioned starting points, not as
 evidence that these production decisions have been made for you.
 
+## Optional: PDF OCR for scanned documents
+
+The default PDF pipeline reads the text layer: native detection, then
+`pdf-parse`. Native content extraction is a separate opt-in through
+`PDF_RUST_EXTRACT_ENABLE`. A scanned or image-based PDF has no text layer, so
+it comes back empty. Point the API at your own OCR service to fill that gap:
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `PDF_OCR_URL` | unset | POSTs a PDF that native extraction cannot serve to this endpoint. A PDF the detector classifies as text-based goes to `pdf-parse` first. Unset keeps the pipeline exactly as it is. |
+| `PDF_OCR_API_KEY` | unset | Sent as `Authorization: Bearer <key>`. |
+| `PDF_OCR_TIMEOUT_MS` | `60000` | Request timeout, capped by the time left in the scrape. |
+
+The request is `application/json` with `{"pdf": "<base64>", "max_pages": <int>}`;
+the answer is `{"markdown": "...", "html": "...", "pages": <int>}` (the last two
+optional) or a `text/markdown` / `text/plain` body. Any error, timeout, size
+limit or unreadable answer falls back to `pdf-parse`, unless the scrape's own
+time limit has already run out, so a misconfigured endpoint usually costs
+latency rather than the document. OCR runs for scanned, image-based and mixed
+documents, and for files the detector could not classify; a text-based document
+keeps the text layer it already has. `mode: "fast"` never OCRs, and PDFs
+larger than 20 MB are not sent. Neither the PDF nor the OCR text is logged.
+
 ## Admin routes
 
 The key-protected routes on the main API port, `/admin/ops/...` and
