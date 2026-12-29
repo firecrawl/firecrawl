@@ -1,0 +1,26 @@
+[
+  {
+    "title": "Backend Engineer",
+    "company": "Acme",
+    "location": "Remote",
+    "employmentType": "Full-time",
+    "applyUrl": "https://acme.example/careers/backend-engineer",
+    "postedDate": "2026-12-18"
+  },
+  {
+    "title": "Product Designer",
+    "company": "Acme",
+    "location": "Berlin, Germany",
+    "employmentType": "Full-time",
+    "applyUrl": "https://acme.example/careers/product-designer",
+    "postedDate": "2026-12-12"
+  },
+  {
+    "title": "Developer Advocate",
+    "company": "Acme",
+    "location": "Remote",
+    "employmentType": "Contract",
+    "applyUrl": "https://acme.example/careers/developer-advocate",
+    "postedDate": null
+  }
+]
