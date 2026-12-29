@@ -1,0 +1,2 @@
+# The example uses the Firecrawl Python SDK and the standard library only.
+firecrawl-py>=4.0.0
