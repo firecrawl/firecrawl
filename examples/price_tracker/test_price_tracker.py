@@ -205,6 +205,32 @@ class HistoryTests(unittest.TestCase):
         self.assertIsNone(tracker.previous_price(self.path, "https://shop.example/widget"))
 
 
+class SafeCellTests(unittest.TestCase):
+    def test_neutralises_a_formula_in_scraped_text(self):
+        self.assertEqual(tracker.safe_cell("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0")
+        self.assertEqual(tracker.safe_cell("+1 555 0100"), "'+1 555 0100")
+        self.assertEqual(tracker.safe_cell("@import"), "'@import")
+
+    def test_leaves_ordinary_text_alone(self):
+        self.assertEqual(tracker.safe_cell("Aeropress Go"), "Aeropress Go")
+        self.assertEqual(tracker.safe_cell("in stock"), "in stock")
+
+    def test_the_ledger_row_is_neutralised(self):
+        observation = tracker.Observation(
+            product=product(name="=HYPERLINK(\"http://x\")", url="https://shop.example/w"),
+            price=Decimal("10.00"),
+            currency="USD",
+            availability="@cmd",
+            discount_percent=None,
+            previous_price=None,
+            change_percent=None,
+        )
+        row = tracker.history_row(observation, "2026-12-29T00:00:00Z")
+        self.assertTrue(row["name"].startswith("'="))
+        self.assertTrue(row["availability"].startswith("'@"))
+        self.assertEqual(row["url"], "https://shop.example/w")
+
+
 class AlertPayloadTests(unittest.TestCase):
     def observation(self, previous="100.00", price="90.00", target=None):
         return tracker.Observation(

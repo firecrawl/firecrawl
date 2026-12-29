@@ -63,6 +63,10 @@ DEFAULT_THRESHOLD = Decimal("5")
 WEBHOOK_TIMEOUT_SECONDS = 10
 
 _CURRENCY_SYMBOLS = "$€£₹¥₽₩₺R$"
+# A cell that starts with one of these runs as a formula when the ledger is
+# opened in a spreadsheet, and product names and availability text come from
+# the page.
+_CSV_INJECTION_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 # "1,299.00", "1.299,00", "1 299,00", "1299"
 _NUMBER = re.compile(r"[0-9][0-9.,\s']*")
 
@@ -354,14 +358,20 @@ def scrape_product(client: Any, product: Product) -> Observation:
     )
 
 
+def safe_cell(value: str) -> str:
+    """Neutralise a spreadsheet formula in text that came from the page."""
+    text = str(value)
+    return "'" + text if text.startswith(_CSV_INJECTION_PREFIXES) else text
+
+
 def history_row(observation: Observation, scraped_at: str) -> Dict[str, Any]:
     return {
         "scraped_at": scraped_at,
-        "name": observation.product.name,
-        "url": observation.product.url,
+        "name": safe_cell(observation.product.name),
+        "url": safe_cell(observation.product.url),
         "price": f"{observation.price:.2f}",
-        "currency": observation.currency,
-        "availability": observation.availability,
+        "currency": safe_cell(observation.currency),
+        "availability": safe_cell(observation.availability),
         "discount_percent": "" if observation.discount_percent is None else f"{observation.discount_percent:.2f}",
         "change_percent": "" if observation.change_percent is None else f"{observation.change_percent:.2f}",
     }

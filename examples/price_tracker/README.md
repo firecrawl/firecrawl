@@ -83,7 +83,10 @@ scraped_at,name,url,price,currency,availability,discount_percent,change_percent
 ```
 
 `change_percent` compares against the last price recorded for that URL, so the
-first run has no change and never alerts on a drop. Point the script at the same
+first run has no change and never alerts on a drop. Text that came from the page
+is neutralised before it is written: a product name or availability string
+starting with `=`, `+`, `-` or `@` gets a leading apostrophe, so it cannot run as
+a spreadsheet formula when you open the ledger. Point the script at the same
 `--history` file every time; that file is the state.
 
 ## The alert
