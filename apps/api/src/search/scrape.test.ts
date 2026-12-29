@@ -5,7 +5,13 @@ vi.mock("uuid", () => ({
 import { describe, expect, it, vi } from "vitest";
 import { createLogger } from "winston";
 import { scrapeOptions } from "../controllers/v2/types";
-import { getItemsToScrape, scrapeSearchResults } from "./scrape";
+import { CostTracking } from "../lib/cost-tracking";
+import type { SearchV2Response } from "../lib/entities";
+import {
+  getItemsToScrape,
+  mergeScrapedContent,
+  scrapeSearchResults,
+} from "./scrape";
 import { processJobInternal } from "../services/worker/scrape-worker";
 import {
   defaultModules,
@@ -347,5 +353,33 @@ describe("getItemsToScrape", () => {
         ]);
       },
     );
+  });
+});
+
+describe("mergeScrapedContent", () => {
+  it("keeps the date of a web result when scraped content is merged in", () => {
+    const url = "https://example.com/post";
+    const item = { url, title: "Post", description: "", date: "2 days ago" };
+    const response: SearchV2Response = { web: [item] };
+
+    mergeScrapedContent(
+      response,
+      [{ item, type: "web", scrapeInput: item }],
+      [
+        {
+          document: {
+            url,
+            markdown: "body",
+            metadata: { statusCode: 200, proxyUsed: "basic" },
+          },
+          costTracking: new CostTracking().toJSON(),
+        },
+      ],
+    );
+
+    expect(response.web?.[0]).toMatchObject({
+      date: "2 days ago",
+      markdown: "body",
+    });
   });
 });

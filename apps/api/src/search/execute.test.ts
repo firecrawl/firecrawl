@@ -272,6 +272,62 @@ describe("executeSearch query operators", () => {
   });
 });
 
+describe("executeSearch result dates", () => {
+  it("keeps the provider's date on web results and adds none where it is missing", async () => {
+    mocks.search.mockResolvedValue({
+      web: [
+        {
+          ...web("https://a.example/release", "Release"),
+          date: "2026-10-30T00:00:00Z",
+        },
+        { ...web("https://b.example/post", "Post"), date: "2 days ago" },
+        web("https://c.example/undated", "Undated"),
+      ],
+    });
+
+    const result = await executeSearch(options([]), context, logger);
+
+    expect(result.response.web?.map(x => x.date)).toEqual([
+      "2026-10-30T00:00:00Z",
+      "2 days ago",
+      undefined,
+    ]);
+    expect(result.response.web?.[2]).not.toHaveProperty("date");
+  });
+
+  it("keeps web dates when a search.results hook rebuilds the hits", async () => {
+    mocks.search.mockResolvedValue({
+      web: [
+        web("https://b.example/undated"),
+        { ...web("https://a.example/dated"), date: "Dec 12, 2026" },
+      ],
+    });
+    const service = createService(
+      {
+        modules: defaultModules(),
+        extensions: [
+          {
+            name: "test-rebuild-hits",
+            hooks: {
+              "search.results": hits => hits.map(hit => ({ ...hit })).reverse(),
+            },
+          },
+        ],
+      },
+      coreParts(),
+    );
+
+    await withService(service, async () => {
+      const result = await executeSearch(options([]), context, logger);
+
+      expect(result.response.web?.map(x => [x.url, x.date])).toEqual([
+        ["https://a.example/dated", "Dec 12, 2026"],
+        ["https://b.example/undated", undefined],
+      ]);
+    });
+  });
+});
+
 describe("executeSearch team plan class", () => {
   const webResult = {
     url: "https://example.com/",
