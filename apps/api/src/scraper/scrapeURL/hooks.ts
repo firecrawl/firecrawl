@@ -105,7 +105,13 @@ export function createScrapeFinishedEmitter(job: ScrapeFinishedJobInfo) {
       payload.completedAt = outcome.completedAt;
     }
     if (outcome.writeWaitMs !== undefined) {
-      payload.writeWaitMs = outcome.writeWaitMs;
+      // Handlers run one after another, so each reads what the ones before it
+      // left.
+      const waitUntil = performance.now() + outcome.writeWaitMs;
+      Object.defineProperty(payload, "writeWaitMs", {
+        enumerable: true,
+        get: () => Math.max(0, Math.floor(waitUntil - performance.now())),
+      });
     }
     if (job.origin !== undefined) {
       payload.origin = job.origin;

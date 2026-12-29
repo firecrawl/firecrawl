@@ -190,11 +190,12 @@ export interface ScrapeFinished {
   crawlId?: string;
   skipNuq?: boolean;
   /**
-   * Milliseconds a handler may still wait on its own store writes before the
-   * scrape answers. Set when `skipNuq` is true; let slower writes finish in
+   * Milliseconds left to wait on store writes before the scrape answers,
+   * shared by all handlers and counting down. Set when `skipNuq` is true. A
+   * handler reads it when it starts to wait and lets a slower write finish in
    * the background.
    */
-  writeWaitMs?: number;
+  readonly writeWaitMs?: number;
   isParse?: boolean;
   costTracking?: JsonObject;
   /** Opaque per-job metadata passed through to completion hooks. */
