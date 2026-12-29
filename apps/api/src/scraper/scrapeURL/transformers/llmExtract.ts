@@ -572,10 +572,8 @@ export function calculateCost(
   }
 
   const cached =
-    Number.isSafeInteger(cacheReadTokens) &&
-    cacheReadTokens > 0 &&
-    cacheReadTokens <= inputTokens
-      ? cacheReadTokens
+    Number.isSafeInteger(cacheReadTokens) && cacheReadTokens > 0
+      ? Math.min(cacheReadTokens, inputTokens)
       : 0;
   const price =
     modelPriceByName.get(model) ??
