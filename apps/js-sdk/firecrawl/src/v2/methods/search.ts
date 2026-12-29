@@ -63,8 +63,7 @@ function prepareSearchPayload(req: SearchRequest): Record<string, unknown> {
     ) {
       throw new Error("search does not support network format");
     }
-    ensureValidScrapeOptions(req.scrapeOptions as ScrapeOptions);
-    payload.scrapeOptions = req.scrapeOptions;
+    payload.scrapeOptions = ensureValidScrapeOptions(req.scrapeOptions);
   }
   return payload;
 }

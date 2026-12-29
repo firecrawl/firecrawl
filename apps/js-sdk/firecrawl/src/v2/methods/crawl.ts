@@ -42,8 +42,7 @@ function prepareCrawlPayload(request: CrawlRequest): Record<string, unknown> {
   if (request.integration != null && request.integration.trim()) data.integration = request.integration.trim();
   if (request.origin) data.origin = request.origin;
   if (request.scrapeOptions) {
-    ensureValidScrapeOptions(request.scrapeOptions);
-    data.scrapeOptions = request.scrapeOptions;
+    data.scrapeOptions = ensureValidScrapeOptions(request.scrapeOptions);
   }
   if (request.zeroDataRetention != null) data.zeroDataRetention = request.zeroDataRetention;
   return data;

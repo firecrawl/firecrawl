@@ -501,8 +501,21 @@ export function ensureNoUnreadWaitLimit(options: object | undefined, method: "cr
   throw new Error(`${method}: ${found.join(", ")} is not an option; set timeout, in seconds, to limit the wait`);
 }
 
-export function ensureValidScrapeOptions(options?: ScrapeOptions): void {
-  if (!options) return;
+// Format validation replaces Zod schemas with JSON Schema. Do that on
+// request-local copies so callers can reuse or freeze their format objects.
+function copySchemaFormats<T extends ScrapeOptions>(options: T): T {
+  if (!options.formats) return options;
+  return {
+    ...options,
+    formats: options.formats.map(fmt =>
+      typeof fmt === "object" && fmt !== null && (fmt.type === "json" || fmt.type === "changeTracking")
+        ? { ...fmt }
+        : fmt,
+    ),
+  };
+}
+
+export function ensureValidScrapeOptions(options: ScrapeOptions = {}): ScrapeOptions {
   if (options.timeout != null && options.timeout <= 0) {
     throw new Error("timeout must be positive");
   }
@@ -553,7 +566,8 @@ export function ensureValidScrapeOptions(options?: ScrapeOptions): void {
   ) {
     throw new Error("includeFrames must be 'auto' or a boolean");
   }
-  ensureValidFormats(options.formats);
+  const prepared = copySchemaFormats(options);
+  ensureValidFormats(prepared.formats);
   if (Array.isArray(options.actions)) {
     for (const action of options.actions) {
       if (action && typeof action === "object" && action.type === "screenshot") {
@@ -561,6 +575,7 @@ export function ensureValidScrapeOptions(options?: ScrapeOptions): void {
       }
     }
   }
+  return prepared;
 }
 
 export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {
@@ -667,8 +682,7 @@ export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {
   }
 }
 
-export function ensureValidParseOptions(options?: ParseOptions): void {
-  if (!options) return;
+export function ensureValidParseOptions(options: ParseOptions = {}): ParseOptions {
   if (options.timeout != null && options.timeout <= 0) {
     throw new Error("timeout must be positive");
   }
@@ -716,6 +730,8 @@ export function ensureValidParseOptions(options?: ParseOptions): void {
     throw new Error("parse only supports proxy values of 'basic' or 'auto'");
   }
 
-  ensureValidParseFormats(options.formats);
+  const prepared = copySchemaFormats(options);
+  ensureValidParseFormats(prepared.formats);
+  return prepared;
 }
 
