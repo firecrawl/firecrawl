@@ -1,0 +1,1 @@
+# Firecrawl Python SDK (v2 client: start_crawl / get_crawl_status)firecrawl-py>=4.3.0,<5.0.0
