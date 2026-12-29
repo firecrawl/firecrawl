@@ -218,8 +218,27 @@ describe("executeSearch query operators", () => {
     );
 
     expect(mocks.search).toHaveBeenCalledWith(
-      expect.objectContaining({ num_results: 50 }),
+      expect.objectContaining({
+        num_results: 50,
+        requestedLimit: 10,
+        relaxedOperators: true,
+      }),
     );
+  });
+
+  it("forwards the unbuffered requestedLimit alongside buffered num_results", async () => {
+    mocks.search.mockResolvedValue({ web: [] });
+
+    await executeSearch(
+      { ...options([]), query: "retries", limit: 30 },
+      context,
+      logger,
+    );
+
+    expect(mocks.search).toHaveBeenCalledWith(
+      expect.objectContaining({ num_results: 60, requestedLimit: 30 }),
+    );
+    expect(mocks.search.mock.calls[0][0].relaxedOperators).toBeUndefined();
   });
 
   it("falls back to host-only matching when site:host/path eliminates all web results", async () => {
