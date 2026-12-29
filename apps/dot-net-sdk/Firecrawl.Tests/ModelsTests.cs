@@ -721,4 +721,23 @@ public class AgentListModelsTests
         Assert.NotNull(response.Agents);
         Assert.Empty(response.Agents);
     }
+
+    [Fact]
+    public void SearchData_DeserializesOptionalWebDate()
+    {
+        var json = """
+        {
+            "web": [
+                { "url": "https://a.example", "date": "2 days ago" },
+                { "url": "https://b.example" }
+            ]
+        }
+        """;
+
+        var data = JsonSerializer.Deserialize<SearchData>(json, JsonOptions);
+
+        Assert.NotNull(data?.Web);
+        Assert.Equal("2 days ago", data.Web[0].Date);
+        Assert.Null(data.Web[1].Date);
+    }
 }

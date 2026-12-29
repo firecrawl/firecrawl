@@ -235,3 +235,27 @@ class TestSearchParseContactsAndLinksFormats:
         assert result.web[3].links_with_text == [
             LinkWithText(url="https://d.example/x", text="X")
         ]
+
+
+class TestSearchWebDates:
+    """Unit tests for the optional date on web results."""
+
+    def test_web_date_is_kept_and_optional(self):
+        client = Mock()
+        client.post.return_value = _response(
+            {
+                "web": [
+                    {"url": "https://a.example", "date": "2026-10-30T00:00:00Z"},
+                    {"url": "https://b.example", "date": "2 days ago"},
+                    {"url": "https://c.example"},
+                ]
+            }
+        )
+
+        result = search(client, SearchRequest(query="test"))
+
+        assert [item.date for item in result.web] == [
+            "2026-10-30T00:00:00Z",
+            "2 days ago",
+            None,
+        ]

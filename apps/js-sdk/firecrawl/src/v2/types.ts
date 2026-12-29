@@ -1076,6 +1076,8 @@ export interface SearchResultWeb {
   url: string;
   title?: string;
   description?: string;
+  /** Date of the page when known: ISO 8601 or relative text such as "2 days ago". */
+  date?: string;
   position?: number;
   category?: string;
 }

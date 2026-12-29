@@ -1714,6 +1714,8 @@ pub struct SearchResultWeb {
     pub url: String,
     pub title: Option<String>,
     pub description: Option<String>,
+    /// Date of the page when known: ISO 8601 or relative text such as "2 days ago".
+    pub date: Option<String>,
     pub category: Option<String>,
 }
 

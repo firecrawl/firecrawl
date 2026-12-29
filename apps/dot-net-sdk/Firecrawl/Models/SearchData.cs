@@ -16,6 +16,12 @@ public class WebSearchHit
     [JsonPropertyName("description")]
     public string? Description { get; set; }
 
+    /// <summary>
+    /// Date of the page when known: ISO 8601 or relative text such as "2 days ago".
+    /// </summary>
+    [JsonPropertyName("date")]
+    public string? Date { get; set; }
+
     [JsonPropertyName("position")]
     public int? Position { get; set; }
 

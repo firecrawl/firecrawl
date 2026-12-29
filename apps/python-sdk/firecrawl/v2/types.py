@@ -1556,11 +1556,15 @@ class CrawlStatusRequest(BaseModel):
 
 
 class SearchResultWeb(BaseModel):
-    """A web search result with URL, title, description, and position."""
+    """A web search result with URL, title, description, date, and position.
+
+    ``date`` is ISO 8601 or relative text such as "2 days ago".
+    """
 
     url: str
     title: Optional[str] = None
     description: Optional[str] = None
+    date: Optional[str] = None
     position: Optional[int] = None
     category: Optional[str] = None
 
