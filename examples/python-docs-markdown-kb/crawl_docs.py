@@ -13,6 +13,7 @@ Output layout::
 
     knowledge-base/
       index.md            human-readable table of contents
+      index-page.md       the crawled site root (kept apart from index.md)
       manifest.json       machine-readable page list (url, title, path, sha256)
       .crawl-state.json   resumable job state (safe to delete to start over)
       docs/guide.md       one Markdown file per crawled page, with frontmatter
@@ -238,6 +239,10 @@ class KnowledgeBase:
 
     def _claim_path(self, url: str) -> Path:
         rel = url_to_relpath(url)
+        if rel.as_posix() == INDEX_FILE:
+            # Reserved for the generated table of contents; the site root
+            # (and any literal /index page) lives next to it instead.
+            rel = Path("index-page.md")
         owner = self._claimed_paths.get(rel.as_posix())
         if owner is not None and owner != url:
             digest = hashlib.sha1(url.encode("utf-8")).hexdigest()[:8]
