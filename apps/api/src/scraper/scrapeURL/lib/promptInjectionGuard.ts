@@ -86,6 +86,7 @@ function recordGuardCall(
   inputTokens: number,
   outputTokens: number,
   verdict: GuardVerdict,
+  cacheReadTokens?: number,
 ) {
   costTracking.addCall({
     type: "other",
@@ -96,7 +97,7 @@ function recordGuardCall(
     },
     tokens: { input: inputTokens, output: outputTokens },
     model: modelId,
-    cost: calculateCost(modelId, inputTokens, outputTokens),
+    cost: calculateCost(modelId, inputTokens, outputTokens, cacheReadTokens),
   });
 }
 
@@ -151,6 +152,7 @@ async function classifyChunk(
       result.usage?.inputTokens ?? 0,
       result.usage?.outputTokens ?? 0,
       result.object.isInjection ? "injection" : "clean",
+      result.usage?.inputTokenDetails?.cacheReadTokens,
     );
 
     if (result.object.isInjection) {
@@ -180,6 +182,7 @@ async function classifyChunk(
       usage?.inputTokens ?? 0,
       usage?.outputTokens ?? 0,
       "none",
+      usage?.inputTokenDetails?.cacheReadTokens,
     );
 
     // Deliberately fail-open so a guard outage doesn't take down the whole scrape.

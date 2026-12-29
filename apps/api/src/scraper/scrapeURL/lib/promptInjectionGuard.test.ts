@@ -16,7 +16,11 @@ import { PromptInjectionDetectedError } from "../error";
 
 type MockGenerateObjectResult = {
   object: { isInjection: boolean; reason: string };
-  usage: { inputTokens: number; outputTokens: number };
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    inputTokenDetails?: { cacheReadTokens: number };
+  };
 };
 
 type MockGenerateObjectArgs = {
@@ -173,6 +177,21 @@ describe("checkForPromptInjection", () => {
     await expect(run(costTracking)).resolves.toBe(true);
     expect(ollamaModel).toHaveBeenCalledTimes(1);
     expect(guardVerdicts(costTracking)).toEqual(["clean", "clean", "clean"]);
+  });
+
+  it("prices cached guard input without reducing reported token usage", async () => {
+    mocks.generateObject.mockResolvedValue({
+      ...verdict(false),
+      usage: {
+        inputTokens: 100,
+        outputTokens: 10,
+        inputTokenDetails: { cacheReadTokens: 80 },
+      },
+    });
+    const tracking = new CostTracking();
+    await expect(run(tracking, "short page")).resolves.toBe(true);
+    expect(tracking.calls[0].tokens).toEqual({ input: 100, output: 10 });
+    expect(tracking.calls[0].cost).toBeCloseTo(0.000015, 10);
   });
 
   it("fails open and resolves false when one chunk's classifier call errors", async () => {
