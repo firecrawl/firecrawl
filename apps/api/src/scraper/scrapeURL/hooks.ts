@@ -65,6 +65,7 @@ export interface ScrapeFinishedOutcome {
   timeTakenMs: number;
   startedAt?: number;
   completedAt?: number;
+  writeWaitMs?: number;
   costTracking?: JsonObject;
   metadata?: ScrapeFinishedMetadata;
 }
@@ -102,6 +103,9 @@ export function createScrapeFinishedEmitter(job: ScrapeFinishedJobInfo) {
     }
     if (outcome.completedAt !== undefined) {
       payload.completedAt = outcome.completedAt;
+    }
+    if (outcome.writeWaitMs !== undefined) {
+      payload.writeWaitMs = outcome.writeWaitMs;
     }
     if (job.origin !== undefined) {
       payload.origin = job.origin;

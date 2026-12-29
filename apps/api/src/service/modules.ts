@@ -370,6 +370,11 @@ export interface JobRecord {
   timeTakenSeconds?: number;
   /** True when the scrape ran inline without being enqueued in the job queue. */
   skipNuq?: boolean;
+  /**
+   * Milliseconds the caller will wait for `record` before it answers. Set when
+   * `skipNuq` is true. `record` keeps running after that.
+   */
+  writeWaitMs?: number;
   /** True for parse jobs, which do not persist scrape state or result payloads. */
   isParse?: boolean;
 }
