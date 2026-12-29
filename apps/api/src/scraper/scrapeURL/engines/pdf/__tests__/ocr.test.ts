@@ -65,6 +65,29 @@ async function listen(
   baseUrl = `http://127.0.0.1:${address.port}/ocr`;
 }
 
+/** A server that sends the headers and half a body, then never finishes. */
+async function listenStall() {
+  received = [];
+  server = createServer((request, response) => {
+    request.on("data", () => undefined);
+    request.on("end", () => {
+      received.push({ headers: request.headers, body: "" });
+      response.writeHead(200, { "content-type": "application/json" });
+      response.write('{"markdown":"half');
+      // Deliberately never ended: the client has to abort.
+    });
+  });
+  server.on("clientError", (_error, socket) => socket.destroy());
+  await new Promise<void>(resolve => {
+    server!.listen(0, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("server did not bind");
+  }
+  baseUrl = `http://127.0.0.1:${address.port}/ocr`;
+}
+
 let dir: string;
 let pdfPath: string;
 
@@ -103,12 +126,15 @@ function logger(): PdfOcrLogger {
   return stub;
 }
 
-function meta(options: { scrapeTimeout?: number } = {}): PdfOcrMeta {
+function meta(
+  options: { scrapeTimeout?: number; signal?: AbortSignal } = {},
+): PdfOcrMeta {
+  const signal = options.signal ?? new AbortController().signal;
   return {
     id: "test-scrape",
     logger: logger(),
     abort: {
-      asSignal: () => new AbortController().signal,
+      asSignal: () => signal,
       scrapeTimeout: () => options.scrapeTimeout,
     },
   };
@@ -184,14 +210,26 @@ describe("ocrPdfWithService", () => {
   });
 
   it("returns null when the endpoint sends headers and then stalls", async () => {
-    await listen(() => ({
-      headers: { "content-type": "application/json" },
-      body: "",
-    }));
+    await listenStall();
     mockConfig.PDF_OCR_URL = baseUrl;
 
+    const startedAt = Date.now();
     const value = meta({ scrapeTimeout: 1200 });
     await expect(ocrPdfWithService(value, pdfPath)).resolves.toBeNull();
+    const elapsed = Date.now() - startedAt;
+    expect(elapsed).toBeGreaterThanOrEqual(1000);
+    expect(elapsed).toBeLessThan(5000);
+  });
+
+  it("does not start a request when the scrape was already aborted", async () => {
+    await listen(() => json({ markdown: "unused" }));
+    mockConfig.PDF_OCR_URL = baseUrl;
+
+    const controller = new AbortController();
+    controller.abort();
+    const value = meta({ signal: controller.signal });
+    await expect(ocrPdfWithService(value, pdfPath)).resolves.toBeNull();
+    expect(received).toHaveLength(0);
   });
 
   it("keeps the html the endpoint returns", async () => {

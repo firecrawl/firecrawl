@@ -398,13 +398,14 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
         tempFilePath,
         maxPages ?? undefined,
       );
-      // OCR reports the pages it processed, so it can lower the native count
-      // but never raise it.
-      if (result?.pagesProcessed !== undefined) {
-        effectivePageCount =
-          effectivePageCount === 0
-            ? result.pagesProcessed
-            : Math.min(effectivePageCount, result.pagesProcessed);
+      // OCR reports the pages it processed, so it can lower a known native
+      // count but never raise it. An unknown native count (0) stays unknown,
+      // and without a reported count the request's own cap is the bound.
+      if (result !== null && effectivePageCount > 0) {
+        const processed = result.pagesProcessed ?? maxPages;
+        if (processed !== undefined) {
+          effectivePageCount = Math.min(effectivePageCount, processed);
+        }
       }
     }
 

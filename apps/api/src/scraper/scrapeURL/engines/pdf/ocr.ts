@@ -48,6 +48,7 @@ export type PdfOcrOutcome =
   | "rejected"
   | "timeout"
   | "invalid_response"
+  | "aborted"
   | "failed";
 
 const requests = new Counter({
@@ -282,6 +283,14 @@ export async function ocrPdfWithService(
   let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
 
   try {
+    // A scrape that was cancelled before this point should not spend up to
+    // 20 MB of reads and base64 on a request nobody is waiting for.
+    if (meta.abort.asSignal().aborted) {
+      outcome = "aborted";
+      logger.warn("Scrape already aborted; skipping PDF OCR");
+      return null;
+    }
+
     const { size } = await stat(tempFilePath);
     if (size > PDF_OCR_MAX_FILE_SIZE) {
       outcome = "file_too_large";
@@ -304,19 +313,14 @@ export async function ocrPdfWithService(
     const file = await readFile(tempFilePath);
     const request = buildPdfOcrRequest(url, file.toString("base64"), maxPages);
 
+    // The timer covers the whole exchange, body included, and the outer
+    // finally clears it: a service that sends headers and then stalls must
+    // abort instead of holding the scrape open.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    timer.unref?.();
-    let response: Response;
-    try {
-      const signal = AbortSignal.any([
-        meta.abort.asSignal(),
-        controller.signal,
-      ]);
-      response = await fetch(request.url, { ...request.init, signal });
-    } finally {
-      clearTimeout(timer);
-    }
+    timeoutTimer = setTimeout(() => controller.abort(), timeoutMs);
+    timeoutTimer.unref?.();
+    const signal = AbortSignal.any([meta.abort.asSignal(), controller.signal]);
+    const response = await fetch(request.url, { ...request.init, signal });
 
     if (!response.ok) {
       const { text } = await readBoundedBody(
