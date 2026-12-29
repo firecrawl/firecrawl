@@ -2,7 +2,7 @@
 
 Crawl a documentation site with [Firecrawl](https://firecrawl.dev) and save every page as a local Markdown file with YAML frontmatter, plus an `index.md` table of contents and a machine-readable `manifest.json`.
 
-The key design choice: instead of mapping a site and then scraping pages one by one, this example uses Firecrawl's native asynchronous crawl job (`start_crawl` / `get_crawl_status`). The job ID is persisted to `<output-dir>/.crawl-state.json` the moment the job is created, so **resume is free and exact** — kill the process at any point, re-run the same command, and it re-attaches to the same server-side job without spending credits again or re-downloading pages that are already on disk.
+The key design choice: instead of mapping a site and then scraping pages one by one, this example uses Firecrawl's native asynchronous crawl job (`start_crawl` / `get_crawl_status`). The job ID is persisted to `<output-dir>/.crawl-state.json` immediately after the job is created, so **resume does not spend credits again** — kill the process while it is polling, re-run the same command, and it re-attaches to the same server-side job and only rewrites pages whose content changed. (Polling still downloads the job's accumulated results each interval; see Limitations.)
 
 ## Setup
 
@@ -62,11 +62,11 @@ A ready-made illustration lives in [`sample-output/`](sample-output/).
 
 ## How resume and retries work
 
-- **State before polling.** The job ID and an options fingerprint are written (atomically, via temp-file + rename) before the first status poll, so there is no window where a created job can be forgotten.
-- **Options guard.** Re-running with a different URL or crawl options against the same output directory is refused rather than silently mixing two crawls; use another `--output-dir` or `--force-new`.
-- **Incremental writes.** Pages are written as they arrive and de-duplicated by canonical URL + content hash, so a resumed run only writes what is new or changed. Empty pages and HTTP >= 400 pages are recorded in `manifest.json` under `failures` instead of producing empty files.
+- **State immediately after job creation.** The job ID and an options fingerprint are written (atomically, via temp-file + rename) before the first status poll. The only unresumable window is a kill between the API creating the job and that write completing.
+- **Options guard.** Re-running with a different URL or crawl options against the same output directory is refused rather than silently mixing two crawls; use another `--output-dir` or `--force-new`. A `--force-new` crawl does not inherit pages from the previous manifest.
+- **Incremental writes.** Pages are written as they arrive and de-duplicated by canonical URL + a hash of title and Markdown (the `crawled_at` stamp is excluded), so a resumed run only writes what is new or changed. Empty pages and HTTP >= 400 pages are recorded in `manifest.json` under `failures` instead of producing empty files.
 - **Credit-safe retries.** Polling retries transient failures (429, 5xx, network) with exponential backoff and jitter. Starting a crawl only retries a 429: after a 5xx or a dropped connection the job may already exist server-side, and retrying could pay for a duplicate crawl.
-- **Expired jobs.** If a saved job has expired (404), the script says so and asks for `--force-new` instead of silently spending credits.
+- **Expired jobs and partial downloads.** If a saved job has expired (404), the script says so and asks for `--force-new` instead of silently spending credits. If a completed job's results cannot be fully paginated, it errors and keeps the state file so re-running resumes the download instead of presenting a partial knowledge base as finished.
 - **Timeouts and Ctrl+C** leave the job running server-side; re-running the same command picks it back up.
 
 ## Tests
@@ -77,7 +77,7 @@ Offline unit tests (fake Firecrawl client, no API key, no network):
 python -m unittest test_crawl_docs -v
 ```
 
-They cover URL canonicalization, path mapping and traversal safety, frontmatter rendering, de-duplication, path collisions, the resume flow (including that a resume never calls `start_crawl`), the options guard, `--force-new`, and the retry policy.
+They cover URL canonicalization (including IPv6 and invalid ports), path mapping and traversal safety, frontmatter rendering, de-duplication across timestamps, path-collision chains, the site-root/index separation, the resume flow (including that a resume never calls `start_crawl`), the options guard, `--force-new` isolation, incomplete pagination, and the retry policy.
 
 ## Limitations
 
