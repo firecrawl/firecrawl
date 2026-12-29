@@ -76,6 +76,30 @@ security, availability, capacity, upgrades, data retention, and compliance.
 Treat the Kubernetes and Helm examples as versioned starting points, not as
 evidence that these production decisions have been made for you.
 
+## Health endpoints
+
+| Endpoint | Answers | Checks |
+| --- | --- | --- |
+| `GET /health/liveness` | `200 {"status":"ok"}` while the process runs | nothing, on purpose: restarting a process does not fix an unreachable Redis, and a restart loop makes an outage worse |
+| `GET /health/readiness` | `200` when the instance can serve, `503` when it cannot | one ping to the queue Redis and one to the rate-limit Redis, each bounded at 1s |
+
+A readiness failure names the dependency that did not answer, for example
+`{"status":"unready","checks":{"queueRedis":{"ok":false,"error":"no answer within 1000ms"},"rateLimitRedis":{"ok":true}}}`.
+Point Kubernetes `readinessProbe` at `/health/readiness` and `livenessProbe` at
+`/health/liveness`, so an instance with a dead Redis connection leaves rotation
+instead of failing requests.
+
+The probes open two Redis connections of their own, one per dependency, instead
+of borrowing the connections that serve requests. Those refuse to queue a
+command while they are disconnected, so a probe during an outage cannot pile up
+pings that replay when Redis returns; the probe budget also bounds how long one
+probe waits. A probe that arrives before the connection exists, or while it is
+reconnecting, waits for it to be ready inside that budget instead of reporting
+the instance unready for a dependency that is about to come back. A connection
+failure is reported as `Redis ping failed`, with the client's own message kept
+in the logs, because the endpoint is unauthenticated and that message can name
+internal hosts.
+
 ## Admin routes
 
 The key-protected routes on the main API port, `/admin/ops/...` and
