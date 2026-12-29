@@ -61,28 +61,158 @@ const gfmPluginModuleSchema = z.union([
 // "gap" spans. The markdown converters drop those spans, running the words
 // together, so turn them into a plain space before converting. Whitespace
 // inside pre/code/script/style/textarea is significant and left alone.
-const WHITESPACE_ONLY_SPAN = /<span\b[^>]*>[ \t\r\n\f]+<\/span\s*>/gi;
-const PROTECTED_BLOCK =
-  /(<(?:pre|code|script|style|textarea)\b[^>]*>[\s\S]*?<\/(?:pre|code|script|style|textarea)\s*>)/gi;
+//
+// A regex can't do this safely: quoted attribute values may contain ">" or
+// tag-shaped text, and protected elements nest (pre > code). So scan tags
+// quote-aware, track the protected-element stack, and buffer open spans so
+// nested gap spans collapse too.
+const PROTECTED_TAGS = new Set(["pre", "code", "script", "style", "textarea"]);
+const WHITESPACE_ONLY = /^[ \t\r\n\f]+$/;
+
+interface HtmlTag {
+  end: number; // index just past ">"
+  name: string; // lowercased, "" for comments/declarations
+  closing: boolean;
+  selfClosing: boolean;
+}
+
+// Parse the tag starting at html[start] === "<", respecting quoted
+// attribute values. Returns null when "<" doesn't start a tag.
+function parseHtmlTag(html: string, start: number): HtmlTag | null {
+  if (html.startsWith("<!--", start)) {
+    const close = html.indexOf("-->", start + 4);
+    return {
+      end: close === -1 ? html.length : close + 3,
+      name: "",
+      closing: false,
+      selfClosing: true,
+    };
+  }
+  let i = start + 1;
+  let closing = false;
+  if (html[i] === "/") {
+    closing = true;
+    i++;
+  } else if (html[i] === "!" || html[i] === "?") {
+    // Declaration / processing instruction: skip to ">", quote-aware.
+    i++;
+    let quote = "";
+    while (i < html.length) {
+      const c = html[i];
+      if (quote) {
+        if (c === quote) {
+          quote = "";
+        }
+      } else if (c === '"' || c === "'") {
+        quote = c;
+      } else if (c === ">") {
+        return { end: i + 1, name: "", closing: false, selfClosing: true };
+      }
+      i++;
+    }
+    return null;
+  }
+  const nameStart = i;
+  while (i < html.length && /[A-Za-z0-9:-]/.test(html[i])) {
+    i++;
+  }
+  if (i === nameStart || !/[A-Za-z]/.test(html[nameStart])) {
+    return null;
+  }
+  const name = html.slice(nameStart, i).toLowerCase();
+  let quote = "";
+  let lastNonSpace = "";
+  while (i < html.length) {
+    const c = html[i];
+    if (quote) {
+      if (c === quote) {
+        quote = "";
+      }
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === ">") {
+      return {
+        end: i + 1,
+        name,
+        closing,
+        selfClosing: closing || lastNonSpace === "/",
+      };
+    } else if (!/\s/.test(c)) {
+      lastNonSpace = c;
+    }
+    i++;
+  }
+  return null; // unterminated tag
+}
 
 export function preserveWhitespaceOnlySpans(html: string): string {
-  if (!/<span\b[^>]*>[ \t\r\n\f]+<\/span\s*>/i.test(html)) {
+  if (!/<span[\s/>]/i.test(html)) {
     return html;
   }
-  return html
-    .split(PROTECTED_BLOCK)
-    .map(part => {
-      if (/^<(?:pre|code|script|style|textarea)\b/i.test(part)) {
-        return part;
+  // Output is built into a stack of buffers; each open (unprotected) span
+  // gets its own buffer so its content can be checked on close.
+  const buffers: Array<string> = [""];
+  const spanOpens: Array<string> = []; // opening tag text per span buffer
+  const protectedStack: Array<string> = [];
+  const append = (text: string) => {
+    buffers[buffers.length - 1] += text;
+  };
+
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) {
+      append(html.slice(i));
+      break;
+    }
+    if (lt > i) {
+      append(html.slice(i, lt));
+    }
+    const tag = parseHtmlTag(html, lt);
+    if (!tag) {
+      append("<");
+      i = lt + 1;
+      continue;
+    }
+    const raw = html.slice(lt, tag.end);
+    i = tag.end;
+
+    if (PROTECTED_TAGS.has(tag.name)) {
+      if (tag.closing) {
+        const depth = protectedStack.lastIndexOf(tag.name);
+        if (depth !== -1) {
+          protectedStack.length = depth;
+        }
+      } else if (!tag.selfClosing) {
+        protectedStack.push(tag.name);
       }
-      let previous: string;
-      do {
-        previous = part;
-        part = part.replaceAll(WHITESPACE_ONLY_SPAN, " ");
-      } while (part !== previous);
-      return part;
-    })
-    .join("");
+      append(raw);
+    } else if (tag.name === "span" && protectedStack.length === 0) {
+      if (tag.closing) {
+        if (spanOpens.length === 0) {
+          append(raw); // stray close
+        } else {
+          const content = buffers.pop() ?? "";
+          const open = spanOpens.pop() ?? "";
+          append(WHITESPACE_ONLY.test(content) ? " " : open + content + raw);
+        }
+      } else if (tag.selfClosing) {
+        append(raw);
+      } else {
+        spanOpens.push(raw);
+        buffers.push("");
+      }
+    } else {
+      append(raw);
+    }
+  }
+  // Flush any unclosed spans verbatim.
+  while (spanOpens.length > 0) {
+    const content = buffers.pop() ?? "";
+    const open = spanOpens.pop() ?? "";
+    append(open + content);
+  }
+  return buffers[0];
 }
 
 // TODO: add a timeout to the Go parser

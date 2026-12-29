@@ -75,4 +75,34 @@ describe("preserveWhitespaceOnlySpans", () => {
       "<p><span> word </span></p><pre><code><span>  </span>indented</code></pre>";
     expect(preserveWhitespaceOnlySpans(html)).toBe(html);
   });
+
+  it("handles quoted attributes containing > or tag-shaped text", () => {
+    expect(
+      preserveWhitespaceOnlySpans(
+        '<span>Agents</span><span data-note="a > b"> </span>' +
+          "<span data-note='x > y'>\n</span><span>interact</span>",
+      ),
+    ).toBe("<span>Agents</span>  <span>interact</span>");
+    const attr = '<div title="<span> </span>">text</div>';
+    expect(preserveWhitespaceOnlySpans(attr + "<span> </span>")).toBe(
+      attr + " ",
+    );
+  });
+
+  it("leaves whitespace inside nested protected elements untouched", () => {
+    const html =
+      "<pre><code>line</code><span>  </span>tail</pre>" +
+      "<pre><span> </span><code>x</code><span>\t</span></pre>" +
+      "<span> </span>";
+    expect(preserveWhitespaceOnlySpans(html)).toBe(
+      html.slice(0, -"<span> </span>".length) + " ",
+    );
+  });
+
+  it("collapses nested gap spans and keeps unclosed spans verbatim", () => {
+    expect(preserveWhitespaceOnlySpans("<span><span> </span></span>word")).toBe(
+      " word",
+    );
+    expect(preserveWhitespaceOnlySpans("<span> word")).toBe("<span> word");
+  });
 });
