@@ -70,9 +70,15 @@ const inFlight: Partial<
   Record<keyof ReadinessChecks, Promise<DependencyCheck>>
 > = {};
 
-/** Races a promise against the remaining probe budget. */
+/**
+ * Runs `start` and races it against the remaining probe budget.
+ *
+ * It takes a function rather than a promise so that a spent budget never
+ * starts the work: a ping sent after the deadline would be abandoned with
+ * nobody listening for its rejection.
+ */
 function withDeadline<T>(
-  promise: Promise<T>,
+  start: () => Promise<T>,
   deadline: number,
   timeoutMs: number,
 ): Promise<T> {
@@ -88,7 +94,7 @@ function withDeadline<T>(
     );
     timer.unref?.();
   });
-  return Promise.race([promise, timeout]).finally(() => {
+  return Promise.race([start(), timeout]).finally(() => {
     if (timer !== undefined) {
       clearTimeout(timer);
     }
@@ -150,11 +156,11 @@ async function runCheck(
   try {
     const client = clientFor(name);
     await withDeadline(
-      awaitConnection(client, deadline, timeoutMs),
+      () => awaitConnection(client, deadline, timeoutMs),
       deadline,
       timeoutMs,
     );
-    await withDeadline(client.ping(), deadline, timeoutMs);
+    await withDeadline(() => client.ping(), deadline, timeoutMs);
     return { ok: true };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
