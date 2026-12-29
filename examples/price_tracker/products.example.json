@@ -1,0 +1,19 @@
+{
+  "products": [
+    {
+      "name": "Aeropress Go",
+      "url": "https://www.example-store.com/aeropress-go",
+      "target_price": 29.95,
+      "drop_threshold_percent": 10
+    },
+    {
+      "name": "Kindle Paperwhite 16GB",
+      "url": "https://www.example-store.com/kindle-paperwhite-16gb",
+      "target_price": 119.0
+    },
+    {
+      "name": "Sony WH-1000XM5",
+      "url": "https://www.example-store.com/sony-wh-1000xm5"
+    }
+  ]
+}
