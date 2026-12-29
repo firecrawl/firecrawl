@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
+import IORedis from "ioredis";
+import { config } from "../config";
 import { logger } from "../lib/logger";
-import { redisRateLimitClient } from "../services/redis";
-import { getRedisConnection } from "../services/queue-service";
 
 /**
  * How long a readiness probe waits for one dependency before calling it down.
@@ -9,6 +9,9 @@ import { getRedisConnection } from "../services/queue-service";
  * hold the probe open.
  */
 export const READINESS_CHECK_TIMEOUT_MS = 1000;
+
+/** What a failed check reports publicly, whatever the client said. */
+export const PUBLIC_FAILURE_REASON = "Redis ping failed";
 
 export type DependencyCheck = {
   ok: boolean;
@@ -23,17 +26,62 @@ export type ReadinessChecks = {
 
 type PingableClient = { ping: () => Promise<string> };
 
-async function checkDependency(
-  name: string,
-  client: () => PingableClient,
+/** A dependency that did not answer inside the budget. */
+class ReadinessTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`no answer within ${timeoutMs}ms`);
+    this.name = "ReadinessTimeoutError";
+  }
+}
+
+/**
+ * Probes get their own connections, deliberately.
+ *
+ * The clients the request path uses queue commands while they are disconnected
+ * and retry them afterwards. A probe riding those clients would pile up pings
+ * during an outage and replay them on recovery, which is load in exactly the
+ * wrong moment. These connections refuse to queue (a command on a disconnected
+ * client fails immediately), retry a command once, and give up connecting
+ * after the probe budget; reconnection itself keeps running in the background,
+ * so the next probe after Redis comes back succeeds.
+ */
+function probeClient(url: string | undefined): IORedis {
+  const client = new IORedis(url ?? "", {
+    lazyConnect: true,
+    enableOfflineQueue: false,
+    maxRetriesPerRequest: 1,
+    connectTimeout: READINESS_CHECK_TIMEOUT_MS,
+  });
+  // ioredis emits "error" on connection failures; without a listener that
+  // would be an unhandled event and would take the process down.
+  client.on("error", () => {});
+  return client;
+}
+
+const probeClients: Partial<Record<keyof ReadinessChecks, IORedis>> = {};
+
+function clientFor(name: keyof ReadinessChecks): PingableClient {
+  probeClients[name] ??= probeClient(
+    name === "queueRedis" ? config.REDIS_URL : config.REDIS_RATE_LIMIT_URL,
+  );
+  return probeClients[name];
+}
+
+/** One in-flight check per dependency, shared by concurrent probes. */
+const inFlight: Partial<
+  Record<keyof ReadinessChecks, Promise<DependencyCheck>>
+> = {};
+
+async function runCheck(
+  name: keyof ReadinessChecks,
   timeoutMs: number,
 ): Promise<DependencyCheck> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const ping = client().ping();
+    const ping = clientFor(name).ping();
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(
-        () => reject(new Error(`no answer within ${timeoutMs}ms`)),
+        () => reject(new ReadinessTimeoutError(timeoutMs)),
         timeoutMs,
       );
       timer.unref?.();
@@ -42,16 +90,36 @@ async function checkDependency(
     return { ok: true };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    logger.warn("Readiness check failed", {
-      dependency: name,
-      error: message,
-    });
-    return { ok: false, error: message };
+    logger.warn("Readiness check failed", { dependency: name, error: message });
+    // The endpoint is unauthenticated, and a client error can name internal
+    // hosts and ports, so only our own timeout message is repeated publicly.
+    return {
+      ok: false,
+      error:
+        error instanceof ReadinessTimeoutError
+          ? message
+          : PUBLIC_FAILURE_REASON,
+    };
   } finally {
     if (timer !== undefined) {
       clearTimeout(timer);
     }
   }
+}
+
+function checkDependency(
+  name: keyof ReadinessChecks,
+  timeoutMs: number,
+): Promise<DependencyCheck> {
+  const pending = inFlight[name];
+  if (pending !== undefined) {
+    return pending;
+  }
+  const check = runCheck(name, timeoutMs).finally(() => {
+    delete inFlight[name];
+  });
+  inFlight[name] = check;
+  return check;
 }
 
 /**
@@ -74,16 +142,8 @@ export async function livenessController(_req: Request, res: Response) {
  */
 export async function readinessController(_req: Request, res: Response) {
   const [queueRedis, rateLimitRedis] = await Promise.all([
-    checkDependency(
-      "queueRedis",
-      getRedisConnection,
-      READINESS_CHECK_TIMEOUT_MS,
-    ),
-    checkDependency(
-      "rateLimitRedis",
-      () => redisRateLimitClient,
-      READINESS_CHECK_TIMEOUT_MS,
-    ),
+    checkDependency("queueRedis", READINESS_CHECK_TIMEOUT_MS),
+    checkDependency("rateLimitRedis", READINESS_CHECK_TIMEOUT_MS),
   ]);
 
   const checks: ReadinessChecks = { queueRedis, rateLimitRedis };
