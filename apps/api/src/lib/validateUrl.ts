@@ -234,6 +234,7 @@ export async function resolveRedirects(
         signal,
       });
 
+      await response.body?.cancel().catch(() => {});
       return response.url;
     } catch (error) {
       if (abort?.aborted) {
