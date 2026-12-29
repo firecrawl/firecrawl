@@ -26,9 +26,10 @@ def doc(url, markdown="# Title\n\nBody.", title="Title", status=200):
 class FakeClient:
     """Scripted stand-in for firecrawl.Firecrawl."""
 
-    def __init__(self, jobs, job_id="job-123"):
+    def __init__(self, jobs, job_id="job-123", on_status=None):
         self.jobs = list(jobs)
         self.job_id = job_id
+        self.on_status = on_status
         self.start_calls = []
         self.status_calls = []
 
@@ -38,6 +39,8 @@ class FakeClient:
 
     def get_crawl_status(self, job_id):
         self.status_calls.append(job_id)
+        if self.on_status is not None:
+            self.on_status(job_id)
         return self.jobs.pop(0) if len(self.jobs) > 1 else self.jobs[0]
 
     def get_crawl_errors(self, job_id):
@@ -154,6 +157,17 @@ class RunCrawlTests(unittest.TestCase):
         state = json.loads((self.out / crawl_docs.STATE_FILE).read_text(encoding="utf-8"))
         self.assertEqual(state["job_id"], "job-123")
 
+    def test_state_is_persisted_before_first_poll(self):
+        seen = []
+
+        def check_state(job_id):
+            state_path = self.out / crawl_docs.STATE_FILE
+            seen.append(json.loads(state_path.read_text(encoding="utf-8"))["job_id"])
+
+        client = FakeClient([job("completed", [])], on_status=check_state)
+        self.assertEqual(run_crawl(self.args(), client, sleep=lambda _: None), 0)
+        self.assertEqual(seen, ["job-123"])
+
     def test_resume_reuses_job_without_starting_a_new_crawl(self):
         docs = [doc("https://docs.example.com/")]
         run_crawl(self.args(), FakeClient([job("completed", docs)]), sleep=lambda _: None)
@@ -164,8 +178,22 @@ class RunCrawlTests(unittest.TestCase):
 
     def test_state_for_other_options_is_refused(self):
         run_crawl(self.args(), FakeClient([job("completed", [])]), sleep=lambda _: None)
+        variants = [
+            ["--limit", "5"],
+            ["--max-depth", "2"],
+            ["--include-path", "^/guide/"],
+            ["--exclude-path", "/changelog/"],
+            ["--no-only-main-content"],
+        ]
+        for variant in variants:
+            with self.subTest(variant=variant):
+                with self.assertRaises(crawl_docs.CrawlDocsError):
+                    run_crawl(self.args(*variant), FakeClient([job("completed", [])]), sleep=lambda _: None)
+        other_url = parse_args(
+            ["https://other.example.com", "--output-dir", str(self.out), "--poll-interval", "0"]
+        )
         with self.assertRaises(crawl_docs.CrawlDocsError):
-            run_crawl(self.args("--limit", "5"), FakeClient([job("completed", [])]), sleep=lambda _: None)
+            run_crawl(other_url, FakeClient([job("completed", [])]), sleep=lambda _: None)
 
     def test_force_new_starts_fresh_and_does_not_inherit_pages(self):
         run_crawl(
