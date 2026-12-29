@@ -29,6 +29,7 @@ vi.mock("../../../services/worker/nuq-router", () => ({
 vi.mock("../../../services/redis", () => ({
   redisEvictConnection: { get: mocks.cacheGet, set: mocks.cacheSet },
   warnEvictReadFailure: vi.fn(),
+  warnEvictWriteFailure: vi.fn(),
 }));
 
 vi.mock("../../../lib/logger", () => ({
@@ -151,6 +152,17 @@ describe("crawl status credits", () => {
       expect((await getStatus()).creditsUsed).toBe(5);
       expect(mocks.cacheGet).not.toHaveBeenCalled();
       expect(mocks.cacheSet).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["", "oops"])(
+    "ignores a malformed cached value (%j)",
+    async value => {
+      mockJob({ groupStatus: "active", completed: 1 });
+      mocks.cacheGet.mockResolvedValue(value);
+      mocks.usage.mockResolvedValue(4);
+
+      expect((await getStatus()).creditsUsed).toBe(4);
     },
   );
 

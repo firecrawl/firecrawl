@@ -25,6 +25,7 @@ import { safeParseLogged } from "../../lib/zod-log";
 import {
   redisEvictConnection,
   warnEvictReadFailure,
+  warnEvictWriteFailure,
 } from "../../services/redis";
 import { service } from "../../service";
 import type { StoredJob } from "../../service";
@@ -306,7 +307,7 @@ async function readRunningCredits(
     warnEvictReadFailure("v2.crawl-status.runningCredits", error);
     return null;
   });
-  if (cached !== null) {
+  if (cached !== null && NON_NEGATIVE_INT_RE.test(cached)) {
     return Number(cached);
   }
 
@@ -316,7 +317,9 @@ async function readRunningCredits(
   if (credits !== null) {
     void redisEvictConnection
       .set(key, credits, "PX", RUNNING_CREDITS_CACHE_TTL_MS)
-      .catch(() => {});
+      .catch((error: unknown) => {
+        warnEvictWriteFailure("v2.crawl-status.runningCredits", error);
+      });
   }
   return credits;
 }

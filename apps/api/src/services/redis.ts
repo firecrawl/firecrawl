@@ -181,6 +181,22 @@ export function warnEvictReadFailure(operation: string, error: unknown): void {
   });
 }
 
+const evictWriteFailureLastWarn = new Map<string, number>();
+
+/** Logs a failed cache store write at most once a minute per operation. */
+export function warnEvictWriteFailure(operation: string, error: unknown): void {
+  const now = Date.now();
+  if (now - (evictWriteFailureLastWarn.get(operation) ?? 0) < 60_000) {
+    return;
+  }
+  evictWriteFailureLastWarn.set(operation, now);
+  logger.warn("Cache store write failed", {
+    module: "redis-evict",
+    operation,
+    error,
+  });
+}
+
 const redisCrawlStateURL = config.REDIS_CRAWL_STATE_URL || redisEvictURL;
 
 /** Store for crawl and batch scrape state. It must not evict live keys. */
