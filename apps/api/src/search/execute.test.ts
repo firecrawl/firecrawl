@@ -14,10 +14,12 @@ vi.mock("./scrape", () => ({
 }));
 
 import { createLogger } from "winston";
+import { scrapeOptions } from "../controllers/v2/types";
 import type { CategoryOption } from "../lib/search-query-builder";
 import { coreParts, createService, defaultModules } from "../service";
 import { withService } from "../service/testing";
 import { executeSearch } from "./execute";
+import { getItemsToScrape, scrapeSearchResults } from "./scrape";
 
 const logger = createLogger({ silent: true });
 
@@ -471,5 +473,48 @@ describe("executeSearch combined domain filters and papers results", () => {
       expect(result.billableResultsCount).toBe(0);
       expect(result.resultCountsBySource.papers).toBe(1);
     });
+  });
+});
+
+describe("executeSearch result scrapes", () => {
+  const webResult = web("https://docs.example/guide");
+
+  it("gives result scrapes only the time left before the search deadline", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(0);
+      mocks.search.mockImplementation(async () => {
+        vi.setSystemTime(400);
+        return { web: [webResult] };
+      });
+      vi.mocked(getItemsToScrape).mockResolvedValueOnce([
+        {
+          item: webResult,
+          type: "web",
+          scrapeInput: { url: webResult.url, title: "", description: "" },
+        },
+      ]);
+      vi.mocked(scrapeSearchResults).mockResolvedValueOnce([]);
+
+      await executeSearch(
+        {
+          ...options([]),
+          scrapeOptions: scrapeOptions.parse({
+            formats: [{ type: "markdown" }],
+          }),
+        },
+        context,
+        logger,
+      );
+
+      expect(scrapeSearchResults).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ timeout: 600 }),
+        expect.anything(),
+        expect.anything(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
