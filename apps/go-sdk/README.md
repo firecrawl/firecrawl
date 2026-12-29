@@ -64,6 +64,18 @@ func main() {
 }
 ```
 
+## Examples
+
+Runnable examples live in [`examples/`](./examples). Each one reads `FIRECRAWL_API_KEY` from the environment and skips itself when the variable is not set. Run them from `apps/go-sdk`:
+
+| Example | Command | What it does |
+| --- | --- | --- |
+| [Scrape](./examples/scrape/main.go) | `go run ./examples/scrape` | Scrape one URL to Markdown |
+| [Crawl](./examples/crawl/main.go) | `go run ./examples/crawl` | Start a crawl, poll its status, and print the results |
+| [Map](./examples/map/main.go) | `go run ./examples/map` | Map a site and print the discovered URLs |
+| [Search](./examples/search/main.go) | `go run ./examples/search` | Run a search query and print the web results |
+| [Batch scrape](./examples/batch_scrape/main.go) | `go run ./examples/batch_scrape` | Batch scrape a short list of URLs |
+
 ## Configuration
 
 ```go
