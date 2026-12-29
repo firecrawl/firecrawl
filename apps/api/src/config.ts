@@ -44,6 +44,9 @@ const configSchema = z.object({
   ADMIN_INTERNAL_HOST: emptyStringAsDefault(z.string().default("localhost")),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_BASE_URL: z.string().optional(),
+  OPENAI_USE_CHAT_COMPLETIONS: emptyStringAsDefault(
+    z.stringbool().default(false),
+  ),
 
   // Database, Queue & Redis
   POSTGRES_HOST: z.string().default("localhost"),
