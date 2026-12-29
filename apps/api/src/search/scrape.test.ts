@@ -191,6 +191,40 @@ describe("scrapeSearchResults", () => {
       }),
     );
   });
+
+  it("bounds each result scrape by the search timeout unless scrapeOptions sets one", async () => {
+    const run = (scrapeOpts: typeof defaultScrapeOptions) =>
+      scrapeSearchResults(
+        [{ url: "https://example.com", title: "Example", description: "" }],
+        {
+          teamId: "team-1",
+          origin: "api",
+          timeout: 20_000,
+          scrapeOptions: scrapeOpts,
+          apiKeyId: null,
+        },
+        logger,
+        null,
+      );
+
+    await run(defaultScrapeOptions);
+    expect(processJobInternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          scrapeOptions: expect.objectContaining({ timeout: 20_000 }),
+        }),
+      }),
+    );
+
+    await run({ ...defaultScrapeOptions, timeout: 5000 });
+    expect(processJobInternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          scrapeOptions: expect.objectContaining({ timeout: 5000 }),
+        }),
+      }),
+    );
+  });
 });
 
 describe("getItemsToScrape", () => {
