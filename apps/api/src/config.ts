@@ -134,6 +134,14 @@ const configSchema = z.object({
   // PDF Rust Extraction (pdf-inspector)
   PDF_RUST_EXTRACT_ENABLE: z.stringbool().optional(),
 
+  // Opt-in self-hosted PDF OCR endpoint. Unset leaves the PDF pipeline exactly
+  // as it is: Rust extraction, then the pdf-parse text layer. When set, a PDF
+  // that extraction cannot serve is sent here before the pdf-parse fallback.
+  // See src/scraper/scrapeURL/engines/pdf/ocr.ts and SELF_HOST.md.
+  PDF_OCR_URL: z.string().url().optional(),
+  PDF_OCR_API_KEY: z.string().optional(),
+  PDF_OCR_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+
   // Webhooks
   SELF_HOSTED_WEBHOOK_URL: z.string().optional(),
   SELF_HOSTED_WEBHOOK_HMAC_SECRET: z.string().optional(),

@@ -34,6 +34,7 @@ import {
 import { withSpan, setSpanAttributes } from "../../../../lib/otel-tracer";
 import { hasFilePrefetchEngine } from "../utils/specialtyHandler";
 import { scrapePDFWithParsePDF } from "./pdfParse";
+import { isPdfOcrConfigured, ocrPdfWithService, shouldUsePdfOcr } from "./ocr";
 import { reconcilePageCountWithPdfParse } from "./pageCount";
 import { isPdfBuffer, PDF_SNIFF_WINDOW } from "./pdfUtils";
 import { completeTruncatedHandoff } from "./truncatedHandoff";
@@ -376,6 +377,30 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
           error,
           url: meta.rewrittenUrl ?? meta.url,
         });
+      }
+    }
+
+    // Opt-in self-hosted OCR. A failure here leaves `result` null and the
+    // pdf-parse fallback below still runs.
+    if (
+      shouldUsePdfOcr({
+        configured: isPdfOcrConfigured(),
+        mode,
+        hasResult: result !== null,
+      })
+    ) {
+      result = await ocrPdfWithService(
+        meta,
+        tempFilePath,
+        maxPages ?? undefined,
+      );
+      if (result) {
+        if (effectivePageCount === 0 && result.pagesProcessed !== undefined) {
+          effectivePageCount = result.pagesProcessed;
+        }
+        if (totalPageCount === undefined && result.pageCount !== undefined) {
+          totalPageCount = result.pageCount;
+        }
       }
     }
 

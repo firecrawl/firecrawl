@@ -1,9 +1,13 @@
 import { parse } from "marked";
-import type { Logger } from "winston";
+
+/** The logging calls this converter makes. */
+export type MarkdownLogger = {
+  warn: (message: string, ...meta: Array<unknown>) => void;
+};
 
 export async function safeMarkdownToHtml(
   markdown: string,
-  logger: Logger,
+  logger: MarkdownLogger,
   scrapeId: string,
 ): Promise<string> {
   try {
