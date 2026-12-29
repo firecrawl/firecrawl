@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { z } from "zod";
-import { emptyStringAsUndefined } from "./config-helpers";
+import { emptyStringAsUndefined, httpUrl } from "./config-helpers";
 
 /* Codecs */
 const delimitedList = (separator = ",") => {
@@ -138,16 +138,7 @@ const configSchema = z.object({
   // as it is: Rust extraction, then the pdf-parse text layer. When set, a PDF
   // that extraction cannot serve is sent here before the pdf-parse fallback.
   // See src/scraper/scrapeURL/engines/pdf/ocr.ts and SELF_HOST.md.
-  PDF_OCR_URL: z
-    .string()
-    .url()
-    .refine(
-      value => value.startsWith("http://") || value.startsWith("https://"),
-      {
-        message: "PDF_OCR_URL must be an http(s) URL",
-      },
-    )
-    .optional(),
+  PDF_OCR_URL: httpUrl().optional(),
   PDF_OCR_API_KEY: z.string().optional(),
   PDF_OCR_TIMEOUT_MS: z.coerce
     .number()
