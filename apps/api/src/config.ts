@@ -183,6 +183,15 @@ const configSchema = z.object({
 
   // System & Observability
   USE_GO_MARKDOWN_PARSER: z.stringbool().optional(),
+  // How long the in-process Go parser may take before the conversion falls
+  // back to Turndown. The native call cannot be cancelled, so a conversion
+  // that outlives this budget is abandoned rather than waited for.
+  GO_MARKDOWN_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .max(2_147_483_647)
+    .default(10_000),
 
   // OpenTelemetry. Tracing and exception log export stay off unless an OTLP
   // endpoint is set; records are exported over http/protobuf and the SDK honors

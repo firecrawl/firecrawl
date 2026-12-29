@@ -57,7 +57,13 @@ const gfmPluginModuleSchema = z.union([
     .transform(m => m.default.gfm),
 ]);
 
-// TODO: add a timeout to the Go parser
+/** Raised when the Go parser does not answer within its budget. */
+export class GoMarkdownTimeoutError extends Error {
+  constructor(public readonly timeoutMs: number) {
+    super(`Go markdown parser did not answer within ${timeoutMs}ms`);
+    this.name = "GoMarkdownTimeoutError";
+  }
+}
 
 class GoMarkdownConverter {
   private static instance: GoMarkdownConverter;
@@ -87,8 +93,29 @@ class GoMarkdownConverter {
   }
 
   public async convertHTMLToMarkdown(html: string): Promise<string> {
+    const timeoutMs = config.GO_MARKDOWN_TIMEOUT_MS;
     return new Promise<string>((resolve, reject) => {
+      // koffi runs the call on the libuv thread pool and it cannot be
+      // cancelled, so a conversion that outlives the budget is abandoned: its
+      // result is dropped, the caller falls back to Turndown, and the thread
+      // finishes on its own. Without this a pathological document held the
+      // scrape open with no way out.
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        reject(new GoMarkdownTimeoutError(timeoutMs));
+      }, timeoutMs);
+      timer.unref?.();
+
       this.convert.async(html, (err: Error | null, res: string) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
         if (err) {
           reject(err);
         } else {
@@ -141,7 +168,12 @@ export async function parseMarkdown(
       return markdownContent;
     }
   } catch (error: unknown) {
-    if (
+    if (error instanceof GoMarkdownTimeoutError) {
+      contextLogger.warn(
+        "Go markdown parser timed out, falling back to Turndown",
+        { event: "go_markdown_timeout", timeout_ms: error.timeoutMs },
+      );
+    } else if (
       !(error instanceof Error) ||
       error.message !== "Go shared library not found"
     ) {
