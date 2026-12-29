@@ -172,6 +172,28 @@ describe("ocrPdfWithService", () => {
     expect(result!.markdown).toBe("Plain OCR text");
   });
 
+  it("rejects an HTML body instead of using it as markdown", async () => {
+    await listen(() => ({
+      headers: { "content-type": "text/html" },
+      body: "<html><body>404</body></html>",
+    }));
+    mockConfig.PDF_OCR_URL = baseUrl;
+
+    const value = meta();
+    await expect(ocrPdfWithService(value, pdfPath)).resolves.toBeNull();
+  });
+
+  it("returns null when the endpoint sends headers and then stalls", async () => {
+    await listen(() => ({
+      headers: { "content-type": "application/json" },
+      body: "",
+    }));
+    mockConfig.PDF_OCR_URL = baseUrl;
+
+    const value = meta({ scrapeTimeout: 1200 });
+    await expect(ocrPdfWithService(value, pdfPath)).resolves.toBeNull();
+  });
+
   it("keeps the html the endpoint returns", async () => {
     await listen(() => json({ markdown: "text", html: "<p>text</p>" }));
     mockConfig.PDF_OCR_URL = baseUrl;
@@ -182,7 +204,7 @@ describe("ocrPdfWithService", () => {
     expect(result!.html).toBe("<p>text</p>");
   });
 
-  it("returns null when the endpoint rejects the document, logging its error only", async () => {
+  it("returns null when the endpoint rejects the document, without logging its body", async () => {
     await listen(() =>
       json(
         { error: "page 4 is not a scan", markdown: "DOCUMENT CONTENT" },
@@ -195,8 +217,9 @@ describe("ocrPdfWithService", () => {
     await expect(ocrPdfWithService(value, pdfPath)).resolves.toBeNull();
 
     const logged = JSON.stringify(warn.mock.calls);
-    expect(logged).toContain("page 4 is not a scan");
     expect(logged).toContain("400");
+    // Neither the endpoint's error text nor the document reaches the logs.
+    expect(logged).not.toContain("page 4 is not a scan");
     expect(logged).not.toContain("DOCUMENT CONTENT");
   });
 
@@ -312,25 +335,67 @@ describe("parsePdfOcrResponse", () => {
 describe("shouldUsePdfOcr", () => {
   it("runs only when the endpoint is configured, the mode allows OCR, and extraction produced nothing", () => {
     expect(
-      shouldUsePdfOcr({ configured: true, mode: "auto", hasResult: false }),
+      shouldUsePdfOcr({
+        configured: true,
+        mode: "auto",
+        hasResult: false,
+        nativePdfType: "Scanned",
+      }),
     ).toBe(true);
   });
 
   it("stays off without an endpoint", () => {
     expect(
-      shouldUsePdfOcr({ configured: false, mode: "auto", hasResult: false }),
+      shouldUsePdfOcr({
+        configured: false,
+        mode: "auto",
+        hasResult: false,
+        nativePdfType: "Scanned",
+      }),
     ).toBe(false);
   });
 
   it("stays off in fast mode", () => {
     expect(
-      shouldUsePdfOcr({ configured: true, mode: "fast", hasResult: false }),
+      shouldUsePdfOcr({
+        configured: true,
+        mode: "fast",
+        hasResult: false,
+        nativePdfType: "Scanned",
+      }),
     ).toBe(false);
+  });
+
+  it("leaves a PDF with a text layer to pdf-parse", () => {
+    expect(
+      shouldUsePdfOcr({
+        configured: true,
+        mode: "auto",
+        hasResult: false,
+        nativePdfType: "TextBased",
+      }),
+    ).toBe(false);
+  });
+
+  it("runs when detection could not classify the document", () => {
+    expect(
+      shouldUsePdfOcr({
+        configured: true,
+        mode: "auto",
+        hasResult: false,
+        nativePdfType: undefined,
+      }),
+    ).toBe(true);
   });
 
   it("stays off when extraction already produced a result", () => {
     expect(
-      shouldUsePdfOcr({ configured: true, mode: "auto", hasResult: true }),
+      shouldUsePdfOcr({
+        configured: true,
+        mode: "auto",
+        hasResult: true,
+        nativePdfType: "Scanned",
+      }),
     ).toBe(false);
   });
 });

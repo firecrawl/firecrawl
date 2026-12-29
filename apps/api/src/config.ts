@@ -140,7 +140,12 @@ const configSchema = z.object({
   // See src/scraper/scrapeURL/engines/pdf/ocr.ts and SELF_HOST.md.
   PDF_OCR_URL: z.string().url().optional(),
   PDF_OCR_API_KEY: z.string().optional(),
-  PDF_OCR_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+  PDF_OCR_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .max(2_147_483_647)
+    .default(60_000),
 
   // Webhooks
   SELF_HOSTED_WEBHOOK_URL: z.string().optional(),

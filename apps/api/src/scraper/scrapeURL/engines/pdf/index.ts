@@ -242,6 +242,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
     }
 
     let result: PDFProcessorResult | null = null;
+    let nativePdfType: string | undefined;
     let effectivePageCount = 0;
     let totalPageCount: number | undefined;
     let metadataTitle: string | undefined;
@@ -278,6 +279,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
           mode,
         });
 
+        nativePdfType = detection.pdfType;
         totalPageCount = detection.pageCount;
         effectivePageCount = maxPages
           ? Math.min(detection.pageCount, maxPages)
@@ -332,6 +334,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
           mode,
         });
 
+        nativePdfType = pdfResult.pdfType;
         totalPageCount = pdfResult.pageCount;
         effectivePageCount = maxPages
           ? Math.min(pdfResult.pageCount, maxPages)
@@ -387,6 +390,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
         configured: isPdfOcrConfigured(),
         mode,
         hasResult: result !== null,
+        nativePdfType,
       })
     ) {
       result = await ocrPdfWithService(
@@ -394,13 +398,13 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
         tempFilePath,
         maxPages ?? undefined,
       );
-      if (result) {
-        if (effectivePageCount === 0 && result.pagesProcessed !== undefined) {
-          effectivePageCount = result.pagesProcessed;
-        }
-        if (totalPageCount === undefined && result.pageCount !== undefined) {
-          totalPageCount = result.pageCount;
-        }
+      // OCR reports the pages it processed, so it can lower the native count
+      // but never raise it.
+      if (result?.pagesProcessed !== undefined) {
+        effectivePageCount =
+          effectivePageCount === 0
+            ? result.pagesProcessed
+            : Math.min(effectivePageCount, result.pagesProcessed);
       }
     }
 

@@ -78,9 +78,10 @@ evidence that these production decisions have been made for you.
 
 ## Optional: PDF OCR for scanned documents
 
-The default PDF pipeline reads the text layer: Rust extraction first, then
-`pdf-parse`. A scanned or image-based PDF has no text layer, so it comes back
-empty. Point the API at your own OCR service to fill that gap:
+The default PDF pipeline reads the text layer: native detection, then
+`pdf-parse`. Native content extraction is a separate opt-in through
+`PDF_RUST_EXTRACT_ENABLE`. A scanned or image-based PDF has no text layer, so
+it comes back empty. Point the API at your own OCR service to fill that gap:
 
 | Variable | Default | Effect |
 | --- | --- | --- |
@@ -91,8 +92,9 @@ empty. Point the API at your own OCR service to fill that gap:
 The request is `application/json` with `{"pdf": "<base64>", "max_pages": <int>}`;
 the answer is `{"markdown": "...", "html": "...", "pages": <int>}` (the last two
 optional) or a `text/markdown` / `text/plain` body. Any error, timeout, size
-limit or unreadable answer falls back to `pdf-parse`, so a misconfigured
-endpoint costs latency, not documents. `mode: "fast"` never OCRs, and PDFs
+limit or unreadable answer falls back to `pdf-parse`, unless the scrape's own
+time limit has already run out, so a misconfigured endpoint usually costs
+latency rather than the document. `mode: "fast"` never OCRs, and PDFs
 larger than 20 MB are not sent. Neither the PDF nor the OCR text is logged.
 
 ## Admin routes

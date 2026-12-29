@@ -42,8 +42,6 @@ export const PDF_OCR_MAX_PAGES = 1000;
 /** Below this much remaining scrape time an OCR request cannot finish. */
 export const PDF_OCR_MIN_TIMEOUT_MS = 1000;
 
-const ERROR_MESSAGE_MAX_LENGTH = 200;
-
 export type PdfOcrOutcome =
   | "ok"
   | "file_too_large"
@@ -109,8 +107,16 @@ export function shouldUsePdfOcr(input: {
   configured: boolean;
   mode: PdfOcrMode;
   hasResult: boolean;
+  nativePdfType: string | undefined;
 }): boolean {
-  return input.configured && input.mode !== "fast" && !input.hasResult;
+  if (!input.configured || input.mode === "fast" || input.hasResult) {
+    return false;
+  }
+  // A PDF with a text layer reaches pdf-parse first; OCR is for documents the
+  // detector found no usable text in, or could not classify at all.
+  return (
+    input.nativePdfType === undefined || input.nativePdfType !== "TextBased"
+  );
 }
 
 /** Whether the deployment configured an OCR endpoint. Read at call time. */
@@ -125,12 +131,6 @@ const ocrResponseSchema = z.object({
   pages: z.number().int().positive().optional(),
   pages_processed: z.number().int().positive().optional(),
   page_count: z.number().int().positive().optional(),
-});
-
-const errorResponseSchema = z.object({
-  error: z.string().optional(),
-  message: z.string().optional(),
-  detail: z.string().optional(),
 });
 
 /** Builds the request the OCR endpoint receives. */
@@ -170,7 +170,7 @@ export function parsePdfOcrResponse(
   body: string,
 ): PdfOcrPayload | null {
   const mediaType = (contentType ?? "").split(";")[0].trim().toLowerCase();
-  if (mediaType.startsWith("text/")) {
+  if (mediaType === "text/markdown" || mediaType === "text/plain") {
     return body.trim().length > 0 ? { markdown: body } : null;
   }
 
@@ -238,37 +238,6 @@ async function readBoundedBody(
   return { text: Buffer.concat(chunks).toString("utf8"), truncated };
 }
 
-/**
- * The service's own error sentence, so a rejected document is diagnosable.
- * Anything else in the body is dropped: it can be document content.
- */
-function boundedErrorMessage(body: string): string | undefined {
-  if (body.length === 0) {
-    return undefined;
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    return undefined;
-  }
-
-  const result = errorResponseSchema.safeParse(parsed);
-  if (!result.success) {
-    return undefined;
-  }
-
-  const message =
-    result.data.error ?? result.data.message ?? result.data.detail ?? undefined;
-  if (message === undefined || message.length === 0) {
-    return undefined;
-  }
-  return message.length > ERROR_MESSAGE_MAX_LENGTH
-    ? `${message.slice(0, ERROR_MESSAGE_MAX_LENGTH)}...`
-    : message;
-}
-
 function isAbortError(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -310,6 +279,7 @@ export async function ocrPdfWithService(
   const startedAt = Date.now();
   let outcome: PdfOcrOutcome = "failed";
   let timeoutMs = config.PDF_OCR_TIMEOUT_MS;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
 
   try {
     const { size } = await stat(tempFilePath);
@@ -354,10 +324,11 @@ export async function ocrPdfWithService(
         PDF_OCR_ERROR_BODY_MAX_BYTES,
       );
       outcome = "rejected";
+      // The body can be document content, so only its size is recorded.
       logger.warn("PDF OCR endpoint rejected the document", {
         status: response.status,
         contentType: response.headers.get("content-type"),
-        error: boundedErrorMessage(text),
+        bodyLength: text.length,
       });
       return null;
     }
@@ -416,6 +387,9 @@ export async function ocrPdfWithService(
     });
     return null;
   } finally {
+    if (timeoutTimer !== undefined) {
+      clearTimeout(timeoutTimer);
+    }
     requests.inc({ outcome });
     requestSeconds.observe({ outcome }, (Date.now() - startedAt) / 1000);
   }
