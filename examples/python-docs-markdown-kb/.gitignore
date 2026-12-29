@@ -1,1 +1,7 @@
-.env.venv/__pycache__/knowledge-base/
+# Local secrets and environments
+.env
+.venv/
+# Python bytecode
+__pycache__/
+# Crawl output (regenerate with crawl_docs.py)
+knowledge-base/
