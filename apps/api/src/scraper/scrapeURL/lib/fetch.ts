@@ -9,6 +9,7 @@ import dns from "node:dns";
 import { AbortManagerThrownError } from "./abortManager";
 import { jsonValueSchema, parseJsonString } from "../../../lib/json-types";
 import type { JsonObject, JsonValue } from "../../../lib/json-types";
+import { buildHeadersWithUserAgent } from "./user-agent";
 
 const shallowPlainObjectSchema = z.custom<JsonObject>(
   value =>
@@ -253,10 +254,10 @@ export async function robustFetch<Schema extends z.ZodType = z.ZodType>({
       if (!(body instanceof FormData) && body !== undefined) {
         requestHeaders.set("Content-Type", "application/json");
       }
-      if (headers !== undefined) {
-        for (const [key, value] of Object.entries(headers)) {
-          requestHeaders.set(key, value);
-        }
+      for (const [key, value] of Object.entries(
+        buildHeadersWithUserAgent(headers),
+      )) {
+        requestHeaders.set(key, value);
       }
       const fetchInit: RequestInit = {
         method,
