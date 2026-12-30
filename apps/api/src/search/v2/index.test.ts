@@ -210,7 +210,9 @@ describe("service.searchProviders dispatch in v2 search", () => {
   });
 
   it("forwards teamPlanClass and query options to extension search providers", async () => {
-    const providerSearch = vi.fn(async () => ({ web: [] }));
+    const providerSearch = vi.fn<SearchProvider["search"]>(async () => ({
+      web: [],
+    }));
 
     installSearchService([
       {
@@ -232,6 +234,8 @@ describe("service.searchProviders dispatch in v2 search", () => {
       logger,
       requestId: "req-1",
       num_results: 8,
+      requestedLimit: 4,
+      relaxedOperators: true,
       safe: true,
       type: ["web", "news"],
       enterprise: ["zdr"],
@@ -245,6 +249,8 @@ describe("service.searchProviders dispatch in v2 search", () => {
         query: "retries",
         requestId: "req-1",
         numResults: 8,
+        requestedLimit: 4,
+        relaxedOperators: true,
         safe: true,
         type: ["web", "news"],
         enterprise: ["zdr"],
@@ -263,6 +269,8 @@ describe("service.searchProviders dispatch in v2 search", () => {
         teamPlanClass: undefined,
       }),
     );
+    expect(providerSearch.mock.calls[0]?.[0].requestedLimit).toBeUndefined();
+    expect(providerSearch.mock.calls[0]?.[0].relaxedOperators).toBeUndefined();
     expect(mocks.ddgSearch).not.toHaveBeenCalled();
   });
 

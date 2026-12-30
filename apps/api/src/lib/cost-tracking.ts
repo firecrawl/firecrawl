@@ -13,7 +13,7 @@ const nanProof = (n: number | null | undefined) =>
 
 export class CostTracking {
   calls: Array<{
-    type: "smartScrape" | "other";
+    type: "other";
     metadata: JsonObject;
     cost: number;
     model: string;
@@ -44,11 +44,6 @@ export class CostTracking {
     return {
       calls: this.calls,
 
-      smartScrapeCallCount: this.calls.filter(c => c.type === "smartScrape")
-        .length,
-      smartScrapeCost: this.calls
-        .filter(c => c.type === "smartScrape")
-        .reduce((acc, c) => acc + nanProof(c.cost), 0),
       otherCallCount: this.calls.filter(c => c.type === "other").length,
       otherCost: this.calls
         .filter(c => c.type === "other")

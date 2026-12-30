@@ -55,13 +55,13 @@
     "install": "pnpm build"
   },
   "devDependencies": {
-    "@emnapi/runtime": "^1.5.0",
-    "@napi-rs/cli": "^3.7.3",
+    "@emnapi/runtime": "^1.11.3",
+    "@napi-rs/cli": "^3.12.0",
     "@taplo/cli": "^0.7.0",
     "npm-run-all2": "^8.0.4",
-    "oxlint": "^1.14.0",
-    "prettier": "^3.6.2",
-    "typescript": "^5.9.2"
+    "oxlint": "^1.98.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
   },
   "prettier": {
     "printWidth": 120,

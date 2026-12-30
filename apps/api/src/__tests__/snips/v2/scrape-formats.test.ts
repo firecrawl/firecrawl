@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { config } from "../../../config";
 import {
   ALLOW_TEST_SUITE_WEBSITE,
   concurrentIf,
@@ -23,6 +24,51 @@ beforeAll(async () => {
     credits: 1_000_000,
   });
 }, 10_000 + scrapeTimeout);
+
+describeIf(!TEST_PRODUCTION && !HAS_AI && !config.OPENAI_BASE_URL?.trim())(
+  "Scrape without an LLM provider",
+  () => {
+    it.each(["checkPromptInjection", "onlyCleanContent"])(
+      "rejects markdown with %s enabled",
+      async option => {
+        const response = await scrapeRaw(
+          { url: "https://example.com", formats: ["markdown"], [option]: true },
+          identity,
+        );
+        expect(response.status).toBe(400);
+        expect(response.body).toMatchObject({
+          success: false,
+          code: "LLM_NOT_CONFIGURED",
+          error: expect.stringContaining(option),
+        });
+      },
+      scrapeTimeout,
+    );
+
+    it.each([
+      ["summary", "summary"],
+      ["query", { type: "query", prompt: "What is this page about?" }],
+      ["json", "json"],
+    ] as const)(
+      "rejects %s with configuration guidance",
+      async (type, format) => {
+        const response = await scrapeRaw(
+          { url: "https://example.com", formats: [format] },
+          identity,
+        );
+        expect(response.status).toBe(400);
+        expect(response.body).toMatchObject({
+          success: false,
+          code: "LLM_NOT_CONFIGURED",
+          error: expect.stringContaining(type),
+        });
+        expect(response.body.error).toContain("OPENAI_API_KEY");
+        expect(response.body.error).toContain("OLLAMA_BASE_URL");
+      },
+      scrapeTimeout,
+    );
+  },
+);
 
 describeIf(ALLOW_TEST_SUITE_WEBSITE)("Scrape format variations", () => {
   const base = TEST_SUITE_WEBSITE;
@@ -383,6 +429,85 @@ describeIf(ALLOW_TEST_SUITE_WEBSITE)("Scrape format variations", () => {
         expect(Object.keys(response2).sort()).toEqual(
           Object.keys(response3).sort(),
         );
+      },
+      scrapeTimeout,
+    );
+  });
+
+  describe("Markdown format options, enriched metadata, and combined rawBase64", () => {
+    it.concurrent(
+      "supports markdown includeLinks=false, includeImages=false, and reports markdownSource and headings",
+      async () => {
+        const response = await scrape(
+          {
+            url: base,
+            formats: [
+              {
+                type: "markdown",
+                includeLinks: false,
+                includeImages: false,
+                sourcePreference: ["markdown-direct", "html-conversion"],
+              },
+              "links",
+            ],
+          },
+          identity,
+        );
+
+        expect(response.markdown).toBeDefined();
+        expect(response.markdown?.length).toBeGreaterThan(0);
+        expect(response.markdown).not.toMatch(/!\[[^\]]*\]\([^)]+\)/);
+        expect(response.markdown).not.toMatch(/\[[^\]]+\]\([^)]+\)/);
+        expect(response.metadata.markdownSource).toBe("html-conversion");
+        expect(Array.isArray(response.links)).toBe(true);
+        expect(Array.isArray(response.metadata.headings)).toBe(true);
+        expect(response.metadata.headings!.length).toBeGreaterThan(0);
+        expect(response.metadata.headings![0].level).toBeGreaterThanOrEqual(1);
+        expect(response.metadata.headings![0].level).toBeLessThanOrEqual(6);
+      },
+      scrapeTimeout,
+    );
+
+    it.concurrent(
+      "returns SCRAPE_MARKDOWN_NOT_AVAILABLE when sourcePreference requires markdown-direct on an HTML page",
+      async () => {
+        const raw = await scrapeRaw(
+          {
+            url: base,
+            formats: [
+              { type: "markdown", sourcePreference: ["markdown-direct"] },
+            ],
+          },
+          identity,
+        );
+
+        expect(raw.statusCode).toBe(422);
+        expect(raw.body.success).toBe(false);
+        expect(raw.body.code).toBe("SCRAPE_MARKDOWN_NOT_AVAILABLE");
+      },
+      scrapeTimeout,
+    );
+
+    it.concurrent(
+      "allows combining rawBase64 with markdown and html in a single scrape",
+      async () => {
+        const response = await scrape(
+          {
+            url: base,
+            formats: ["rawBase64", "markdown", "html"],
+          },
+          identity,
+        );
+
+        expect(response.rawBase64).toBeDefined();
+        expect(response.rawBase64?.length).toBeGreaterThan(0);
+        const decoded = Buffer.from(response.rawBase64!, "base64").toString(
+          "utf8",
+        );
+        expect(decoded.length).toBeGreaterThan(0);
+        expect(response.markdown).toBeDefined();
+        expect(response.markdown?.length).toBeGreaterThan(0);
+        expect(response.html).toBeDefined();
       },
       scrapeTimeout,
     );

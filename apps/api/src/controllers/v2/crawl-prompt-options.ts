@@ -21,8 +21,6 @@ const promptCrawlerOptionsSchema = z.object({
   crawlEntireDomain: softOptional(z.boolean(), "crawlEntireDomain"),
   allowExternalLinks: softOptional(z.boolean(), "allowExternalLinks"),
   allowSubdomains: softOptional(z.boolean(), "allowSubdomains"),
-  ignoreRobotsTxt: softOptional(z.boolean(), "ignoreRobotsTxt"),
-  robotsUserAgent: softOptional(z.string(), "robotsUserAgent"),
   sitemap: softOptional(z.enum(["skip", "include", "only"]), "sitemap"),
   ignoreQueryParameters: softOptional(z.boolean(), "ignoreQueryParameters"),
   deduplicateSimilarURLs: softOptional(z.boolean(), "deduplicateSimilarURLs"),
@@ -64,12 +62,6 @@ export function parsePromptCrawlerOptions(raw: unknown): PromptCrawlerOptions {
   }
   if (parsed.data.allowSubdomains !== undefined) {
     result.allowSubdomains = parsed.data.allowSubdomains;
-  }
-  if (parsed.data.ignoreRobotsTxt !== undefined) {
-    result.ignoreRobotsTxt = parsed.data.ignoreRobotsTxt;
-  }
-  if (parsed.data.robotsUserAgent !== undefined) {
-    result.robotsUserAgent = parsed.data.robotsUserAgent;
   }
   if (parsed.data.sitemap !== undefined) {
     result.sitemap = parsed.data.sitemap;
@@ -151,12 +143,6 @@ export function applyPromptCrawlerOptions(
   }
   if (shouldApply("allowSubdomains") && parsed.allowSubdomains !== undefined) {
     target.allowSubdomains = parsed.allowSubdomains;
-  }
-  if (shouldApply("ignoreRobotsTxt") && parsed.ignoreRobotsTxt !== undefined) {
-    target.ignoreRobotsTxt = parsed.ignoreRobotsTxt;
-  }
-  if (shouldApply("robotsUserAgent") && parsed.robotsUserAgent !== undefined) {
-    target.robotsUserAgent = parsed.robotsUserAgent;
   }
   if (shouldApply("sitemap") && parsed.sitemap !== undefined) {
     target.sitemap = parsed.sitemap;

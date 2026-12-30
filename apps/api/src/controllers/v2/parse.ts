@@ -213,7 +213,10 @@ function getUnsupportedParseOptionError(reqBody: ParseRequest): string | null {
     return "Parse uploads do not support screenshot output.";
   }
 
-  if (reqBody.waitFor !== undefined && reqBody.waitFor > 0) {
+  if (
+    reqBody.waitFor !== undefined &&
+    (typeof reqBody.waitFor === "string" || reqBody.waitFor > 0)
+  ) {
     return "Parse uploads do not support waitFor.";
   }
 
@@ -223,6 +226,26 @@ function getUnsupportedParseOptionError(reqBody: ParseRequest): string | null {
 
   if (reqBody.mobile) {
     return "Parse uploads do not support mobile rendering.";
+  }
+
+  if (reqBody.viewport !== undefined) {
+    return "Parse uploads do not support viewport overrides.";
+  }
+
+  if (reqBody.colorScheme !== undefined) {
+    return "Parse uploads do not support colorScheme overrides.";
+  }
+
+  if (reqBody.dismissCookies) {
+    return "Parse uploads do not support dismissCookies.";
+  }
+
+  if (reqBody.dismissPopups) {
+    return "Parse uploads do not support dismissPopups.";
+  }
+
+  if (reqBody.includeFrames !== undefined) {
+    return "Parse uploads do not support includeFrames.";
   }
 
   if (reqBody.proxy && reqBody.proxy !== "auto" && reqBody.proxy !== "basic") {

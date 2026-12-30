@@ -31,6 +31,7 @@ export type EngineName = keyof Engines;
 export interface EngineFeatures {
   actions: true;
   waitFor: true;
+  waitForSelector: true;
   screenshot: true;
   "screenshot@fullScreen": true;
   pdf: true;
@@ -39,10 +40,15 @@ export interface EngineFeatures {
   atsv: true;
   location: true;
   mobile: true;
+  viewport: true;
+  colorScheme: true;
+  dismissOverlays: true;
+  includeFrames: true;
   skipTlsVerification: true;
   useFastMode: true;
   stealthProxy: true;
   disableAdblock: true;
+  network: true;
 }
 
 export type EngineFeatureName = keyof EngineFeatures;

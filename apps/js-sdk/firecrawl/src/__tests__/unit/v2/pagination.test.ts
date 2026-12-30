@@ -2,6 +2,7 @@ import { describe, test, expect, vi, type Mock } from "vitest";
 import { getCrawlStatus } from "../../../v2/methods/crawl";
 import { getBatchScrapeStatus } from "../../../v2/methods/batch";
 import { getMonitorCheck } from "../../../v2/methods/monitor";
+import { followPages } from "../../../v2/utils/pagination";
 
 describe("JS SDK v2 pagination", () => {
   function makeHttp(getImpl: (url: string) => any) {
@@ -147,6 +148,17 @@ describe("JS SDK v2 pagination", () => {
     } finally {
       nowSpy.mockRestore();
     }
+  });
+
+  test("followPages: a maxResults stop returns the cursor after the last page read", async () => {
+    const http = makeHttp((url) =>
+      url.endsWith("n1")
+        ? { status: 200, data: { success: true, next: "https://api/n2", data: [{ markdown: "b" }] } }
+        : { status: 200, data: { success: true, next: null, data: [{ markdown: "c" }] } },
+    );
+    const res = await followPages(http, "https://api/n1", [{ markdown: "a" }], { maxResults: 2 });
+    expect(res.docs.length).toBe(2);
+    expect(res.next).toBe("https://api/n2");
   });
 });
 

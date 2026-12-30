@@ -65,6 +65,7 @@ interface ScrapeSearchOptions {
 
 type SearchScrapeOptions = ScrapeOptions & {
   maxAge?: number;
+  lockdown?: boolean;
 };
 
 async function scrapeSearchResultDirect(
@@ -109,6 +110,9 @@ async function scrapeSearchResultDirect(
       ...options.scrapeOptions,
       maxAge: 3 * 24 * 60 * 60 * 1000, // 3 days
     };
+    if (ctx.lockdown === true) {
+      scrapeOptions.lockdown = true;
+    }
 
     const job: NuQJob<ScrapeJobData> = {
       id: jobId,
@@ -258,9 +262,11 @@ export async function getItemsToScrape(
     return [];
   }
 
-  const forcedScrapeZdr = hasForcedScrapeZdr(context?.ctx?.flags ?? flags);
+  const forcedScrapeZdr =
+    hasForcedScrapeZdr(context?.ctx?.flags) || hasForcedScrapeZdr(flags);
   const blockZeroDataRetention =
     (context?.ctx?.zeroDataRetention ?? false) ||
+    context?.ctx?.lockdown === true ||
     context?.zeroDataRetention === true ||
     forcedScrapeZdr;
   const blockCtx = context?.ctx
@@ -334,25 +340,32 @@ export async function scrapeSearchResults(
     });
   const childZeroDataRetention =
     parentCtx.zeroDataRetention ||
+    parentCtx.lockdown === true ||
     Boolean(options.zeroDataRetention) ||
-    hasForcedScrapeZdr(parentCtx.flags ?? flags);
+    hasForcedScrapeZdr(parentCtx.flags) ||
+    hasForcedScrapeZdr(flags);
   const childCtx: RequestContext =
     childZeroDataRetention === parentCtx.zeroDataRetention
       ? parentCtx
       : { ...parentCtx, zeroDataRetention: childZeroDataRetention };
+  const childLogger = childZeroDataRetention
+    ? logger.child({ zeroDataRetention: true })
+    : logger;
 
   const jobPriority = await resolveJobPriority(childCtx, 10, error => {
-    logger.error("Failed to determine job priority", { error });
+    childLogger.error("Failed to determine job priority", { error });
   });
 
-  logger.info(`Starting ${items.length} concurrent scrapes for search results`);
+  childLogger.info(
+    `Starting ${items.length} concurrent scrapes for search results`,
+  );
 
   const results = await Promise.all(
     items.map(item =>
       scrapeSearchResultDirect(
         item,
         options,
-        logger,
+        childLogger,
         flags,
         childCtx,
         jobPriority,
@@ -360,7 +373,7 @@ export async function scrapeSearchResults(
     ),
   );
 
-  logger.info(
+  childLogger.info(
     `Completed ${results.length} concurrent scrapes for search results`,
   );
 

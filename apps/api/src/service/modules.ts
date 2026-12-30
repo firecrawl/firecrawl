@@ -37,7 +37,7 @@ export interface AuthRoute {
 /** Outcome of authenticating a request. */
 export type AuthResult<C extends BaseCaller = Caller> =
   | { ok: true; caller: C; headers?: Record<string, string> }
-  | { ok: false; refusal: Refusal };
+  | { ok: false; refusal: Refusal; teamId?: string };
 
 /**
  * Identifies the sender of a request. The type parameter keeps `openAuth()`

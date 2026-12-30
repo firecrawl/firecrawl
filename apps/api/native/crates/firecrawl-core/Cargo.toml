@@ -38,7 +38,6 @@ firecrawl-kinded-macro = { workspace = true, optional = true }
 kuchikiki.workspace = true
 napi = { workspace = true, optional = true }
 napi-derive = { workspace = true, optional = true }
-nodesig.workspace = true
 opentelemetry = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }

@@ -169,11 +169,25 @@ export interface WebSearchResult {
   highlights?: string;
 }
 
+export interface PaperSearchResult {
+  paperId: string;
+  primaryId: string;
+  ids?: Record<string, Array<string>>;
+  title: string;
+  abstract: string;
+  authors?: Array<string>;
+  createdDate?: string;
+  updateDate?: string;
+  score: number;
+  signals?: JsonObject;
+}
+
 export type SearchResultType = "web" | "images" | "news";
 
 export interface SearchV2Response {
   tools?: Array<unknown>;
   skills?: Array<SkillCard>;
+  papers?: Array<PaperSearchResult>;
   web?: Array<WebSearchResult>;
   images?: Array<ImageSearchResult>;
   news?: Array<NewsSearchResult>;
@@ -185,11 +199,12 @@ export interface SearchV2Response {
  * returned nothing, counts 0. Persisted per search so position-based feedback
  * can be bounded exactly per source rather than against a combined total.
  * `tools` is present only when provider discovery ran. `skills` is present
- * only when skill discovery ran.
+ * only when skill discovery ran. `papers` is present only when paper search ran.
  */
 export type SearchResultCountsBySource = Record<SearchResultType, number> & {
   tools?: number;
   skills?: number;
+  papers?: number;
 };
 
 export function countSearchResultsBySource(
@@ -205,6 +220,9 @@ export function countSearchResultsBySource(
   }
   if (response.skills) {
     counts.skills = response.skills.length;
+  }
+  if (response.papers) {
+    counts.papers = response.papers.length;
   }
   return counts;
 }

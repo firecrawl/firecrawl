@@ -14,6 +14,7 @@ vi.mock("../../config", () => ({
 
 vi.mock("../../otel", () => ({
   shutdownTracing: vi.fn(async () => {}),
+  shutdownLogs: vi.fn(async () => {}),
 }));
 
 vi.mock("../../lib/otel-tracer", () => ({

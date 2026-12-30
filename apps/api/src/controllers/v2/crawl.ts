@@ -257,23 +257,6 @@ export async function crawlController(
   });
 
   const crawlTtlHours = ctx.crawlTtlHours ?? 24;
-  await service.modules.jobStore
-    .register({
-      id,
-      kind: "crawl",
-      ctx,
-      expiresAtMs: Date.now() + crawlTtlHours * 60 * 60 * 1000,
-      clientOrigin: req.body.origin ?? "api",
-      estimatedJobs: finalCrawlerOptions.limit,
-    })
-    .catch((error: unknown) => {
-      logger.error("Failed to register crawl job", {
-        error,
-        estimatedJobs: finalCrawlerOptions.limit,
-      });
-    });
-
-  const effectiveConcurrency = await currentLimits().concurrency(ctx);
   const threatProtection = contextThreatProtection(ctx);
   const v0CrawlerOptions = toV0CrawlerOptions(finalCrawlerOptions);
   const internalOptions: InternalOptions = {
@@ -297,12 +280,6 @@ export async function crawlController(
     internalOptions,
     team_id: req.auth.team_id,
     createdAt: Date.now(),
-    maxConcurrency:
-      req.body.maxConcurrency !== undefined
-        ? effectiveConcurrency !== null
-          ? Math.min(req.body.maxConcurrency, effectiveConcurrency)
-          : req.body.maxConcurrency
-        : undefined,
     zeroDataRetention,
     v1: true,
     webhook: req.body.webhook,
@@ -311,15 +288,47 @@ export async function crawlController(
 
   const crawler = crawlToCrawler(id, sc, req.acuc?.flags ?? null);
 
-  try {
-    sc.robots = await crawler.getRobotsTxt(scrapeOptions.skipTlsVerification);
-  } catch (error: unknown) {
-    logger.debug("Failed to get robots.txt (this is probably fine!)", {
-      error,
-    });
-  }
+  const [, effectiveConcurrency, robotsTxt, queueBackend] = await Promise.all([
+    service.modules.jobStore
+      .register({
+        id,
+        kind: "crawl",
+        ctx,
+        expiresAtMs: Date.now() + crawlTtlHours * 60 * 60 * 1000,
+        clientOrigin: req.body.origin ?? "api",
+        estimatedJobs: finalCrawlerOptions.limit,
+      })
+      .catch((error: unknown) => {
+        logger.error("Failed to register crawl job", {
+          error,
+          estimatedJobs: finalCrawlerOptions.limit,
+        });
+      }),
+    currentLimits().concurrency(ctx),
+    Promise.resolve()
+      .then(() =>
+        crawler.getRobotsTxt(scrapeOptions?.skipTlsVerification ?? true),
+      )
+      .catch((error: unknown) => {
+        logger.debug("Failed to get robots.txt (this is probably fine!)", {
+          error,
+        });
+        return undefined;
+      }),
+    resolveNewGroupBackend(sc.team_id, ctx),
+  ]);
 
-  sc.queueBackend = await resolveNewGroupBackend(sc.team_id, ctx);
+  sc.maxConcurrency =
+    req.body.maxConcurrency !== undefined
+      ? effectiveConcurrency !== null
+        ? Math.min(req.body.maxConcurrency, effectiveConcurrency)
+        : req.body.maxConcurrency
+      : undefined;
+  if (robotsTxt !== undefined) {
+    sc.robots = robotsTxt;
+  }
+  sc.queueBackend = queueBackend;
+
   await crawlGroup.addGroup(id, sc.team_id, crawlTtlHours * 60 * 60 * 1000, {
     backend: sc.queueBackend,
     maxConcurrency: sc.maxConcurrency,

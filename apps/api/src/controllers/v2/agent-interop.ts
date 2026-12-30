@@ -59,6 +59,23 @@ export function readOptionalBooleanField(
   return parsed.success ? parsed.data : undefined;
 }
 
+const searchHighlightsOptionSchema = z.object({
+  highlights: z.union([
+    z.boolean(),
+    z.object({
+      maxCharacters: z.number().int().positive().optional(),
+    }),
+  ]),
+});
+
+/** Reads an optional search `highlights` option (`boolean` or `{ maxCharacters? }`). */
+export function readSearchHighlightsOption(
+  source: unknown,
+): boolean | { maxCharacters?: number } | undefined {
+  const parsed = searchHighlightsOptionSchema.safeParse(source);
+  return parsed.success ? parsed.data.highlights : undefined;
+}
+
 /** Returns whether an unknown object has the named property set to `true`. */
 export function readBooleanField(
   source: unknown,

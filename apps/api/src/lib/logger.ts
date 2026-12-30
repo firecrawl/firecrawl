@@ -96,11 +96,7 @@ export const logger = createLogger({
         format.metadata({
           fillExcept: ["message", "level", "timestamp"],
         }),
-        ...((config.ENV === "production" &&
-          config.SENTRY_ENVIRONMENT === "dev") ||
-        config.ENV !== "production"
-          ? [format.colorize(), logFormat]
-          : []),
+        ...(config.ENV !== "production" ? [format.colorize(), logFormat] : []),
       ),
     }),
   ],

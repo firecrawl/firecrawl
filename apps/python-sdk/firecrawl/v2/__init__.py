@@ -4,6 +4,7 @@ from .methods.feedback import collect_feedback_tokens
 from .types import (
     DiscoveredTool,
     FindToolsData,
+    SearchAdditionalResult,
     AlexandriaCall,
     AlexandriaError,
     AlexandriaCallRating,
@@ -22,6 +23,7 @@ __all__ = [
     "AsyncFirecrawlClient",
     "DiscoveredTool",
     "FindToolsData",
+    "SearchAdditionalResult",
     "AlexandriaCall",
     "AlexandriaError",
     "AlexandriaCallRating",

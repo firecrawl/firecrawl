@@ -38,6 +38,7 @@ import { reconcilePageCountWithPdfParse } from "./pageCount";
 import { isPdfBuffer, PDF_SNIFF_WINDOW } from "./pdfUtils";
 import { completeTruncatedHandoff } from "./truncatedHandoff";
 import { withPdfExtractionPermit } from "./semaphore";
+import { hasFormatOfType } from "../../../../lib/format-utils";
 
 export {
   detectPdf,
@@ -108,6 +109,8 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
   const shouldParse = shouldParsePDF(meta.options.parsers);
   const maxPages = getPDFMaxPages(meta.options.parsers);
   const mode: PDFMode = getPDFMode(meta.options.parsers);
+  const wantsRawBase64 =
+    hasFormatOfType(meta.options.formats, "rawBase64") !== undefined;
 
   const prefetch =
     meta.pdfPrefetch !== undefined && meta.pdfPrefetch !== null
@@ -135,6 +138,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
           statusCode: prefetch.status,
           html: content,
           markdown: content,
+          rawBase64: wantsRawBase64 ? content : undefined,
           contentType: "application/pdf",
           proxyUsed: prefetch.proxyUsed,
         };
@@ -180,6 +184,7 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
       statusCode: file.response.status,
       html: content,
       markdown: content,
+      rawBase64: wantsRawBase64 ? content : undefined,
       contentType: "application/pdf",
       proxyUsed: "basic",
     };
@@ -224,6 +229,15 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
         throw new PDFAntibotError();
       }
       throw new PDFPrefetchFailed();
+    }
+
+    if (wantsRawBase64) {
+      const fileSize = (await stat(tempFilePath)).size;
+      if (fileSize > PDF_DOWNLOAD_MAX_FILE_SIZE) {
+        throw new UnsupportedFileError(
+          fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
+        );
+      }
     }
 
     let result: PDFProcessorResult | null = null;
@@ -397,11 +411,23 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
       }
     }
 
+    let rawBase64: string | undefined;
+    if (wantsRawBase64) {
+      const fileSize = (await stat(tempFilePath)).size;
+      if (fileSize > PDF_DOWNLOAD_MAX_FILE_SIZE) {
+        throw new UnsupportedFileError(
+          fileSizeLimitReason(PDF_DOWNLOAD_MAX_FILE_SIZE),
+        );
+      }
+      rawBase64 = (await readFile(tempFilePath)).toString("base64");
+    }
+
     return {
       url: response.url ?? meta.rewrittenUrl ?? meta.url,
       statusCode: response.status,
       html: result?.html ?? "",
       markdown: result?.markdown ?? "",
+      rawBase64,
       pdfMetadata: {
         numPages: effectivePageCount,
         totalPages: totalPageCount,

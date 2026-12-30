@@ -39,11 +39,7 @@ export declare namespace CoreNative {
   /**
    * Request options for single-pass core HTML cleaning and extraction.
    */
-  export type DeriveCoreHtmlRequest = { url: string, contentType?: string, onlyMainContent: boolean, includeTags: Array<string>, excludeTags: Array<string>,
-  /**
-   * Optional node signatures to drop during HTML cleaning.
-   */
-  dropSignatures?: Array<string>, needMetadata: boolean, needLinks: boolean, needImages: boolean, attributes?: Array<AttributeRequest>, removeBase64Images: boolean, };
+  export type DeriveCoreHtmlRequest = { url: string, contentType?: string, onlyMainContent: boolean, includeTags: Array<string>, excludeTags: Array<string>, needMetadata: boolean, needLinks: boolean, needImages: boolean, attributes?: Array<AttributeRequest>, removeBase64Images: boolean, };
   /**
    * Result of single-pass core HTML cleaning and extraction.
    */

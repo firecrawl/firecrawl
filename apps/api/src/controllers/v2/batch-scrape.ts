@@ -73,6 +73,19 @@ export async function batchScrapeController(
       error: "Job not found",
     });
   }
+  // The appended jobs inherit the target's options, so a zero data retention
+  // request must never join a batch that retains data.
+  const appendTargetZeroDataRetention =
+    appendTarget?.ctx?.zeroDataRetention === true ||
+    appendTarget?.zeroDataRetention === true ||
+    appendTarget?.internalOptions?.zeroDataRetention === true;
+  if (appendTarget && zeroDataRetention && !appendTargetZeroDataRetention) {
+    return res.status(400).json({
+      success: false,
+      error:
+        "Cannot append a zero data retention request to a batch scrape that does not use zero data retention.",
+    });
+  }
 
   const id = req.body.appendToId ?? req.requestId ?? uuidv7();
   const billing: BillingMetadata = req.ctx?.billing ?? {
@@ -107,7 +120,7 @@ export async function batchScrapeController(
   });
 
   const blockCtx: RequestContext =
-    appendTarget?.zeroDataRetention === true && !ctx.zeroDataRetention
+    appendTargetZeroDataRetention && !ctx.zeroDataRetention
       ? { ...ctx, zeroDataRetention: true }
       : ctx;
   const shouldCheckBlocklist = !req.requestBlocklistChecked;
@@ -215,6 +228,7 @@ export async function batchScrapeController(
   if (req.body.appendToId) {
     sc.ctx = blockCtx;
     sc.internalOptions.ctx = blockCtx;
+    sc.internalOptions.zeroDataRetention = blockCtx.zeroDataRetention === true;
     // Rolling-deploy compatibility dual-write alongside the ctx fallback.
     sc.internalOptions.threatProtection = contextThreatProtection(blockCtx);
     sc.internalOptions.bypassBilling = !shouldBill;
@@ -313,7 +327,7 @@ export async function batchScrapeController(
     data: {
       url: x,
       mode: "single_urls" as const,
-      ctx,
+      ctx: blockCtx,
       team_id: req.auth.team_id,
       crawlerOptions: null,
       scrapeOptions,
@@ -327,7 +341,7 @@ export async function batchScrapeController(
       v1: true,
       webhook: req.body.webhook,
       internalOptions: sc.internalOptions,
-      zeroDataRetention,
+      zeroDataRetention: blockCtx.zeroDataRetention === true,
       apiKeyId: req.acuc?.api_key_id ?? null,
     },
     priority: jobPriority,
@@ -360,6 +374,7 @@ export async function batchScrapeController(
       jobId: id,
       webhook: req.body.webhook,
       v0: false,
+      zeroDataRetention: blockCtx.zeroDataRetention === true,
     });
     await sender?.send(WebhookEvent.BATCH_SCRAPE_STARTED, { success: true });
   }

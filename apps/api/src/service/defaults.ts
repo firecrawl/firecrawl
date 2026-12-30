@@ -487,8 +487,8 @@ export function directWebhooks(
 
 /**
  * Default policy module: admits every request with no restrictions, preserves
- * caller-requested `zeroDataRetention`, and propagates `zeroDataRetention` and
- * `usOnly` to system sub-requests. Typed on `BaseRequestContext` so widening
+ * caller-requested `zeroDataRetention`, and propagates `zeroDataRetention`,
+ * `usOnly` and `dataPolicy` to system sub-requests. Typed on `BaseRequestContext` so widening
  * `RequestContext` rejects it at compile time.
  */
 export function unrestrictedPolicy(): PolicyModule<BaseRequestContext> {
@@ -540,6 +540,9 @@ export function unrestrictedPolicy(): PolicyModule<BaseRequestContext> {
       };
       if (parent?.usOnly) {
         ctx.usOnly = true;
+      }
+      if (parent?.dataPolicy !== undefined) {
+        ctx.dataPolicy = parent.dataPolicy;
       }
       return ctx;
     },

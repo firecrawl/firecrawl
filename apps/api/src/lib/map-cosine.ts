@@ -49,6 +49,7 @@ export function performCosineSimilarity(
 export function performCosineSimilarityV2(
   links: Array<MapDocument>,
   searchQuery: string,
+  isExactHost?: (url: string) => boolean,
 ) {
   try {
     // Function to convert text to vector
@@ -68,10 +69,23 @@ export function performCosineSimilarityV2(
       return cosineSimilarity(linkVector, searchVector);
     });
 
-    // Sort links based on similarity scores and print scores
+    // Rank matching URLs ahead of non-matches, prioritizing exact host within each tier.
     const a = links
-      .map((link, index) => ({ link, score: similarityScores[index] }))
-      .sort((a, b) => b.score - a.score);
+      .map((link, index) => ({
+        link,
+        score: similarityScores[index],
+        matched: similarityScores[index] > 0,
+        exactHost: isExactHost ? isExactHost(link.url) : false,
+      }))
+      .sort((a, b) => {
+        if (a.matched !== b.matched) {
+          return a.matched ? -1 : 1;
+        }
+        if (isExactHost && a.exactHost !== b.exactHost) {
+          return a.exactHost ? -1 : 1;
+        }
+        return b.score - a.score;
+      });
 
     links = a.map(item => item.link);
     return links;

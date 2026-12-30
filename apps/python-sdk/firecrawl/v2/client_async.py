@@ -784,6 +784,19 @@ class AsyncFirecrawlClient:
         )
 
     async def start_batch_scrape(self, urls: List[str], **kwargs) -> Any:
+        batch_scrape_option_keys = _SCRAPE_OPTION_KEYS - {"audit_metadata"}
+        if kwargs.get("options") is None:
+            scrape_kwargs = {
+                k: kwargs.pop(k)
+                for k in list(kwargs)
+                if k in batch_scrape_option_keys and kwargs[k] is not None
+            }
+            if scrape_kwargs:
+                kwargs["options"] = ScrapeOptions(**scrape_kwargs)
+        else:
+            for k in list(kwargs):
+                if k in batch_scrape_option_keys:
+                    kwargs.pop(k)
         return await async_batch.start_batch_scrape(self.async_http_client, urls, **kwargs)
 
     async def wait_batch_scrape(self, job_id: str, poll_interval: int = 2, timeout: Optional[int] = None) -> Any:

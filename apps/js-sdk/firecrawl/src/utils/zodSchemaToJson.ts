@@ -1,6 +1,23 @@
 import * as zod from "zod";
 import { zodToJsonSchema as zodToJsonSchemaLib } from "zod-to-json-schema";
 
+/** A Zod 3 schema, matched structurally so callers on Zod 3 still type-check. */
+export type ZodV3Schema = {
+  _def: unknown;
+  _output: unknown;
+  safeParse(data: unknown): unknown;
+};
+
+/** Any Zod schema the SDK accepts and converts to JSON Schema. */
+export type AnyZodSchema = zod.ZodTypeAny | ZodV3Schema;
+
+/** Output type of a Zod 4 or Zod 3 schema. */
+export type InferZodSchema<T> = T extends zod.ZodTypeAny
+  ? zod.infer<T>
+  : T extends { _output: infer O }
+    ? O
+    : unknown;
+
 type SchemaConverter = (schema: unknown, params?: { target?: string }) => unknown;
 
 export function isZodSchema(value: unknown): boolean {

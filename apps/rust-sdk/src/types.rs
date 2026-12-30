@@ -1,8 +1,8 @@
 //! Type definitions for Firecrawl API v2.
 
-use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use serde::{de, ser, Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::serde_helpers::{deserialize_or_none, deserialize_string_or_array};
 
@@ -17,8 +17,14 @@ pub enum Format {
     RawHtml,
     /// List of URLs found on the page.
     Links,
+    /// Links format with options (for example, `include_text: Some(true)`).
+    LinksWithOptions(LinksFormatOptions),
     /// List of image URLs found on the page.
     Images,
+    /// Email addresses extracted from the page.
+    Emails,
+    /// Phone numbers extracted from the page.
+    PhoneNumbers,
     /// Screenshot of the visible viewport.
     Screenshot,
     /// AI-generated summary of the page content.
@@ -29,6 +35,8 @@ pub enum Format {
     Json,
     /// Custom attribute extraction.
     Attributes,
+    /// Deterministic CSS structured extraction rules.
+    Parse(ParseFormatOptions),
     /// Brand analysis of the page.
     Branding,
     /// Product extraction from the page.
@@ -45,6 +53,8 @@ pub enum Format {
     Highlights(HighlightsFormat),
     /// Deprecated query answer generated from the page content.
     Query(QueryFormat),
+    /// Captured HTTP network responses matching URL glob patterns.
+    Network(NetworkFormatOptions),
 }
 
 impl Serialize for Format {
@@ -57,12 +67,16 @@ impl Serialize for Format {
             Format::Html => serializer.serialize_str("html"),
             Format::RawHtml => serializer.serialize_str("rawHtml"),
             Format::Links => serializer.serialize_str("links"),
+            Format::LinksWithOptions(links) => links.serialize(serializer),
             Format::Images => serializer.serialize_str("images"),
+            Format::Emails => serializer.serialize_str("emails"),
+            Format::PhoneNumbers => serializer.serialize_str("phoneNumbers"),
             Format::Screenshot => serializer.serialize_str("screenshot"),
             Format::Summary => serializer.serialize_str("summary"),
             Format::ChangeTracking => serializer.serialize_str("changeTracking"),
             Format::Json => serializer.serialize_str("json"),
             Format::Attributes => serializer.serialize_str("attributes"),
+            Format::Parse(parse) => parse.serialize(serializer),
             Format::Branding => serializer.serialize_str("branding"),
             Format::Product => serializer.serialize_str("product"),
             Format::Menu => serializer.serialize_str("menu"),
@@ -71,6 +85,7 @@ impl Serialize for Format {
             Format::Question(question) => question.serialize(serializer),
             Format::Highlights(highlights) => highlights.serialize(serializer),
             Format::Query(query) => query.serialize(serializer),
+            Format::Network(network) => network.serialize(serializer),
         }
     }
 }
@@ -88,6 +103,8 @@ impl<'de> Deserialize<'de> for Format {
                 "rawHtml" => Ok(Format::RawHtml),
                 "links" => Ok(Format::Links),
                 "images" => Ok(Format::Images),
+                "emails" => Ok(Format::Emails),
+                "phoneNumbers" => Ok(Format::PhoneNumbers),
                 "screenshot" => Ok(Format::Screenshot),
                 "summary" => Ok(Format::Summary),
                 "changeTracking" => Ok(Format::ChangeTracking),
@@ -101,6 +118,15 @@ impl<'de> Deserialize<'de> for Format {
                 _ => Err(de::Error::custom(format!("unknown format: {}", format))),
             },
             Value::Object(_) => match value.get("type").and_then(Value::as_str) {
+                Some("links") => LinksFormatOptions::deserialize(value)
+                    .map(Format::LinksWithOptions)
+                    .map_err(de::Error::custom),
+                Some("parse") => ParseFormatOptions::deserialize(value)
+                    .map(Format::Parse)
+                    .map_err(de::Error::custom),
+                Some("network") => NetworkFormatOptions::deserialize(value)
+                    .map(Format::Network)
+                    .map_err(de::Error::custom),
                 Some("question") => QuestionFormat::deserialize(value)
                     .map(Format::Question)
                     .map_err(de::Error::custom),
@@ -118,6 +144,331 @@ impl<'de> Deserialize<'de> for Format {
             },
             _ => Err(de::Error::custom("format must be a string or object")),
         }
+    }
+}
+
+/// Options for the `links` format (`{ "type": "links", "includeText": true }`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinksFormatOptions {
+    /// Include visible anchor text alongside each link URL (returned in `Document::links_with_text`).
+    pub include_text: Option<bool>,
+}
+
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LinksFormatWire {
+    #[serde(rename = "type")]
+    format_type: String,
+    include_text: Option<bool>,
+}
+
+impl Serialize for LinksFormatOptions {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        LinksFormatWire {
+            format_type: "links".to_string(),
+            include_text: self.include_text,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for LinksFormatOptions {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let wire = LinksFormatWire::deserialize(deserializer)?;
+        if wire.format_type != "links" {
+            return Err(de::Error::custom(
+                "links format object must have type links",
+            ));
+        }
+
+        Ok(Self {
+            include_text: wire.include_text,
+        })
+    }
+}
+
+const NETWORK_URL_PATTERN_MAX_LENGTH: usize = 2048;
+const NETWORK_URLS_MAX_COUNT: usize = 10;
+
+fn is_valid_network_url_glob(pattern: &str) -> bool {
+    let rest = pattern
+        .strip_prefix("https://")
+        .or_else(|| pattern.strip_prefix("http://"))
+        .or_else(|| pattern.strip_prefix("*://"));
+    let Some(rest) = rest else {
+        return false;
+    };
+    if rest.is_empty() {
+        return false;
+    }
+    pattern.chars().all(|ch| {
+        let code = ch as u32;
+        !ch.is_whitespace() && code > 0x1f && !(0x7f..=0x9f).contains(&code)
+    })
+}
+
+fn validate_network_urls(urls: &[String]) -> Result<(), String> {
+    if urls.is_empty() {
+        return Err("network format requires at least 1 URL pattern".to_string());
+    }
+    if urls.len() > NETWORK_URLS_MAX_COUNT {
+        return Err(format!(
+            "network format allows at most {NETWORK_URLS_MAX_COUNT} URL patterns"
+        ));
+    }
+    for pattern in urls {
+        if pattern.is_empty() {
+            return Err("Network URL patterns must not be empty".to_string());
+        }
+        if pattern.encode_utf16().count() > NETWORK_URL_PATTERN_MAX_LENGTH {
+            return Err(format!(
+                "Network URL patterns must be at most {NETWORK_URL_PATTERN_MAX_LENGTH} characters"
+            ));
+        }
+        if !is_valid_network_url_glob(pattern) {
+            return Err(
+                "Each network URL pattern must be a full URL glob starting with http://, https://, or *:// with no whitespace or control characters"
+                    .to_string(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Options for the `network` format (`{ "type": "network", "urls": [...] }`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetworkFormatOptions {
+    /// Full URL glob patterns (1 to 10, starting with `http://`, `https://`, or `*://`)
+    /// matching network responses to capture.
+    pub urls: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NetworkFormatWire {
+    #[serde(rename = "type")]
+    format_type: String,
+    urls: Vec<String>,
+}
+
+impl Serialize for NetworkFormatOptions {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        validate_network_urls(&self.urls).map_err(ser::Error::custom)?;
+        NetworkFormatWire {
+            format_type: "network".to_string(),
+            urls: self.urls.clone(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for NetworkFormatOptions {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let wire = NetworkFormatWire::deserialize(deserializer)?;
+        if wire.format_type != "network" {
+            return Err(de::Error::custom(
+                "network format object must have type network",
+            ));
+        }
+        validate_network_urls(&wire.urls).map_err(de::Error::custom)?;
+
+        Ok(Self { urls: wire.urls })
+    }
+}
+
+/// Map of output field names to deterministic CSS parse rules.
+pub type ParseRules = BTreeMap<String, ParseRule>;
+
+/// Cardinality for a deterministic CSS parse rule.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ParseRuleType {
+    /// Extract the first matching element (default).
+    Item,
+    /// Extract all matching elements as a list.
+    List,
+}
+
+/// Output mode for a deterministic CSS parse rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParseRuleOutput {
+    /// Normalized inner text of the matched element (`"text"`).
+    Text,
+    /// Inner HTML of the matched element (`"html"`).
+    Html,
+    /// Value of an HTML attribute (e.g. `"href"` or `"@href"`, serialized as `"@href"`).
+    Attribute(String),
+    /// Nested parse rules evaluated relative to each matched element.
+    Nested(ParseRules),
+}
+
+fn is_valid_parse_attr_name(attr: &str) -> bool {
+    let mut bytes = attr.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
+}
+
+impl Serialize for ParseRuleOutput {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            ParseRuleOutput::Text => serializer.serialize_str("text"),
+            ParseRuleOutput::Html => serializer.serialize_str("html"),
+            ParseRuleOutput::Attribute(attr) => {
+                let name = attr.strip_prefix('@').unwrap_or(attr);
+                if !is_valid_parse_attr_name(name) {
+                    return Err(ser::Error::custom(format!(
+                        "invalid parse rule attribute name \"{attr}\""
+                    )));
+                }
+                serializer.serialize_str(&format!("@{name}"))
+            }
+            ParseRuleOutput::Nested(rules) => rules.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ParseRuleOutput {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        match value {
+            Value::String(s) => match s.as_str() {
+                "text" => Ok(ParseRuleOutput::Text),
+                "html" => Ok(ParseRuleOutput::Html),
+                _ => match s.strip_prefix('@') {
+                    Some(attr) if is_valid_parse_attr_name(attr) => {
+                        Ok(ParseRuleOutput::Attribute(attr.to_string()))
+                    }
+                    _ => Err(de::Error::custom(
+                        "parse rule output string must be \"text\", \"html\", or \"@<attribute>\"",
+                    )),
+                },
+            },
+            Value::Object(_) => ParseRules::deserialize(value)
+                .map(ParseRuleOutput::Nested)
+                .map_err(de::Error::custom),
+            _ => Err(de::Error::custom(
+                "parse rule output must be \"text\", \"html\", \"@<attribute>\", or a nested rules object",
+            )),
+        }
+    }
+}
+
+/// Detailed configuration for a deterministic CSS parse rule.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ParseRuleObject {
+    /// CSS selector to match elements.
+    pub selector: String,
+    /// Whether to extract a single item (`"item"`, default) or a list of items (`"list"`).
+    #[serde(rename = "type")]
+    pub rule_type: Option<ParseRuleType>,
+    /// Output mode (`"text"`, `"html"`, `"@<attribute>"`, or nested rules).
+    pub output: Option<ParseRuleOutput>,
+}
+
+/// A deterministic CSS parse rule: either a shorthand CSS selector string
+/// (optionally ending with `@attribute`, e.g. `"a@href"`) or a [`ParseRuleObject`].
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum ParseRule {
+    /// Shorthand CSS selector string (e.g. `"h1"` or `"img.hero@src"`).
+    Selector(String),
+    /// Rule object with selector, cardinality, and output configuration.
+    Object(ParseRuleObject),
+}
+
+impl From<String> for ParseRule {
+    fn from(selector: String) -> Self {
+        Self::Selector(selector)
+    }
+}
+
+impl From<&str> for ParseRule {
+    fn from(selector: &str) -> Self {
+        Self::Selector(selector.to_string())
+    }
+}
+
+impl From<ParseRuleObject> for ParseRule {
+    fn from(object: ParseRuleObject) -> Self {
+        Self::Object(object)
+    }
+}
+
+/// Options for the deterministic CSS `parse` format (`{ "type": "parse", "rules": ... }`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseFormatOptions {
+    /// Declarative CSS extraction rules mapping output field names to rules.
+    pub rules: ParseRules,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ParseFormatWire {
+    #[serde(rename = "type")]
+    format_type: String,
+    rules: ParseRules,
+}
+
+impl Serialize for ParseFormatOptions {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        if self.rules.is_empty() {
+            return Err(ser::Error::custom(
+                "Parse rules must contain at least one field",
+            ));
+        }
+        ParseFormatWire {
+            format_type: "parse".to_string(),
+            rules: self.rules.clone(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ParseFormatOptions {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let wire = ParseFormatWire::deserialize(deserializer)?;
+        if wire.format_type != "parse" {
+            return Err(de::Error::custom(
+                "parse format object must have type parse",
+            ));
+        }
+        if wire.rules.is_empty() {
+            return Err(de::Error::custom(
+                "Parse rules must contain at least one field",
+            ));
+        }
+
+        Ok(Self { rules: wire.rules })
     }
 }
 
@@ -276,6 +627,28 @@ pub struct Viewport {
     pub height: u32,
 }
 
+/// Image format for screenshots.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreenshotImageFormat {
+    Png,
+    Jpeg,
+    Webp,
+}
+
+/// Pixel region rectangle from document origin for screenshot clipping.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct ScreenshotClip {
+    /// Horizontal offset from the document origin in pixels.
+    pub x: f64,
+    /// Vertical offset from the document origin in pixels.
+    pub y: f64,
+    /// Width of the clipped region in pixels.
+    pub width: f64,
+    /// Height of the clipped region in pixels.
+    pub height: f64,
+}
+
 /// Screenshot format options.
 #[serde_with::skip_serializing_none]
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
@@ -287,6 +660,14 @@ pub struct ScreenshotOptions {
     pub quality: Option<u8>,
     /// Custom viewport dimensions.
     pub viewport: Option<Viewport>,
+    /// CSS selector matching a visible element to capture.
+    pub selector: Option<String>,
+    /// Pixel region rectangle from document origin to capture.
+    pub clip: Option<ScreenshotClip>,
+    /// Output image format (`png`, `jpeg`, or `webp`).
+    pub format: Option<ScreenshotImageFormat>,
+    /// Whether to fast-forward/settle CSS animations before capture.
+    pub settle_animations: Option<bool>,
 }
 
 /// Change tracking format options.
@@ -501,6 +882,14 @@ pub enum Action {
         quality: Option<u8>,
         #[serde(skip_serializing_if = "Option::is_none")]
         viewport: Option<Viewport>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        selector: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        clip: Option<ScreenshotClip>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        format: Option<ScreenshotImageFormat>,
+        #[serde(rename = "settleAnimations", skip_serializing_if = "Option::is_none")]
+        settle_animations: Option<bool>,
     },
     /// Click an element.
     Click {
@@ -785,6 +1174,43 @@ pub struct AttributeResult {
     pub values: Vec<String>,
 }
 
+/// A link extracted from a page along with its visible anchor text.
+#[derive(Deserialize, Serialize, Debug, Default, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkWithText {
+    /// Resolved link URL.
+    pub url: String,
+    /// Visible anchor text (may be empty for bare or icon-only links).
+    pub text: String,
+}
+
+/// Encoding of a captured network response body.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkEncoding {
+    /// UTF-8 text body.
+    Utf8,
+    /// Base64-encoded binary body.
+    Base64,
+}
+
+/// A captured HTTP network response from the `network` scrape format.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkResponse {
+    /// Final URL of the captured response.
+    pub url: String,
+    /// HTTP status code.
+    pub status: u16,
+    /// Value of the `Content-Type` response header, if present.
+    pub content_type: Option<String>,
+    /// Response body encoded according to `encoding`.
+    pub body: String,
+    /// Encoding used for `body` (`utf8` or `base64`).
+    pub encoding: NetworkEncoding,
+}
+
 /// Document returned from scrape operations.
 #[serde_with::skip_serializing_none]
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
@@ -798,14 +1224,22 @@ pub struct Document {
     pub raw_html: Option<String>,
     /// Structured JSON extraction result.
     pub json: Option<Value>,
+    /// Structured JSON extracted via deterministic CSS `parse` rules.
+    pub parsed: Option<Value>,
     /// AI-generated summary.
     pub summary: Option<String>,
     /// Document metadata.
     pub metadata: Option<DocumentMetadata>,
     /// Links found on the page.
     pub links: Option<Vec<String>>,
+    /// Links with visible anchor text, present when `links` format is requested with `includeText: true`.
+    pub links_with_text: Option<Vec<LinkWithText>>,
     /// Images found on the page.
     pub images: Option<Vec<String>>,
+    /// Email addresses extracted from the page.
+    pub emails: Option<Vec<String>>,
+    /// Phone numbers extracted from the page.
+    pub phone_numbers: Option<Vec<String>>,
     /// Screenshot URL or base64 data.
     pub screenshot: Option<String>,
     /// Audio download URL (signed GCS link for MP3).
@@ -816,6 +1250,8 @@ pub struct Document {
     pub attributes: Option<Vec<AttributeResult>>,
     /// Action results.
     pub actions: Option<HashMap<String, Value>>,
+    /// Captured HTTP network responses, present when the `network` format is requested.
+    pub network: Option<Vec<NetworkResponse>>,
     /// Answer generated by the question or deprecated query format.
     pub answer: Option<String>,
     /// Highlights generated by the highlights format.
@@ -1664,6 +2100,314 @@ mod tests {
         assert_eq!(pages[0].markdown, "# Cover");
         assert_eq!(pages[1].page_number, 2);
         assert_eq!(pages[1].markdown, "## Intro");
+    }
+
+    #[test]
+    fn test_format_emails_phone_numbers_and_links_round_trip() {
+        for (format, expected) in [
+            (Format::Emails, json!("emails")),
+            (Format::PhoneNumbers, json!("phoneNumbers")),
+            (Format::Links, json!("links")),
+            (
+                Format::LinksWithOptions(LinksFormatOptions {
+                    include_text: Some(true),
+                }),
+                json!({ "type": "links", "includeText": true }),
+            ),
+            (
+                Format::LinksWithOptions(LinksFormatOptions {
+                    include_text: Some(false),
+                }),
+                json!({ "type": "links", "includeText": false }),
+            ),
+            (
+                Format::LinksWithOptions(LinksFormatOptions { include_text: None }),
+                json!({ "type": "links" }),
+            ),
+        ] {
+            let serialized = serde_json::to_value(&format).unwrap();
+            assert_eq!(serialized, expected);
+            let deserialized: Format = serde_json::from_value(serialized).unwrap();
+            assert_eq!(deserialized, format);
+        }
+    }
+
+    #[test]
+    fn test_format_network_round_trip() {
+        let format = Format::Network(NetworkFormatOptions {
+            urls: vec![
+                "https://api.example.com/v1/*".to_string(),
+                "*://cdn.example.com/data/*.json".to_string(),
+            ],
+        });
+
+        let serialized = serde_json::to_value(&format).unwrap();
+        assert_eq!(
+            serialized,
+            json!({
+                "type": "network",
+                "urls": [
+                    "https://api.example.com/v1/*",
+                    "*://cdn.example.com/data/*.json"
+                ]
+            })
+        );
+
+        let deserialized: Format = serde_json::from_value(serialized).unwrap();
+        assert_eq!(deserialized, format);
+
+        // Empty list, >10 patterns, malformed globs, whitespace, control chars, and >2048 chars fail.
+        let eleven_urls: Vec<String> = (0..11)
+            .map(|i| format!("https://api.example.com/v{i}/*"))
+            .collect();
+        let oversized = format!("https://example.com/{}", "a".repeat(2040));
+        let invalid_cases: Vec<Vec<String>> = vec![
+            vec![],
+            eleven_urls,
+            vec!["".to_string()],
+            vec!["https://".to_string()],
+            vec!["ftp://example.com/*".to_string()],
+            vec!["example.com/*".to_string()],
+            vec!["https://example.com/a b".to_string()],
+            vec!["https://example.com/a\x00b".to_string()],
+            vec!["https://example.com/a\u{0085}b".to_string()],
+            vec![oversized],
+        ];
+        for urls in invalid_cases {
+            let opts = NetworkFormatOptions { urls: urls.clone() };
+            assert!(
+                serde_json::to_value(&opts).is_err(),
+                "expected NetworkFormatOptions serialize error for {urls:?}"
+            );
+            assert!(
+                serde_json::from_value::<Format>(json!({ "type": "network", "urls": urls }))
+                    .is_err(),
+                "expected Format::Network deserialize error for {urls:?}"
+            );
+        }
+
+        // Empty parse rules are rejected on both serialize and deserialize.
+        let empty_parse = ParseFormatOptions {
+            rules: ParseRules::new(),
+        };
+        assert!(serde_json::to_value(&empty_parse).is_err());
+        assert!(serde_json::from_value::<Format>(json!({ "type": "parse", "rules": {} })).is_err());
+    }
+
+    #[test]
+    fn test_format_parse_round_trip() {
+        let mut product_rules = ParseRules::new();
+        product_rules.insert("name".to_string(), ".title".into());
+        product_rules.insert("price".to_string(), ".price".into());
+        product_rules.insert(
+            "url".to_string(),
+            ParseRuleObject {
+                selector: "a".to_string(),
+                rule_type: None,
+                output: Some(ParseRuleOutput::Attribute("href".to_string())),
+            }
+            .into(),
+        );
+
+        let mut rules = ParseRules::new();
+        rules.insert("heading".to_string(), "h1".into());
+        rules.insert("heroImage".to_string(), "img.hero@src".into());
+        rules.insert(
+            "bodyHtml".to_string(),
+            ParseRuleObject {
+                selector: "article".to_string(),
+                rule_type: Some(ParseRuleType::Item),
+                output: Some(ParseRuleOutput::Html),
+            }
+            .into(),
+        );
+        rules.insert(
+            "tags".to_string(),
+            ParseRuleObject {
+                selector: ".tag".to_string(),
+                rule_type: Some(ParseRuleType::List),
+                output: Some(ParseRuleOutput::Text),
+            }
+            .into(),
+        );
+        rules.insert(
+            "products".to_string(),
+            ParseRuleObject {
+                selector: ".product-card".to_string(),
+                rule_type: Some(ParseRuleType::List),
+                output: Some(ParseRuleOutput::Nested(product_rules)),
+            }
+            .into(),
+        );
+
+        let format = Format::Parse(ParseFormatOptions { rules });
+        let serialized = serde_json::to_value(&format).unwrap();
+        assert_eq!(
+            serialized,
+            json!({
+                "type": "parse",
+                "rules": {
+                    "heading": "h1",
+                    "heroImage": "img.hero@src",
+                    "bodyHtml": {
+                        "selector": "article",
+                        "type": "item",
+                        "output": "html"
+                    },
+                    "tags": {
+                        "selector": ".tag",
+                        "type": "list",
+                        "output": "text"
+                    },
+                    "products": {
+                        "selector": ".product-card",
+                        "type": "list",
+                        "output": {
+                            "name": ".title",
+                            "price": ".price",
+                            "url": {
+                                "selector": "a",
+                                "output": "@href"
+                            }
+                        }
+                    }
+                }
+            })
+        );
+
+        let deserialized: Format = serde_json::from_value(serialized).unwrap();
+        assert_eq!(deserialized, format);
+    }
+
+    #[test]
+    fn test_parse_rule_output_attribute_prefix_and_validation() {
+        // Leading '@' in Attribute is not doubled.
+        let prefixed = ParseRuleOutput::Attribute("@data-id".to_string());
+        assert_eq!(serde_json::to_value(&prefixed).unwrap(), json!("@data-id"));
+        let decoded: ParseRuleOutput = serde_json::from_value(json!("@data-id")).unwrap();
+        assert_eq!(decoded, ParseRuleOutput::Attribute("data-id".to_string()));
+
+        // Invalid output strings and non-string/object values are rejected on deserialize.
+        for bad in [
+            json!("@"),
+            json!("@@href"),
+            json!("@1invalid"),
+            json!("markdown"),
+            json!("href"),
+            json!(123),
+        ] {
+            assert!(
+                serde_json::from_value::<ParseRuleOutput>(bad.clone()).is_err(),
+                "expected deserialize error for {bad}"
+            );
+        }
+
+        // Empty or invalid attribute names are rejected on serialize.
+        for bad_attr in ["", "@", "@@href", "1invalid", "bad attr"] {
+            assert!(
+                serde_json::to_value(ParseRuleOutput::Attribute(bad_attr.to_string())).is_err(),
+                "expected serialize error for Attribute({bad_attr:?})"
+            );
+        }
+
+        // Wrong object `type` tags are rejected by format option types.
+        assert!(serde_json::from_value::<LinksFormatOptions>(json!({ "type": "other" })).is_err());
+        assert!(serde_json::from_value::<NetworkFormatOptions>(
+            json!({ "type": "other", "urls": ["https://example.com/*"] })
+        )
+        .is_err());
+        assert!(serde_json::from_value::<ParseFormatOptions>(
+            json!({ "type": "other", "rules": { "title": "h1" } })
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn test_document_with_network_contacts_links_with_text_and_parsed() {
+        let fixture = json!({
+            "links": ["https://example.com/about", "https://example.com/pricing"],
+            "linksWithText": [
+                { "url": "https://example.com/about", "text": "About Us" },
+                { "url": "https://example.com/pricing", "text": "" }
+            ],
+            "emails": ["hello@example.com", "sales@example.com"],
+            "phoneNumbers": ["+1-555-0100"],
+            "parsed": {
+                "title": "Example Store",
+                "subtitle": null,
+                "products": [
+                    { "name": "Widget", "price": "$9.99" }
+                ]
+            },
+            "network": [
+                {
+                    "url": "https://api.example.com/v1/items",
+                    "status": 200,
+                    "contentType": "application/json; charset=utf-8",
+                    "body": "{\"items\":[1,2]}",
+                    "encoding": "utf8"
+                },
+                {
+                    "url": "https://cdn.example.com/blob.bin",
+                    "status": 200,
+                    "body": "AAECAw==",
+                    "encoding": "base64"
+                }
+            ]
+        });
+
+        let doc: Document = serde_json::from_value(fixture.clone()).unwrap();
+        assert_eq!(
+            doc.links_with_text,
+            Some(vec![
+                LinkWithText {
+                    url: "https://example.com/about".to_string(),
+                    text: "About Us".to_string(),
+                },
+                LinkWithText {
+                    url: "https://example.com/pricing".to_string(),
+                    text: String::new(),
+                },
+            ])
+        );
+        assert_eq!(
+            doc.emails,
+            Some(vec![
+                "hello@example.com".to_string(),
+                "sales@example.com".to_string(),
+            ])
+        );
+        assert_eq!(doc.phone_numbers, Some(vec!["+1-555-0100".to_string()]));
+        assert_eq!(
+            doc.parsed,
+            Some(json!({
+                "title": "Example Store",
+                "subtitle": null,
+                "products": [{ "name": "Widget", "price": "$9.99" }]
+            }))
+        );
+        assert_eq!(
+            doc.network,
+            Some(vec![
+                NetworkResponse {
+                    url: "https://api.example.com/v1/items".to_string(),
+                    status: 200,
+                    content_type: Some("application/json; charset=utf-8".to_string()),
+                    body: "{\"items\":[1,2]}".to_string(),
+                    encoding: NetworkEncoding::Utf8,
+                },
+                NetworkResponse {
+                    url: "https://cdn.example.com/blob.bin".to_string(),
+                    status: 200,
+                    content_type: None,
+                    body: "AAECAw==".to_string(),
+                    encoding: NetworkEncoding::Base64,
+                },
+            ])
+        );
+
+        let reserialized = serde_json::to_value(&doc).unwrap();
+        assert_eq!(reserialized, fixture);
     }
 }
 

@@ -1,4 +1,11 @@
-export { shutdownTracing } from "../otel";
+export { shutdownLogs, shutdownTracing } from "../otel";
+export {
+  recordError,
+  ZDR_REDACTED,
+  type ErrorContext,
+  type ErrorSeverity,
+  type ErrorSource,
+} from "../lib/otel-errors";
 export {
   SpanKind,
   isZeroDataRetentionActive,
@@ -13,6 +20,7 @@ export {
 export {
   getRoutePattern,
   httpRequestDurationSeconds,
+  markErrorForMetrics,
 } from "../lib/http-metrics";
 export { jobDurationSeconds } from "../lib/job-metrics";
 export { startNodeRuntimeMetrics } from "../lib/node-runtime-metrics";

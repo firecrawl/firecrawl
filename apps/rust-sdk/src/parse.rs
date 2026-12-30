@@ -11,6 +11,7 @@ use super::client::Client;
 use super::scrape::ParserConfig;
 use super::types::{
     fold_format_options, unfold_format_options, AttributeSelector, Document, JsonOptions,
+    LinksFormatOptions, ParseRules,
 };
 use crate::{AuditMetadata, FirecrawlError};
 
@@ -83,17 +84,82 @@ pub enum ParseProxyType {
 }
 
 /// Output formats accepted by `/v2/parse`.
-#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParseFormat {
     Markdown,
     Html,
     RawHtml,
     Links,
+    LinksWithOptions(LinksFormatOptions),
     Images,
+    Emails,
+    PhoneNumbers,
     Summary,
     Json,
     Attributes,
+    /// Deterministic CSS structured extraction. Must be paired with [`ParseOptions::parse_rules`].
+    Parse,
+}
+
+impl Serialize for ParseFormat {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            ParseFormat::Markdown => serializer.serialize_str("markdown"),
+            ParseFormat::Html => serializer.serialize_str("html"),
+            ParseFormat::RawHtml => serializer.serialize_str("rawHtml"),
+            ParseFormat::Links => serializer.serialize_str("links"),
+            ParseFormat::LinksWithOptions(links) => links.serialize(serializer),
+            ParseFormat::Images => serializer.serialize_str("images"),
+            ParseFormat::Emails => serializer.serialize_str("emails"),
+            ParseFormat::PhoneNumbers => serializer.serialize_str("phoneNumbers"),
+            ParseFormat::Summary => serializer.serialize_str("summary"),
+            ParseFormat::Json => serializer.serialize_str("json"),
+            ParseFormat::Attributes => serializer.serialize_str("attributes"),
+            ParseFormat::Parse => serializer.serialize_str("parse"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ParseFormat {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        match value {
+            Value::String(format) => match format.as_str() {
+                "markdown" => Ok(ParseFormat::Markdown),
+                "html" => Ok(ParseFormat::Html),
+                "rawHtml" => Ok(ParseFormat::RawHtml),
+                "links" => Ok(ParseFormat::Links),
+                "images" => Ok(ParseFormat::Images),
+                "emails" => Ok(ParseFormat::Emails),
+                "phoneNumbers" => Ok(ParseFormat::PhoneNumbers),
+                "summary" => Ok(ParseFormat::Summary),
+                "json" => Ok(ParseFormat::Json),
+                "attributes" => Ok(ParseFormat::Attributes),
+                "parse" => Ok(ParseFormat::Parse),
+                _ => Err(de::Error::custom(format!(
+                    "unknown parse format: {}",
+                    format
+                ))),
+            },
+            Value::Object(_) => match value.get("type").and_then(Value::as_str) {
+                Some("links") => LinksFormatOptions::deserialize(value)
+                    .map(ParseFormat::LinksWithOptions)
+                    .map_err(de::Error::custom),
+                Some(format_type) => Err(de::Error::custom(format!(
+                    "unknown object parse format: {}",
+                    format_type
+                ))),
+                None => Err(de::Error::custom("object parse format must have a type")),
+            },
+            _ => Err(de::Error::custom("parse format must be a string or object")),
+        }
+    }
 }
 
 /// Kind of upload a parse format covers.
@@ -188,13 +254,81 @@ pub struct ParseOptions {
     pub json_options: Option<JsonOptions>,
     /// Attribute selectors for extraction.
     pub attribute_selectors: Option<Vec<AttributeSelector>>,
+    /// Deterministic CSS parse rules. Setting them adds the `parse` format when it is not listed.
+    pub parse_rules: Option<ParseRules>,
+}
+
+fn fold_parse_rules(value: &mut Value) {
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
+    let Some(rules @ Value::Object(_)) = map.remove("parseRules") else {
+        return;
+    };
+    let mut format = serde_json::Map::new();
+    format.insert("type".to_string(), Value::from("parse"));
+    format.insert("rules".to_string(), rules);
+    let format = Value::Object(format);
+
+    let formats = map
+        .entry("formats")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    let Some(formats) = formats.as_array_mut() else {
+        return;
+    };
+    match formats
+        .iter_mut()
+        .find(|entry| entry.as_str() == Some("parse"))
+    {
+        Some(slot) => *slot = format,
+        None => formats.push(format),
+    }
+}
+
+fn unfold_parse_rules(value: &mut Value) {
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
+    let Some(formats) = map.get_mut("formats").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(slot) = formats.iter_mut().find(|entry| {
+        entry.get("type").and_then(Value::as_str) == Some("parse")
+            && entry.get("rules").is_some_and(Value::is_object)
+    }) else {
+        return;
+    };
+    let Value::Object(mut options) = std::mem::replace(slot, Value::from("parse")) else {
+        return;
+    };
+    if let Some(rules) = options.remove("rules") {
+        map.insert("parseRules".to_string(), rules);
+    }
+}
+
+fn validate_parse_options(options: &ParseOptions) -> Result<(), String> {
+    let has_parse_format = options
+        .formats
+        .as_ref()
+        .is_some_and(|formats| formats.contains(&ParseFormat::Parse));
+    match &options.parse_rules {
+        Some(rules) if rules.is_empty() => {
+            Err("ParseOptions::parse_rules must contain at least one field".to_string())
+        }
+        None if has_parse_format => {
+            Err("ParseFormat::Parse requires ParseOptions::parse_rules to be set".to_string())
+        }
+        _ => Ok(()),
+    }
 }
 
 impl Serialize for ParseOptions {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        validate_parse_options(self).map_err(ser::Error::custom)?;
         let mut value = ParseOptions::serialize(self, serde_json::value::Serializer)
             .map_err(ser::Error::custom)?;
         fold_format_options(&mut value);
+        fold_parse_rules(&mut value);
         value.serialize(serializer)
     }
 }
@@ -203,7 +337,10 @@ impl<'de> Deserialize<'de> for ParseOptions {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut value = Value::deserialize(deserializer)?;
         unfold_format_options(&mut value);
-        ParseOptions::deserialize(value).map_err(de::Error::custom)
+        unfold_parse_rules(&mut value);
+        let parsed = ParseOptions::deserialize(value).map_err(de::Error::custom)?;
+        validate_parse_options(&parsed).map_err(de::Error::custom)?;
+        Ok(parsed)
     }
 }
 
@@ -228,6 +365,7 @@ impl Client {
         }
 
         let mut options = options.into().unwrap_or_default();
+        validate_parse_options(&options).map_err(FirecrawlError::Misuse)?;
         if options.origin.is_none() {
             options.origin = Some(format!("rust-sdk@{}", env!("CARGO_PKG_VERSION")));
         }
@@ -623,6 +761,204 @@ mod tests {
             err_msg.contains("empty"),
             "Expected empty file error, got: {}",
             err_msg
+        );
+    }
+
+    #[test]
+    fn test_parse_options_contacts_links_and_parse_rules_round_trip() {
+        let mut rules = ParseRules::new();
+        rules.insert("heading".to_string(), "h1".into());
+
+        let options = ParseOptions {
+            formats: Some(vec![
+                ParseFormat::Markdown,
+                ParseFormat::Emails,
+                ParseFormat::PhoneNumbers,
+                ParseFormat::LinksWithOptions(LinksFormatOptions {
+                    include_text: Some(true),
+                }),
+                ParseFormat::Parse,
+            ]),
+            parse_rules: Some(rules.clone()),
+            ..Default::default()
+        };
+
+        let payload = serde_json::to_value(&options).unwrap();
+        assert_eq!(
+            payload["formats"],
+            json!([
+                "markdown",
+                "emails",
+                "phoneNumbers",
+                { "type": "links", "includeText": true },
+                { "type": "parse", "rules": { "heading": "h1" } }
+            ])
+        );
+        assert!(payload.get("parseRules").is_none());
+
+        let restored: ParseOptions = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(restored.formats, options.formats);
+        assert_eq!(restored.parse_rules, Some(rules.clone()));
+        assert_eq!(serde_json::to_value(&restored).unwrap(), payload);
+
+        // Setting parse_rules without listing ParseFormat::Parse adds it automatically.
+        let implicit = ParseOptions {
+            formats: Some(vec![ParseFormat::Markdown]),
+            parse_rules: Some(rules.clone()),
+            ..Default::default()
+        };
+        let implicit_payload = serde_json::to_value(implicit).unwrap();
+        assert_eq!(
+            implicit_payload["formats"],
+            json!([
+                "markdown",
+                { "type": "parse", "rules": { "heading": "h1" } }
+            ])
+        );
+
+        // Setting parse_rules with formats: None creates the formats array.
+        let rules_only = ParseOptions {
+            formats: None,
+            parse_rules: Some(rules),
+            ..Default::default()
+        };
+        let rules_only_payload = serde_json::to_value(rules_only).unwrap();
+        assert_eq!(
+            rules_only_payload["formats"],
+            json!([{ "type": "parse", "rules": { "heading": "h1" } }])
+        );
+        assert!(rules_only_payload.get("parseRules").is_none());
+
+        // Missing, null, non-object, or empty rules in parse options are rejected.
+        for bad in [
+            json!({ "formats": ["parse"] }),
+            json!({ "formats": [{ "type": "parse" }] }),
+            json!({ "formats": [{ "type": "parse", "rules": null }] }),
+            json!({ "formats": [{ "type": "parse", "rules": "h1" }] }),
+            json!({ "formats": [{ "type": "parse", "rules": {} }] }),
+        ] {
+            assert!(
+                serde_json::from_value::<ParseOptions>(bad.clone()).is_err(),
+                "expected ParseOptions deserialize error for {bad}"
+            );
+        }
+
+        // ParseFormat::Parse without parse_rules, or empty parse_rules, fails serialization.
+        let parse_without_rules = ParseOptions {
+            formats: Some(vec![ParseFormat::Parse]),
+            ..Default::default()
+        };
+        assert!(serde_json::to_value(&parse_without_rules).is_err());
+
+        let parse_with_empty_rules = ParseOptions {
+            formats: Some(vec![ParseFormat::Parse]),
+            parse_rules: Some(ParseRules::new()),
+            ..Default::default()
+        };
+        assert!(serde_json::to_value(&parse_with_empty_rules).is_err());
+
+        // /v2/parse does not support the network format.
+        assert!(serde_json::from_value::<ParseFormat>(json!("network")).is_err());
+        assert!(serde_json::from_value::<ParseFormat>(json!({
+            "type": "network",
+            "urls": ["https://example.com/*"]
+        }))
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn test_parse_with_contacts_links_with_text_and_parse_rules_mock() {
+        let mut server = mockito::Server::new_async().await;
+        let mock = server
+            .mock("POST", "/v2/parse")
+            .match_header(
+                "content-type",
+                Matcher::Regex("multipart/form-data".to_string()),
+            )
+            .match_body(Matcher::AllOf(vec![
+                Matcher::Regex(r#""emails""#.to_string()),
+                Matcher::Regex(r#""phoneNumbers""#.to_string()),
+                Matcher::Regex(r#""includeText":true"#.to_string()),
+                Matcher::Regex(r#""type":"parse""#.to_string()),
+                Matcher::Regex(r#""heading":"h1""#.to_string()),
+            ]))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "success": true,
+                    "data": {
+                        "emails": ["info@example.com"],
+                        "phoneNumbers": ["+1-555-0101"],
+                        "linksWithText": [
+                            { "url": "https://example.com/guide", "text": "Guide" }
+                        ],
+                        "parsed": { "heading": "Hello" }
+                    }
+                })
+                .to_string(),
+            )
+            .create();
+
+        let mut rules = ParseRules::new();
+        rules.insert("heading".to_string(), "h1".into());
+
+        let client = Client::new_selfhosted(server.url(), Some("test_key")).unwrap();
+        let file = ParseFile::from_bytes(
+            "page.html",
+            b"<html><body><h1>Hello</h1><a href=\"https://example.com/guide\">Guide</a></body></html>"
+                .to_vec(),
+        )
+        .with_content_type("text/html");
+        let doc = client
+            .parse(
+                file,
+                ParseOptions {
+                    formats: Some(vec![
+                        ParseFormat::Emails,
+                        ParseFormat::PhoneNumbers,
+                        ParseFormat::LinksWithOptions(LinksFormatOptions {
+                            include_text: Some(true),
+                        }),
+                    ]),
+                    parse_rules: Some(rules),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(doc.emails, Some(vec!["info@example.com".to_string()]));
+        assert_eq!(doc.phone_numbers, Some(vec!["+1-555-0101".to_string()]));
+        assert_eq!(
+            doc.links_with_text,
+            Some(vec![crate::LinkWithText {
+                url: "https://example.com/guide".to_string(),
+                text: "Guide".to_string(),
+            }])
+        );
+        assert_eq!(doc.parsed, Some(json!({ "heading": "Hello" })));
+        mock.assert();
+    }
+
+    #[tokio::test]
+    async fn test_parse_rejects_parse_format_without_rules_before_request() {
+        let client = Client::new_selfhosted("http://127.0.0.1:9", Some("test_key")).unwrap();
+        let file = ParseFile::from_bytes("page.html", b"<h1>Hello</h1>".to_vec());
+
+        let result = client
+            .parse(
+                file,
+                ParseOptions {
+                    formats: Some(vec![ParseFormat::Parse]),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+        assert!(
+            matches!(result, Err(FirecrawlError::Misuse(ref msg)) if msg.contains("parse_rules")),
+            "Expected FirecrawlError::Misuse for ParseFormat::Parse without parse_rules, got: {result:?}"
         );
     }
 }

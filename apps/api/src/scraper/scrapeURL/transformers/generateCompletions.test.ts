@@ -36,9 +36,17 @@ import { z } from "zod";
 import {
   generateCompletions,
   generateCrawlerOptionsFromPrompt,
+  performCleanContent,
+  performSummary,
 } from "./llmExtract";
+import { prepareOptionalScalarAbstentionSchema } from "./optionalScalarAbstention";
+import type { Meta } from "..";
+import {
+  applyScrapeOptionsDefaults,
+  scrapeOptions,
+} from "../../../controllers/v2/types";
+import { AbortManager } from "../lib/abortManager";
 import { CostTracking } from "../../../lib/cost-tracking";
-import { coreLlmProviders } from "../../../lib/generic-ai";
 import { jsonRecordSchema } from "../../../lib/json-types";
 import type { JsonObject } from "../../../lib/json-types";
 import { modelPrices } from "../../../lib/model-prices";
@@ -53,6 +61,9 @@ const wrappedJsonSchema = z.object({
 });
 
 const telemetrySchema = z.object({
+  isEnabled: z.boolean().optional(),
+  recordInputs: z.boolean().optional(),
+  recordOutputs: z.boolean().optional(),
   functionId: z.string().optional(),
   metadata: jsonRecordSchema.optional(),
 });
@@ -101,8 +112,42 @@ function lastCallTelemetry() {
     throw new Error("Expected telemetry object");
   }
   return {
+    isEnabled: parsed.data.isEnabled,
+    recordInputs: parsed.data.recordInputs,
+    recordOutputs: parsed.data.recordOutputs,
     functionId: parsed.data.functionId,
     metadata: parsed.data.metadata,
+  };
+}
+
+const telemetryEnabledSchema = z.object({ isEnabled: z.boolean() });
+
+function lastCallTelemetryEnabled(): boolean {
+  return telemetryEnabledSchema.parse(lastCall().telemetry).isEnabled;
+}
+
+function makeSummaryMeta(zeroDataRetention: boolean): Meta {
+  return {
+    id: "test-scrape",
+    url: "https://example.com",
+    ctx: { teamId: "test-team", zeroDataRetention },
+    state: {},
+    options: {
+      ...applyScrapeOptionsDefaults(scrapeOptions.parse({})),
+      formats: [{ type: "summary" }],
+    },
+    internalOptions: { zeroDataRetention, teamId: "test-team", orgId: null },
+    logger: noopLogger,
+    abort: new AbortManager(),
+    featureFlags: new Set(),
+    mock: null,
+    imageOcrEnabled: async () => false,
+    pdfPrefetch: undefined,
+    documentPrefetch: undefined,
+    imagePrefetch: undefined,
+    fetchPrefetch: undefined,
+    costTracking: new CostTracking(),
+    threatDecisions: [],
   };
 }
 
@@ -120,7 +165,17 @@ beforeAll(() => {
     createService(
       { modules: {} },
       {
-        core: { name: "core", llmProviders: coreLlmProviders },
+        core: {
+          name: "core",
+          llmProviders: [
+            {
+              name: "openai",
+              enabled: () => true,
+              model: modelId =>
+                new MockLanguageModelV3({ modelId, provider: "openai" }),
+            },
+          ],
+        },
         logger: { error: vi.fn() },
       },
     ),
@@ -244,6 +299,32 @@ describe("generateCompletions schema normalization", () => {
       additionalProperties: false,
     });
   });
+
+  it("preserves synthetically nullable optional scalar types through strict normalization", async () => {
+    const prepared = prepareOptionalScalarAbstentionSchema({
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        price: { type: "number" },
+        status: { type: "string", enum: ["open", "closed"] },
+      },
+      required: ["name"],
+    });
+    expect(prepared).not.toBeNull();
+
+    await run("page", "gpt-4o-mini", prepared?.wireSchema);
+
+    expect(lastCallJsonSchema()).toEqual({
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        price: { type: ["number", "null"] },
+        status: { type: "string", enum: ["open", "closed"] },
+      },
+      required: ["name", "price", "status"],
+      additionalProperties: false,
+    });
+  });
 });
 
 describe("generateCompletions telemetry metadata", () => {
@@ -319,5 +400,132 @@ describe("generateCompletions telemetry metadata", () => {
       jobKind: "monitor",
       feature: "monitor_search_judge",
     });
+  });
+
+  it("omits teamId and disables content capture for isolated shadow telemetry", async () => {
+    await generateCompletions({
+      logger: noopLogger,
+      options: {},
+      markdown: "page",
+      costTrackingOptions: { costTracking: new CostTracking(), metadata: {} },
+      metadata: {
+        teamId: "",
+        functionId: "optionalAbstentionShadow",
+        telemetry: {
+          teamId: "stale-team",
+          feature: "optional_abstention_shadow",
+        },
+      },
+      telemetryRecordInputs: false,
+      telemetryRecordOutputs: false,
+    });
+
+    const telemetry = lastCallTelemetry();
+    expect(telemetry).toEqual({
+      isEnabled: true,
+      recordInputs: false,
+      recordOutputs: false,
+      functionId: "optionalAbstentionShadow",
+      metadata: {
+        feature: "optional_abstention_shadow",
+      },
+    });
+  });
+});
+
+describe("performSummary zero data retention", () => {
+  beforeEach(() => {
+    mocks.generateObject.mockImplementationOnce(async () => ({
+      object: { summary: "A short summary." },
+      usage: { inputTokens: 1, outputTokens: 1 },
+    }));
+  });
+
+  it("summarizes with telemetry off under zero data retention", async () => {
+    const document = await performSummary(makeSummaryMeta(true), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.summary).toBe("A short summary.");
+    expect(document.warning).toBeUndefined();
+    expect(lastCallTelemetryEnabled()).toBe(false);
+  });
+
+  it("keeps telemetry on without zero data retention", async () => {
+    const document = await performSummary(makeSummaryMeta(false), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.summary).toBe("A short summary.");
+    expect(lastCallTelemetryEnabled()).toBe(true);
+  });
+});
+
+describe("performSummary failure", () => {
+  it("keeps the page and adds a warning when the model call fails", async () => {
+    mocks.generateObject.mockRejectedValueOnce(new Error("upstream failed"));
+
+    const document = await performSummary(makeSummaryMeta(true), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.markdown).toBe("# Page\n\nSome content.");
+    expect(document.summary).toBeUndefined();
+    expect(document.warning).toContain("Summary generation failed");
+  });
+});
+
+function makeCleanContentMeta(zeroDataRetention: boolean): Meta {
+  const meta = makeSummaryMeta(zeroDataRetention);
+  return {
+    ...meta,
+    options: { ...meta.options, formats: [], onlyCleanContent: true },
+  };
+}
+
+describe("performCleanContent zero data retention", () => {
+  beforeEach(() => {
+    mocks.generateObject.mockImplementationOnce(async () => ({
+      object: { cleanedContent: "Cleaned content." },
+      usage: { inputTokens: 1, outputTokens: 1 },
+    }));
+  });
+
+  it("cleans content with telemetry off under zero data retention", async () => {
+    const document = await performCleanContent(makeCleanContentMeta(true), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.markdown).toBe("Cleaned content.");
+    expect(document.warning).toBeUndefined();
+    expect(lastCallTelemetryEnabled()).toBe(false);
+  });
+
+  it("keeps telemetry on without zero data retention", async () => {
+    const document = await performCleanContent(makeCleanContentMeta(false), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.markdown).toBe("Cleaned content.");
+    expect(lastCallTelemetryEnabled()).toBe(true);
+  });
+});
+
+describe("performCleanContent failure", () => {
+  it("keeps the markdown and adds a warning when the model call fails", async () => {
+    mocks.generateObject.mockRejectedValueOnce(new Error("upstream failed"));
+
+    const document = await performCleanContent(makeCleanContentMeta(true), {
+      markdown: "# Page\n\nSome content.",
+      metadata: { statusCode: 200, proxyUsed: "basic" },
+    });
+
+    expect(document.markdown).toBe("# Page\n\nSome content.");
+    expect(document.warning).toContain("Content cleaning failed");
   });
 });

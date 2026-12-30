@@ -10,6 +10,7 @@ import java.util.List;
 public class SearchOptions {
 
     private List<Object> sources;
+    private Boolean enrichment;
     private List<Object> categories;
     private List<String> includeDomains;
     private List<String> excludeDomains;
@@ -26,6 +27,7 @@ public class SearchOptions {
     private SearchOptions() {}
 
     public List<Object> getSources() { return sources; }
+    public Boolean getEnrichment() { return enrichment; }
     public List<Object> getCategories() { return categories; }
     public List<String> getIncludeDomains() { return includeDomains; }
     public List<String> getExcludeDomains() { return excludeDomains; }
@@ -43,6 +45,7 @@ public class SearchOptions {
 
     public static final class Builder {
         private List<Object> sources;
+        private Boolean enrichment;
         private List<Object> categories;
         private List<String> includeDomains;
         private List<String> excludeDomains;
@@ -60,6 +63,8 @@ public class SearchOptions {
 
         /** Source types: "web", "news", "images" as strings or {type: "web"} maps. */
         public Builder sources(List<Object> sources) { this.sources = sources; return this; }
+        /** Enable or disable automatic supplemental structured enrichment (data.additionalResults). */
+        public Builder enrichment(Boolean enrichment) { this.enrichment = enrichment; return this; }
         /** Categories: "research", "pdf", "developer", "gov". The "github" category was removed; use "developer" instead. */
         public Builder categories(List<Object> categories) { this.categories = categories; return this; }
         /** Domains to include in search results. */
@@ -88,6 +93,7 @@ public class SearchOptions {
         public SearchOptions build() {
             SearchOptions o = new SearchOptions();
             o.sources = this.sources;
+            o.enrichment = this.enrichment;
             o.categories = this.categories;
             o.includeDomains = this.includeDomains;
             o.excludeDomains = this.excludeDomains;

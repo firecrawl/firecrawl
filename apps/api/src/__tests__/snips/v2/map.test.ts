@@ -168,6 +168,38 @@ describe("Map tests", () => {
     },
   );
 
+  concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
+    "reports whether a sitemap was found",
+    async () => {
+      const found = await map(
+        {
+          url: base,
+          sitemap: "only",
+          limit: 10,
+        },
+        identity,
+      );
+
+      expect(found.statusCode).toBe(200);
+      expect(found.body.success).toBe(true);
+      expect(found.body.sitemapFound).toBe(true);
+
+      const skipped = await map(
+        {
+          url: base,
+          sitemap: "skip",
+          limit: 10,
+        },
+        identity,
+      );
+
+      expect(skipped.statusCode).toBe(200);
+      expect(skipped.body.success).toBe(true);
+      expect(skipped.body).not.toHaveProperty("sitemapFound");
+    },
+    60_000,
+  );
+
   // TODO: port to new system
   it.concurrent("shows warning when results ≤ 1 and URL is not base domain", async () => {
     // Use a mock that returns 0 or 1 results to test the warning
@@ -191,6 +223,26 @@ describe("Map tests", () => {
     expect(response.body.warning).toContain("result(s) found");
     expect(response.body.warning).toContain("base domain");
     expect(response.body.warning).toContain("example.com");
+  }, 60_000);
+
+  it.concurrent("warns about crawl-only options it ignores", async () => {
+    const response = await map(
+      {
+        url: "https://example.com/some/path",
+        useMock: "map-empty",
+        includePaths: ["^/blog/.*"],
+        delay: 1,
+        maxDiscoveryDepth: 1,
+      },
+      identity,
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body.success).toBe(true);
+    expect(response.body.warning).toContain(
+      "have no effect on /map, so remove them from the request: includePaths, delay, maxDiscoveryDepth.",
+    );
+    expect(response.body.warning).toContain("base domain");
   }, 60_000);
 
   concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
