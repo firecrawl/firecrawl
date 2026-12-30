@@ -209,47 +209,8 @@ export function removeDuplicateUrls(urls: Array<string>): Array<string> {
   return [...new Set(Array.from(urlMap.values()))];
 }
 
-const REDIRECT_STATUS_CODES = new Set([301, 302, 307, 308]);
-const PERMANENT_REDIRECT_STATUS_CODES = new Set([301, 308]);
-const HEAD_FALLBACK_STATUS_CODES = new Set([400, 403, 405, 501]);
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECT_HOPS = 10;
-
-const NON_CANONICAL_HOST_LABELS = new Set([
-  "login",
-  "signin",
-  "sso",
-  "auth",
-  "oauth",
-  "accounts",
-  "idp",
-  "error",
-  "errors",
-  "parked",
-  "parking",
-]);
-
-const NON_CANONICAL_PATH_SEGMENTS = new Set([
-  "login",
-  "signin",
-  "sign-in",
-  "log-in",
-  "sso",
-  "oauth",
-  "oauth2",
-  "authorize",
-  "authenticate",
-  "auth",
-  "saml",
-  "error",
-  "errors",
-  "404",
-  "500",
-  "503",
-  "maintenance",
-  "suspended",
-  "parked",
-  "cgi-sys",
-]);
 
 export interface HostRedirectAlias {
   readonly fromHostname: string;
@@ -273,76 +234,10 @@ export function isSafePublicHttpUrl(url: URL): boolean {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return false;
   }
+  if (url.username || url.password) {
+    return false;
+  }
   return config.ALLOW_LOCAL_WEBHOOKS === true || !isPrivateTargetUrl(url);
-}
-
-function normalizeRedirectPath(pathname: string): string {
-  return pathname.replace(/\/+$/, "");
-}
-
-function isNonCanonicalRedirectTarget(original: URL, target: URL): boolean {
-  const originalFirstLabel =
-    cleanHostname(original.hostname).split(".")[0] ?? "";
-  const targetFirstLabel = cleanHostname(target.hostname).split(".")[0] ?? "";
-  if (
-    NON_CANONICAL_HOST_LABELS.has(targetFirstLabel) &&
-    !NON_CANONICAL_HOST_LABELS.has(originalFirstLabel)
-  ) {
-    return true;
-  }
-
-  const originalSegments = new Set(
-    original.pathname.toLowerCase().split("/").filter(Boolean),
-  );
-  const targetSegments = target.pathname
-    .toLowerCase()
-    .split("/")
-    .filter(Boolean);
-  return targetSegments.some(
-    segment =>
-      NON_CANONICAL_PATH_SEGMENTS.has(segment) &&
-      !originalSegments.has(segment),
-  );
-}
-
-function shouldAdoptRedirectTarget(
-  originalUrl: string,
-  targetUrl: string,
-  { isPermanentCrossDomain }: { isPermanentCrossDomain: boolean },
-): boolean {
-  const parsedOriginal = getURLobj(originalUrl);
-  const parsedTarget = getURLobj(targetUrl);
-  if (parsedOriginal.error || parsedTarget.error) {
-    return false;
-  }
-
-  if (!isSafePublicHttpUrl(parsedTarget.urlObj)) {
-    return false;
-  }
-
-  if (
-    isSameRegistrableDomain(
-      parsedOriginal.urlObj.href,
-      parsedTarget.urlObj.href,
-    )
-  ) {
-    return true;
-  }
-
-  if (
-    isNonCanonicalRedirectTarget(parsedOriginal.urlObj, parsedTarget.urlObj)
-  ) {
-    return false;
-  }
-
-  if (isPermanentCrossDomain) {
-    return true;
-  }
-
-  return (
-    normalizeRedirectPath(parsedOriginal.urlObj.pathname) ===
-    normalizeRedirectPath(parsedTarget.urlObj.pathname)
-  );
 }
 
 export function rewriteRedirectedHostUrl(
@@ -406,9 +301,6 @@ export async function resolveRedirects(
     try {
       let currentUrl = targetUrl;
       const visited = new Set<string>([parsedInitial.urlObj.href]);
-      let sawCrossDomainPermanent = false;
-      let sawCrossDomainTemporary = false;
-      let fallbackToGet = false;
 
       for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
         const response = await undiciFetch(currentUrl, {
@@ -433,51 +325,27 @@ export async function resolveRedirects(
           } catch {
             return targetUrl;
           }
-          if (
-            nextUrl.username ||
-            nextUrl.password ||
-            !isSafePublicHttpUrl(nextUrl) ||
-            visited.has(nextUrl.href)
-          ) {
+          if (!isSafePublicHttpUrl(nextUrl) || visited.has(nextUrl.href)) {
             return targetUrl;
-          }
-          if (!isSameRegistrableDomain(currentUrl, nextUrl.href)) {
-            if (PERMANENT_REDIRECT_STATUS_CODES.has(response.status)) {
-              sawCrossDomainPermanent = true;
-            } else {
-              sawCrossDomainTemporary = true;
-            }
           }
           visited.add(nextUrl.href);
           currentUrl = nextUrl.href;
           continue;
         }
 
-        if (response.status >= 200 && response.status < 300) {
-          const finalUrl =
-            response.url && response.url.length > 0 ? response.url : currentUrl;
-          const isPermanentCrossDomain =
-            sawCrossDomainPermanent && !sawCrossDomainTemporary;
-          return shouldAdoptRedirectTarget(targetUrl, finalUrl, {
-            isPermanentCrossDomain,
-          })
-            ? finalUrl
-            : targetUrl;
-        }
-
         if (
           method === "HEAD" &&
-          HEAD_FALLBACK_STATUS_CODES.has(response.status)
+          (response.status === 405 || response.status === 501)
         ) {
-          fallbackToGet = true;
           break;
         }
 
-        return targetUrl;
-      }
-
-      if (!fallbackToGet) {
-        return targetUrl;
+        const finalUrl =
+          response.url && response.url.length > 0 ? response.url : currentUrl;
+        const parsedFinal = getURLobj(finalUrl);
+        return !parsedFinal.error && isSafePublicHttpUrl(parsedFinal.urlObj)
+          ? finalUrl
+          : targetUrl;
       }
     } catch (error) {
       if (abort?.aborted) {

@@ -4,6 +4,7 @@ import {
   checkAndUpdateURLForMap,
   checkUrl,
   isSameDomain,
+  isSameRegistrableDomain,
   isSameSubdomain,
   removeDuplicateUrls,
   resolveRedirects,
@@ -270,86 +271,74 @@ describe("resolveRedirects", () => {
     expect(undiciFetch).toHaveBeenCalledTimes(1);
   });
 
-  it("follows permanent 301 and 308 cross-host redirects to public targets", async () => {
-    for (const status of [301, 308]) {
+  it("follows standard 3xx cross-host redirects regardless of path or final status", async () => {
+    for (const [status, location, finalStatus] of [
+      [301, "https://docs.new-host.example/v2/guide/", 200],
+      [302, "https://docs.polars.io/en/home", 200],
+      [303, "https://docs.polars.io/user-guide/", 403],
+      [307, "https://docs.polars.io/user-guide/transformations/", 200],
+      [308, "https://docs.new-host.example/auth/overview", 200],
+    ] as const) {
       vi.mocked(undiciFetch).mockReset();
       vi.mocked(undiciFetch)
         .mockResolvedValueOnce(
           new UndiciResponse(null, {
             status,
-            headers: { location: "https://docs.new-host.example/v2/guide/" },
+            headers: { location },
           }),
         )
-        .mockResolvedValueOnce(new UndiciResponse(null, { status: 200 }));
+        .mockResolvedValueOnce(
+          new UndiciResponse(null, { status: finalStatus }),
+        );
 
       await expect(
         resolveRedirects("https://docs.old-host.example/guide/"),
-      ).resolves.toBe("https://docs.new-host.example/v2/guide/");
+      ).resolves.toBe(location);
       expect(undiciFetch).toHaveBeenCalledTimes(2);
       expect(undiciFetch).toHaveBeenNthCalledWith(
         2,
-        "https://docs.new-host.example/v2/guide/",
+        location,
         expect.objectContaining({ method: "HEAD", redirect: "manual" }),
       );
     }
   });
 
-  it("follows canonical same-path 302 cross-host redirects", async () => {
-    vi.mocked(undiciFetch)
-      .mockResolvedValueOnce(
-        new UndiciResponse(null, {
-          status: 302,
-          headers: {
-            location: "https://docs.polars.io/user-guide/transformations/",
-          },
-        }),
-      )
-      .mockResolvedValueOnce(new UndiciResponse(null, { status: 200 }));
+  it("falls back from HEAD 405 or 501 to GET and follows redirects", async () => {
+    for (const headStatus of [405, 501]) {
+      vi.mocked(undiciFetch).mockReset();
+      vi.mocked(undiciFetch)
+        .mockResolvedValueOnce(new UndiciResponse(null, { status: headStatus }))
+        .mockResolvedValueOnce(
+          new UndiciResponse(null, {
+            status: 301,
+            headers: { location: "https://docs.polars.io/user-guide/" },
+          }),
+        )
+        .mockResolvedValueOnce(new UndiciResponse("ok", { status: 200 }));
 
-    await expect(
-      resolveRedirects("https://docs.pola.rs/user-guide/transformations/"),
-    ).resolves.toBe("https://docs.polars.io/user-guide/transformations/");
-    expect(undiciFetch).toHaveBeenCalledTimes(2);
-    expect(undiciFetch).toHaveBeenNthCalledWith(
-      2,
-      "https://docs.polars.io/user-guide/transformations/",
-      expect.objectContaining({ method: "HEAD", redirect: "manual" }),
-    );
+      await expect(
+        resolveRedirects("https://docs.pola.rs/user-guide/"),
+      ).resolves.toBe("https://docs.polars.io/user-guide/");
+      expect(undiciFetch).toHaveBeenCalledTimes(3);
+      expect(undiciFetch).toHaveBeenNthCalledWith(
+        1,
+        "https://docs.pola.rs/user-guide/",
+        expect.objectContaining({ method: "HEAD" }),
+      );
+      expect(undiciFetch).toHaveBeenNthCalledWith(
+        2,
+        "https://docs.pola.rs/user-guide/",
+        expect.objectContaining({ method: "GET" }),
+      );
+      expect(undiciFetch).toHaveBeenNthCalledWith(
+        3,
+        "https://docs.polars.io/user-guide/",
+        expect.objectContaining({ method: "GET", redirect: "manual" }),
+      );
+    }
   });
 
-  it("falls back from HEAD 405 to GET and follows redirects", async () => {
-    vi.mocked(undiciFetch)
-      .mockResolvedValueOnce(new UndiciResponse(null, { status: 405 }))
-      .mockResolvedValueOnce(
-        new UndiciResponse(null, {
-          status: 301,
-          headers: { location: "https://docs.polars.io/user-guide/" },
-        }),
-      )
-      .mockResolvedValueOnce(new UndiciResponse("ok", { status: 200 }));
-
-    await expect(
-      resolveRedirects("https://docs.pola.rs/user-guide/"),
-    ).resolves.toBe("https://docs.polars.io/user-guide/");
-    expect(undiciFetch).toHaveBeenCalledTimes(3);
-    expect(undiciFetch).toHaveBeenNthCalledWith(
-      1,
-      "https://docs.pola.rs/user-guide/",
-      expect.objectContaining({ method: "HEAD" }),
-    );
-    expect(undiciFetch).toHaveBeenNthCalledWith(
-      2,
-      "https://docs.pola.rs/user-guide/",
-      expect.objectContaining({ method: "GET" }),
-    );
-    expect(undiciFetch).toHaveBeenNthCalledWith(
-      3,
-      "https://docs.polars.io/user-guide/",
-      expect.objectContaining({ method: "GET", redirect: "manual" }),
-    );
-  });
-
-  it("does not follow redirects to private, loopback, metadata, or non-http targets", async () => {
+  it("blocks redirects to private, loopback, metadata, credentialed, or non-http targets", async () => {
     const unsafeLocations = [
       "http://127.0.0.1/admin",
       "http://169.254.169.254/latest/meta-data/",
@@ -377,81 +366,6 @@ describe("resolveRedirects", () => {
     }
   });
 
-  it("rejects cross-host login, error-page, and non-canonical 302 redirects", async () => {
-    const rejectedCases = [
-      {
-        status: 302,
-        location: "https://accounts.idp.example/signin?next=/docs",
-        finalStatus: 200,
-      },
-      {
-        status: 301,
-        location: "https://sso.partner.example/oauth2/authorize",
-        finalStatus: 200,
-      },
-      {
-        status: 301,
-        location: "https://docs.new-host.example/docs/",
-        finalStatus: 404,
-      },
-      {
-        status: 302,
-        location: "https://docs.new-host.example/docs/",
-        finalStatus: 503,
-      },
-      {
-        status: 302,
-        location: "https://parked.registrar.example/lander",
-        finalStatus: 200,
-      },
-    ];
-
-    for (const testCase of rejectedCases) {
-      vi.mocked(undiciFetch).mockReset();
-      vi.mocked(undiciFetch)
-        .mockResolvedValueOnce(
-          new UndiciResponse(null, {
-            status: testCase.status,
-            headers: { location: testCase.location },
-          }),
-        )
-        .mockResolvedValueOnce(
-          new UndiciResponse(null, { status: testCase.finalStatus }),
-        );
-
-      await expect(resolveRedirects("https://old.example/docs/")).resolves.toBe(
-        "https://old.example/docs/",
-      );
-      expect(undiciFetch).toHaveBeenCalledTimes(2);
-      expect(undiciFetch).toHaveBeenNthCalledWith(
-        2,
-        testCase.location,
-        expect.objectContaining({ method: "HEAD", redirect: "manual" }),
-      );
-    }
-  });
-
-  it("treats distinct multi-part public-suffix domains as cross-domain redirects", async () => {
-    vi.mocked(undiciFetch)
-      .mockResolvedValueOnce(
-        new UndiciResponse(null, {
-          status: 302,
-          headers: { location: "https://bar.co.uk/lander" },
-        }),
-      )
-      .mockResolvedValueOnce(new UndiciResponse(null, { status: 200 }));
-
-    await expect(resolveRedirects("https://foo.co.uk/docs/")).resolves.toBe(
-      "https://foo.co.uk/docs/",
-    );
-    expect(undiciFetch).toHaveBeenCalledTimes(2);
-    expect(undiciFetch).toHaveBeenNthCalledWith(
-      2,
-      "https://bar.co.uk/lander",
-      expect.objectContaining({ method: "HEAD", redirect: "manual" }),
-    );
-  });
-
   it("keeps non-redirecting URLs to a single HEAD request", async () => {
     vi.mocked(undiciFetch).mockResolvedValueOnce(
       new UndiciResponse(null, { status: 200 }),
@@ -467,7 +381,7 @@ describe("resolveRedirects", () => {
     );
   });
 
-  it("follows multi-hop scheme upgrade plus same-path cross-domain redirect", async () => {
+  it("follows multi-hop scheme upgrade plus cross-domain redirect", async () => {
     vi.mocked(undiciFetch)
       .mockResolvedValueOnce(
         new UndiciResponse(null, {
@@ -498,18 +412,7 @@ describe("resolveRedirects", () => {
     );
   });
 
-  it("rejects 303 See Other cross-domain redirects, redirect loops, and hop-limit exhaustion", async () => {
-    vi.mocked(undiciFetch).mockResolvedValueOnce(
-      new UndiciResponse(null, {
-        status: 303,
-        headers: { location: "https://other.example/docs/" },
-      }),
-    );
-    await expect(resolveRedirects("https://old.example/docs/")).resolves.toBe(
-      "https://old.example/docs/",
-    );
-
-    vi.mocked(undiciFetch).mockReset();
+  it("stops on redirect loops, hop-limit exhaustion, InsecureConnectionError, and non-http inputs", async () => {
     vi.mocked(undiciFetch)
       .mockResolvedValueOnce(
         new UndiciResponse(null, {
@@ -546,15 +449,13 @@ describe("resolveRedirects", () => {
       "https://hop-10.example/docs/",
       expect.objectContaining({ method: "HEAD", redirect: "manual" }),
     );
-  });
 
-  it("stops without GET fallback on InsecureConnectionError and skips non-http inputs", async () => {
+    vi.mocked(undiciFetch).mockReset();
     vi.mocked(undiciFetch).mockRejectedValueOnce(
       Object.assign(new TypeError("fetch failed"), {
         cause: new InsecureConnectionError(),
       }),
     );
-
     await expect(
       resolveRedirects("https://rebinding.example/docs/"),
     ).resolves.toBe("https://rebinding.example/docs/");
@@ -566,26 +467,25 @@ describe("resolveRedirects", () => {
     );
     expect(undiciFetch).not.toHaveBeenCalled();
   });
+});
 
-  it("allows cross-host redirects when original path already contains auth or errors segments", async () => {
-    vi.mocked(undiciFetch)
-      .mockResolvedValueOnce(
-        new UndiciResponse(null, {
-          status: 301,
-          headers: { location: "https://docs.new.example/auth/overview" },
-        }),
-      )
-      .mockResolvedValueOnce(new UndiciResponse(null, { status: 200 }));
-
-    await expect(
-      resolveRedirects("https://docs.old.example/auth/overview"),
-    ).resolves.toBe("https://docs.new.example/auth/overview");
-    expect(undiciFetch).toHaveBeenCalledTimes(2);
-    expect(undiciFetch).toHaveBeenNthCalledWith(
-      2,
-      "https://docs.new.example/auth/overview",
-      expect.objectContaining({ method: "HEAD", redirect: "manual" }),
-    );
+describe("isSameRegistrableDomain", () => {
+  it("distinguishes multi-part public-suffix domains while grouping subdomains", () => {
+    expect(
+      isSameRegistrableDomain("https://foo.co.uk/docs/", "https://bar.co.uk/"),
+    ).toBe(false);
+    expect(
+      isSameRegistrableDomain(
+        "https://docs.foo.co.uk/guide/",
+        "https://foo.co.uk/",
+      ),
+    ).toBe(true);
+    expect(
+      isSameRegistrableDomain(
+        "https://docs.pola.rs/user-guide/",
+        "https://docs.polars.io/user-guide/",
+      ),
+    ).toBe(false);
   });
 });
 
