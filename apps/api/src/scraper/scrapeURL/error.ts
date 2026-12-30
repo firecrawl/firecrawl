@@ -314,6 +314,20 @@ function isProxyErrorCode(errorCode: string): boolean {
   );
 }
 
+// A failed tunnel reaches here only when Fire Engine could not attribute it to
+// the proxy route, and a target that refuses or never answers fails the same
+// way, so the message must not blame Firecrawl's proxy.
+function siteErrorFollowUp(errorCode: string): string {
+  switch (errorCode) {
+    case "ERR_TUNNEL_CONNECTION_FAILED":
+      return "Please retry later. If other sites scrape normally while this one keeps failing, the issue is likely on the site's side.";
+    case "ERR_PROXY_CONNECTION_FAILED":
+      return "This is an internal Firecrawl proxy error. Please retry or contact support.";
+    default:
+      return "Please verify the URL is correct and the website is accessible.";
+  }
+}
+
 export class SiteError extends TransportableError {
   static readonly codes: ReadonlyArray<ErrorCode> = ["SCRAPE_SITE_ERROR"];
 
@@ -325,7 +339,7 @@ export class SiteError extends TransportableError {
     const errorExplanations = new Map<string, string>([
       [
         "ERR_TUNNEL_CONNECTION_FAILED",
-        "Firecrawl encountered an internal proxy error while establishing the tunnel.",
+        "Firecrawl could not open a connection to the website. The site may be down, unreachable from Firecrawl's network, or refusing the connection.",
       ],
       [
         "ERR_TIMED_OUT",
@@ -361,23 +375,17 @@ export class SiteError extends TransportableError {
       ],
     ]);
 
-    const isProxyError = isProxyErrorCode(errorCode);
-
     const explanation =
       errorExplanations.get(errorCode) ||
       "The website returned an error or could not be loaded properly.";
 
-    const followUp = isProxyError
-      ? "This is an internal Firecrawl proxy error. Please retry or contact support."
-      : "Please verify the URL is correct and the website is accessible.";
-
     super(
       "SCRAPE_SITE_ERROR",
-      `The URL failed to load in the browser with error code "${errorCode}". ${explanation} ${followUp}`,
+      `The URL failed to load in the browser with error code "${errorCode}". ${explanation} ${siteErrorFollowUp(errorCode)}`,
     );
   }
 
-  /** True when the proxy failed, not the site. */
+  /** True when the failure surfaced on the proxy connection (the proxy itself or the tunnel through it). */
   get isProxyError(): boolean {
     return isProxyErrorCode(this.errorCode);
   }
