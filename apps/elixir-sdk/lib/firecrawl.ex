@@ -979,6 +979,7 @@ defmodule Firecrawl do
     * `{:ok, %Req.Response{}}` on success
     * `{:error, exception}` on HTTP or validation failure
   """
+  @deprecated "Deprecated in the Firecrawl API. See the function docs for the replacement."
   @spec crawl_params_preview(keyword(), keyword()) :: response()
   def crawl_params_preview(params \\ [], opts \\ []) do
     with {:ok, params} <- NimbleOptions.validate(params, @crawl_params_preview_schema) do
@@ -990,6 +991,7 @@ defmodule Firecrawl do
   @doc """
   Bang variant of `crawl_params_preview`. Raises on error.
   """
+  @deprecated "Deprecated in the Firecrawl API. See the function docs for the replacement."
   @spec crawl_params_preview!(keyword(), keyword()) :: Req.Response.t()
   def crawl_params_preview!(params \\ [], opts \\ []) do
     params = NimbleOptions.validate!(params, @crawl_params_preview_schema)
@@ -1716,11 +1718,12 @@ defmodule Firecrawl do
     jurisdiction: [type: :string, doc: "Keep only pages of one jurisdiction: `us` for federal, or `us-` plus a two-letter state or territory code, such as `us-ca` or `us-dc`."],
     court: [type: :string, doc: "Keep only pages labeled for one court, by CourtListener court id, such as `scotus`, `ca9` or `nysd`."],
     court_type: [type: {:or, [{:in, [:"federal-supreme", :"federal-appellate", :"federal-district", :"federal-bankruptcy", :"federal-special", :military, :"state-supreme", :"state-appellate", :"state-trial", :"state-special", :"state-attorney-general"]}, :string]}, doc: "Keep only pages from one type of court: `federal-supreme`, `federal-appellate`, `federal-district`, `federal-bankruptcy`, `federal-special`, `military`, `state-supreme`, `state-appellate`, `state-trial`, `state-special`, `state-attorney-general`."],
-    cites: [type: :string, doc: "Keep only pages that cite one law or case, as a printed citation such as `42 U.S.C. § 1983` or `5 U.S. 137`, or a citation id such as `us:usc:42:1983`."],
-    domain: [type: :string, doc: "Keep only pages from one site, such as `irs.gov`."]
+    cites: [type: {:list, :string}, doc: "Keep only pages that cite a law or case, as a printed citation such as `42 U.S.C. § 1983` or `5 U.S. 137`, or a citation id such as `us:usc:42:1983`. Pass up to 32 to keep pages citing any of them. Repeat the parameter to pass more than one."],
+    domain: [type: :string, doc: "Keep only pages from one site, such as `irs.gov`."],
+    sources: [type: {:list, :string}, doc: "Result groups to return. `web` returns plain search results. `gov` returns the same results with the index's labels: `jurisdiction`, `court`, `courtType`, `cites`, `citedAs`, `lang` and `updatedAt`. Repeat the parameter to return both."]
   ])
 
-  @gov_search_query_key_mapping %{query: "query", k: "k", jurisdiction: "jurisdiction", court: "court", court_type: "courtType", cites: "cites", domain: "domain"}
+  @gov_search_query_key_mapping %{query: "query", k: "k", jurisdiction: "jurisdiction", court: "court", court_type: "courtType", cites: "cites", domain: "domain", sources: "sources"}
 
   @doc """
   Search the Government Index
@@ -1738,6 +1741,7 @@ defmodule Firecrawl do
     * `court_type` — query parameter `courtType`
     * `cites` — query parameter `cites`
     * `domain` — query parameter `domain`
+    * `sources` — query parameter `sources`
 
   ## Returns
 
@@ -1763,16 +1767,17 @@ defmodule Firecrawl do
 
 
   @gov_search_post_schema NimbleOptions.new!([
-    cites: [type: :string, doc: "Keep only pages that cite one law or case, as a printed citation such as `42 U.S.C. § 1983` or `5 U.S. 137`, or a citation id such as `us:usc:42:1983`."],
+    cites: [type: :any, doc: "Keep only pages that cite a law or case, as a printed citation such as `42 U.S.C. § 1983` or `5 U.S. 137`, or a citation id such as `us:usc:42:1983`. Pass up to 32 to keep pages citing any of them."],
     court: [type: :string, doc: "Keep only pages labeled for one court, by CourtListener court id, such as `scotus`, `ca9` or `nysd`."],
     court_type: [type: {:or, [{:in, [:"federal-supreme", :"federal-appellate", :"federal-district", :"federal-bankruptcy", :"federal-special", :military, :"state-supreme", :"state-appellate", :"state-trial", :"state-special", :"state-attorney-general"]}, :string]}, doc: "Keep only pages from one type of court: `federal-supreme`, `federal-appellate`, `federal-district`, `federal-bankruptcy`, `federal-special`, `military`, `state-supreme`, `state-appellate`, `state-trial`, `state-special`, `state-attorney-general`."],
     domain: [type: :string, doc: "Keep only pages from one site, such as `irs.gov`."],
     jurisdiction: [type: :string, doc: "Keep only pages of one jurisdiction: `us` for federal, or `us-` plus a two-letter state or territory code, such as `us-ca` or `us-dc`."],
     k: [type: :integer, doc: "Number of results to return."],
-    query: [type: :string, required: true, doc: "Natural-language question or search phrase."]
+    query: [type: :string, required: true, doc: "Natural-language question or search phrase."],
+    sources: [type: :any, doc: "Result groups to return, as one name or a list. `web` returns plain search results. `gov` returns the same results with the index's labels: `jurisdiction`, `court`, `courtType`, `cites`, `citedAs`, `lang` and `updatedAt`."]
   ])
 
-  @gov_search_post_key_mapping %{cites: "cites", court: "court", court_type: "courtType", domain: "domain", jurisdiction: "jurisdiction", k: "k", query: "query"}
+  @gov_search_post_key_mapping %{cites: "cites", court: "court", court_type: "courtType", domain: "domain", jurisdiction: "jurisdiction", k: "k", query: "query", sources: "sources"}
 
   @doc """
   Search the Government Index
@@ -1897,6 +1902,33 @@ defmodule Firecrawl do
   end
 
 
+  @doc """
+  List saved browser profiles
+
+  `GET /browser/profiles`
+
+  Tag: Browser
+
+  ## Returns
+
+    * `{:ok, %Req.Response{}}` on success
+    * `{:error, exception}` on HTTP or validation failure
+  """
+  @spec list_browser_profiles(keyword()) :: response()
+  def list_browser_profiles(opts \\ []) do
+    Req.get(client(opts), url: "/browser/profiles")
+  end
+
+
+  @doc """
+  Bang variant of `list_browser_profiles`. Raises on error.
+  """
+  @spec list_browser_profiles!(keyword()) :: Req.Response.t()
+  def list_browser_profiles!(opts \\ []) do
+    Req.get!(client(opts), url: "/browser/profiles")
+  end
+
+
   @list_browser_sessions_query_schema NimbleOptions.new!([
     status: [type: {:or, [{:in, [:active, :destroyed]}, :string]}, doc: "Filter sessions by status"]
   ])
@@ -1996,7 +2028,7 @@ defmodule Firecrawl do
     formats: [type: {:list, :any}, doc: "Output formats supported for `/parse` uploads. Browser-rendering formats and change tracking are not supported."],
     headers: [type: :any, doc: "Headers to send when additional network requests are required."],
     include_tags: [type: {:list, :string}, doc: "Tags to include in the output."],
-    integration: [type: :string, doc: "Optional integration identifier."],
+    integration: [type: :string, doc: "Optional integration identifier. When omitted, a valid `X-Integration` request header is used instead; the body value takes precedence."],
     only_main_content: [type: :boolean, doc: "Only return the main content of the page excluding headers, navs, footers, etc."],
     origin: [type: :string, doc: "Origin identifier for analytics and logging."],
     parsers: [type: {:list, :any}, doc: "Controls file parser behavior when relevant (for example PDF parser mode)."],
@@ -2095,19 +2127,23 @@ defmodule Firecrawl do
     actions: [type: {:list, :any}, doc: "Actions to perform on the page before grabbing the content"],
     audit_metadata: [type: :keyword_list, keys: [username: [type: :string, required: true]], doc: "User attribution included with SIEM logging events when SIEM Logging is enabled for the organization."],
     block_ads: [type: :boolean, doc: "Enables ad-blocking and cookie popup blocking."],
-    check_prompt_injection: [type: :boolean, doc: "When enabled, scans the page content for prompt injection attempts before any LLM-backed format (such as json, summary or question) runs. Works with any format except rawBase64. If an injection is detected, the request fails with a 403 and error code SCRAPE_PROMPT_INJECTION_DETECTED. Adds 4 credits when the check runs. If the check cannot scan all of the content, the scrape continues with a warning and the check is not billed."],
+    check_prompt_injection: [type: :boolean, doc: "When enabled, scans the page content for prompt injection attempts before any LLM-backed format (such as json, summary or question) runs. Works with any format except rawBase64 alone. If an injection is detected, the request fails with a 403 and error code SCRAPE_PROMPT_INJECTION_DETECTED. Adds 4 credits when the check runs. If the check cannot scan all of the content, the scrape continues with a warning and the check is not billed."],
+    color_scheme: [type: {:or, [{:in, [:light, :dark]}, :string]}, doc: "Emulate the CSS `prefers-color-scheme` media feature before page load and capture (`\"light\"` or `\"dark\"`)."],
+    dismiss_cookies: [type: :boolean, doc: "Attempt to dismiss cookie consent banners before running actions and capturing content."],
+    dismiss_popups: [type: :boolean, doc: "Attempt to dismiss modal dialogs and popup overlays (such as newsletter or promo modals) before running actions and capturing content."],
     exclude_tags: [type: {:list, :string}, doc: "Tags to exclude from the output."],
     formats: [type: {:list, :any}, doc: "Output formats to include in the response. You can specify one or more formats, either as strings (e.g., `'markdown'`) or as objects with additional options (e.g., `{ type: 'json', schema: {...} }`). Some formats require specific options to be set. Example: `['markdown', { type: 'json', schema: {...} }]`."],
     headers: [type: :any, doc: "Headers to send with the request. Can be used to send cookies, user-agent, etc."],
+    include_frames: [type: :any, doc: "Control how iframes are inlined into captured HTML and markdown. Pass `\"auto\"` to keep content-bearing iframes while filtering out ads, analytics, captchas, and widgets; `true` to inline all accessible iframes; or `false` to skip iframe inlining."],
     include_tags: [type: {:list, :string}, doc: "Tags to include in the output."],
     location: [type: :keyword_list, doc: "Location settings for the request. When specified, this will use an appropriate proxy if available and emulate the corresponding language and timezone settings. Defaults to 'US' if not specified."],
-    lockdown: [type: :boolean, doc: "If true, serves the request from Firecrawl's cache only and never makes an outbound request to the target URL. Designed for compliance-constrained or air-gapped environments where the scrape request itself could leak sensitive information. On cache miss, returns a 404 with error code SCRAPE_LOCKDOWN_CACHE_MISS (the URL is never logged on miss). Lockdown requests are treated as zero data retention. Default maxAge is extended to 2 years so existing cached pages remain eligible. Billed at 5 credits on hit, 1 credit on cache miss."],
-    max_age: [type: :integer, doc: "Returns a cached version of the page if it is younger than this age in milliseconds. If a cached version of the page is older than this value, the page will be scraped. If you do not need extremely fresh data, enabling this can speed up your scrapes by 500%. Defaults to 2 days."],
+    lockdown: [type: :boolean, doc: "If true, serves the request from Firecrawl's cache only and never makes an outbound request to the target URL. Designed for compliance-constrained or air-gapped environments where the scrape request itself could leak sensitive information. On cache miss, returns a 404 with error code SCRAPE_LOCKDOWN_CACHE_MISS (the URL is never logged on miss). Lockdown requests are treated as zero data retention. Default maxAge is extended to 2 years and lockdown requests are exempt from the 7-day maxAge soft cap so existing cached pages remain eligible. Billed at 5 credits on hit, 1 credit on cache miss."],
+    max_age: [type: :integer, doc: "Returns a cached version of the page if it is younger than this age in milliseconds. If a cached version of the page is older than this value, the page will be scraped. If you do not need extremely fresh data, enabling this can speed up your scrapes by 500%. Defaults to 2 days. Values above 7 days (604800000 ms) are silently capped at 7 days (soft maximum), except in lockdown mode."],
     min_age: [type: :integer, doc: "When set, the request only checks the cache and never triggers a fresh scrape. The value is in milliseconds and specifies the minimum age the cached data must be. If matching cached data exists, it is returned instantly. If no cached data is found, a 404 with error code SCRAPE_NO_CACHED_DATA is returned. Set to 1 to accept any cached data regardless of age."],
     mobile: [type: :boolean, doc: "Set to true if you want to emulate scraping from a mobile device. Useful for testing responsive pages and taking mobile screenshots."],
     only_clean_content: [type: :boolean, doc: "Beta. Run an additional LLM-based pass over the generated markdown to remove residual boilerplate that `onlyMainContent` can miss (cookie banners, ad blocks, social share widgets, breadcrumbs, newsletter signups, comment sections, related-article lists). Headings, lists, tables, code blocks, image references, and inline links are preserved. Can be combined with `onlyMainContent` (the most common setup) or used on its own. Skipped with a warning when the markdown exceeds the cleaning model's output token limit (the original markdown is preserved). Not supported on zero-data-retention requests."],
     only_main_content: [type: :boolean, doc: "Only return the main content of the page excluding headers, navs, footers, etc. This is a deterministic HTML-level filter applied before markdown is generated; no LLM is involved."],
-    parsers: [type: {:list, :any}, doc: "Controls how files are processed during scraping. Each item is a parser name (`\"pdf\"` or `\"image\"`) or a parser object. Both parsers are on by default.\n\n - **pdf**: PDF content is extracted and converted to markdown format, with billing based on the number of pages (1 credit per page).\n - **image**: Raster images (PNG, JPEG, JPEG 2000, TIFF, GIF, BMP, WebP, AVIF) are OCR'd as one-page documents and converted to markdown. SVG and HEIC are not supported.\n\nIf you pass a list, parsers that are not in the list are off. For example, `[\"pdf\"]` turns off image OCR, so image URLs fail as unsupported files. When an empty array is passed, the PDF file is returned in base64 encoding with a flat rate of 1 credit for the entire PDF."],
+    parsers: [type: {:list, :any}, doc: "Controls how files are processed during scraping. Each item is a parser name (`\"pdf\"` or `\"image\"`) or a parser object. Both parsers are on by default.\n\n - **pdf**: PDF content is extracted and converted to markdown format, with billing based on the number of pages (1 credit per page).\n - **image**: Raster images (PNG, JPEG, JPEG 2000, TIFF, GIF, BMP, WebP, AVIF) are OCR'd as one-page documents and converted to markdown. SVG and HEIC are not supported.\n\nIf you pass a list, parsers that are not in the list are off. For example, `[\"pdf\"]` turns off image OCR, so image URLs fail as unsupported files. When an empty array is passed, the PDF file is returned in base64 encoding with a flat rate of 1 credit for the entire PDF, or 1 credit per page when the PDF is larger than 10 MB."],
     profile: [type: :keyword_list, doc: "Enable persistent browser storage across scrape and interact sessions. Pass a profile when scraping to preserve cookies, localStorage, and session data. Sessions with the same profile name share browser state."],
     proxy: [type: {:or, [{:in, [:basic, :enhanced, :auto]}, :string]}, doc: "Specifies the type of proxy to use.\n\n - **basic**: Proxies for scraping sites with none to basic anti-bot solutions. Fast and usually works.\n - **enhanced**: Enhanced proxies for scraping sites with advanced anti-bot solutions. Slower, but more reliable on certain sites. Billed at the same credit cost as basic.\n - **auto**: Firecrawl will automatically retry scraping with enhanced proxies if the basic proxy fails. Enhanced proxies carry no credit surcharge, so either way only the regular cost is billed."],
     redact_pii: [type: :any, doc: "Redact personally identifiable information from returned markdown. Pass `true` to use defaults, or an object to tune mode, entities, and replacement style."],
@@ -2116,14 +2152,16 @@ defmodule Firecrawl do
     store_in_cache: [type: :boolean, doc: "If true, the page will be stored in the Firecrawl index and cache. Setting this to false is useful if your scraping activity may have data protection concerns. Using some parameters associated with sensitive scraping (e.g. actions, headers) will force this parameter to be false."],
     threat_protection: [type: :keyword_list, doc: "Per-request [Threat Protection](https://docs.firecrawl.dev/features/threat-protection) override. Fields you provide replace the corresponding fields of your organization's policy for this request only; omitted fields keep their organization-level values. Requires Threat Protection to be enabled for your team (enterprise feature) — otherwise the request is rejected with a 403. If your organization has disabled request overrides, any request that includes this object is rejected with a 403. If Threat Protection is enforced for your team, `mode` may not be set to `off`."],
     timeout: [type: :integer, doc: "Timeout in milliseconds for the request. Minimum is 1000 (1 second). Default is 60000 (60 seconds). Maximum is 300000 (300 seconds)."],
-    wait_for: [type: :integer, doc: "Specify a delay in milliseconds before fetching the content, allowing the page sufficient time to load. This waiting time is in addition to Firecrawl's smart wait feature."],
+    timeout_behavior: [type: {:or, [{:in, [:fail, :"return-partial"]}, :string]}, doc: "Controls behavior when a secondary format (such as `json`, `summary`, `highlights`, or `screenshot`) times out after base HTML/markdown was captured. `'fail'` returns HTTP 408; `'return-partial'` returns captured base content with `metadata.partial: true`, `metadata.timedOutFormats`, and a warning."],
+    viewport: [type: :keyword_list, keys: [height: [type: :integer, required: true], width: [type: :integer, required: true]], doc: "Top-level browser viewport dimensions applied to the entire scrape (layout, CSS media queries, HTML, markdown, and screenshots)."],
+    wait_for: [type: :any, doc: "Specify either a delay in milliseconds (0–60000) or a CSS selector string (e.g. `#content`) to wait for before fetching content. Runs in addition to Firecrawl's smart wait feature."],
     zero_data_retention: [type: :boolean, doc: "If true, this will enable zero data retention for this scrape. To enable this feature, please contact help@firecrawl.dev"],
     alexandria: [type: :any, doc: "Execute one or more catalogued provider tools instead of scraping a URL. Cannot be combined with `url`, `formats`, or other scrape options (400); the only allowed sibling keys are `timeout`, `origin`, and `integration`. Use the `x-request-id` request header as a client-chosen idempotency key (1 to 128 characters of letters, digits, `.`, `_`, `:`, `-`) — it is echoed back, and a completed request with the same key replays its original response and `scrape_id` instead of re-executing. To browse the catalogue and read tool contracts for free, call Find Tools: set `provider` to `firecrawl`, `capability` to `find-tools`, and `options` to a `FindToolsOptions` object. The result `data` is a `FindToolsData` page."],
     domain_tools: [type: :boolean, doc: "When true on an ordinary URL scrape, `data.tools` lists tool contracts matched to the scraped page's domain (same `DiscoveredTool` shape as search). Requires the team's Alexandria access to be enabled and no zero data retention (403 otherwise). Free."],
     tool_detail: [type: {:or, [{:in, [:compact, :summary, :full]}, :string]}, doc: "How much of each tool contract to return in `data.tools` when `domainTools` is true. `compact` returns only `provider`, `capability`, and `description`. `summary` returns the full tool entry without `options` and `response`. `full` also returns `options`, `response`, and `examples`. If you omit it, tools are returned as with `summary`."]
   ])
 
-  @scrape_and_extract_from_url_key_mapping %{url: "url", actions: "actions", audit_metadata: {"auditMetadata", %{username: "username"}}, block_ads: "blockAds", check_prompt_injection: "checkPromptInjection", exclude_tags: "excludeTags", formats: "formats", headers: "headers", include_tags: "includeTags", location: "location", lockdown: "lockdown", max_age: "maxAge", min_age: "minAge", mobile: "mobile", only_clean_content: "onlyCleanContent", only_main_content: "onlyMainContent", parsers: "parsers", profile: "profile", proxy: "proxy", redact_pii: "redactPII", remove_base64_images: "removeBase64Images", skip_tls_verification: "skipTlsVerification", store_in_cache: "storeInCache", threat_protection: "threatProtection", timeout: "timeout", wait_for: "waitFor", zero_data_retention: "zeroDataRetention", alexandria: "alexandria", domain_tools: "domainTools", tool_detail: "toolDetail"}
+  @scrape_and_extract_from_url_key_mapping %{url: "url", actions: "actions", audit_metadata: {"auditMetadata", %{username: "username"}}, block_ads: "blockAds", check_prompt_injection: "checkPromptInjection", color_scheme: "colorScheme", dismiss_cookies: "dismissCookies", dismiss_popups: "dismissPopups", exclude_tags: "excludeTags", formats: "formats", headers: "headers", include_frames: "includeFrames", include_tags: "includeTags", location: "location", lockdown: "lockdown", max_age: "maxAge", min_age: "minAge", mobile: "mobile", only_clean_content: "onlyCleanContent", only_main_content: "onlyMainContent", parsers: "parsers", profile: "profile", proxy: "proxy", redact_pii: "redactPII", remove_base64_images: "removeBase64Images", skip_tls_verification: "skipTlsVerification", store_in_cache: "storeInCache", threat_protection: "threatProtection", timeout: "timeout", timeout_behavior: "timeoutBehavior", viewport: {"viewport", %{height: "height", width: "width"}}, wait_for: "waitFor", zero_data_retention: "zeroDataRetention", alexandria: "alexandria", domain_tools: "domainTools", tool_detail: "toolDetail"}
 
   @doc """
   Scrape a single URL and optionally extract information using an LLM
@@ -2161,26 +2199,30 @@ defmodule Firecrawl do
 
 
   @scrape_and_extract_from_urls_schema NimbleOptions.new!([
-    ignore_invalid_urls: [type: :boolean, doc: "If invalid URLs are specified in the urls array, they will be ignored. Instead of them failing the entire request, a batch scrape using the remaining valid URLs will be created, and the invalid URLs will be returned in the invalidURLs field of the response."],
+    ignore_invalid_urls: [type: :boolean, doc: "When true, invalid URLs in the urls array are skipped. The batch runs on the remaining valid URLs, and the skipped URLs are returned in invalidURLs. When omitted or false, one invalid URL rejects the whole request with a 400 and no job is created."],
     max_concurrency: [type: :integer, doc: "Maximum number of concurrent scrapes. This parameter allows you to set a concurrency limit for this batch scrape. If not specified, the batch scrape adheres to your team's concurrency limit."],
     urls: [type: {:list, :string}, required: true],
     webhook: [type: :keyword_list, doc: "A webhook specification object."],
     actions: [type: {:list, :any}, doc: "Actions to perform on the page before grabbing the content"],
     audit_metadata: [type: :keyword_list, keys: [username: [type: :string, required: true]], doc: "User attribution included with SIEM logging events when SIEM Logging is enabled for the organization."],
     block_ads: [type: :boolean, doc: "Enables ad-blocking and cookie popup blocking."],
-    check_prompt_injection: [type: :boolean, doc: "When enabled, scans the page content for prompt injection attempts before any LLM-backed format (such as json, summary or question) runs. Works with any format except rawBase64. If an injection is detected, the request fails with a 403 and error code SCRAPE_PROMPT_INJECTION_DETECTED. Adds 4 credits when the check runs. If the check cannot scan all of the content, the scrape continues with a warning and the check is not billed."],
+    check_prompt_injection: [type: :boolean, doc: "When enabled, scans the page content for prompt injection attempts before any LLM-backed format (such as json, summary or question) runs. Works with any format except rawBase64 alone. If an injection is detected, the request fails with a 403 and error code SCRAPE_PROMPT_INJECTION_DETECTED. Adds 4 credits when the check runs. If the check cannot scan all of the content, the scrape continues with a warning and the check is not billed."],
+    color_scheme: [type: {:or, [{:in, [:light, :dark]}, :string]}, doc: "Emulate the CSS `prefers-color-scheme` media feature before page load and capture (`\"light\"` or `\"dark\"`)."],
+    dismiss_cookies: [type: :boolean, doc: "Attempt to dismiss cookie consent banners before running actions and capturing content."],
+    dismiss_popups: [type: :boolean, doc: "Attempt to dismiss modal dialogs and popup overlays (such as newsletter or promo modals) before running actions and capturing content."],
     exclude_tags: [type: {:list, :string}, doc: "Tags to exclude from the output."],
     formats: [type: {:list, :any}, doc: "Output formats to include in the response. You can specify one or more formats, either as strings (e.g., `'markdown'`) or as objects with additional options (e.g., `{ type: 'json', schema: {...} }`). Some formats require specific options to be set. Example: `['markdown', { type: 'json', schema: {...} }]`."],
     headers: [type: :any, doc: "Headers to send with the request. Can be used to send cookies, user-agent, etc."],
+    include_frames: [type: :any, doc: "Control how iframes are inlined into captured HTML and markdown. Pass `\"auto\"` to keep content-bearing iframes while filtering out ads, analytics, captchas, and widgets; `true` to inline all accessible iframes; or `false` to skip iframe inlining."],
     include_tags: [type: {:list, :string}, doc: "Tags to include in the output."],
     location: [type: :keyword_list, doc: "Location settings for the request. When specified, this will use an appropriate proxy if available and emulate the corresponding language and timezone settings. Defaults to 'US' if not specified."],
-    lockdown: [type: :boolean, doc: "If true, serves the request from Firecrawl's cache only and never makes an outbound request to the target URL. Designed for compliance-constrained or air-gapped environments where the scrape request itself could leak sensitive information. On cache miss, returns a 404 with error code SCRAPE_LOCKDOWN_CACHE_MISS (the URL is never logged on miss). Lockdown requests are treated as zero data retention. Default maxAge is extended to 2 years so existing cached pages remain eligible. Billed at 5 credits on hit, 1 credit on cache miss."],
-    max_age: [type: :integer, doc: "Returns a cached version of the page if it is younger than this age in milliseconds. If a cached version of the page is older than this value, the page will be scraped. If you do not need extremely fresh data, enabling this can speed up your scrapes by 500%. Defaults to 2 days."],
+    lockdown: [type: :boolean, doc: "If true, serves the request from Firecrawl's cache only and never makes an outbound request to the target URL. Designed for compliance-constrained or air-gapped environments where the scrape request itself could leak sensitive information. On cache miss, returns a 404 with error code SCRAPE_LOCKDOWN_CACHE_MISS (the URL is never logged on miss). Lockdown requests are treated as zero data retention. Default maxAge is extended to 2 years and lockdown requests are exempt from the 7-day maxAge soft cap so existing cached pages remain eligible. Billed at 5 credits on hit, 1 credit on cache miss."],
+    max_age: [type: :integer, doc: "Returns a cached version of the page if it is younger than this age in milliseconds. If a cached version of the page is older than this value, the page will be scraped. If you do not need extremely fresh data, enabling this can speed up your scrapes by 500%. Defaults to 2 days. Values above 7 days (604800000 ms) are silently capped at 7 days (soft maximum), except in lockdown mode."],
     min_age: [type: :integer, doc: "When set, the request only checks the cache and never triggers a fresh scrape. The value is in milliseconds and specifies the minimum age the cached data must be. If matching cached data exists, it is returned instantly. If no cached data is found, a 404 with error code SCRAPE_NO_CACHED_DATA is returned. Set to 1 to accept any cached data regardless of age."],
     mobile: [type: :boolean, doc: "Set to true if you want to emulate scraping from a mobile device. Useful for testing responsive pages and taking mobile screenshots."],
     only_clean_content: [type: :boolean, doc: "Beta. Run an additional LLM-based pass over the generated markdown to remove residual boilerplate that `onlyMainContent` can miss (cookie banners, ad blocks, social share widgets, breadcrumbs, newsletter signups, comment sections, related-article lists). Headings, lists, tables, code blocks, image references, and inline links are preserved. Can be combined with `onlyMainContent` (the most common setup) or used on its own. Skipped with a warning when the markdown exceeds the cleaning model's output token limit (the original markdown is preserved). Not supported on zero-data-retention requests."],
     only_main_content: [type: :boolean, doc: "Only return the main content of the page excluding headers, navs, footers, etc. This is a deterministic HTML-level filter applied before markdown is generated; no LLM is involved."],
-    parsers: [type: {:list, :any}, doc: "Controls how files are processed during scraping. Each item is a parser name (`\"pdf\"` or `\"image\"`) or a parser object. Both parsers are on by default.\n\n - **pdf**: PDF content is extracted and converted to markdown format, with billing based on the number of pages (1 credit per page).\n - **image**: Raster images (PNG, JPEG, JPEG 2000, TIFF, GIF, BMP, WebP, AVIF) are OCR'd as one-page documents and converted to markdown. SVG and HEIC are not supported.\n\nIf you pass a list, parsers that are not in the list are off. For example, `[\"pdf\"]` turns off image OCR, so image URLs fail as unsupported files. When an empty array is passed, the PDF file is returned in base64 encoding with a flat rate of 1 credit for the entire PDF."],
+    parsers: [type: {:list, :any}, doc: "Controls how files are processed during scraping. Each item is a parser name (`\"pdf\"` or `\"image\"`) or a parser object. Both parsers are on by default.\n\n - **pdf**: PDF content is extracted and converted to markdown format, with billing based on the number of pages (1 credit per page).\n - **image**: Raster images (PNG, JPEG, JPEG 2000, TIFF, GIF, BMP, WebP, AVIF) are OCR'd as one-page documents and converted to markdown. SVG and HEIC are not supported.\n\nIf you pass a list, parsers that are not in the list are off. For example, `[\"pdf\"]` turns off image OCR, so image URLs fail as unsupported files. When an empty array is passed, the PDF file is returned in base64 encoding with a flat rate of 1 credit for the entire PDF, or 1 credit per page when the PDF is larger than 10 MB."],
     profile: [type: :keyword_list, doc: "Enable persistent browser storage across scrape and interact sessions. Pass a profile when scraping to preserve cookies, localStorage, and session data. Sessions with the same profile name share browser state."],
     proxy: [type: {:or, [{:in, [:basic, :enhanced, :auto]}, :string]}, doc: "Specifies the type of proxy to use.\n\n - **basic**: Proxies for scraping sites with none to basic anti-bot solutions. Fast and usually works.\n - **enhanced**: Enhanced proxies for scraping sites with advanced anti-bot solutions. Slower, but more reliable on certain sites. Billed at the same credit cost as basic.\n - **auto**: Firecrawl will automatically retry scraping with enhanced proxies if the basic proxy fails. Enhanced proxies carry no credit surcharge, so either way only the regular cost is billed."],
     redact_pii: [type: :any, doc: "Redact personally identifiable information from returned markdown. Pass `true` to use defaults, or an object to tune mode, entities, and replacement style."],
@@ -2189,11 +2231,13 @@ defmodule Firecrawl do
     store_in_cache: [type: :boolean, doc: "If true, the page will be stored in the Firecrawl index and cache. Setting this to false is useful if your scraping activity may have data protection concerns. Using some parameters associated with sensitive scraping (e.g. actions, headers) will force this parameter to be false."],
     threat_protection: [type: :keyword_list, doc: "Per-request [Threat Protection](https://docs.firecrawl.dev/features/threat-protection) override. Fields you provide replace the corresponding fields of your organization's policy for this request only; omitted fields keep their organization-level values. Requires Threat Protection to be enabled for your team (enterprise feature) — otherwise the request is rejected with a 403. If your organization has disabled request overrides, any request that includes this object is rejected with a 403. If Threat Protection is enforced for your team, `mode` may not be set to `off`."],
     timeout: [type: :integer, doc: "Timeout in milliseconds for the request. Minimum is 1000 (1 second). Default is 60000 (60 seconds). Maximum is 300000 (300 seconds)."],
-    wait_for: [type: :integer, doc: "Specify a delay in milliseconds before fetching the content, allowing the page sufficient time to load. This waiting time is in addition to Firecrawl's smart wait feature."],
+    timeout_behavior: [type: {:or, [{:in, [:fail, :"return-partial"]}, :string]}, doc: "Controls behavior when a secondary format (such as `json`, `summary`, `highlights`, or `screenshot`) times out after base HTML/markdown was captured. `'fail'` returns HTTP 408; `'return-partial'` returns captured base content with `metadata.partial: true`, `metadata.timedOutFormats`, and a warning."],
+    viewport: [type: :keyword_list, keys: [height: [type: :integer, required: true], width: [type: :integer, required: true]], doc: "Top-level browser viewport dimensions applied to the entire scrape (layout, CSS media queries, HTML, markdown, and screenshots)."],
+    wait_for: [type: :any, doc: "Specify either a delay in milliseconds (0–60000) or a CSS selector string (e.g. `#content`) to wait for before fetching content. Runs in addition to Firecrawl's smart wait feature."],
     zero_data_retention: [type: :boolean, doc: "If true, this will enable zero data retention for this batch scrape. To enable this feature, please contact help@firecrawl.dev"]
   ])
 
-  @scrape_and_extract_from_urls_key_mapping %{ignore_invalid_urls: "ignoreInvalidURLs", max_concurrency: "maxConcurrency", urls: "urls", webhook: "webhook", actions: "actions", audit_metadata: {"auditMetadata", %{username: "username"}}, block_ads: "blockAds", check_prompt_injection: "checkPromptInjection", exclude_tags: "excludeTags", formats: "formats", headers: "headers", include_tags: "includeTags", location: "location", lockdown: "lockdown", max_age: "maxAge", min_age: "minAge", mobile: "mobile", only_clean_content: "onlyCleanContent", only_main_content: "onlyMainContent", parsers: "parsers", profile: "profile", proxy: "proxy", redact_pii: "redactPII", remove_base64_images: "removeBase64Images", skip_tls_verification: "skipTlsVerification", store_in_cache: "storeInCache", threat_protection: "threatProtection", timeout: "timeout", wait_for: "waitFor", zero_data_retention: "zeroDataRetention"}
+  @scrape_and_extract_from_urls_key_mapping %{ignore_invalid_urls: "ignoreInvalidURLs", max_concurrency: "maxConcurrency", urls: "urls", webhook: "webhook", actions: "actions", audit_metadata: {"auditMetadata", %{username: "username"}}, block_ads: "blockAds", check_prompt_injection: "checkPromptInjection", color_scheme: "colorScheme", dismiss_cookies: "dismissCookies", dismiss_popups: "dismissPopups", exclude_tags: "excludeTags", formats: "formats", headers: "headers", include_frames: "includeFrames", include_tags: "includeTags", location: "location", lockdown: "lockdown", max_age: "maxAge", min_age: "minAge", mobile: "mobile", only_clean_content: "onlyCleanContent", only_main_content: "onlyMainContent", parsers: "parsers", profile: "profile", proxy: "proxy", redact_pii: "redactPII", remove_base64_images: "removeBase64Images", skip_tls_verification: "skipTlsVerification", store_in_cache: "storeInCache", threat_protection: "threatProtection", timeout: "timeout", timeout_behavior: "timeoutBehavior", viewport: {"viewport", %{height: "height", width: "width"}}, wait_for: "waitFor", zero_data_retention: "zeroDataRetention"}
 
   @doc """
   Scrape multiple URLs and optionally extract information using an LLM
@@ -2231,9 +2275,10 @@ defmodule Firecrawl do
 
 
   @search_and_scrape_schema NimbleOptions.new!([
-    categories: [type: {:list, :any}, doc: "Categories to filter results by. Defaults to [], which means results will not be filtered by any categories."],
+    categories: [type: :any, doc: "Categories to filter results by. Pass either an array of category names, such as `[\"research\", \"pdf\"]`, or an array of objects, such as `[{\"type\": \"research\"}]`; one array cannot mix the two forms. `developer` and `gov` must be the only entry in the array, and combining either with another category returns `400`. `research` restricts web results to academic and research websites and returns them in `data.web`; to search paper records, use `GET /search/research/papers`. Defaults to [], which means results will not be filtered by any categories."],
     country: [type: :string, doc: "ISO country code for geo-targeting search results (e.g. `US`). For best results, set both this and the `location` parameter."],
     domain_tools: [type: :boolean, doc: "Include tool contracts whose provider matches the domains of the returned web results. Defaults to on when `alexandria` is among the sources; set `false` to disable, or `true` alone to add domain-matched tools beside ordinary web results. Free."],
+    enrichment: [type: :boolean, doc: "Enable or disable automatic supplemental structured enrichment (`data.additionalResults`) alongside web search results at standard `/v2/search` pricing with no extra credits. Enabled by default for standard plans and disabled by default for Enterprise, Zero Data Retention, and restricted configurations. Set to `false` to opt out on a request, or `true` to opt in."],
     enterprise: [type: {:list, :string}, doc: "Enterprise search options for Zero Data Retention (ZDR). Use `[\"zdr\"]` for end-to-end ZDR (10 credits / 10 results) or `[\"anon\"]` for anonymized ZDR (2 credits / 10 results). Must be enabled for your team."],
     exclude_domains: [type: {:list, :string}, doc: "Excludes search results from the specified domains. Domains should be hostnames only, without protocol or path. Cannot be used with includeDomains."],
     highlights: [type: :boolean, doc: "Generate query-relevant highlights for search results. Set to false to return provider descriptions or snippets without highlighting."],
@@ -2251,7 +2296,7 @@ defmodule Firecrawl do
     tool_detail: [type: {:or, [{:in, [:compact, :summary, :full]}, :string]}, doc: "How much of each tool contract to return in `data.tools`. `compact` returns only `provider`, `capability`, and `description`. `summary` returns the full tool entry without `options` and `response`. `full` also returns `options`, `response`, and `examples`."]
   ])
 
-  @search_and_scrape_key_mapping %{categories: "categories", country: "country", domain_tools: "domainTools", enterprise: "enterprise", exclude_domains: "excludeDomains", highlights: "highlights", ignore_invalid_urls: "ignoreInvalidURLs", include_domains: "includeDomains", limit: "limit", location: "location", query: "query", safe: "safe", scrape_options: "scrapeOptions", sources: "sources", tbs: "tbs", threat_protection: "threatProtection", timeout: "timeout", tool_detail: "toolDetail"}
+  @search_and_scrape_key_mapping %{categories: "categories", country: "country", domain_tools: "domainTools", enrichment: "enrichment", enterprise: "enterprise", exclude_domains: "excludeDomains", highlights: "highlights", ignore_invalid_urls: "ignoreInvalidURLs", include_domains: "includeDomains", limit: "limit", location: "location", query: "query", safe: "safe", scrape_options: "scrapeOptions", sources: "sources", tbs: "tbs", threat_protection: "threatProtection", timeout: "timeout", tool_detail: "toolDetail"}
 
   @doc """
   Search and optionally scrape search results
@@ -2292,19 +2337,22 @@ defmodule Firecrawl do
     audit_metadata: [type: :keyword_list, keys: [username: [type: :string, required: true]], doc: "User attribution included with SIEM logging events when SIEM Logging is enabled for the organization."],
     effort: [type: {:in, ["low", "medium", "high"]}, doc: "Reasoning budget for the agent task. Every run executes on spark-2, so effort can be sent with or without model."],
     exchange: [type: :keyword_list, keys: [approve: [type: :keyword_list, keys: [always: [type: :boolean], approval_id: [type: :string, required: true], call_ids: [type: {:list, :string}]]], decline: [type: :keyword_list, keys: [approval_id: [type: :string, required: true]]], enabled: [type: :boolean], max_calls: [type: :integer], on_terms_required: [type: {:or, [{:in, [:skip, :ask]}, :string]}], require_approval: [type: :boolean], toolkits: [type: {:list, :string}]], doc: "Let the agent call your team's [Alexandria](https://docs.firecrawl.dev/features/alexandria) data providers during the run. Without this object the run uses the web only (a follow-up turn inherits the previous turn's settings). See [Use your connected Alexandria tools](https://docs.firecrawl.dev/features/agent#use-your-connected-alexandria-tools)."],
+    location: [type: :keyword_list, keys: [country: [type: :string, required: true]], doc: "Proxy country for every request the agent makes during the run: scrapes, batch scrapes and browser sessions go out from this country, and the agent cannot change it. Search results are localized to the country. Omitted on a follow-up turn keeps the thread's country. See [Choosing a location](https://docs.firecrawl.dev/features/agent#choosing-a-location)."],
     max_credits: [type: {:or, [:integer, :float]}, doc: "Maximum credits to spend on this agent task. Defaults to 2500 if not set. Values above 2,500 are always billed as paid requests."],
     mode: [type: {:or, [{:in, [:extract, :chat]}, :string]}, doc: "`extract` returns the complete structured result in `data` every turn. `chat` lets a follow-up that asks for no new data get a short reply in `message` instead of a re-run. `exchange.requireApproval` needs `chat` on the same request. Omitted on a follow-up turn keeps the thread's mode."],
     model: [type: {:or, [{:in, [:"spark-2", :"spark-1-mini", :"spark-1-pro"]}, :string]}, doc: "The model to use for the agent task. spark-2 is the default and the model every run executes on. The Spark 1 model names remain accepted for backwards compatibility but are deprecated and route to spark-2."],
     prompt: [type: :string, required: true, doc: "The prompt describing what data to extract"],
+    safe: [type: :boolean, doc: "When `true`, every web search the agent makes during the run filters explicit content, the same filter as the search endpoint's `safe` option. Pages the agent scrapes or opens in a browser are not filtered. Omit to keep the default behavior, which does not apply the filter. Omitted on a follow-up turn keeps the thread's setting; `false` turns it off."],
     schema: [type: :any, doc: "Optional JSON schema to structure the extracted data"],
     strict_constrain_to_urls: [type: :boolean, doc: "If true, agent will only visit URLs provided in the urls array"],
     thread_id: [type: :string, doc: "Continue an existing thread: pass the `threadId` an earlier run returned, and this request runs as that thread's next turn. Omitted `urls`, `schema`, `effort`, `mode` and `exchange` settings carry over from the previous turn. Omit `threadId` to start a new thread."],
     threat_protection: [type: :keyword_list, doc: "Per-request [Threat Protection](https://docs.firecrawl.dev/features/threat-protection) override. Fields you provide replace the corresponding fields of your organization's policy for this request only; omitted fields keep their organization-level values. Requires Threat Protection to be enabled for your team (enterprise feature) — otherwise the request is rejected with a 403. If your organization has disabled request overrides, any request that includes this object is rejected with a 403. If Threat Protection is enforced for your team, `mode` may not be set to `off`."],
     urls: [type: {:list, :string}, doc: "Optional list of URLs to constrain the agent to"],
-    webhook: [type: :keyword_list, doc: "A webhook specification object. Subscribes to agent lifecycle events (agent.started, agent.action, agent.completed, agent.failed, agent.cancelled)."]
+    webhook: [type: :keyword_list, doc: "A webhook specification object. Subscribes to agent lifecycle events (agent.started, agent.action, agent.completed, agent.failed, agent.cancelled)."],
+    zero_data_retention: [type: :boolean, doc: "Run the agent with Zero Data Retention: Firecrawl keeps no prompt, result or step content in logs or storage, only billing and status metadata. The result is kept for 24 hours for retrieval, then deleted. Requires Scrape ZDR and Search ZDR to be enabled for your team, otherwise the request returns 400 `zdr_not_enabled`. Cannot be combined with `threadId`. With `exchange`, only capabilities that support ZDR are used. See [Zero Data Retention](https://docs.firecrawl.dev/features/agent#zero-data-retention-zdr)."]
   ])
 
-  @start_agent_key_mapping %{audit_metadata: {"auditMetadata", %{username: "username"}}, effort: "effort", exchange: {"exchange", %{approve: {"approve", %{always: "always", approval_id: "approvalId", call_ids: "callIds"}}, decline: {"decline", %{approval_id: "approvalId"}}, enabled: "enabled", max_calls: "maxCalls", on_terms_required: "onTermsRequired", require_approval: "requireApproval", toolkits: "toolkits"}}, max_credits: "maxCredits", mode: "mode", model: "model", prompt: "prompt", schema: "schema", strict_constrain_to_urls: "strictConstrainToURLs", thread_id: "threadId", threat_protection: "threatProtection", urls: "urls", webhook: "webhook"}
+  @start_agent_key_mapping %{audit_metadata: {"auditMetadata", %{username: "username"}}, effort: "effort", exchange: {"exchange", %{approve: {"approve", %{always: "always", approval_id: "approvalId", call_ids: "callIds"}}, decline: {"decline", %{approval_id: "approvalId"}}, enabled: "enabled", max_calls: "maxCalls", on_terms_required: "onTermsRequired", require_approval: "requireApproval", toolkits: "toolkits"}}, location: {"location", %{country: "country"}}, max_credits: "maxCredits", mode: "mode", model: "model", prompt: "prompt", safe: "safe", schema: "schema", strict_constrain_to_urls: "strictConstrainToURLs", thread_id: "threadId", threat_protection: "threatProtection", urls: "urls", webhook: "webhook", zero_data_retention: "zeroDataRetention"}
 
   @doc """
   Start an agent task for agentic data extraction
@@ -2378,6 +2426,7 @@ defmodule Firecrawl do
     origin: [type: :string],
     query_suggestions: [type: :string],
     rating: [type: {:or, [{:in, [:good, :partial, :bad]}, :string]}, required: true],
+    valuable_results: [type: {:list, :any}, doc: "Results that were useful, each addressed by the `data` group it appears in and its 1-indexed position within that group. Results are returned grouped (`data.web`, `data.images`, `data.news`) and each group is numbered from 1 independently, so `source` is required. List every useful result; unlisted results are treated as not useful. Positions beyond what the group actually returned are ignored."],
     valuable_sources: [type: {:list, :any}],
     endpoint: [type: {:or, [{:in, [:search, :scrape, :parse, :map]}, :string]}, required: true],
     issues: [type: {:list, :string}],
@@ -2389,7 +2438,7 @@ defmodule Firecrawl do
     url: [type: :string]
   ])
 
-  @submit_endpoint_feedback_key_mapping %{integration: "integration", missing_content: "missingContent", origin: "origin", query_suggestions: "querySuggestions", rating: "rating", valuable_sources: "valuableSources", endpoint: "endpoint", issues: "issues", job_id: "jobId", metadata: "metadata", note: "note", page_numbers: "pageNumbers", tags: "tags", url: "url"}
+  @submit_endpoint_feedback_key_mapping %{integration: "integration", missing_content: "missingContent", origin: "origin", query_suggestions: "querySuggestions", rating: "rating", valuable_results: "valuableResults", valuable_sources: "valuableSources", endpoint: "endpoint", issues: "issues", job_id: "jobId", metadata: "metadata", note: "note", page_numbers: "pageNumbers", tags: "tags", url: "url"}
 
   @doc """
   Submit feedback for a v2 job
@@ -2432,10 +2481,11 @@ defmodule Firecrawl do
     origin: [type: :string],
     query_suggestions: [type: :string],
     rating: [type: {:or, [{:in, [:good, :partial, :bad]}, :string]}, required: true],
+    valuable_results: [type: {:list, :any}, doc: "Results that were useful, each addressed by the `data` group it appears in and its 1-indexed position within that group. Results are returned grouped (`data.web`, `data.images`, `data.news`) and each group is numbered from 1 independently, so `source` is required. List every useful result; unlisted results are treated as not useful. Positions beyond what the group actually returned are ignored."],
     valuable_sources: [type: {:list, :any}]
   ])
 
-  @submit_search_feedback_key_mapping %{integration: "integration", missing_content: "missingContent", origin: "origin", query_suggestions: "querySuggestions", rating: "rating", valuable_sources: "valuableSources"}
+  @submit_search_feedback_key_mapping %{integration: "integration", missing_content: "missingContent", origin: "origin", query_suggestions: "querySuggestions", rating: "rating", valuable_results: "valuableResults", valuable_sources: "valuableSources"}
 
   @doc """
   Submit feedback for a search job
