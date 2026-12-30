@@ -447,10 +447,12 @@ export async function specialtyScrapeCheck(
     return;
   }
 
+  // RFC 9110 media types are case-insensitive and allow optional whitespace
+  // before a parameter separator. Compare the type, not the raw header.
+  const normalizedMediaType =
+    contentType.split(";")[0]?.trim().toLowerCase() ?? "";
   const isDocument = documentExtensionFromContentType(contentType) !== null;
-  const isPdf =
-    contentType === "application/pdf" ||
-    contentType.startsWith("application/pdf;");
+  const isPdf = normalizedMediaType === "application/pdf";
 
   // Check for document types first (before PDF to prioritize documents)
   if (isDocument) {
@@ -480,11 +482,9 @@ export async function specialtyScrapeCheck(
     );
   }
 
-  const mediaType = contentType.split(";")[0].trim().toLowerCase();
-
   if (
-    mediaType.startsWith("image/") ||
-    mediaType === "application/octet-stream"
+    normalizedMediaType.startsWith("image/") ||
+    normalizedMediaType === "application/octet-stream"
   ) {
     const imageType = await sniffImageHandoff(feRes, imageOcrEnabled);
     if (imageType !== null) {
@@ -500,7 +500,7 @@ export async function specialtyScrapeCheck(
   const sniffedFile = sniffHandoffFileKind(feRes);
   if (
     sniffedFile !== null &&
-    !(sniffedFile === "zip" && ZIP_ARCHIVE_MEDIA_TYPES.has(mediaType))
+    !(sniffedFile === "zip" && ZIP_ARCHIVE_MEDIA_TYPES.has(normalizedMediaType))
   ) {
     await handoffSniffedFile(
       sniffedFile,
@@ -528,7 +528,9 @@ export async function specialtyScrapeCheck(
     "application/java-archive",
   ];
   if (
-    unsupportedBinaryPrefixes.some(prefix => contentType.startsWith(prefix))
+    unsupportedBinaryPrefixes.some(prefix =>
+      normalizedMediaType.startsWith(prefix),
+    )
   ) {
     throw new UnsupportedFileError(contentType);
   }
