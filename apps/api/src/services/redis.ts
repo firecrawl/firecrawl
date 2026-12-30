@@ -70,13 +70,14 @@ const setValue = async (
   expire?: number,
   nx = false,
 ) => {
-  if (expire && !nx) {
+  if (expire && nx) {
+    await redisRateLimitClient.set(key, value, "EX", expire, "NX");
+  } else if (expire) {
     await redisRateLimitClient.set(key, value, "EX", expire);
+  } else if (nx) {
+    await redisRateLimitClient.set(key, value, "NX");
   } else {
     await redisRateLimitClient.set(key, value);
-  }
-  if (expire && nx) {
-    await redisRateLimitClient.expire(key, expire, "NX");
   }
 };
 
