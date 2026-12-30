@@ -151,8 +151,11 @@ impl Client {
             .await
             .map_err(FirecrawlError::ResponseParseErrorText)
             .and_then(|response_json| {
-                serde_json::from_str::<Value>(&response_json)
-                    .map_err(FirecrawlError::ResponseParseError)
+                // A leading UTF-8 BOM is valid on the wire but serde_json rejects it.
+                let json_body = response_json
+                    .strip_prefix('\u{feff}')
+                    .unwrap_or(&response_json);
+                serde_json::from_str::<Value>(json_body).map_err(FirecrawlError::ResponseParseError)
             })
             .and_then(|response_value| {
                 // Check for success field, or allow responses without it for status checks
@@ -348,5 +351,89 @@ mod tests {
             client.pin_to_api_origin("https://evil.example/v2/crawl/abc"),
             Err(FirecrawlError::Misuse(_))
         ));
+    }
+
+    fn bom_prefixed(json: &str) -> Vec<u8> {
+        let mut body = vec![0xEF, 0xBB, 0xBF];
+        body.extend(json.as_bytes());
+        body
+    }
+
+    #[tokio::test]
+    async fn test_handle_response_strips_utf8_bom_on_success() {
+        let mut server = mockito::Server::new_async().await;
+        let payload = serde_json::json!({
+            "success": true,
+            "markdown": "BOM ok"
+        })
+        .to_string();
+        let mock = server
+            .mock("GET", "/bom-ok")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(bom_prefixed(&payload))
+            .create();
+
+        let client = Client::new_selfhosted(server.url(), Some("test_key")).unwrap();
+        let response = client
+            .client
+            .get(format!("{}/bom-ok", server.url()))
+            .send()
+            .await
+            .unwrap();
+
+        let parsed: Value = client
+            .handle_response(response, "bom success")
+            .await
+            .expect("BOM-prefixed 2xx JSON should parse");
+
+        assert_eq!(parsed["success"], true);
+        assert_eq!(parsed["markdown"], "BOM ok");
+        mock.assert();
+    }
+
+    #[tokio::test]
+    async fn test_handle_response_strips_utf8_bom_on_api_error() {
+        let mut server = mockito::Server::new_async().await;
+        let payload = serde_json::json!({
+            "success": false,
+            "error": "Invalid URL",
+            "code": "SCRAPE_INVALID_URL",
+            "details": {"field": "url", "reason": "malformed"}
+        })
+        .to_string();
+        let mock = server
+            .mock("GET", "/bom-err")
+            .with_status(400)
+            .with_header("content-type", "application/json")
+            .with_body(bom_prefixed(&payload))
+            .create();
+
+        let client = Client::new_selfhosted(server.url(), Some("test_key")).unwrap();
+        let response = client
+            .client
+            .get(format!("{}/bom-err", server.url()))
+            .send()
+            .await
+            .unwrap();
+
+        let err = client
+            .handle_response::<Value>(response, "bom error")
+            .await
+            .expect_err("API error should still fail the call");
+
+        match err {
+            FirecrawlError::APIError(action, api_error) => {
+                assert_eq!(action, "bom error");
+                assert!(!api_error.success);
+                assert_eq!(api_error.error, "Invalid URL");
+                assert_eq!(api_error.code.as_deref(), Some("SCRAPE_INVALID_URL"));
+                let details = api_error.details.expect("structured details");
+                assert_eq!(details["field"], "url");
+                assert_eq!(details["reason"], "malformed");
+            }
+            other => panic!("expected structured APIError, got {other:?}"),
+        }
+        mock.assert();
     }
 }
