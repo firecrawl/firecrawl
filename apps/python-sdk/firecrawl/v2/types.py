@@ -550,6 +550,7 @@ class Document(BaseModel):
     screenshot: Optional[str] = None
     audio: Optional[str] = None
     video: Optional[str] = None
+    attributes: Optional[List[AttributeResult]] = None
     actions: Optional[Dict[str, Any]] = None
     network: Optional[List[NetworkResponse]] = None
     answer: Optional[str] = None
