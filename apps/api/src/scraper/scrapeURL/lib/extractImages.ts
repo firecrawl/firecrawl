@@ -277,10 +277,14 @@ function resolveImageUrl(
       return src;
     }
 
-    // Handle protocol-relative URLs
+    // Handle protocol-relative URLs. Use resolutionBase so <base href>
+    // supplies the scheme, and fall back to the page URL if it cannot be parsed.
     if (src.startsWith("//")) {
-      const protocol = new URL(baseUrl).protocol;
-      return protocol + src;
+      try {
+        return new URL(src, resolutionBase).href;
+      } catch {
+        return new URL(src, baseUrl).href;
+      }
     }
 
     // Handle relative URLs
@@ -389,7 +393,7 @@ async function extractImagesCheerio(
   });
 
   // Extract background images from inline styles
-  $("[style*='background-image']").each((_, element) => {
+  $("[style*='background-image' i]").each((_, element) => {
     const style = $(element).attr("style") || "";
     const matches = style.match(
       /background-image:\s*url\(['"]?([^'")]+)['"]?\)/gi,
@@ -687,7 +691,7 @@ export function extractImageCandidates(
   });
 
   // Extract background images from inline styles (omit container box dimensions)
-  $("[style*='background-image']").each((_, element) => {
+  $("[style*='background-image' i]").each((_, element) => {
     const $el = $(element);
     const style = $el.attr("style") || "";
     const matches = style.match(
