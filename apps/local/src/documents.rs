@@ -276,6 +276,34 @@ mod tests {
     }
   }
 
+  #[test]
+  fn pdf_table_association_preserves_fenced_neighbors() {
+    let pdf = include_bytes!("fixtures/fenced-pdf-table-neighbor.pdf");
+    let fence = "```text\n|D|E|F|\n|---|---|---|\n|3||4|\n```\n\n";
+    let a = "|A|B|C|\n|---|---|---|\n|1|2||\n";
+    let repaired_a = "|A|B|C|\n|---|---|---|\n|1||2|\n";
+    let b = "|D|E|F|\n|---|---|---|\n|3|4||\n";
+    let input = format!("{fence}{a}\n{b}");
+    let expected = format!("{fence}{repaired_a}\n{b}");
+    assert_eq!(
+      crate::pdf_table_align::realign_tagged_tables(pdf, input, None),
+      expected
+    );
+  }
+
+  #[test]
+  fn pdf_table_association_preserves_adjacent_repeat_ownership() {
+    let pdf = include_bytes!("fixtures/adjacent-repeat-pdf-tables.pdf");
+    let a = "|A|B|C|\n|:---|---:|:---:|\n|1|2||\n";
+    let repaired_a = "|A|B|C|\n|:---|---:|:---:|\n|1||2|\n";
+    let input = format!("January\n\n{a}\nFebruary\n\n{a}");
+    let expected = format!("January\n\n{a}\nFebruary\n\n{repaired_a}");
+    assert_eq!(
+      crate::pdf_table_align::realign_tagged_tables(pdf, input, None),
+      expected
+    );
+  }
+
   const SHIFTED_STATEMENT: &str = concat!(
     "|Date|Description|Withdrawals|Deposits|Balance|\n",
     "|---|---|---|---|---|\n",

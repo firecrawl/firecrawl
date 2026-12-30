@@ -165,6 +165,7 @@ fn align_table(
   parsed: &[Vec<String>],
   pdf_rows: &[PdfRow],
   starts: Range<usize>,
+  gap_limit: f32,
 ) -> Option<(Vec<Vec<String>>, Range<usize>)> {
   if parsed.len() < 2 {
     return None;
@@ -188,7 +189,7 @@ fn align_table(
       let mut previous_y = header_row.y;
       let mut body = Vec::with_capacity(body_rows.len());
       for row in body_rows {
-        if row.page != header_row.page || (previous_y - row.y).abs() > NEXT_ROW_LIMIT {
+        if row.page != header_row.page || (previous_y - row.y).abs() > gap_limit {
           return None;
         }
         previous_y = row.y;
@@ -263,8 +264,8 @@ fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
   (width >= 3).then_some((marker, width, marker_line.get(width..)?))
 }
 
-fn table_runs(lines: &[&str]) -> Vec<Range<usize>> {
-  let mut runs: Vec<Range<usize>> = Vec::new();
+fn table_runs(lines: &[&str]) -> Vec<(Range<usize>, bool)> {
+  let mut runs: Vec<(Range<usize>, bool)> = Vec::new();
   let mut fence = None;
   for (index, line) in lines.iter().enumerate() {
     if let Some((marker, width, tail)) = fence_marker(line) {
@@ -278,14 +279,14 @@ fn table_runs(lines: &[&str]) -> Vec<Range<usize>> {
         _ => {}
       }
     }
-    if fence.is_some() || pipe_row_body(line).is_none() {
+    if pipe_row_body(line).is_none() {
       continue;
     }
     let end = index.saturating_add(1);
-    if let Some(run) = runs.last_mut().filter(|run| run.end == index) {
+    if let Some((run, _)) = runs.last_mut().filter(|(run, _)| run.end == index) {
       run.end = end;
     } else {
-      runs.push(index..end);
+      runs.push((index..end, fence.is_some()));
     }
   }
   runs
@@ -295,35 +296,75 @@ fn replace_matching_tables(markdown: String, pdf_rows: &[PdfRow]) -> String {
   let lines: Vec<&str> = markdown.lines().collect();
   let tables: Vec<_> = table_runs(&lines)
     .into_iter()
-    .filter_map(|run| {
+    .filter_map(|(run, literal)| {
       let (parsed, sources): (Vec<_>, Vec<_>) = lines
         .get(run.clone())?
         .iter()
         .filter_map(|&line| split_row(line).map(|row| (row, line)))
         .filter(|(row, _)| !is_separator(row))
         .unzip();
-      (parsed.len() >= 2).then_some((run, parsed, sources))
+      (parsed.len() >= 2).then_some((run, parsed, sources, literal))
     })
     .collect();
   let mut tables = tables.into_iter();
   let mut out: Vec<String> = Vec::new();
   let mut emitted = 0;
   let mut cursor = 0;
-  while let Some((run, parsed, source_rows)) = tables.next() {
-    let Some((grid, matched)) = align_table(&parsed, pdf_rows, cursor..pdf_rows.len()) else {
-      continue;
-    };
-    // A different later table may already have a valid match in the skipped rows.
-    if matched.start > cursor
-      && tables.as_slice().iter().any(|(_, later, _)| {
-        !same_values(&parsed, later)
-          && align_table(later, pdf_rows, cursor..matched.start).is_some()
-      })
-    {
+  let mut literals: Vec<Vec<Vec<String>>> = Vec::new();
+  while let Some((run, parsed, source_rows, literal)) = tables.next() {
+    if literal {
+      literals.push(parsed);
       continue;
     }
-    cursor = matched.end;
-    if !placement_differs(&parsed, &grid) {
+    let Some((grid, matched)) =
+      align_table(&parsed, pdf_rows, cursor..pdf_rows.len(), NEXT_ROW_LIMIT)
+    else {
+      continue;
+    };
+    let matches_literal = |grid: &[Vec<String>]| {
+      literals
+        .iter()
+        .any(|literal| same_values(literal, grid) && !placement_differs(literal, grid))
+    };
+    // A matching same-page window can establish order even when its gap
+    // rules out rewriting.
+    let read_only = align_table(&parsed, pdf_rows, cursor..matched.start, f32::INFINITY)
+      .filter(|(_, rows)| rows.end <= matched.start);
+    let proposed = read_only.as_ref().map_or(&matched, |(_, rows)| rows);
+    let skips_neighbor = proposed.start > cursor
+      && tables.as_slice().iter().any(|(_, later, _, literal)| {
+        if *literal || same_values(&parsed, later) {
+          return false;
+        }
+        let Some((earlier_grid, earlier)) =
+          align_table(later, pdf_rows, cursor..proposed.start, NEXT_ROW_LIMIT)
+        else {
+          return false;
+        };
+        // Disregard an earlier literal copy only when a separate later
+        // occurrence remains for the real table.
+        !matches_literal(&earlier_grid)
+          || align_table(
+            later,
+            pdf_rows,
+            earlier.start.saturating_add(1)..proposed.start,
+            NEXT_ROW_LIMIT,
+          )
+          .is_some()
+          || align_table(
+            later,
+            pdf_rows,
+            proposed.end..pdf_rows.len(),
+            NEXT_ROW_LIMIT,
+          )
+          .is_none()
+      });
+    if matches_literal(&grid) || skips_neighbor {
+      continue;
+    }
+    cursor = proposed.end;
+    literals.clear();
+    if read_only.is_some() || !placement_differs(&parsed, &grid) {
       continue;
     }
     out.extend(
@@ -456,59 +497,11 @@ fn separator(columns: usize) -> String {
 mod tests {
   use super::*;
 
-  fn header() -> Vec<(f32, String)> {
-    ["Date", "Description", "Withdrawals", "Deposits", "Balance"]
-      .into_iter()
-      .enumerate()
-      .map(|(index, text)| (100.0 + index as f32 * 80.0, text.to_string()))
-      .collect()
-  }
-
-  #[test]
-  fn empty_middle_cells_stay_under_their_headers() {
-    let body = vec![
-      vec![
-        (100.0, "10/01".to_string()),
-        (180.0, "LOAN PMT".to_string()),
-        (260.0, "2,675.12".to_string()),
-        (420.0, "15,777.25".to_string()),
-      ],
-      vec![
-        (100.0, "10/06".to_string()),
-        (180.0, "MOBILE DEPOSIT".to_string()),
-        (340.0, "6,146.48".to_string()),
-        (420.0, "17,352.24".to_string()),
-      ],
-    ];
-    let grid = place_on_columns(&header(), &body).expect("columns are distinct");
-    assert_eq!(
-      grid.get(1).expect("first body row"),
-      &["10/01", "LOAN PMT", "2,675.12", "", "15,777.25"]
-    );
-    assert_eq!(
-      grid.get(2).expect("second body row"),
-      &["10/06", "MOBILE DEPOSIT", "", "6,146.48", "17,352.24"]
-    );
-  }
-
   #[test]
   fn a_cell_outside_the_header_columns_is_not_placed() {
-    let body = vec![vec![
-      (20.0, "1".to_string()),
-      (100.0, "10/01".to_string()),
-      (180.0, "LOAN PMT".to_string()),
-    ]];
-    assert!(place_on_columns(&header(), &body).is_none());
-  }
-
-  #[test]
-  fn a_shifted_markdown_table_is_rewritten_and_other_text_stays() {
-    let intro = "Intro\n|A|B|C|\n| :--- | :---: | ---: |\n";
-    let rows = three_column_rows(&[["A", "B", "C"], ["1", "", "2"]]);
-    assert_eq!(
-      replace_matching_tables(format!("{intro}|1|2||\nAfter\n"), &rows),
-      format!("{intro}|1||2|\nAfter\n")
-    );
+    let header = [(100.0, "A".to_owned()), (180.0, "B".to_owned())];
+    let body = [vec![(20.0, "1".to_owned()), (180.0, "2".to_owned())]];
+    assert!(place_on_columns(&header, &body).is_none());
   }
 
   #[test]
@@ -615,7 +608,7 @@ mod tests {
       (["A", "B", "C"], 720.0, 1),
       (["1", "", "9"], 700.0, 1),
       (["A", "B", "C"], 680.0, 1),
-      (["1", "", "2"], 620.0, 1),
+      (["1", "", "8"], 620.0, 1),
       (["A", "B", "C"], 570.0, 1),
       (["1", "", "2"], 550.0, 1),
       (["A", "B", "C"], 520.0, 1),
