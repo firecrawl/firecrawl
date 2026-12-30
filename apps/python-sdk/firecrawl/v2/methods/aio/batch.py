@@ -4,7 +4,7 @@ from ...utils.http_client_async import AsyncHttpClient
 from ...utils.validation import prepare_scrape_options
 from ...utils.error_handler import FirecrawlError, handle_response_error
 from ...utils.normalize import normalize_document_input
-from ...methods.batch import validate_batch_urls
+from ...methods.batch import _next_batch_page, validate_batch_urls
 import time
 
 def _parse_batch_scrape_documents(data_list: Optional[List[Any]]) -> List[Document]:
@@ -182,6 +182,7 @@ async def _fetch_all_batch_pages_async(
     
     start_time = time.monotonic()
     
+    seen_urls = set()
     while current_url:
         # Check pagination limits
         if (max_pages is not None) and (page_count >= max_pages):
@@ -190,7 +191,7 @@ async def _fetch_all_batch_pages_async(
         if (max_wait_time is not None) and (time.monotonic() - start_time) > max_wait_time:
             break
         
-        # Fetch next page
+        seen_urls.add(current_url)
         response = await client.get(current_url)
         
         if response.status_code >= 400:
@@ -221,10 +222,7 @@ async def _fetch_all_batch_pages_async(
         if (max_results is not None) and (len(documents) >= max_results):
             break
         
-        # A running job repeats its cursor on an empty page until new documents finish.
-        if not page_payload["data"] and page_payload["next"] == current_url:
-            break
-        current_url = page_payload["next"]
+        current_url = _next_batch_page(page_payload, current_url, seen_urls)
         page_count += 1
     
     return documents
