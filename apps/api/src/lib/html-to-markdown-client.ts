@@ -13,6 +13,7 @@ import { logger } from "./logger";
 
 interface ConvertRequest {
   html: string;
+  layoutSpacing?: boolean;
 }
 
 type ConvertRequestHeaders = {
@@ -45,6 +46,7 @@ export async function convertHTMLToMarkdownWithHttpService(
     logger?: Logger;
     requestId?: string;
     zeroDataRetention?: boolean;
+    layoutSpacing?: boolean;
   },
 ): Promise<string> {
   if (!html || html.trim() === "") {
@@ -60,6 +62,9 @@ export async function convertHTMLToMarkdownWithHttpService(
   let failureMessage: string;
   try {
     const request: ConvertRequest = { html };
+    if (context?.layoutSpacing !== undefined) {
+      request.layoutSpacing = context.layoutSpacing;
+    }
 
     const headers: ConvertRequestHeaders = {
       "Content-Type": "application/json",
