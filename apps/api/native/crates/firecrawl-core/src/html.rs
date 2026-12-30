@@ -663,9 +663,6 @@ const HEADER_NON_MAIN_SELECTORS: [&str; 3] = ["header", ".header", "#header"];
 static HEADER_CONTENT_ANCESTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile("main, article").ok());
 
-static MAIN_OR_ARTICLE_SELECTORS: LazyLock<Option<Selectors>> =
-  LazyLock::new(|| Selectors::compile("main, article, [role=\"main\" i]").ok());
-
 const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
   "#main",
   "[data-cprole=\"mainContentContainer\"]",
@@ -2125,7 +2122,16 @@ fn is_heading_only_button(node: &NodeRef, btn_len: usize) -> bool {
     })
 }
 
-fn strip_hidden_dom_svg_and_inputs(document: &NodeRef) {
+fn strip_hidden_dom_svg_and_inputs(document: &NodeRef, protect_content_selectors: bool) {
+  let is_hidden_protected = |el: &NodeDataRef<ElementData>| {
+    if protect_content_selectors {
+      is_protected_el(el, false)
+    } else {
+      has_ancestor_matching(el, &MAIN_CONTENT_ROOT_SELECTORS)
+        || matches_self_or_descendant(el, &FORCE_INCLUDE_SELECTORS)
+    }
+  };
+
   detach_where(document, "svg", |svg| {
     let node = svg.as_node();
     has_ancestor_tag(node, "pre")
@@ -2150,7 +2156,7 @@ fn strip_hidden_dom_svg_and_inputs(document: &NodeRef) {
       || has_ancestor_matching(el, &CODE_ANCESTORS)
       || has_ancestor_tag(el.as_node(), "math")
       || is_collapsible_or_tabpanel(el.as_node())
-      || is_protected_el(el, false)
+      || is_hidden_protected(el)
       || matches_self_or_descendant(el, &MATH_OR_CODE_SELECTORS)
   });
 
@@ -2159,7 +2165,7 @@ fn strip_hidden_dom_svg_and_inputs(document: &NodeRef) {
     has_ancestor_matching(el, &CODE_ANCESTORS)
       || has_ancestor_tag(node, "math")
       || is_collapsible_or_tabpanel(node)
-      || is_protected_el(el, false)
+      || is_hidden_protected(el)
       || matches_self_or_descendant(el, &MATH_OR_CODE_SELECTORS)
   });
 
@@ -2192,7 +2198,7 @@ fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
     has_ancestor_tag(el.as_node(), "pre") || is_protected_el(el, false)
   });
 
-  strip_hidden_dom_svg_and_inputs(document);
+  strip_hidden_dom_svg_and_inputs(document, true);
 
   detach_where(document, "button", |btn| {
     let node = btn.as_node();
@@ -2255,7 +2261,7 @@ fn strip_post_gbdt_hygiene(
   document: &NodeRef,
   strip_boilerplate: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-  strip_hidden_dom_svg_and_inputs(document);
+  strip_hidden_dom_svg_and_inputs(document, false);
 
   detach_where(document, "button", |btn| {
     let node = btn.as_node();
@@ -2281,7 +2287,7 @@ fn strip_post_gbdt_hygiene(
       || matches_self_or_descendant(btn, &HEADING_ANCESTORS)
       || is_heading_only_button(node, btn_len)
       || wraps_described_image(node)
-      || (btn_len > 0 && has_ancestor_matching(btn, &MAIN_OR_ARTICLE_SELECTORS))
+      || (btn_len > 0 && has_ancestor_matching(btn, &PROTECTED_CONTENT_SELECTORS))
       || (btn_len > 0 && has_meta_or_accordion)
       || btn_len > 40
   });
@@ -4430,6 +4436,7 @@ mod tests {
           <div style="display: none"><p>Display none notice with enough prose to pass block scoring if inline hidden style stripping were missing.</p></div>
           <div style="visibility: hidden"><p>Visibility hidden notice with enough prose to pass block scoring if visibility stripping were missing.</p></div>
           <div aria-hidden="true"><p>Aria hidden notice with enough prose to pass block scoring if aria hidden stripping were missing from hygiene.</p></div>
+          <div style="display: none"><article><p>Hidden nested article preview that must be removed even when wrapping an article landmark.</p></article></div>
           <div role="tabpanel" aria-hidden="true"><p>Tab panel content stays visible when a tabbed documentation section carries enough substantive documentation text for readers.</p></div>
           <pre><code><span aria-hidden="true">const</span> x = 1;</code></pre>
           <select><option>Choose version</option></select>
@@ -4466,6 +4473,7 @@ mod tests {
     assert!(!out.contains("Display none notice"));
     assert!(!out.contains("Visibility hidden notice"));
     assert!(!out.contains("Aria hidden notice"));
+    assert!(!out.contains("Hidden nested article preview"));
     assert!(!out.contains("Choose version"));
     assert!(!out.contains("Draft comment"));
     assert!(!out.contains("Fallback iframe text"));

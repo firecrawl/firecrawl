@@ -10,7 +10,7 @@ use super::dom::{
   FLAG_HAS_LINKED_HEADING, FLAG_HAS_TIME, FLAG_HIDDEN_ATTR, FLAG_ITEMPROP_BODY, FLAG_KATEX_VISUAL,
   FLAG_REL_BOOKMARK, FLAG_REL_NOFOLLOW, FLAG_ROLE_PRESENTATION, FLAG_STYLE_FIXED,
   FLAG_STYLE_HIDDEN, FLAG_STYLE_OPACITY_ZERO, NO_NODE, SiblingStats, TagId, append_collapsed_ws,
-  build_parent_sibling_stats_filtered, count_text_stats,
+  build_parent_sibling_stats_filtered, count_text_stats, has_heading_ancestor,
 };
 use std::sync::OnceLock;
 
@@ -699,27 +699,28 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
       && !is_h1
       && !is_tbl
       && !is_code;
-    let hard_hidden = ((rb.ctx.in_style_hidden || rb.ctx.in_data_nosnippet)
-      && hidden_anc_share < 0.15)
-      || (rb.ctx.in_attr_cookie && cookie_share < 0.55)
-      || (rb.ctx.in_attr_recirc && recirc_share < 0.45 && (!is_tbl || linked_list_table))
-      || (rb.ctx.in_attr_footer_hard && footer_share < 0.38 && !is_tbl && !is_code)
-      || (rb.ctx.in_footer && !is_tbl && !is_code)
-      || (rb.ctx.in_header && before_h1 > 0.5 && !is_h1 && !is_tbl && !is_code)
-      || (rb.ctx.in_nav && !rb.ctx.in_main && !rb.ctx.in_article && !is_tbl)
-      || (rb.ctx.in_aside && parent_lr >= 0.30 && !is_h1 && !is_tbl && !is_code)
-      || (in_lcg > 0.5 && is_lh > 0.5 && doc_prose_ratio >= 0.25)
-      || (in_lcg > 0.5 && outside_main && doc_prose_ratio >= 0.25 && !is_tbl && !is_code)
-      || (iso_sc >= 0.85 && outside_main && !is_h1 && !is_tbl && !is_code)
-      || (rb.ctx.in_attr_sidebar
-        && sidebar_share < 0.30
-        && outside_main
-        && !is_h1
-        && !is_tbl
-        && !is_code)
-      || (rb.ctx.in_tablist && !is_tbl && !is_code)
-      || is_small_ctrl_form
-      || short_ui_before_h1;
+    let hard_hidden =
+      ((rb.ctx.in_style_hidden || rb.ctx.in_data_nosnippet || rb.ctx.in_closed_dialog)
+        && hidden_anc_share < 0.15)
+        || (rb.ctx.in_attr_cookie && cookie_share < 0.55)
+        || (rb.ctx.in_attr_recirc && recirc_share < 0.45 && (!is_tbl || linked_list_table))
+        || (rb.ctx.in_attr_footer_hard && footer_share < 0.38 && !is_tbl && !is_code)
+        || (rb.ctx.in_footer && !is_tbl && !is_code)
+        || (rb.ctx.in_header && before_h1 > 0.5 && !is_h1 && !is_tbl && !is_code)
+        || (rb.ctx.in_nav && !rb.ctx.in_main && !rb.ctx.in_article && !is_tbl)
+        || (rb.ctx.in_aside && parent_lr >= 0.30 && !is_h1 && !is_tbl && !is_code)
+        || (in_lcg > 0.5 && is_lh > 0.5 && doc_prose_ratio >= 0.25)
+        || (in_lcg > 0.5 && outside_main && doc_prose_ratio >= 0.25 && !is_tbl && !is_code)
+        || (iso_sc >= 0.85 && outside_main && !is_h1 && !is_tbl && !is_code)
+        || (rb.ctx.in_attr_sidebar
+          && sidebar_share < 0.30
+          && outside_main
+          && !is_h1
+          && !is_tbl
+          && !is_code)
+        || (rb.ctx.in_tablist && !is_tbl && !is_code)
+        || is_small_ctrl_form
+        || short_ui_before_h1;
 
     let block_chars = if rb.text.is_ascii() {
       rb.text.len()
@@ -1626,7 +1627,8 @@ fn update_ctx(dom: &ArenaDom, id: u32, mut ctx: AncestorCtx, best_container: u32
   }
   if n.tag == TagId::A
     && (n.flags & FLAG_HAS_HREF) != 0
-    && ((n.flags & FLAG_FRAGMENT_HREF) == 0 || n.sub_heading_count == 0)
+    && !((n.flags & FLAG_FRAGMENT_HREF) != 0
+      && (n.sub_heading_count > 0 || has_heading_ancestor(dom, id)))
   {
     ctx.in_link = true;
   }
@@ -2168,7 +2170,9 @@ fn flush_inline_run(
   for ri in run_base..run_end {
     let nid = scratch.inline_runs[ri];
     let n = &dom.nodes[nid as usize];
-    let is_link = n.tag == TagId::A && (n.flags & FLAG_HAS_HREF) != 0;
+    let is_heading_fragment = (n.flags & FLAG_FRAGMENT_HREF) != 0
+      && (n.sub_heading_count > 0 || has_heading_ancestor(dom, nid));
+    let is_link = n.tag == TagId::A && (n.flags & FLAG_HAS_HREF) != 0 && !is_heading_fragment;
     if !is_link && n.sub_chars > 0 {
       all_in_link = false;
     }

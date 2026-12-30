@@ -1620,7 +1620,7 @@ fn parse_attrs_zero_alloc<'a>(
         let href = val_str.trim();
         if !href.is_empty() {
           res.flags |= FLAG_HAS_HREF;
-          if href.starts_with('#') {
+          if is_fragment_href(href) {
             res.flags |= FLAG_FRAGMENT_HREF;
           }
         }
@@ -2493,7 +2493,15 @@ pub(super) fn count_text_stats(txt: &str) -> TextStats {
   st
 }
 
-fn has_heading_ancestor(dom: &ArenaDom, id: u32) -> bool {
+fn is_fragment_href(href: &str) -> bool {
+  let b = href.as_bytes();
+  b.first() == Some(&b'#')
+    || (b.len() >= 5 && b[..5] == *b"&#35;")
+    || (b.len() >= 6 && b[..2] == *b"&#" && b[2].eq_ignore_ascii_case(&b'x') && b[3..6] == *b"23;")
+    || (b.len() >= 5 && eq_ci(&b[..5], b"&num;"))
+}
+
+pub(crate) fn has_heading_ancestor(dom: &ArenaDom, id: u32) -> bool {
   let mut cur = dom.nodes[id as usize].parent;
   while cur != NO_NODE {
     let p = &dom.nodes[cur as usize];

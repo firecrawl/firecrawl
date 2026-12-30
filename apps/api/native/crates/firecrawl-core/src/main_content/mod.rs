@@ -89,7 +89,16 @@ fn prune_link_group(
   let mean_sc = sum_sc / nf;
   if mean_lr >= min_lr && mean_ch <= max_ch && mean_sc < max_sc {
     for &i in indices {
-      let ch = extracted.blocks.get(i).map_or(0, |b| b.chars as usize);
+      let Some(block) = extracted.blocks.get(i) else {
+        continue;
+      };
+      let Some(bf) = extracted.features.get(block.feat_idx as usize) else {
+        continue;
+      };
+      if bf[3] < min_lr {
+        continue;
+      }
+      let ch = block.chars as usize;
       let Some(slot) = keep.get_mut(i) else {
         continue;
       };
@@ -562,12 +571,21 @@ pub fn prune_main_content_html(html: &str) -> String {
       let Some(node) = dom.nodes.get(id) else {
         continue;
       };
-      let parent_main = (node.parent != dom::NO_NODE)
-        .then_some(node.parent as usize)
+      let parent_idx = (node.parent != dom::NO_NODE).then_some(node.parent as usize);
+      let parent_main = parent_idx
         .and_then(|p| in_main_or_article.get(p).copied())
+        .unwrap_or(false);
+      let parent_kept_block = parent_idx
+        .and_then(|p| in_kept_block.get(p).copied())
         .unwrap_or(false);
       let is_main = in_main_or_article.get(id).copied().unwrap_or(false);
       let is_code_math = in_code_or_math.get(id).copied().unwrap_or(false);
+      let hidden_mask = if is_code_math {
+        EXPLICIT_HIDDEN_NON_ARIA_FLAGS
+      } else {
+        EXPLICIT_HIDDEN_FLAGS
+      };
+      let hidden_in_kept_block = parent_kept_block && (node.flags & hidden_mask) != 0;
 
       let zero_text_chrome = (node.flags & dom::FLAG_KATEX_VISUAL) != 0
         || (node.sub_chars == 0
@@ -579,7 +597,10 @@ pub fn prune_main_content_html(html: &str) -> String {
               != 0
               && !is_main)));
 
-      if !explicit_dropped.get(id).copied().unwrap_or(false) && !zero_text_chrome {
+      if !explicit_dropped.get(id).copied().unwrap_or(false)
+        && !hidden_in_kept_block
+        && !zero_text_chrome
+      {
         continue;
       }
       if let Some(slot) = node_has_dropped.get_mut(id) {
@@ -931,7 +952,7 @@ mod tests {
             <tr><td><p>SSO</p></td><td><p>No</p></td><td><p>Yes</p></td></tr>
             <tr><td><p>Audit logs</p></td><td><p>7d</p></td><td><p>90d</p></td></tr>
             <tr><td><p>Support</p></td><td><p>Forum</p></td><td><p>24/7</p></td></tr>
-            <tr><td><p>SLA</p></td><td><p>None</p></td><td><p>99.9%</p></td></tr>
+            <tr><td><p>SLA</p></td><td><p>None</p></td><td><p>99.9%</p></td><td style="display:none">Secret cell</td></tr>
           </tbody>
         </table>
       </article></main>
@@ -945,6 +966,7 @@ mod tests {
     assert!(pruned.contains("<td><p>Bandwidth</p></td><td><p>10 GB</p></td><td><p>1 TB</p></td>"));
     assert!(pruned.contains("<td><p>SSO</p></td><td><p>No</p></td><td><p>Yes</p></td>"));
     assert!(pruned.contains("<td><p>SLA</p></td><td><p>None</p></td><td><p>99.9%</p></td>"));
+    assert!(!pruned.contains("Secret cell"));
   }
 
   #[test]
@@ -954,7 +976,7 @@ mod tests {
       <main><article>
         <h1>API Reference</h1>
         <p>This guide documents the HTTP endpoints, authentication headers, and pagination cursors used by the client libraries.</p>
-        <h2><a href="#authentication">Authentication</a></h2>
+        <h2><a href="&#35;authentication">Authentication</a></h2>
         <p>Pass your bearer token in the Authorization header on every request to authenticate against the API gateway and verify workspace permissions.</p>
         <a href="#rate-limits"><h3>Rate Limits</h3></a>
         <p>Responses include remaining quota counters and reset timestamps so clients can pace retries smoothly without dropping queued jobs.</p>
