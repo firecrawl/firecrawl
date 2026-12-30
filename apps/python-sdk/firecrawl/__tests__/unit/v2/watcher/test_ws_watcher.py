@@ -98,8 +98,8 @@ def test_ws_watcher_error_event(monkeypatch):
     client = DummyClient()
     watcher = Watcher(client, job_id="jid", kind="crawl")
 
-    seen_error = {"count": 0}
-    watcher.add_event_listener("error", lambda d: seen_error.__setitem__("count", seen_error["count"] + 1))
+    errors = []
+    watcher.add_event_listener("error", errors.append)
 
     watcher.start()
 
@@ -109,7 +109,8 @@ def test_ws_watcher_error_event(monkeypatch):
 
     watcher.stop()
 
-    assert seen_error["count"] == 1
+    assert len(errors) == 1
+    assert errors[0]["error"] == "boom"
 
 
 @pytest.mark.parametrize("kind", ["crawl", "batch"]) 
@@ -356,6 +357,45 @@ def _run_until_done(watcher, seconds=3):
 
 def _failing_connect(uri, *args, **kwargs):
     raise TypeError("connect() got an unexpected keyword argument 'additional_headers'")
+
+
+@pytest.mark.parametrize("kind", ["crawl", "batch"])
+def test_ws_watcher_reports_failed_catchup_reason(monkeypatch, kind):
+    ws = FakeWebSocket([
+        {
+            "type": "catchup",
+            "data": {
+                "success": False,
+                "status": "failed",
+                "error": "Could not start the crawl",
+                "data": [],
+            },
+        },
+    ])
+    monkeypatch.setattr("websockets.connect", lambda *args, **kwargs: FakeConnect(ws))
+    watcher = Watcher(DummyClient(), job_id="jid", kind=kind)
+    errors, done, statuses = [], [], []
+    watcher.add_event_listener("error", errors.append)
+    watcher.add_event_listener("done", done.append)
+    watcher.add_listener(lambda job: statuses.append(job.status))
+
+    _run_until_done(watcher)
+
+    assert errors == [{"status": "failed", "error": "Could not start the crawl", "data": [], "id": "jid"}]
+    assert statuses == ["failed"]
+    assert not done
+
+
+def test_ws_watcher_failed_poll_has_error_key_without_a_reason(monkeypatch):
+    monkeypatch.setattr("websockets.connect", _failing_connect)
+    watcher = Watcher(PollingClient(["failed"]), job_id="jid")
+    errors = []
+    watcher.add_event_listener("error", errors.append)
+
+    _run_until_done(watcher)
+
+    assert len(errors) == 1
+    assert errors[0]["error"] is None
 
 
 def test_ws_watcher_polls_http_when_connect_fails(monkeypatch):
