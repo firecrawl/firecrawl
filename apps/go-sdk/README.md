@@ -64,6 +64,38 @@ func main() {
 }
 ```
 
+## Pagination
+
+Crawl, batch scrape and monitor-check results are auto-paginated: the SDK follows
+the `next` cursor until the API stops returning one. Two things the cursor can do
+that you cannot ignore:
+
+* **Bound the work** with `PaginationConfig` when you only need the first page or
+  two — no config means "follow every cursor", the historical behaviour.
+* **A repeated cursor is an error.** If the API hands back a cursor it already
+  sent (a repeat, or a cycle like `A -> B -> A`), pagination stops with
+  `ErrPaginationRepeatedCursor` instead of looping and growing `Data` forever.
+
+```go
+job, err := client.Crawl(ctx, "https://docs.firecrawl.dev", &firecrawl.CrawlOptions{
+    Limit: firecrawl.Int(500),
+    Pagination: &firecrawl.PaginationConfig{
+        MaxPages:    5,               // at most 5 page requests
+        MaxResults:  200,             // stop once 200 documents are collected
+        MaxWaitTime: 30 * time.Second,
+    },
+})
+if errors.Is(err, firecrawl.ErrPaginationRepeatedCursor) {
+    // the API looped; job is discarded, ask for a smaller page or retry
+}
+if job.Next != "" {
+    // bounded stop, not a complete result: resume later using job.Next
+}
+```
+
+`PaginationConfig` is available on `CrawlOptions`, `BatchScrapeOptions` and
+`GetMonitorCheckOptions`. The same semantics ship in the JS SDK.
+
 ## Configuration
 
 ```go
