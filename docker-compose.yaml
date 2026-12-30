@@ -88,6 +88,8 @@ services:
 
   api:
     <<: *common-service
+    # Reap orphaned descendants of the detached workers spawned by harness.js.
+    init: true
     environment:
       <<: *common-env
       HOST: "0.0.0.0"
