@@ -12,6 +12,8 @@ use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
 use GuzzleHttp\RequestOptions;
 
 /**
@@ -55,10 +57,88 @@ final class FirecrawlHttpClient
         return $this->request('GET', $this->baseUrl . $path, timeoutSeconds: $timeoutSeconds);
     }
 
-    /** @return array<string, mixed> */
-    public function getAbsolute(string $absoluteUrl): array
+    /**
+     * GET a pagination cursor. The URL is pinned to the configured API origin
+     * before the request is sent, so the Authorization header never leaves it.
+     *
+     * @return array<string, mixed>
+     */
+    public function getAbsolute(string $url): array
     {
-        return $this->request('GET', $absoluteUrl);
+        return $this->request('GET', self::pinToApiOrigin($this->baseUrl, $url));
+    }
+
+    /**
+     * Rewrite a pagination cursor onto $apiUrl's origin (scheme, host, and port).
+     *
+     * Absolute http(s) and protocol-relative URLs keep their path and query.
+     * Userinfo and the fragment are dropped. Relative URLs are resolved against
+     * $apiUrl, and a non-root relative path keeps any API path prefix. Empty,
+     * malformed, and non-http(s) URLs are rejected.
+     *
+     * @throws FirecrawlException
+     */
+    public static function pinToApiOrigin(string $apiUrl, string $nextUrl): string
+    {
+        $nextUrl = trim($nextUrl);
+        if ($nextUrl === '') {
+            throw new FirecrawlException('Pagination URL is empty.');
+        }
+
+        if (preg_match('/[\s\x00-\x1F\x7F]/u', $nextUrl) !== 0) {
+            throw new FirecrawlException('Pagination URL is malformed: ' . $nextUrl);
+        }
+
+        try {
+            $next = new Uri($nextUrl);
+        } catch (\InvalidArgumentException $e) {
+            throw new FirecrawlException('Pagination URL is malformed: ' . $nextUrl, previous: $e);
+        }
+
+        $nextScheme = strtolower($next->getScheme());
+        if ($nextScheme !== '' && $nextScheme !== 'http' && $nextScheme !== 'https') {
+            throw new FirecrawlException(
+                'Pagination URL must use http or https. Refusing to follow: ' . $nextUrl,
+            );
+        }
+
+        if ($nextScheme === '' && $next->getHost() === '' && $next->getPath() === '' && $next->getQuery() === '') {
+            throw new FirecrawlException('Pagination URL is malformed: ' . $nextUrl);
+        }
+
+        if (($nextScheme === 'http' || $nextScheme === 'https') && $next->getHost() === '') {
+            throw new FirecrawlException('Pagination URL is malformed: ' . $nextUrl);
+        }
+
+        try {
+            $base = new Uri($apiUrl);
+        } catch (\InvalidArgumentException $e) {
+            throw new FirecrawlException('API URL must be an absolute http(s) URL.', previous: $e);
+        }
+
+        $baseScheme = strtolower($base->getScheme());
+        if (($baseScheme !== 'http' && $baseScheme !== 'https') || $base->getHost() === '') {
+            throw new FirecrawlException('API URL must be an absolute http(s) URL.');
+        }
+
+        $basePath = $base->getPath();
+        if ($basePath === '' || !str_ends_with($basePath, '/')) {
+            $base = $base->withPath($basePath . '/');
+        }
+        $base = $base->withQuery('')->withFragment('')->withUserInfo('');
+
+        $pinned = UriResolver::resolve($base, $next->withFragment(''))
+            ->withScheme($baseScheme)
+            ->withUserInfo('')
+            ->withHost($base->getHost())
+            ->withPort($base->getPort())
+            ->withFragment('');
+
+        if ($pinned->getPath() === '') {
+            $pinned = $pinned->withPath('/');
+        }
+
+        return (string) $pinned;
     }
 
     /** @return array<string, mixed> */
