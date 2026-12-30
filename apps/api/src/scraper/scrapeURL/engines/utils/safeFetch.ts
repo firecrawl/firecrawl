@@ -193,7 +193,10 @@ export const getSecureDispatcherNoCookies = (
 
 export const getSecureDispatcherNoRedirects = (
   skipTlsVerification: boolean = false,
-) =>
-  skipTlsVerification
+) => {
+  const dispatcher = skipTlsVerification
     ? secureDispatcherNoRedirectsSkipTlsVerification
     : secureDispatcherNoRedirects;
+
+  return dispatcher.compose(cookie({ jar: new CookieJar() }));
+};
