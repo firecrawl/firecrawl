@@ -61,7 +61,7 @@ const gfmPluginModuleSchema = z.union([
 
 class GoMarkdownConverter {
   private static instance: GoMarkdownConverter;
-  private convert: KoffiBoundFunction;
+  private convertWithOptions: KoffiBoundFunction;
   private free: KoffiBoundFunction;
 
   private constructor() {
@@ -69,9 +69,11 @@ class GoMarkdownConverter {
     this.free = lib.func("FreeCString", "void", ["string"]);
     const cstn = "CString_" + crypto.randomUUID().replaceAll("-", "_");
     const freedResultString = koffi.disposable(cstn, "string", this.free);
-    this.convert = lib.func("ConvertHTMLToMarkdown", freedResultString, [
-      "string",
-    ]);
+    this.convertWithOptions = lib.func(
+      "ConvertHTMLToMarkdownWithOptions",
+      freedResultString,
+      ["string", "int"],
+    );
   }
 
   public static async getInstance(): Promise<GoMarkdownConverter> {
@@ -86,15 +88,22 @@ class GoMarkdownConverter {
     return GoMarkdownConverter.instance;
   }
 
-  public async convertHTMLToMarkdown(html: string): Promise<string> {
+  public async convertHTMLToMarkdown(
+    html: string,
+    layoutSpacing = false,
+  ): Promise<string> {
     return new Promise<string>((resolve, reject) => {
-      this.convert.async(html, (err: Error | null, res: string) => {
-        if (err) {
-          reject(err);
-        } else {
-          resolve(res);
-        }
-      });
+      this.convertWithOptions.async(
+        html,
+        layoutSpacing ? 1 : 0,
+        (err: Error | null, res: string) => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve(res);
+          }
+        },
+      );
     });
   }
 }
@@ -105,6 +114,7 @@ export async function parseMarkdown(
     logger?: Logger;
     requestId?: string;
     zeroDataRetention?: boolean;
+    layoutSpacing?: boolean;
   },
 ): Promise<string> {
   if (!html) {
@@ -114,6 +124,8 @@ export async function parseMarkdown(
   const contextLogger = context?.logger || logger;
   const requestId = context?.requestId;
   const zeroDataRetention = context?.zeroDataRetention === true;
+  const resolvedLayoutSpacing =
+    context?.layoutSpacing ?? config.HTML_TO_MARKDOWN_LAYOUT_SPACING;
 
   // Try HTTP service first if enabled
   if (config.HTML_TO_MARKDOWN_SERVICE_URL) {
@@ -122,6 +134,7 @@ export async function parseMarkdown(
         logger: contextLogger,
         requestId,
         zeroDataRetention,
+        layoutSpacing: resolvedLayoutSpacing,
       });
       markdownContent = await postProcessMarkdown(markdownContent);
       return markdownContent;
@@ -136,7 +149,10 @@ export async function parseMarkdown(
   try {
     if (config.USE_GO_MARKDOWN_PARSER) {
       const converter = await GoMarkdownConverter.getInstance();
-      let markdownContent = await converter.convertHTMLToMarkdown(html);
+      let markdownContent = await converter.convertHTMLToMarkdown(
+        html,
+        resolvedLayoutSpacing === true,
+      );
       markdownContent = await postProcessMarkdown(markdownContent);
       return markdownContent;
     }
