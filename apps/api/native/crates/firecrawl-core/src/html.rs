@@ -1114,6 +1114,8 @@ pub struct TransformHtmlOptions {
   pub preserve_section_headers: bool,
   #[serde(default)]
   pub strip_permalinks_and_boilerplate: bool,
+  #[serde(default)]
+  pub use_gbdt_main_content: bool,
 }
 
 struct ImageSource {
@@ -2202,9 +2204,34 @@ fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
 }
 
 /// Transform and clean HTML content based on provided options.
+fn needs_pre_prune_code_normalization(html: &str) -> bool {
+  html.contains("read-only-cursor-text-area")
+    || html.contains("enlighter-origin")
+    || html.contains("EnlighterJSRAW")
+}
+
 pub fn transform_html(
   opts: TransformHtmlOptions,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+  if opts.only_main_content && opts.use_gbdt_main_content && opts.include_tags.is_empty() {
+    let pruned = if needs_pre_prune_code_normalization(&opts.html) {
+      let pre_doc = parse_html().one(opts.html.as_ref()).document_node;
+      let base_url = Url::parse(&extract_base_href_from_document(
+        &pre_doc,
+        &Url::parse(&opts.url)?,
+      )?)?;
+      normalize_code_blocks(&pre_doc, &base_url);
+      crate::main_content::prune_main_content_html(&pre_doc.to_string())
+    } else {
+      crate::main_content::prune_main_content_html(&opts.html)
+    };
+    let document = parse_html().one(pruned.as_str()).document_node;
+    let opts_without_only_main = TransformHtmlOptions {
+      only_main_content: false,
+      ..opts
+    };
+    return Ok(transform_document_with(document, &opts_without_only_main, false)?.to_string());
+  }
   let document = parse_html().one(opts.html.as_ref()).document_node;
   Ok(transform_document(document, &opts)?.to_string())
 }
@@ -2216,6 +2243,20 @@ pub fn transform_html_checked(
   opts: TransformHtmlOptions,
   fallback: bool,
 ) -> Result<TransformHtmlChecked, Box<dyn std::error::Error + Send + Sync>> {
+  if opts.only_main_content && opts.use_gbdt_main_content && opts.include_tags.is_empty() {
+    let html = transform_html(opts)?;
+    let baseline_html_len = html.len();
+    return Ok(TransformHtmlChecked {
+      html,
+      main_content_misfired: false,
+      text_before_chars: 0,
+      text_after_chars: 0,
+      retention_percent: 100,
+      baseline_html_len,
+      fallback_html_len: None,
+      fallback_text_chars: None,
+    });
+  }
   let document = parse_html().one(opts.html.as_ref()).document_node;
   let check = opts.only_main_content && opts.include_tags.is_empty();
   let text_before_chars = if check {
@@ -2289,6 +2330,27 @@ pub fn transform_document(
   document: NodeRef,
   opts: &TransformHtmlOptions,
 ) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
+  if opts.only_main_content && opts.use_gbdt_main_content && opts.include_tags.is_empty() {
+    let base_url = Url::parse(&extract_base_href_from_document(
+      &document,
+      &Url::parse(&opts.url)?,
+    )?)?;
+    normalize_code_blocks(&document, &base_url);
+    let serialized = document.to_string();
+    let pruned = crate::main_content::prune_main_content_html(&serialized);
+    let reparsed = parse_html().one(pruned.as_str()).document_node;
+    let opts_without_only_main = TransformHtmlOptions {
+      html: String::new(),
+      url: opts.url.clone(),
+      include_tags: opts.include_tags.clone(),
+      exclude_tags: opts.exclude_tags.clone(),
+      only_main_content: false,
+      preserve_section_headers: opts.preserve_section_headers,
+      strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate,
+      use_gbdt_main_content: false,
+    };
+    return transform_document_with(reparsed, &opts_without_only_main, false);
+  }
   transform_document_with(document, opts, true)
 }
 
@@ -3098,6 +3160,7 @@ mod tests {
       only_main_content,
       preserve_section_headers,
       strip_permalinks_and_boilerplate,
+      use_gbdt_main_content: false,
     })
     .expect("transform_html should succeed")
   }
@@ -3467,6 +3530,7 @@ mod tests {
         only_main_content: true,
         preserve_section_headers: false,
         strip_permalinks_and_boilerplate: false,
+        use_gbdt_main_content: false,
       },
       fallback,
     )
@@ -3604,6 +3668,7 @@ mod tests {
         only_main_content: true,
         preserve_section_headers: false,
         strip_permalinks_and_boilerplate: false,
+        use_gbdt_main_content: false,
       },
       true,
     )
@@ -3629,6 +3694,7 @@ mod tests {
         only_main_content: true,
         preserve_section_headers: false,
         strip_permalinks_and_boilerplate: false,
+        use_gbdt_main_content: false,
       },
       true,
     )
@@ -3696,6 +3762,7 @@ mod tests {
       only_main_content: false,
       preserve_section_headers: false,
       strip_permalinks_and_boilerplate: false,
+      use_gbdt_main_content: false,
     })
     .expect("transform_html should succeed");
     assert!(included.contains("Visible body content."));
@@ -4056,5 +4123,145 @@ mod tests {
       .expect("jsonLd array");
     assert_eq!(json_ld.len(), 1);
     assert_eq!(json_ld[0]["@type"], "WebPage");
+  }
+
+  #[test]
+  fn gbdt_main_content_resolves_base_href_applies_excludes_and_respects_include_tags() {
+    let html = r#"<html>
+      <head>
+        <base href="https://cdn.example.com/docs/">
+        <script>window.__DATA__ = 1;</script>
+      </head>
+      <body>
+        <header class="site-header"><nav><a href="/">Home</a> <a href="/pricing">Pricing</a> <a href="/login">Login</a></nav></header>
+        <aside class="cookie-banner"><p>We use cookies to improve your browsing experience. Accept all cookies.</p></aside>
+        <main>
+          <article>
+            <h1>Storage Engine Design</h1>
+            <p>Our arena allocator lays out every parsed node in a flat buffer so sequential scans stay resident in CPU cache across millions of HTML documents.</p>
+            <p>See the <a href="guide/layout.html">layout guide</a> and <img data-src="img/diagram.png" alt="diagram">.</p>
+            <div class="callout-remove"><p>Custom excluded callout paragraph that caller asked to strip explicitly.</p></div>
+          </article>
+        </main>
+        <footer class="site-footer"><p>&copy; 2026 Example Corp.</p><a href="/privacy">Privacy</a></footer>
+      </body>
+    </html>"#;
+
+    let gbdt_out = transform_html(TransformHtmlOptions {
+      html: html.to_string(),
+      url: "https://example.com/article".to_string(),
+      include_tags: Vec::new(),
+      exclude_tags: vec![".callout-remove".to_string()],
+      only_main_content: true,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+      use_gbdt_main_content: true,
+    })
+    .expect("transform_html with use_gbdt_main_content should succeed");
+
+    assert!(gbdt_out.contains("Storage Engine Design"));
+    assert!(gbdt_out.contains(r#"href="https://cdn.example.com/docs/guide/layout.html""#));
+    assert!(gbdt_out.contains(r#"src="https://cdn.example.com/docs/img/diagram.png""#));
+    assert!(!gbdt_out.contains("Custom excluded callout"));
+    assert!(!gbdt_out.contains("We use cookies"));
+    assert!(!gbdt_out.contains("Example Corp."));
+    assert!(!gbdt_out.contains("__DATA__"));
+
+    let checked = transform_html_checked(
+      TransformHtmlOptions {
+        html: html.to_string(),
+        url: "https://example.com/article".to_string(),
+        include_tags: Vec::new(),
+        exclude_tags: vec![".callout-remove".to_string()],
+        only_main_content: true,
+        preserve_section_headers: false,
+        strip_permalinks_and_boilerplate: false,
+        use_gbdt_main_content: true,
+      },
+      true,
+    )
+    .expect("transform_html_checked with use_gbdt_main_content should succeed");
+    assert!(!checked.main_content_misfired);
+    assert_eq!(checked.retention_percent, 100);
+    assert_eq!(checked.baseline_html_len, checked.html.len());
+    assert_eq!(checked.html, gbdt_out);
+
+    let included_gbdt = transform_html(TransformHtmlOptions {
+      html: html.to_string(),
+      url: "https://example.com/article".to_string(),
+      include_tags: vec![".callout-remove".to_string()],
+      exclude_tags: Vec::new(),
+      only_main_content: true,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+      use_gbdt_main_content: true,
+    })
+    .expect("explicit include_tags should skip GBDT pruning");
+    let included_legacy = transform_html(TransformHtmlOptions {
+      html: html.to_string(),
+      url: "https://example.com/article".to_string(),
+      include_tags: vec![".callout-remove".to_string()],
+      exclude_tags: Vec::new(),
+      only_main_content: true,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+      use_gbdt_main_content: false,
+    })
+    .expect("explicit include_tags legacy should succeed");
+    assert!(included_gbdt.contains("Custom excluded callout"));
+    assert!(!included_gbdt.contains("Storage Engine Design"));
+    assert_eq!(included_gbdt, included_legacy);
+
+    let doc_opts = TransformHtmlOptions {
+      html: String::new(),
+      url: "https://example.com/article".to_string(),
+      include_tags: Vec::new(),
+      exclude_tags: vec![".callout-remove".to_string()],
+      only_main_content: true,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+      use_gbdt_main_content: true,
+    };
+    let doc_out = transform_document(parse_html().one(html).document_node, &doc_opts)
+      .expect("transform_document with use_gbdt_main_content should succeed")
+      .to_string();
+    assert!(doc_out.contains("Storage Engine Design"));
+    assert!(doc_out.contains(r#"href="https://cdn.example.com/docs/guide/layout.html""#));
+    assert!(!doc_out.contains("We use cookies"));
+    assert!(!doc_out.contains("Custom excluded callout"));
+
+    let default_off = transform_html(TransformHtmlOptions {
+      html: html.to_string(),
+      url: "https://example.com/article".to_string(),
+      include_tags: Vec::new(),
+      exclude_tags: Vec::new(),
+      only_main_content: true,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+      use_gbdt_main_content: false,
+    })
+    .expect("default OFF transform_html should succeed");
+    assert_eq!(
+      default_off,
+      transform_with_url(html, "https://example.com/article", true, false, false)
+    );
+
+    let code = "fn item() { println!(\"hello\"); }\n".repeat(15);
+    let viewer_html = format!(
+      r#"<html><body><nav><a href="/">Repo</a> <a href="/issues">Issues</a></nav><div><span>Raw</span><span>Blame</span><textarea id="read-only-cursor-text-area">{code}</textarea></div></body></html>"#
+    );
+    let viewer_out = transform_html(TransformHtmlOptions {
+      html: viewer_html,
+      url: "https://github.com/org/repo/blob/main/src/main.rs".to_string(),
+      include_tags: Vec::new(),
+      exclude_tags: Vec::new(),
+      only_main_content: true,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+      use_gbdt_main_content: true,
+    })
+    .expect("GBDT transform should preserve normalized blob viewer code");
+    assert!(viewer_out.contains("language-rust"));
+    assert!(viewer_out.contains("println!"));
   }
 }
