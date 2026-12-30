@@ -36,7 +36,7 @@ def find_relevant_page_via_map(objective, url, app, client):
 
         print(f"{Colors.YELLOW}Analyzing objective to determine optimal search parameter...{Colors.RESET}")
         completion = client.chat.completions.create(
-            model="o3",
+            model="gpt-6.2-sol",
             messages=[
                 {
                     "role": "user",
@@ -109,7 +109,7 @@ def find_relevant_page_via_map(objective, url, app, client):
 
         print(f"{Colors.YELLOW}Ranking URLs by relevance to objective...{Colors.RESET}")
         completion = client.chat.completions.create(
-            model="o3",
+            model="gpt-6.2-sol",
             messages=[
                 {
                     "role": "user", 
@@ -182,7 +182,7 @@ def find_objective_in_top_pages(map_website, objective, app, client):
             """
         
             completion = client.chat.completions.create(
-                model="o3",
+                model="gpt-6.2-sol",
                 messages=[
                     {
                         "role": "user",
@@ -224,7 +224,7 @@ def main():
     map_website = find_relevant_page_via_map(objective, url, app, client)
     
     if map_website:
-        print(f"{Colors.GREEN}Relevant pages identified. Proceeding with detailed analysis using o3...{Colors.RESET}")
+        print(f"{Colors.GREEN}Relevant pages identified. Proceeding with detailed analysis using gpt-6.2-sol...{Colors.RESET}")
         # Find objective in top pages
         result = find_objective_in_top_pages(map_website, objective, app, client)
         
