@@ -31,7 +31,7 @@ export function normalizeOwnerId(
     return null;
   }
   if (UUID_RE.test(ownerId)) {
-    return ownerId;
+    return ownerId.toLowerCase();
   }
   return uuidv5(ownerId, normalizedUUIDNamespace);
 }
