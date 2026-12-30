@@ -35,13 +35,13 @@ jobs:
             | jq -r --arg cutoff "$cutoff" --arg since "$since" '.data.repository.pullRequests.nodes[]
                 | select(.isDraft | not)
                 | .headRefOid as $head
-                | [.reviews.nodes[] | select(.author.login == "cubic-dev-ai" and (.state == "APPROVED" or .state == "DISMISSED"))] as $approvals
+                | [.reviews.nodes[] | select((.author.login | rtrimstr("[bot]")) == "cubic-dev-ai" and (.state == "APPROVED" or .state == "DISMISSED"))] as $approvals
                 | select($approvals | length > 0)
                 | select([$approvals[] | select(.commit.oid == $head and .state == "APPROVED")] | length == 0)
                 | .commits.nodes[0].commit as $c
                 | ([$c.checkSuites.nodes[].createdAt] | min // $c.committedDate) as $pushed
                 | select($pushed < $cutoff and $pushed > $since)
-                | select([.comments.nodes[] | select(.author.login == "github-actions" and (.body | contains("head " + $head[0:12])))] | length == 0)
+                | select([.comments.nodes[] | select((.author.login | rtrimstr("[bot]")) == "github-actions" and (.body | contains("head " + $head[0:12])))] | length == 0)
                 | "\(.number) \($head[0:12])"' \
             | while read -r number head; do
                 echo "PR #$number: Cubic has not approved head $head"
