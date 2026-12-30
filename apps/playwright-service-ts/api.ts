@@ -10,6 +10,7 @@ import {
 import dotenv from 'dotenv';
 import UserAgent from 'user-agents';
 import { getError } from './helpers/get_error';
+import { getCookieDomain } from './helpers/cookie_domain';
 import { Server } from 'proxy-chain';
 import { isInternalHost, ssrfPrepareRequest } from './helpers/ssrf';
 
@@ -453,14 +454,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
         // request unauthenticated. The Cookie header carries no domain info, so
         // we apply the eTLD+1 — broad enough to follow the redirect, and these
         // are first-party cookies being returned to their own origin anyway.
-        let cookieDomain: string | undefined;
-        try {
-          const host = new URL(url).hostname;
-          const labels = host.split('.');
-          cookieDomain = labels.length > 2 ? labels.slice(-2).join('.') : host;
-        } catch {
-          cookieDomain = undefined;
-        }
+        const cookieDomain = getCookieDomain(url);
         type SeedCookie = {
           name: string;
           value: string;
