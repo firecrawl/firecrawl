@@ -28,3 +28,5 @@ COPY entrypoint.sh /usr/local/bin/nuq-entrypoint.sh
 RUN chmod +x /usr/local/bin/nuq-entrypoint.sh
 
 ENTRYPOINT ["/usr/local/bin/nuq-entrypoint.sh"]
+# Overriding ENTRYPOINT resets the base image's CMD, so restore it explicitly.
+CMD ["postgres"]
