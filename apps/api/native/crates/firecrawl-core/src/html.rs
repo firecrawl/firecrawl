@@ -2224,6 +2224,9 @@ fn transform_html_gbdt_document(
     limit_nesting_depth(&pre_doc);
     let resolved_base = extract_base_href_from_document(&pre_doc, &Url::parse(&opts.url)?)?;
     let base_url = Url::parse(&resolved_base)?;
+    while let Ok(base_el) = pre_doc.select_first("base") {
+      base_el.as_node().detach();
+    }
     pre_base_url = Some(resolved_base);
     for selector in &opts.exclude_tags {
       while let Ok(matched) = pre_doc.select_first(selector) {
@@ -2351,6 +2354,9 @@ pub fn transform_document(
     limit_nesting_depth(&document);
     let resolved_base = extract_base_href_from_document(&document, &Url::parse(&opts.url)?)?;
     let base_url = Url::parse(&resolved_base)?;
+    while let Ok(base_el) = document.select_first("base") {
+      base_el.as_node().detach();
+    }
     for selector in &opts.exclude_tags {
       while let Ok(matched) = document.select_first(selector) {
         matched.as_node().detach();
@@ -4288,5 +4294,23 @@ mod tests {
     .expect("GBDT transform should preserve normalized blob viewer code");
     assert!(viewer_out.contains("language-rust"));
     assert!(viewer_out.contains("println!"));
+
+    let rel_base_html = r#"<html><head><base href="docs/"></head><body>
+      <div class="drop-me"><p>Drop</p></div>
+      <main><article><h1>Relative Base Guide</h1><p>Resolving a relative base href once keeps every link pointed at the intended section without duplicating path segments, as documented in the <a href="guide.html">architecture guide</a>.</p></article></main>
+    </body></html>"#;
+    let rel_base_out = transform_html(TransformHtmlOptions {
+      html: rel_base_html.to_string(),
+      url: "https://example.com/site/page.html".to_string(),
+      include_tags: Vec::new(),
+      exclude_tags: vec![".drop-me".to_string()],
+      only_main_content: true,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+      use_gbdt_main_content: true,
+    })
+    .expect("relative base href with exclude_tags should resolve once");
+    assert!(rel_base_out.contains(r#"href="https://example.com/site/docs/guide.html""#));
+    assert!(!rel_base_out.contains("/docs/docs/"));
   }
 }

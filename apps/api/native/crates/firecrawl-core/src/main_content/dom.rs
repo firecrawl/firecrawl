@@ -924,6 +924,21 @@ fn fnv1a_lower_u32(bytes: &[u8]) -> u32 {
 }
 
 #[inline]
+fn find_tag_open_ci(haystack: &[u8], tag_lower: &[u8]) -> Option<usize> {
+  let mut i = 0;
+  while let Some(rel) = memchr(b'<', &haystack[i..]) {
+    let idx = i + rel;
+    let start = idx + 1;
+    let end = start + tag_lower.len();
+    if end <= haystack.len() && haystack[start..end].eq_ignore_ascii_case(tag_lower) {
+      return Some(idx);
+    }
+    i = start;
+  }
+  None
+}
+
+#[inline]
 fn find_raw_close_tag(haystack: &[u8], needle_lower: &[u8]) -> Option<usize> {
   if needle_lower.len() < 2 || haystack.len() < needle_lower.len() {
     return None;
@@ -2010,12 +2025,8 @@ pub fn parse_html(html: &str) -> ArenaDom {
   let mut attr_cache: [(&str, u64); 128] = [("", 0); 128];
   let mut class_cache: [ClassCacheEntry<'_>; 128] = [ClassCacheEntry::EMPTY; 128];
 
-  let has_body_style = memmem::find(bytes, b"<body")
-    .or_else(|| memmem::find(bytes, b"<BODY"))
-    .is_some_and(|bi| {
-      memmem::find(&bytes[bi..], b"<style").is_some()
-        || memmem::find(&bytes[bi..], b"<STYLE").is_some()
-    });
+  let has_body_style = find_tag_open_ci(bytes, b"body")
+    .is_some_and(|bi| find_tag_open_ci(&bytes[bi..], b"style").is_some());
   let mut pos = 0usize;
   let mut in_head = false;
   let mut skip_depth = 0u32;
