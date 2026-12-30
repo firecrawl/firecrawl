@@ -1,6 +1,8 @@
 package com.firecrawl.examples;
 
 import com.firecrawl.client.FirecrawlClient;
+import com.firecrawl.errors.FirecrawlException;
+import com.firecrawl.errors.JobTimeoutException;
 import com.firecrawl.models.BatchScrapeJob;
 import com.firecrawl.models.BatchScrapeOptions;
 import com.firecrawl.models.BatchScrapeResponse;
@@ -50,13 +52,16 @@ public final class BatchScrapeExample {
                     Thread.sleep(POLL_SECONDS * 1000L);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    return;
+                    throw new FirecrawlException("interrupted while polling the batch job");
                 }
             }
 
             if (job == null || !job.isDone()) {
-                System.out.println("Still running - poll getBatchScrapeStatus(\"" + jobId + "\")");
-                return;
+                throw new JobTimeoutException(jobId, MAX_POLLS * POLL_SECONDS, "batch scrape");
+            }
+            if (!"completed".equals(job.getStatus())) {
+                throw new FirecrawlException("batch " + jobId + " ended with status "
+                        + job.getStatus() + ": " + client.getBatchScrapeErrors(jobId));
             }
             if (job.getData() != null) {
                 for (Document doc : job.getData()) {
