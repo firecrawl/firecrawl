@@ -27,6 +27,15 @@ pub const USER_AGENT: &str = concat!(
 pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 10;
 
+/// Default `Accept`. `text/markdown` lets a host that serves it hand markdown
+/// over, but a few hosts answer 404 to any request that mentions the type.
+const DEFAULT_ACCEPT: &str =
+  "text/html,application/xhtml+xml,application/xml;q=0.9,text/markdown;q=0.9,*/*;q=0.8";
+
+/// [`DEFAULT_ACCEPT`] with `text/markdown` removed. Sent once, when the
+/// default negotiation came back as a client error.
+const HTML_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+
 #[derive(Debug)]
 pub enum FetchError {
   Blocked(String),
@@ -164,12 +173,7 @@ pub struct FetchOptions {
 impl Fetcher {
   pub fn new(policy: NetworkPolicy, user_agent: Option<&str>) -> Result<Self, String> {
     let mut default_headers = HeaderMap::new();
-    default_headers.insert(
-      ACCEPT,
-      HeaderValue::from_static(
-        "text/html,application/xhtml+xml,application/xml;q=0.9,text/markdown;q=0.9,*/*;q=0.8",
-      ),
-    );
+    default_headers.insert(ACCEPT, HeaderValue::from_static(DEFAULT_ACCEPT));
     default_headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("en-US,en;q=0.9"));
 
     let redirect_policy = redirect::Policy::custom(move |attempt| {
@@ -201,16 +205,45 @@ impl Fetcher {
     self.policy
   }
 
-  /// Fetch a URL, retrying once when the connection itself failed (a reset,
-  /// a DNS hiccup, a dropped handshake). Those are usually gone a moment
-  /// later; a refused certificate, a timeout or a guard refusal is not.
+  /// Fetch a URL. A connection failure (a reset, a DNS hiccup, a dropped
+  /// handshake) is tried once more; a refused certificate, a timeout or a
+  /// guard refusal is not.
+  ///
+  /// The default `Accept` advertises `text/markdown`. Some hosts, react.dev
+  /// among them, answer 404 to any request that mentions it, so a client
+  /// error from that default is tried once more as HTML. The check looks at
+  /// the response left after the connection retry. A caller who set `Accept`
+  /// is left alone, and a transport error on the HTML retry keeps the client
+  /// error already in hand.
   pub async fn fetch(&self, url: &Url, opts: &FetchOptions) -> Result<FetchResult, FetchError> {
-    match self.fetch_once(url, opts).await {
+    let attempted = match self.fetch_once(url, opts).await {
       Err(FetchError::Network(msg)) if is_transient(&msg) => {
         tokio::time::sleep(Duration::from_millis(250)).await;
         self.fetch_once(url, opts).await
       }
       other => other,
+    };
+    let result = match attempted {
+      Ok(result) => result,
+      Err(err) => return Err(err),
+    };
+
+    // Only a client error from the default Accept is retried. A 2xx, 3xx or
+    // 5xx is final, and so is a 4xx when the caller chose `Accept`, even if
+    // that choice still names `text/markdown`.
+    if !(400..500).contains(&result.status) || caller_set_accept(opts) {
+      return Ok(result);
+    }
+
+    let mut retry_opts = opts.clone();
+    retry_opts
+      .headers
+      .insert("Accept".to_string(), HTML_ACCEPT.to_string());
+    match self.fetch_once(url, &retry_opts).await {
+      Ok(retried) => Ok(retried),
+      // The page we already have is a better answer than a failed second try.
+      Err(FetchError::Network(_) | FetchError::Timeout) => Ok(result),
+      Err(err) => Err(err),
     }
   }
 
@@ -263,6 +296,15 @@ impl Fetcher {
   }
 }
 
+/// True when `opts.headers` names `Accept`, in any letter case. Header names
+/// other than `Accept` (including `Accept-Language`) do not count.
+fn caller_set_accept(opts: &FetchOptions) -> bool {
+  opts
+    .headers
+    .keys()
+    .any(|name| name.eq_ignore_ascii_case("accept"))
+}
+
 /// A network failure worth one more try: anything but a certificate the
 /// client refuses, which fails the same way every time.
 fn is_transient(message: &str) -> bool {
@@ -295,6 +337,18 @@ fn classify(e: reqwest::Error) -> FetchError {
 
 #[cfg(test)]
 mod tests {
+  use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+  };
+
+  use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    routing::get,
+    Router,
+  };
+
   use super::*;
 
   #[test]
@@ -323,5 +377,249 @@ mod tests {
   #[test]
   fn utf8_default() {
     assert_eq!(decode_body("héllo".as_bytes(), None), "héllo");
+  }
+
+  #[test]
+  fn accept_header_check_ignores_other_names() {
+    let mut opts = FetchOptions::default();
+    assert!(!caller_set_accept(&opts));
+    opts
+      .headers
+      .insert("Accept-Language".to_string(), "en".to_string());
+    assert!(!caller_set_accept(&opts));
+    opts
+      .headers
+      .insert("ACCEPT".to_string(), "text/markdown".to_string());
+    assert!(caller_set_accept(&opts));
+  }
+
+  /// What the stand-in host does with `Accept`.
+  #[derive(Clone, Copy)]
+  enum StandInHost {
+    /// 404 when `Accept` mentions `text/markdown`, 200 otherwise.
+    MarkdownMissing,
+    /// 404 for every `Accept`.
+    AlwaysMissing,
+    /// 200 for every `Accept`.
+    AlwaysOk,
+  }
+
+  #[derive(Clone)]
+  struct StandIn {
+    hits: Arc<AtomicUsize>,
+    accepts: Arc<Mutex<Vec<String>>>,
+    host: StandInHost,
+  }
+
+  async fn stand_in_page(
+    State(state): State<StandIn>,
+    headers: HeaderMap,
+  ) -> (StatusCode, &'static str) {
+    state.hits.fetch_add(1, Ordering::SeqCst);
+    let accept = headers
+      .get_all(axum::http::header::ACCEPT)
+      .iter()
+      .filter_map(|value| value.to_str().ok())
+      .collect::<Vec<_>>()
+      .join(", ");
+    let mentions_markdown = accept.to_ascii_lowercase().contains("text/markdown");
+    state.accepts.lock().unwrap().push(accept);
+    let status = match state.host {
+      StandInHost::MarkdownMissing if mentions_markdown => StatusCode::NOT_FOUND,
+      StandInHost::MarkdownMissing | StandInHost::AlwaysOk => StatusCode::OK,
+      StandInHost::AlwaysMissing => StatusCode::NOT_FOUND,
+    };
+    let body = if status == StatusCode::OK {
+      "ok"
+    } else {
+      "missing"
+    };
+    (status, body)
+  }
+
+  /// A local host on a random port. Returns the URL, the request count, and
+  /// every `Accept` value the host saw, in order.
+  async fn serve_stand_in(host: StandInHost) -> (Url, Arc<AtomicUsize>, Arc<Mutex<Vec<String>>>) {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let accepts = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+      .route("/", get(stand_in_page))
+      .with_state(StandIn {
+        hits: hits.clone(),
+        accepts: accepts.clone(),
+        host,
+      });
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+      .await
+      .unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+      axum::serve(listener, app).await.unwrap();
+    });
+    let url = Url::parse(&format!("http://{addr}/")).unwrap();
+    (url, hits, accepts)
+  }
+
+  fn local_fetcher() -> Fetcher {
+    Fetcher::new(NetworkPolicy::AllowPrivate, None).unwrap()
+  }
+
+  #[tokio::test]
+  async fn a_markdown_404_is_fetched_again_as_html() {
+    let (url, hits, accepts) = serve_stand_in(StandInHost::MarkdownMissing).await;
+    let result = local_fetcher()
+      .fetch(&url, &FetchOptions::default())
+      .await
+      .unwrap();
+    assert_eq!(result.status, 200);
+    assert_eq!(result.text(), "ok");
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    let seen = accepts.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[0].to_ascii_lowercase().contains("text/markdown"));
+    assert_eq!(seen[1], HTML_ACCEPT);
+  }
+
+  #[tokio::test]
+  async fn a_real_404_stays_a_404_after_one_retry() {
+    let (url, hits, accepts) = serve_stand_in(StandInHost::AlwaysMissing).await;
+    let result = local_fetcher()
+      .fetch(&url, &FetchOptions::default())
+      .await
+      .unwrap();
+    assert_eq!(result.status, 404);
+    assert_eq!(result.text(), "missing");
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    let seen = accepts.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[0].to_ascii_lowercase().contains("text/markdown"));
+    assert_eq!(seen[1], HTML_ACCEPT);
+  }
+
+  #[tokio::test]
+  async fn a_caller_accept_header_is_not_replaced() {
+    let (url, hits, accepts) = serve_stand_in(StandInHost::MarkdownMissing).await;
+    let mut opts = FetchOptions::default();
+    opts.headers.insert(
+      "ACCEPT".to_string(),
+      "text/html,text/markdown;q=0.9,*/*;q=0.8".to_string(),
+    );
+    let result = local_fetcher().fetch(&url, &opts).await.unwrap();
+    assert_eq!(result.status, 404);
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    let seen = accepts.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].to_ascii_lowercase().contains("text/markdown"));
+  }
+
+  #[tokio::test]
+  async fn a_successful_fetch_is_not_retried() {
+    let (url, hits, _) = serve_stand_in(StandInHost::AlwaysOk).await;
+    let result = local_fetcher()
+      .fetch(&url, &FetchOptions::default())
+      .await
+      .unwrap();
+    assert_eq!(result.status, 200);
+    assert_eq!(result.text(), "ok");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+  }
+
+  /// Read one HTTP request, stopping at the end of the headers.
+  async fn read_http_headers(socket: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt;
+    let mut seen = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+      let n = socket.read(&mut buf).await.unwrap_or(0);
+      if n == 0 {
+        break;
+      }
+      seen.extend_from_slice(&buf[..n]);
+      if seen.windows(4).any(|w| w == b"\r\n\r\n") || seen.len() > 64 * 1024 {
+        break;
+      }
+    }
+    String::from_utf8_lossy(&seen).into_owned()
+  }
+
+  fn plain_response(status: &str, body: &str) -> String {
+    format!(
+      "HTTP/1.1 {status}\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+      body.len()
+    )
+  }
+
+  /// `on_request` sees each connection in order. Returning `None` drops it.
+  async fn serve_scripted<F>(on_request: F) -> (Url, Arc<AtomicUsize>)
+  where
+    F: Fn(usize, &str) -> Option<(&'static str, &'static str)> + Send + 'static,
+  {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+      .await
+      .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_task = hits.clone();
+    tokio::spawn(async move {
+      loop {
+        let Ok((mut socket, _)) = listener.accept().await else {
+          break;
+        };
+        let n = hits_task.fetch_add(1, Ordering::SeqCst);
+        let headers = read_http_headers(&mut socket).await;
+        let Some((status, body)) = on_request(n, &headers) else {
+          drop(socket);
+          continue;
+        };
+        let _ = socket
+          .write_all(plain_response(status, body).as_bytes())
+          .await;
+      }
+    });
+    (Url::parse(&format!("http://{addr}/")).unwrap(), hits)
+  }
+
+  #[tokio::test]
+  async fn a_markdown_404_after_a_dropped_connection_is_still_retried() {
+    let (url, hits) = serve_scripted(|n, headers| {
+      if n == 0 {
+        return None;
+      }
+      let markdown = headers.to_ascii_lowercase().contains("text/markdown");
+      if markdown {
+        Some(("404 Not Found", "missing"))
+      } else {
+        Some(("200 OK", "ok"))
+      }
+    })
+    .await;
+    let result = local_fetcher()
+      .fetch(&url, &FetchOptions::default())
+      .await
+      .unwrap();
+    assert_eq!(result.status, 200);
+    assert_eq!(result.text(), "ok");
+    // Dropped attempt, markdown 404, then the HTML retry.
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
+  }
+
+  #[tokio::test]
+  async fn a_dropped_html_retry_keeps_the_client_error() {
+    let (url, hits) = serve_scripted(|n, headers| {
+      if n == 0 && headers.to_ascii_lowercase().contains("text/markdown") {
+        Some(("404 Not Found", "missing"))
+      } else {
+        None
+      }
+    })
+    .await;
+    let result = local_fetcher()
+      .fetch(&url, &FetchOptions::default())
+      .await
+      .unwrap();
+    assert_eq!(result.status, 404);
+    assert_eq!(result.text(), "missing");
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
   }
 }
