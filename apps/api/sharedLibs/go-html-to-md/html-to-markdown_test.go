@@ -78,7 +78,7 @@ func TestLayoutSpacingParityWithService(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read html-to-markdown.go: %v", err)
 	}
-	const marker = "var blockElementTags"
+	const marker = "var ("
 	serviceIdx := strings.Index(string(serviceBytes), marker)
 	libIdx := strings.Index(string(libBytes), marker)
 	if serviceIdx < 0 || libIdx < 0 {

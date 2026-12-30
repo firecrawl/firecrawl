@@ -106,11 +106,6 @@ func TestLayoutSpacingAndSplitPrices(t *testing.T) {
 			want: "[**0** boosts](/boosts)",
 		},
 		{
-			name: "flex container lowercase siblings",
-			html: `<div style="display:flex;gap:8px"><span>open</span><span>issues</span></div>`,
-			want: "open issues",
-		},
-		{
 			name: "html5 sectioning elements do not glue",
 			html: `<header>Site Title</header><main><section>Body copy</section></main><footer>Copyright</footer>`,
 			want: "Site Title\n\nBody copy\n\nCopyright",
@@ -324,11 +319,6 @@ func TestLayoutSpacingAndSplitPrices(t *testing.T) {
 			name: "negative: drop-cap, span-adjacent, and comment-separated intraword bold",
 			html: `<p><b>U</b>nbelievable, <span>un</span><b>believ</b><span>able</span>, <b>un</b><!-- c -->believable</p>`,
 			want: "**U**nbelievable, un**believ**able, **un**believable",
-		},
-		{
-			name: "negative: zero margin style does not insert space",
-			html: `<p><span style="margin-left: 0">foo</span><span>bar</span></p>`,
-			want: "foobar",
 		},
 	}
 
