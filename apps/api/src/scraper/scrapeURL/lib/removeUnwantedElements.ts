@@ -1,7 +1,7 @@
 // TODO: refactor
 
 import type { Cheerio } from "cheerio";
-import type { AnyNode } from "domhandler";
+import type { AnyNode, Element } from "domhandler";
 import { load } from "cheerio"; // rustified
 import type { ScrapeOptions } from "../../../controllers/v2/types";
 import type {
@@ -217,7 +217,10 @@ function parsePxAttr(raw: string | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function hasHiddenFrameStyle(style: string | undefined): boolean {
+function hasHiddenFrameStyle(
+  style: string | undefined,
+  includeZeroOpacity = true,
+): boolean {
   if (!style) {
     return false;
   }
@@ -238,7 +241,8 @@ function hasHiddenFrameStyle(style: string | undefined): boolean {
     if (
       (prop === "display" && val === "none") ||
       (prop === "visibility" && val === "hidden") ||
-      (prop === "opacity" &&
+      (includeZeroOpacity &&
+        prop === "opacity" &&
         val.length > 0 &&
         Number.isFinite(Number(val)) &&
         Number(val) <= 0)
@@ -365,15 +369,768 @@ function filterAutoFramesHtml(html: string): string {
 // CMS-declared main content containers: nothing inside them is stripped as non-main.
 const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
 
-// Headers inside main or article are section headers, not site-wide banners.
-const headerNonMainSelectors = new Set(["header", ".header", "#header"]);
 const headerContentAncestors = "main, article";
 
-const HAS_MAIN_OR_ARTICLE_RE = /<(?:main|article)\b/i;
-const HAS_HEADER_CANDIDATE_RE = /(?:<header\b|\bheader\b)/i;
+interface NodeSummary {
+  textChars: number;
+  linkChars: number;
+  startOrder: number;
+  endOrder: number;
+  inMain: boolean;
+  inArticle: boolean;
+  hasH1: boolean;
+  hasMain: boolean;
+  hasArticle: boolean;
+  hasTable: boolean;
+  hasCode: boolean;
+  hasDl: boolean;
+  hasTime: boolean;
+  hasProgressbar: boolean;
+  hasNav: boolean;
+  nonBoilerplateHeadings: number;
+  boilerplateHeadings: number;
+  headingChars: number;
+}
+
+interface DomStructureSummary {
+  bodyTextChars: number;
+  primaryH1Order: number | null;
+  nodes: WeakMap<AnyNode, NodeSummary>;
+}
+
+type ExplicitBoilerplateGroup = "cookie" | "recirculation" | "promo";
+
+interface ExplicitBoilerplateMatch {
+  group: ExplicitBoilerplateGroup;
+  shareCap: number;
+}
+
+type GuardedSelectorKind =
+  | "header"
+  | "asideTag"
+  | "sidebarClassOrId"
+  | "footerTag"
+  | "footerClassOrId"
+  | "shareCappedBoilerplate";
+
+const MIN_SHARE_GUARD_BODY_CHARS = 200;
+
+const GUARDED_SELECTOR_KIND: ReadonlyMap<string, GuardedSelectorKind> = new Map(
+  [
+    ["header", "header"],
+    [".header", "header"],
+    ["#header", "header"],
+    ["aside", "asideTag"],
+    [".sidebar", "sidebarClassOrId"],
+    [".side", "sidebarClassOrId"],
+    [".aside", "sidebarClassOrId"],
+    ["#sidebar", "sidebarClassOrId"],
+    ["footer", "footerTag"],
+    [".footer", "footerClassOrId"],
+    [".bottom", "footerClassOrId"],
+    ["#footer", "footerClassOrId"],
+    [".cookie", "shareCappedBoilerplate"],
+    ["#cookie", "shareCappedBoilerplate"],
+    [".advert", "shareCappedBoilerplate"],
+  ],
+);
+
+const HEADING_TAG_NAMES = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+const MAIN_CONTENT_CONTAINER_CLASSES = new Set(["entry-content", "post-body"]);
+const SIDEBAR_CLASS_TOKENS = new Set(["sidebar", "side", "aside"]);
+const WHITESPACE_RE = /\s+/g;
+
+const EXPLICIT_BOILERPLATE_GROUPS: ReadonlyArray<{
+  group: ExplicitBoilerplateGroup;
+  shareCap: number;
+  patterns: ReadonlyArray<string>;
+}> = [
+  {
+    group: "cookie",
+    shareCap: 0.55,
+    patterns: [
+      "cookie",
+      "gdpr",
+      "onetrust",
+      "cookiebot",
+      "didomi",
+      "cybot",
+      "cc-banner",
+      "cc-window",
+      "cky-",
+      "consent-banner",
+      "consent-modal",
+      "consent-sdk",
+      "privacy-banner",
+    ],
+  },
+  {
+    group: "recirculation",
+    shareCap: 0.45,
+    patterns: [
+      "related-posts",
+      "related-articles",
+      "related-content",
+      "related-stories",
+      "related-news",
+      "related-links",
+      "recommended-posts",
+      "recommended-articles",
+      "recommended-reading",
+      "recirc",
+      "more-stories",
+      "read-next",
+      "up-next",
+      "most-popular",
+      "most-read",
+      "popular-posts",
+      "trending-posts",
+      "trending-news",
+      "outbrain",
+      "taboola",
+    ],
+  },
+  {
+    group: "promo",
+    shareCap: 0.3,
+    patterns: [
+      "advert",
+      "sponsored",
+      "billboard",
+      "promo-banner",
+      "promo-box",
+      "promo-card",
+      "newsletter",
+      "subscribe-box",
+      "signup-box",
+      "signup-prompt",
+      "social-share",
+      "share-buttons",
+      "share-bar",
+      "comments-area",
+      "comment-respond",
+      "disqus",
+    ],
+  },
+];
+
+const SIDEBAR_LAYOUT_MODIFIER_TOKENS = [
+  "with-sidebar",
+  "has-sidebar",
+  "no-sidebar",
+  "sidebar-layout",
+  "layout--sidebar",
+  "layout-sidebar",
+  "sidebarorientation",
+  "sidebar-orientation",
+  "sidebar-open",
+  "sidebar-closed",
+  "sidebar-level",
+];
+
+const BOILERPLATE_HEADING_EXACT = new Set([
+  "related",
+  "related posts",
+  "related articles",
+  "related guides",
+  "related courses",
+  "related tools",
+  "related questions",
+  "related topics",
+  "related content",
+  "related reading",
+  "related links",
+  "related stories",
+  "related news",
+  "recommended",
+  "recommended posts",
+  "recommended articles",
+  "recommended reading",
+  "you might also like",
+  "you may also like",
+  "you might also like this video",
+  "popular posts",
+  "most popular",
+  "most read",
+  "recent posts",
+  "latest news",
+  "trending",
+  "featured tool",
+  "table of contents",
+  "on this page",
+  "in this article",
+  "navigation",
+  "menu",
+  "newsletter",
+  "subscribe",
+  "subscribe to our newsletter",
+  "sign up for our newsletter",
+  "share",
+  "share this article",
+  "share this post",
+  "comments",
+  "leave a reply",
+  "leave a comment",
+  "categories",
+  "archives",
+  "quick links",
+  "follow us",
+  "advertisement",
+  "sponsored",
+  "cookie settings",
+  "cookie preferences",
+  "privacy preferences",
+  "did this page help you",
+  "was this page helpful",
+  "explore related questions",
+  "recently added to this guide",
+]);
+
+const BOILERPLATE_HEADING_PREFIXES = [
+  "more from ",
+  "recommended from ",
+  "top comments (",
+];
+
+function countNonWhitespaceChars(text: string): number {
+  return text.replaceAll(WHITESPACE_RE, "").length;
+}
+
+function createEmptyNodeSummary(
+  startOrder: number,
+  inMain: boolean,
+  inArticle: boolean,
+): NodeSummary {
+  return {
+    textChars: 0,
+    linkChars: 0,
+    startOrder,
+    endOrder: startOrder,
+    inMain,
+    inArticle,
+    hasH1: false,
+    hasMain: false,
+    hasArticle: false,
+    hasTable: false,
+    hasCode: false,
+    hasDl: false,
+    hasTime: false,
+    hasProgressbar: false,
+    hasNav: false,
+    nonBoilerplateHeadings: 0,
+    boilerplateHeadings: 0,
+    headingChars: 0,
+  };
+}
+
+function isHiddenForSummary(el: Element): boolean {
+  if (el.name.toLowerCase() === "svg") {
+    return true;
+  }
+  const attribs = el.attribs;
+  if ("hidden" in attribs) {
+    return true;
+  }
+  if (attribs["aria-hidden"]?.trim().toLowerCase() === "true") {
+    return true;
+  }
+  return hasHiddenFrameStyle(attribs.style, false);
+}
+
+function isBoilerplateHeading(text: string): boolean {
+  const normalized = text
+    .replaceAll(WHITESPACE_RE, " ")
+    .trim()
+    .toLowerCase()
+    .replace(/[:?!]+$/, "")
+    .trim();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    BOILERPLATE_HEADING_EXACT.has(normalized) ||
+    BOILERPLATE_HEADING_PREFIXES.some(prefix => normalized.startsWith(prefix))
+  );
+}
+
+function matchExplicitBoilerplate(
+  attribs: Record<string, string> | undefined,
+): ExplicitBoilerplateMatch | null {
+  if (!attribs) {
+    return null;
+  }
+  const fields: Array<string> = [];
+  for (const key of ["id", "class", "aria-label"] as const) {
+    const val = attribs[key]?.trim().toLowerCase().replaceAll("_", "-");
+    if (val) {
+      fields.push(val);
+    }
+  }
+  if (fields.length === 0) {
+    return null;
+  }
+  for (const entry of EXPLICIT_BOILERPLATE_GROUPS) {
+    if (
+      fields.some(field =>
+        entry.patterns.some(pattern => field.includes(pattern)),
+      )
+    ) {
+      return { group: entry.group, shareCap: entry.shareCap };
+    }
+  }
+  return null;
+}
+
+function isSidebarLayoutModifier(classAttr: string | undefined): boolean {
+  if (!classAttr) {
+    return false;
+  }
+  const normalized = classAttr.toLowerCase().replaceAll("_", "-");
+  return SIDEBAR_LAYOUT_MODIFIER_TOKENS.some(modifier =>
+    normalized.includes(modifier),
+  );
+}
+
+function exceedsShareCap(
+  textChars: number,
+  bodyTextChars: number,
+  minShare: number,
+): boolean {
+  return (
+    bodyTextChars >= MIN_SHARE_GUARD_BODY_CHARS &&
+    textChars / bodyTextChars >= minShare
+  );
+}
+
+interface TraversalFrame {
+  node: AnyNode;
+  tag: string | null;
+  summary: NodeSummary;
+  hasDtOrDd: boolean;
+  headingText: string;
+  isMain: boolean;
+  isArticle: boolean;
+  isNav: boolean;
+  isFooter: boolean;
+  isAnchor: boolean;
+  isHeading: boolean;
+  nextChildIndex: number;
+  children: Array<AnyNode>;
+}
+
+function computeDomStructureSummary(
+  soup: ReturnType<typeof load>,
+): DomStructureSummary {
+  const nodes = new WeakMap<AnyNode, NodeSummary>();
+  const rootNode = soup("body")[0] ?? soup.root()[0];
+  if (!rootNode) {
+    return { bodyTextChars: 0, primaryH1Order: null, nodes };
+  }
+
+  let order = 0;
+  let mainDepth = 0;
+  let articleDepth = 0;
+  let navDepth = 0;
+  let footerDepth = 0;
+  let anchorDepth = 0;
+  let firstMainH1Order: number | null = null;
+  let firstBodyH1Order: number | null = null;
+  const headingFrames: Array<TraversalFrame> = [];
+
+  const createFrame = (node: AnyNode): TraversalFrame => {
+    const startOrder = ++order;
+    if (node.type === "tag") {
+      const tag = node.name.toLowerCase();
+      const role = (node.attribs.role ?? "").trim().toLowerCase();
+      const isMain = tag === "main" || role === "main";
+      const isArticle = tag === "article";
+      const isNav = tag === "nav" || role === "navigation";
+      const isFooter = tag === "footer";
+      const isAnchor = tag === "a";
+      const isHeading = HEADING_TAG_NAMES.has(tag);
+      const summary = createEmptyNodeSummary(
+        startOrder,
+        mainDepth > 0,
+        articleDepth > 0,
+      );
+      summary.hasMain =
+        isMain || hasClassToken(node.attribs, MAIN_CONTENT_CONTAINER_CLASSES);
+      summary.hasArticle = isArticle;
+      summary.hasTable = tag === "table";
+      summary.hasCode = tag === "code" || tag === "pre";
+      summary.hasTime = tag === "time" || tag === "relative-time";
+      summary.hasProgressbar = role === "progressbar";
+      summary.hasNav = isNav;
+
+      if (isMain) {
+        mainDepth++;
+      }
+      if (isArticle) {
+        articleDepth++;
+      }
+      if (isNav) {
+        navDepth++;
+      }
+      if (isFooter) {
+        footerDepth++;
+      }
+      if (isAnchor) {
+        anchorDepth++;
+      }
+
+      const frame: TraversalFrame = {
+        node,
+        tag,
+        summary,
+        hasDtOrDd: tag === "dt" || tag === "dd",
+        headingText: "",
+        isMain,
+        isArticle,
+        isNav,
+        isFooter,
+        isAnchor,
+        isHeading,
+        nextChildIndex: 0,
+        children: node.children,
+      };
+      if (isHeading) {
+        headingFrames.push(frame);
+      }
+      return frame;
+    }
+
+    const children =
+      "children" in node && Array.isArray(node.children) ? node.children : [];
+    return {
+      node,
+      tag: null,
+      summary: createEmptyNodeSummary(
+        startOrder,
+        mainDepth > 0,
+        articleDepth > 0,
+      ),
+      hasDtOrDd: false,
+      headingText: "",
+      isMain: false,
+      isArticle: false,
+      isNav: false,
+      isFooter: false,
+      isAnchor: false,
+      isHeading: false,
+      nextChildIndex: 0,
+      children,
+    };
+  };
+
+  const rootFrame = createFrame(rootNode);
+  const stack: Array<TraversalFrame> = [rootFrame];
+
+  while (stack.length > 0) {
+    const frame = stack.at(-1);
+    if (!frame) {
+      break;
+    }
+    if (frame.nextChildIndex < frame.children.length) {
+      const child = frame.children[frame.nextChildIndex++];
+      if (child.type === "text") {
+        const chars = countNonWhitespaceChars(child.data);
+        if (chars > 0) {
+          frame.summary.textChars += chars;
+          if (anchorDepth > 0) {
+            frame.summary.linkChars += chars;
+          }
+        }
+        const activeHeading = headingFrames.at(-1);
+        if (activeHeading) {
+          activeHeading.headingText += child.data;
+        }
+      } else if (child.type === "tag" && !isHiddenForSummary(child)) {
+        stack.push(createFrame(child));
+      }
+      continue;
+    }
+
+    stack.pop();
+    frame.summary.endOrder = order;
+
+    if (frame.tag === "dl" && frame.hasDtOrDd) {
+      frame.summary.hasDl = true;
+    }
+
+    if (frame.isHeading) {
+      headingFrames.pop();
+      if (frame.summary.textChars > 0) {
+        if (headingFrames.length === 0) {
+          frame.summary.headingChars = frame.summary.textChars;
+        }
+        if (frame.tag === "h1") {
+          if (navDepth === 0 && footerDepth === 0) {
+            frame.summary.hasH1 = true;
+            if (
+              frame.summary.inMain &&
+              (firstMainH1Order === null ||
+                frame.summary.startOrder < firstMainH1Order)
+            ) {
+              firstMainH1Order = frame.summary.startOrder;
+            }
+            if (
+              firstBodyH1Order === null ||
+              frame.summary.startOrder < firstBodyH1Order
+            ) {
+              firstBodyH1Order = frame.summary.startOrder;
+            }
+          }
+        } else if (
+          headingFrames.length === 0 &&
+          frame.summary.textChars <= 60
+        ) {
+          if (isBoilerplateHeading(frame.headingText)) {
+            frame.summary.boilerplateHeadings = 1;
+          } else {
+            frame.summary.nonBoilerplateHeadings = 1;
+          }
+        }
+      }
+    }
+
+    if (frame.isMain) {
+      mainDepth--;
+    }
+    if (frame.isArticle) {
+      articleDepth--;
+    }
+    if (frame.isNav) {
+      navDepth--;
+    }
+    if (frame.isFooter) {
+      footerDepth--;
+    }
+    if (frame.isAnchor) {
+      anchorDepth--;
+    }
+
+    nodes.set(frame.node, frame.summary);
+
+    const parent = stack.at(-1);
+    if (parent) {
+      parent.summary.textChars += frame.summary.textChars;
+      parent.summary.linkChars += frame.summary.linkChars;
+      parent.summary.hasH1 = parent.summary.hasH1 || frame.summary.hasH1;
+      parent.summary.hasMain = parent.summary.hasMain || frame.summary.hasMain;
+      parent.summary.hasArticle =
+        parent.summary.hasArticle || frame.summary.hasArticle;
+      parent.summary.hasTable =
+        parent.summary.hasTable || frame.summary.hasTable;
+      parent.summary.hasCode = parent.summary.hasCode || frame.summary.hasCode;
+      parent.summary.hasDl = parent.summary.hasDl || frame.summary.hasDl;
+      parent.summary.hasTime = parent.summary.hasTime || frame.summary.hasTime;
+      parent.summary.hasProgressbar =
+        parent.summary.hasProgressbar || frame.summary.hasProgressbar;
+      parent.summary.hasNav = parent.summary.hasNav || frame.summary.hasNav;
+      parent.summary.nonBoilerplateHeadings +=
+        frame.summary.nonBoilerplateHeadings;
+      parent.summary.boilerplateHeadings += frame.summary.boilerplateHeadings;
+      parent.summary.headingChars += frame.summary.headingChars;
+      parent.hasDtOrDd = parent.hasDtOrDd || frame.hasDtOrDd;
+    }
+  }
+
+  return {
+    bodyTextChars: rootFrame.summary.textChars,
+    primaryH1Order: firstMainH1Order ?? firstBodyH1Order,
+    nodes,
+  };
+}
+
+function shouldKeepHeader(
+  el: Element,
+  node: NodeSummary,
+  doc: DomStructureSummary,
+): boolean {
+  const containsPrimaryH1 =
+    doc.primaryH1Order !== null &&
+    node.startOrder <= doc.primaryH1Order &&
+    doc.primaryH1Order <= node.endOrder;
+
+  if (node.hasMain || node.hasArticle || containsPrimaryH1) {
+    return true;
+  }
+
+  const linkRatio = node.textChars > 0 ? node.linkChars / node.textChars : 0;
+
+  if (node.inMain || node.inArticle) {
+    const ariaLabel = (el.attribs["aria-label"] ?? "").trim().toLowerCase();
+    const role = (el.attribs.role ?? "").trim().toLowerCase();
+    const isPureNavigationHeader =
+      ariaLabel.includes("navigation") ||
+      ariaLabel.includes("menu") ||
+      (role === "banner" && !node.hasH1) ||
+      (node.hasNav && !node.hasH1 && !node.hasTable && linkRatio >= 0.7) ||
+      (!node.hasH1 &&
+        !node.hasCode &&
+        !node.hasTable &&
+        !node.hasTime &&
+        node.nonBoilerplateHeadings === 0 &&
+        linkRatio >= 0.75);
+    return !isPureNavigationHeader;
+  }
+
+  if (doc.primaryH1Order !== null && node.endOrder < doc.primaryH1Order) {
+    return false;
+  }
+
+  return (
+    node.hasH1 ||
+    ((node.hasTable || node.hasCode) && !node.hasNav) ||
+    (exceedsShareCap(node.textChars, doc.bodyTextChars, 0.3) &&
+      !node.hasNav &&
+      linkRatio < 0.5)
+  );
+}
+
+function shouldKeepSidebar(
+  el: Element,
+  node: NodeSummary,
+  doc: DomStructureSummary,
+  isClassOrIdMatch: boolean,
+): boolean {
+  if (node.hasMain || node.hasH1) {
+    return true;
+  }
+
+  const boilerplateMatch = matchExplicitBoilerplate(el.attribs);
+  if (boilerplateMatch !== null) {
+    return exceedsShareCap(
+      node.textChars,
+      doc.bodyTextChars,
+      boilerplateMatch.shareCap,
+    );
+  }
+
+  const hasRichStructure = node.hasArticle || node.hasTable || node.hasCode;
+
+  if (node.hasNav) {
+    return (
+      hasRichStructure ||
+      (isClassOrIdMatch &&
+        exceedsShareCap(node.textChars, doc.bodyTextChars, 0.3))
+    );
+  }
+
+  if (node.boilerplateHeadings > 0 && node.nonBoilerplateHeadings === 0) {
+    return false;
+  }
+
+  if (hasRichStructure || node.hasDl) {
+    return true;
+  }
+
+  if (
+    (isClassOrIdMatch || node.inMain) &&
+    exceedsShareCap(node.textChars, doc.bodyTextChars, 0.3)
+  ) {
+    return true;
+  }
+
+  const linkRatio = node.textChars > 0 ? node.linkChars / node.textChars : 0;
+
+  if (node.inMain && !node.inArticle) {
+    return (
+      node.hasProgressbar ||
+      (node.hasTime &&
+        (node.nonBoilerplateHeadings >= 1 || linkRatio < 0.85)) ||
+      (node.nonBoilerplateHeadings >= 1 &&
+        node.textChars > node.headingChars &&
+        linkRatio < 0.9)
+    );
+  }
+
+  if (!node.inMain && !node.inArticle) {
+    return (
+      node.hasTime &&
+      node.nonBoilerplateHeadings >= 1 &&
+      node.textChars > node.headingChars &&
+      linkRatio < 0.75
+    );
+  }
+
+  return false;
+}
+
+function shouldKeepFooter(
+  kind: "footerTag" | "footerClassOrId",
+  node: NodeSummary,
+  doc: DomStructureSummary,
+): boolean {
+  if (node.hasMain || node.hasArticle || node.hasTable || node.hasCode) {
+    return true;
+  }
+  return (
+    kind === "footerClassOrId" &&
+    exceedsShareCap(node.textChars, doc.bodyTextChars, 0.38)
+  );
+}
+
+function shouldKeepShareCappedBoilerplate(
+  el: Element,
+  node: NodeSummary,
+  doc: DomStructureSummary,
+): boolean {
+  if (node.hasMain || node.hasH1) {
+    return true;
+  }
+  const boilerplateMatch = matchExplicitBoilerplate(el.attribs);
+  return (
+    boilerplateMatch !== null &&
+    exceedsShareCap(
+      node.textChars,
+      doc.bodyTextChars,
+      boilerplateMatch.shareCap,
+    )
+  );
+}
+
+function shouldKeepGuardedElement(
+  kind: GuardedSelectorKind,
+  el: Element,
+  doc: DomStructureSummary,
+): boolean {
+  const hasSidebarLayoutModifier =
+    (kind === "sidebarClassOrId" || kind === "asideTag") &&
+    isSidebarLayoutModifier(el.attribs.class);
+  if (kind === "sidebarClassOrId" && hasSidebarLayoutModifier) {
+    return true;
+  }
+  const node = doc.nodes.get(el);
+  if (!node) {
+    return false;
+  }
+  switch (kind) {
+    case "header":
+      return shouldKeepHeader(el, node, doc);
+    case "asideTag":
+    case "sidebarClassOrId": {
+      const isClassOrIdMatch =
+        kind === "sidebarClassOrId" ||
+        (!hasSidebarLayoutModifier &&
+          (hasClassToken(el.attribs, SIDEBAR_CLASS_TOKENS) ||
+            el.attribs.id?.trim().toLowerCase() === "sidebar"));
+      return shouldKeepSidebar(el, node, doc, isClassOrIdMatch);
+    }
+    case "footerTag":
+    case "footerClassOrId":
+      return shouldKeepFooter(kind, node, doc);
+    case "shareCappedBoilerplate":
+      return shouldKeepShareCappedBoilerplate(el, node, doc);
+    default: {
+      const _exhaustive: never = kind;
+      return _exhaustive;
+    }
+  }
+}
+
 const HAS_BOILERPLATE_CANDIDATE_RE =
   /(?:href\s*=\s*["']#|headerlink|header-anchor|anchor-link|hash-link|doc-anchor|mdx-header-anchor|td-heading-self-link|sl-anchor-link|role\s*=\s*["'](?:navigation|complementary|banner|contentinfo)["']|data-agent-docs-index|chat-assistant-sheet|table-of-contents|theme-doc-toc|bd-toc|breadcrumb|aria-hidden\s*=\s*["']true["']|aria-label\s*=\s*["'](?:table of contents|on this page|breadcrumb))/i;
-const H1_TAG_RE = /<h1\b/gi;
 const HEADING_TAG_RE = /<h[1-6]\b/gi;
 
 const PERMALINK_CLASSES = new Set([
@@ -741,19 +1498,29 @@ const transformHtmlCheerio = (
   }
 
   if (scrapeOptions.onlyMainContent) {
+    const domSummary = computeDomStructureSummary(soup);
     const forceIncludeFilter = forceIncludeMainTags
       .map(x => `:not(${x}):not(:has(${x}))`)
       .join("");
     const mainContentRootSelector = mainContentRoots.join(",");
 
     excludeNonMainTags.forEach(tag => {
-      const ancestorSelector =
-        flags.preserveSectionHeaders && headerNonMainSelectors.has(tag)
-          ? `${mainContentRootSelector}, ${headerContentAncestors}`
-          : mainContentRootSelector;
+      const guardedKind = GUARDED_SELECTOR_KIND.get(tag);
       const elementsToRemove = soup(tag)
         .filter(forceIncludeFilter)
-        .filter((_, el) => soup(el).parents(ancestorSelector).length === 0);
+        .filter((_, el) => {
+          if (soup(el).parents(mainContentRootSelector).length > 0) {
+            return false;
+          }
+          if (
+            guardedKind !== undefined &&
+            el.type === "tag" &&
+            shouldKeepGuardedElement(guardedKind, el, domSummary)
+          ) {
+            return false;
+          }
+          return true;
+        });
 
       elementsToRemove.remove();
     });
@@ -1054,60 +1821,18 @@ const transformHtmlSingle = async (
   );
 };
 
-const runSectionHeadersShadow = async (
-  html: string,
-  url: string,
-  scrapeOptions: ScrapeOptions,
-  baseline: string,
-  stripPermalinksAndBoilerplate: boolean,
-): Promise<void> => {
-  const startedAt = performance.now();
-  const candidate = await transformHtmlSingle(
-    html,
-    url,
-    scrapeOptions,
-    { preserveSectionHeaders: true, stripPermalinksAndBoilerplate },
-    true,
-  );
-  const shadowDurationMs =
-    Math.round((performance.now() - startedAt) * 100) / 100;
-
-  if (candidate !== baseline) {
-    const baselineH1Count = countTagMatches(baseline, H1_TAG_RE);
-    const candidateH1Count = countTagMatches(candidate, H1_TAG_RE);
-    const baselineHeadingCount = countTagMatches(baseline, HEADING_TAG_RE);
-    const candidateHeadingCount = countTagMatches(candidate, HEADING_TAG_RE);
-
-    logger.info("only_main_content_section_headers_shadow", {
-      canonicalLog: "only_main_content_section_headers_shadow",
-      mode: "shadow",
-      baseline_html_len: baseline.length,
-      candidate_html_len: candidate.length,
-      html_len_delta: candidate.length - baseline.length,
-      baseline_h1_count: baselineH1Count,
-      candidate_h1_count: candidateH1Count,
-      h1_count_delta: candidateH1Count - baselineH1Count,
-      baseline_heading_count: baselineHeadingCount,
-      candidate_heading_count: candidateHeadingCount,
-      heading_count_delta: candidateHeadingCount - baselineHeadingCount,
-      shadow_duration_ms: shadowDurationMs,
-    });
-  }
-};
-
 const runBoilerplateShadow = async (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
   baseline: string,
-  preserveSectionHeaders: boolean,
 ): Promise<void> => {
   const startedAt = performance.now();
   const candidate = await transformHtmlSingle(
     html,
     url,
     scrapeOptions,
-    { preserveSectionHeaders, stripPermalinksAndBoilerplate: true },
+    { preserveSectionHeaders: false, stripPermalinksAndBoilerplate: true },
     true,
   );
   const shadowDurationMs =
@@ -1152,10 +1877,8 @@ export const htmlTransform = async (
     });
   }
 
-  const sectionHeadersMode = getOnlyMainContentSectionHeadersMode();
   const boilerplateMode = getOnlyMainContentBoilerplateMode();
   const misfireMode = getOnlyMainContentMisfireFallbackMode();
-  const enforceSectionHeaders = sectionHeadersMode === "enforce";
   const enforceBoilerplate = boilerplateMode === "enforce";
 
   const baseline = await transformHtmlSingle(
@@ -1163,7 +1886,7 @@ export const htmlTransform = async (
     url,
     scrapeOptions,
     {
-      preserveSectionHeaders: enforceSectionHeaders,
+      preserveSectionHeaders: false,
       stripPermalinksAndBoilerplate: enforceBoilerplate,
     },
     false,
@@ -1171,31 +1894,12 @@ export const htmlTransform = async (
   );
 
   if (
-    sectionHeadersMode === "shadow" &&
-    HAS_MAIN_OR_ARTICLE_RE.test(preparedHtml) &&
-    HAS_HEADER_CANDIDATE_RE.test(preparedHtml)
-  ) {
-    // Run detached so shadow comparison never adds latency to the scrape path.
-    void runSectionHeadersShadow(
-      preparedHtml,
-      url,
-      scrapeOptions,
-      baseline,
-      enforceBoilerplate,
-    ).catch(() => {});
-  }
-
-  if (
     boilerplateMode === "shadow" &&
     HAS_BOILERPLATE_CANDIDATE_RE.test(preparedHtml)
   ) {
-    void runBoilerplateShadow(
-      preparedHtml,
-      url,
-      scrapeOptions,
-      baseline,
-      enforceSectionHeaders,
-    ).catch(() => {});
+    void runBoilerplateShadow(preparedHtml, url, scrapeOptions, baseline).catch(
+      () => {},
+    );
   }
 
   return baseline;
