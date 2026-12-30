@@ -224,33 +224,49 @@ function hasHiddenFrameStyle(
   if (!style) {
     return false;
   }
+  let displayHidden = false;
+  let displayImportant = false;
+  let visibilityHidden = false;
+  let visibilityImportant = false;
+  let opacityHidden = false;
+  let opacityImportant = false;
+
   for (const decl of style.split(";")) {
     const colon = decl.indexOf(":");
     if (colon === -1) {
       continue;
     }
     const prop = decl.slice(0, colon).trim().toLowerCase();
+    const rawValue = decl.slice(colon + 1).trim();
+    const important = /!important$/i.test(rawValue);
     const val = (
-      decl
-        .slice(colon + 1)
-        .trim()
+      rawValue
         .replace(/\s*!important$/i, "")
         .trim()
         .split(/\s+/)[0] ?? ""
     ).toLowerCase();
-    if (
-      (prop === "display" && val === "none") ||
-      (prop === "visibility" && val === "hidden") ||
-      (includeZeroOpacity &&
-        prop === "opacity" &&
-        val.length > 0 &&
-        Number.isFinite(Number(val)) &&
-        Number(val) <= 0)
-    ) {
-      return true;
+    if (!val) {
+      continue;
+    }
+    if (prop === "display") {
+      if (important || !displayImportant) {
+        displayHidden = val === "none";
+        displayImportant = important;
+      }
+    } else if (prop === "visibility") {
+      if (important || !visibilityImportant) {
+        visibilityHidden = val === "hidden";
+        visibilityImportant = important;
+      }
+    } else if (includeZeroOpacity && prop === "opacity") {
+      const parsed = Number(val);
+      if (Number.isFinite(parsed) && (important || !opacityImportant)) {
+        opacityHidden = parsed <= 0;
+        opacityImportant = important;
+      }
     }
   }
-  return false;
+  return displayHidden || visibilityHidden || opacityHidden;
 }
 
 function isTinyTrackingElement(
@@ -1430,6 +1446,120 @@ const forceIncludeMainTags = [
   ".swoogo-agenda",
 ];
 
+const UI_ACTION_BUTTON_WORDS = new Set([
+  "copy",
+  "copy link",
+  "copy code",
+  "copied",
+  "edit",
+  "share",
+  "close",
+  "dismiss",
+  "accept",
+  "reject",
+  "go",
+  "submit",
+  "search",
+  "sign in",
+  "log in",
+  "follow",
+  "subscribe",
+  "menu",
+  "toggle",
+  "show more",
+  "read more",
+  "permalink",
+]);
+
+function isLabeledMetadataPillText(rawText: string): boolean {
+  const nonWsLen = countNonWhitespaceChars(rawText);
+  if (nonWsLen === 0 || nonWsLen > 120) {
+    return false;
+  }
+  const trimmed = rawText.trim();
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx <= 0) {
+    return false;
+  }
+  const label = trimmed.slice(0, colonIdx).trim();
+  const value = trimmed.slice(colonIdx + 1).trim();
+  if (
+    label.length < 1 ||
+    label.length > 30 ||
+    value.length < 1 ||
+    value.length > 80 ||
+    value.startsWith("//")
+  ) {
+    return false;
+  }
+  return /[a-z]/i.test(label) && /^[a-z\s\-_/]+$/i.test(label);
+}
+
+function stripActionButtonsInContainers(
+  soup: ReturnType<typeof load>,
+  containers: Array<AnyNode>,
+  mainContentRootSelector: string,
+  forceIncludeSelector: string,
+): void {
+  const seen = new Set<AnyNode>();
+  for (const container of containers) {
+    soup(container)
+      .find("button")
+      .each((_, btn) => {
+        if (seen.has(btn)) {
+          return;
+        }
+        seen.add(btn);
+        const $btn = soup(btn);
+        if (
+          $btn.closest("pre").length > 0 ||
+          $btn.parents(mainContentRootSelector).length > 0 ||
+          $btn.is(forceIncludeSelector) ||
+          $btn.find(forceIncludeSelector).length > 0 ||
+          $btn.find("h1, h2, h3, h4, h5, h6").length > 0
+        ) {
+          return;
+        }
+        const hasDescribedImg = $btn
+          .find("img[alt]")
+          .toArray()
+          .some(
+            img =>
+              img.type === "tag" && (img.attribs.alt ?? "").trim().length > 0,
+          );
+        if (hasDescribedImg) {
+          return;
+        }
+        const rawText = extractVisibleText(btn, false);
+        const nonWsLen = countNonWhitespaceChars(rawText);
+        if (nonWsLen > 150) {
+          return;
+        }
+        const normalized = rawText.replaceAll(/\s+/g, " ").trim().toLowerCase();
+        if (normalized.length > 0 && UI_ACTION_BUTTON_WORDS.has(normalized)) {
+          $btn.remove();
+          return;
+        }
+        if ($btn.find("code").length > 0 || $btn.closest("h1").length > 0) {
+          return;
+        }
+        const heading = $btn.closest("h2, h3, h4, h5, h6")[0];
+        if (
+          heading &&
+          countNonWhitespaceChars(extractVisibleText(heading, false)) ===
+            nonWsLen &&
+          nonWsLen > 0
+        ) {
+          return;
+        }
+        if (isLabeledMetadataPillText(rawText)) {
+          return;
+        }
+        $btn.remove();
+      });
+  }
+}
+
 interface TransformHtmlFlags {
   preserveSectionHeaders: boolean;
   stripPermalinksAndBoilerplate: boolean;
@@ -1498,11 +1628,14 @@ const transformHtmlCheerio = (
   }
 
   if (scrapeOptions.onlyMainContent) {
+    soup(emptyNonMainFrames.join(",")).empty();
+
     const domSummary = computeDomStructureSummary(soup);
     const forceIncludeFilter = forceIncludeMainTags
       .map(x => `:not(${x}):not(:has(${x}))`)
       .join("");
     const mainContentRootSelector = mainContentRoots.join(",");
+    const retainedGuardedContainers: Array<AnyNode> = [];
 
     excludeNonMainTags.forEach(tag => {
       const guardedKind = GUARDED_SELECTOR_KIND.get(tag);
@@ -1517,6 +1650,13 @@ const transformHtmlCheerio = (
             el.type === "tag" &&
             shouldKeepGuardedElement(guardedKind, el, domSummary)
           ) {
+            if (
+              guardedKind === "header" ||
+              guardedKind === "asideTag" ||
+              guardedKind === "sidebarClassOrId"
+            ) {
+              retainedGuardedContainers.push(el);
+            }
             return false;
           }
           return true;
@@ -1525,7 +1665,12 @@ const transformHtmlCheerio = (
       elementsToRemove.remove();
     });
 
-    soup(emptyNonMainFrames.join(",")).empty();
+    stripActionButtonsInContainers(
+      soup,
+      retainedGuardedContainers,
+      mainContentRootSelector,
+      forceIncludeMainTags.join(", "),
+    );
 
     if (flags.stripPermalinksAndBoilerplate) {
       const forceIncludeSelector = forceIncludeMainTags.join(", ");

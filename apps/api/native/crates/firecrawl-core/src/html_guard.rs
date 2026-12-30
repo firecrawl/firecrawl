@@ -271,33 +271,44 @@ pub(crate) fn node_key(node: &NodeRef) -> usize {
   Rc::as_ptr(&node.0) as usize
 }
 
-fn strip_important_suffix(val: &str) -> &str {
+fn parse_style_value(val: &str) -> (&str, bool) {
   let trimmed = val.trim();
-  if trimmed.len() >= 10 {
-    let split_at = trimmed.len().saturating_sub(10);
-    if let (Some(head), Some(tail)) = (trimmed.get(..split_at), trimmed.get(split_at..))
-      && tail.eq_ignore_ascii_case("!important")
-    {
-      return head.trim();
-    }
+  let Some(split_at) = trimmed.len().checked_sub(10) else {
+    return (trimmed, false);
+  };
+  match (trimmed.get(..split_at), trimmed.get(split_at..)) {
+    (Some(head), Some(tail)) if tail.eq_ignore_ascii_case("!important") => (head.trim(), true),
+    _ => (trimmed, false),
   }
-  trimmed
 }
 
 pub(crate) fn has_hidden_inline_style(style: &str) -> bool {
+  let mut display_hidden = false;
+  let mut display_important = false;
+  let mut visibility_hidden = false;
+  let mut visibility_important = false;
+
   for decl in style.split(';') {
     let Some((prop, raw_val)) = decl.split_once(':') else {
       continue;
     };
     let prop = prop.trim();
-    let val = strip_important_suffix(raw_val);
-    if (prop.eq_ignore_ascii_case("display") && val.eq_ignore_ascii_case("none"))
-      || (prop.eq_ignore_ascii_case("visibility") && val.eq_ignore_ascii_case("hidden"))
-    {
-      return true;
+    let (val, important) = parse_style_value(raw_val);
+    if val.is_empty() {
+      continue;
+    }
+    if prop.eq_ignore_ascii_case("display") {
+      if important || !display_important {
+        display_hidden = val.eq_ignore_ascii_case("none");
+        display_important = important;
+      }
+    } else if prop.eq_ignore_ascii_case("visibility") && (important || !visibility_important) {
+      visibility_hidden = val.eq_ignore_ascii_case("hidden");
+      visibility_important = important;
     }
   }
-  false
+
+  display_hidden || visibility_hidden
 }
 
 fn is_skipped_element(el: &ElementData) -> bool {
@@ -411,9 +422,7 @@ impl DomSummary {
             let is_dl = tag == "dl";
             let h_level = heading_level(tag);
 
-            if (tag == "dt" || tag == "dd")
-              && let Some(top_dl) = dl_has_item.last_mut()
-            {
+            if let ("dt" | "dd", Some(top_dl)) = (tag, dl_has_item.last_mut()) {
               *top_dl = true;
             }
 
@@ -476,9 +485,7 @@ impl DomSummary {
             }
 
             stack.push(frame);
-          } else if skip_depth == 0
-            && let Some(text_cell) = node.as_text()
-          {
+          } else if let Some(text_cell) = (skip_depth == 0).then(|| node.as_text()).flatten() {
             let text_ref = text_cell.borrow();
             let non_ws = text_ref.chars().filter(|c| !c.is_whitespace()).count();
             if let Some(top) = stack.last_mut() {
@@ -895,9 +902,7 @@ fn extract_button_visible_text(root: &NodeRef) -> String {
           } else if is_skipped_element(el) {
             skip_depth = 1;
           }
-        } else if skip_depth == 0
-          && let Some(text) = node.as_text()
-        {
+        } else if let Some(text) = (skip_depth == 0).then(|| node.as_text()).flatten() {
           out.push_str(&text.borrow());
         }
       }
@@ -1004,7 +1009,7 @@ pub(crate) fn external_kept_header(
   None
 }
 
-pub(crate) fn external_metadata_asides(
+pub(crate) fn external_metadata_sidebars(
   body: &NodeRef,
   target: &NodeRef,
   leading: Option<&NodeRef>,
@@ -1017,7 +1022,9 @@ pub(crate) fn external_metadata_asides(
 
   let mut kept: Vec<(NodeRef, NodeSummary)> = Vec::new();
   for el in body.descendants().elements() {
-    if el.name.local.as_ref() != "aside" {
+    let is_aside = el.name.local.as_ref() == "aside";
+    let is_sidebar_container = is_aside || has_sidebar_class_or_id(&el);
+    if !is_sidebar_container {
       continue;
     }
     let node = el.as_node();
@@ -1028,6 +1035,9 @@ pub(crate) fn external_metadata_asides(
       || leading_summary.is_some_and(|lead| summary.overlaps(&lead))
       || kept.iter().any(|(_, prev)| prev.overlaps(&summary))
     {
+      continue;
+    }
+    if summary.has_nav || classify_boilerplate(&el).is_some() {
       continue;
     }
     if summary.has_dl || (summary.has_time && summary.non_boilerplate_headings >= 2) {
@@ -1165,9 +1175,10 @@ pub(crate) fn has_preserved_sibling_content(body_node: &NodeRef, art_node: &Node
           }
           continue;
         }
-        if node.as_element().is_some()
-          && !art_ancestors.contains(&node_key(&node))
-          && let Some(frame) = sibling_stack.pop()
+        if let Some(frame) = (node.as_element().is_some()
+          && !art_ancestors.contains(&node_key(&node)))
+        .then(|| sibling_stack.pop())
+        .flatten()
         {
           if frame.is_header {
             header_depth = header_depth.saturating_sub(1);

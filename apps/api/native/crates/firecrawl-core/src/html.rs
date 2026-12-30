@@ -1930,7 +1930,7 @@ fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
         html_guard::external_kept_header(body_node, &main_node, &dom).or(outside_h1)
       };
       let trailing =
-        html_guard::external_metadata_asides(body_node, &main_node, leading.as_ref(), &dom);
+        html_guard::external_metadata_sidebars(body_node, &main_node, leading.as_ref(), &dom);
       let leading_len = leading
         .as_ref()
         .and_then(|n| dom.get(n))
@@ -1960,7 +1960,10 @@ fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
       && !has_outside_force_include(body_node, pre_node)
     {
       let (_, h1_node) = external_h1(body_node, pre_node, 1);
-      replace_body_contents(body_node, h1_node, pre_node.clone(), Vec::new());
+      let leading = html_guard::external_kept_header(body_node, pre_node, &dom).or(h1_node);
+      let trailing =
+        html_guard::external_metadata_sidebars(body_node, pre_node, leading.as_ref(), &dom);
+      replace_body_contents(body_node, leading, pre_node.clone(), trailing);
       return;
     }
   }
@@ -1990,7 +1993,7 @@ fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
         outside_h1
       };
       let trailing = if !scoped_to_main {
-        html_guard::external_metadata_asides(body_node, &art_node, leading.as_ref(), &dom)
+        html_guard::external_metadata_sidebars(body_node, &art_node, leading.as_ref(), &dom)
       } else {
         Vec::new()
       };
@@ -2322,6 +2325,18 @@ fn transform_document_with(
   let viewer_pres = normalize_code_blocks(&document, &url);
 
   if opts.only_main_content {
+    for x in EMPTY_NON_MAIN_FRAMES.iter() {
+      let frames: Vec<_> = document
+        .select(x)
+        .map_err(|_| "Failed to select frames")?
+        .collect();
+      for frame in frames {
+        while let Some(child) = frame.as_node().first_child() {
+          child.detach();
+        }
+      }
+    }
+
     let summary = html_guard::DomSummary::analyze(&document);
     strip_chrome_and_hidden_dom(&document, class_rules, &summary);
 
@@ -2391,18 +2406,6 @@ fn transform_document_with(
             .is_ok_and(|mut x| x.next().is_some())
         }) {
           tag.as_node().detach();
-        }
-      }
-    }
-
-    for x in EMPTY_NON_MAIN_FRAMES.iter() {
-      let frames: Vec<_> = document
-        .select(x)
-        .map_err(|_| "Failed to select frames")?
-        .collect();
-      for frame in frames {
-        while let Some(child) = frame.as_node().first_child() {
-          child.detach();
         }
       }
     }
@@ -4389,5 +4392,61 @@ mod tests {
     let out_link_heavy = transform(&link_heavy_time_aside, true);
     assert!(out_link_heavy.contains("Engineering Report"));
     assert!(!out_link_heavy.contains("First linked story headline"));
+
+    let external_div_sidebar = format!(
+      r#"<html><body>
+        <main><h1>Widget Crate</h1><p>{prose}</p></main>
+        <div class="pkg-sidebar">
+          <dl><dt>License</dt><dd>Apache-2.0</dd></dl>
+        </div>
+      </body></html>"#
+    );
+    let out_ext_sidebar = transform(&external_div_sidebar, true);
+    assert!(out_ext_sidebar.contains("Widget Crate"));
+    assert!(out_ext_sidebar.contains("Apache-2.0"));
+
+    let code_lines = "pub fn execute() -> usize { 42 }
+"
+    .repeat(16);
+    let code_viewer_with_meta = format!(
+      r#"<html><body>
+        <header class="entity-header">
+          <h1>lib.rs</h1>
+          <button><span>License:</span><span>MIT</span></button>
+        </header>
+        <main>
+          <textarea id="read-only-cursor-text-area">{code_lines}</textarea>
+        </main>
+        <div class="pkg-sidebar">
+          <dl><dt>Version</dt><dd>2.3.4</dd></dl>
+        </div>
+      </body></html>"#
+    );
+    let out_viewer_meta = transform_with_url(
+      &code_viewer_with_meta,
+      "https://example.com/repo/blob/main/src/lib.rs",
+      true,
+      false,
+      false,
+    );
+    for expected in ["lib.rs", "License:", "MIT", "2.3.4", "language-rust"] {
+      assert!(
+        out_viewer_meta.contains(expected),
+        "expected {expected:?} in {out_viewer_meta:?}"
+      );
+    }
+
+    let overridden_style = r#"<html><body>
+      <main>
+        <h1>Visible Override</h1>
+        <div style="display: none; display: block"><p>Restored block text</p></div>
+        <div style="visibility: hidden; visibility: visible"><p>Restored visibility text</p></div>
+        <div style="display: none !important; display: block"><p>Still important hidden</p></div>
+      </main>
+    </body></html>"#;
+    let out_override = transform(overridden_style, true);
+    assert!(out_override.contains("Restored block text"));
+    assert!(out_override.contains("Restored visibility text"));
+    assert!(!out_override.contains("Still important hidden"));
   }
 }

@@ -1191,5 +1191,46 @@ describe("htmlTransform cheerio fallback", () => {
       expect(out).not.toContain("Recommended sidebar copy");
       expect(out).not.toContain("Share on social channels");
     });
+
+    it("handles overridden inline styles, empties player frames before share caps, and strips action buttons inside retained headers", async () => {
+      const playerNoise = "Player control chrome ".repeat(80);
+      const sidebarContent = "Primary documentation sidebar text. ".repeat(10);
+      const html = `
+        <html>
+          <body>
+            <div data-original-tag="iframe" src="https://www.youtube.com/embed/abc123">
+              <p>${playerNoise}</p>
+            </div>
+            <main>
+              <header class="entity-header">
+                <h1>crate-name <small><button type="button">v1.4.2</button></small></h1>
+                <button type="button"><span>License:</span><span>MIT</span></button>
+                <button type="button">Copy</button>
+                <button type="button">Share</button>
+              </header>
+              <div style="display: none; display: block">
+                <p>Visible after display override.</p>
+              </div>
+              <div class="sidebar">
+                <p>${sidebarContent}</p>
+                <button type="button">Menu</button>
+              </div>
+            </main>
+          </body>
+        </html>
+      `;
+
+      const out = await htmlTransform(html, "https://example.com", baseOptions);
+      expect(out).toContain("crate-name");
+      expect(out).toContain("v1.4.2");
+      expect(out).toContain("License:");
+      expect(out).toContain("MIT");
+      expect(out).toContain("Visible after display override.");
+      expect(out).toContain("Primary documentation sidebar text.");
+      expect(out).not.toContain("Player control chrome");
+      expect(out).not.toContain(">Copy<");
+      expect(out).not.toContain(">Share<");
+      expect(out).not.toContain(">Menu<");
+    });
   });
 });
