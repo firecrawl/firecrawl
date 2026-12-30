@@ -228,6 +228,31 @@ mod tests {
     );
   }
 
+  #[test]
+  fn pdf_table_repair_preserves_list_indentation_and_alignment() {
+    let pdf = include_bytes!("fixtures/empty-cells-statement.pdf");
+    let prefix = "- Activity\n\n";
+    let heading = concat!(
+      "  |Date|Description|Withdrawals|Deposits|Balance|\n",
+      "  | :--- | :---: | ---: | ---: | ---: |\n",
+    );
+    let shifted = concat!(
+      "  |10/01|LOAN PMT|2,675.12|15,777.25||\n",
+      "  |10/06|MOBILE DEPOSIT|6,146.48|17,352.24|| \t\n",
+    );
+    let repaired = concat!(
+      "  |10/01|LOAN PMT|2,675.12||15,777.25|\n",
+      "  |10/06|MOBILE DEPOSIT||6,146.48|17,352.24| \t\n",
+    );
+    let suffix = "\n  End of activity.\n";
+    let rendered = crate::pdf_table_align::realign_tagged_tables(
+      pdf,
+      format!("{prefix}{heading}{shifted}{suffix}"),
+      None,
+    );
+    assert_eq!(rendered, format!("{prefix}{heading}{repaired}{suffix}"));
+  }
+
   const SHIFTED_STATEMENT: &str = concat!(
     "|Date|Description|Withdrawals|Deposits|Balance|\n",
     "|---|---|---|---|---|\n",

@@ -39,11 +39,7 @@ pub(super) fn realign_tagged_tables_with_pdf<P: AsRef<[u8]>>(
     Ok(items) => items,
     Err(_) => return markdown,
   };
-  let grids = grids_for_markdown(&markdown, &items);
-  if grids.is_empty() {
-    return markdown;
-  }
-  replace_matching_tables(&markdown, &grids)
+  replace_matching_tables(markdown, &pdf_rows(&items))
 }
 
 pub(super) fn selected_pages(max_pages: Option<u32>) -> Option<RangeInclusive<u32>> {
@@ -73,20 +69,6 @@ fn may_need_table_alignment(markdown: &str) -> bool {
     let first_empty = cells.next().is_some_and(str::is_empty);
     cells.any(|cell| cell.is_empty() != first_empty)
   })
-}
-
-fn grids_for_markdown(markdown: &str, items: &[TextItem]) -> Vec<Vec<Vec<String>>> {
-  let pdf_rows = pdf_rows(items);
-  let mut cursor = 0;
-  let mut grids = Vec::new();
-  for table in markdown_tables(markdown) {
-    let Some((grid, next)) = align_table(&table, &pdf_rows, cursor) else {
-      continue;
-    };
-    cursor = next;
-    grids.push(grid);
-  }
-  grids
 }
 
 fn pdf_rows(items: &[TextItem]) -> Vec<PdfRow> {
@@ -188,38 +170,32 @@ fn align_table(
     return None;
   }
   let header = parsed.first()?;
-  let start = pdf_rows
-    .iter()
+  pdf_rows
+    .windows(parsed.len())
     .enumerate()
     .skip(cursor)
-    .find_map(|(index, row)| {
-      (row.cells.len() == header.len() && row_text(&row.cells) == row_text_owned(header))
-        .then_some(index)
-    })?;
-  let next = start.checked_add(parsed.len())?;
-  let (header_row, body_rows) = pdf_rows.get(start..next)?.split_first()?;
-  let mut body = Vec::with_capacity(body_rows.len());
-  let mut previous_y = header_row.y;
-  for row in body_rows {
-    if row.page != header_row.page || (previous_y - row.y).abs() > NEXT_ROW_LIMIT {
-      return None;
-    }
-    previous_y = row.y;
-    body.push(row.cells.clone());
-  }
-  let grid = place_on_columns(&header_row.cells, &body)?;
-  if !same_values(parsed, &grid) {
-    return None;
-  }
-  Some((grid, next))
-}
-
-fn row_text(cells: &[(f32, String)]) -> Vec<&str> {
-  cells.iter().map(|(_, text)| text.trim()).collect()
-}
-
-fn row_text_owned(cells: &[String]) -> Vec<&str> {
-  cells.iter().map(|text| text.trim()).collect()
+    .find_map(|(start, rows)| {
+      let (header_row, body_rows) = rows.split_first()?;
+      if header_row
+        .cells
+        .iter()
+        .map(|(_, text)| text.trim())
+        .ne(header.iter().map(|text| text.trim()))
+      {
+        return None;
+      }
+      let mut previous_y = header_row.y;
+      let mut body = Vec::with_capacity(body_rows.len());
+      for row in body_rows {
+        if row.page != header_row.page || (previous_y - row.y).abs() > NEXT_ROW_LIMIT {
+          return None;
+        }
+        previous_y = row.y;
+        body.push(row.cells.clone());
+      }
+      let grid = place_on_columns(&header_row.cells, &body)?;
+      same_values(parsed, &grid).then_some((grid, start.saturating_add(rows.len())))
+    })
 }
 
 fn place_on_columns(
@@ -314,66 +290,45 @@ fn table_runs(lines: &[&str]) -> Vec<Range<usize>> {
   runs
 }
 
-fn parse_table(lines: &[&str]) -> Vec<Vec<String>> {
-  lines
-    .iter()
-    .filter_map(|line| split_row(line))
-    .filter(|row| !is_separator(row))
-    .collect()
-}
-
-fn markdown_tables(markdown: &str) -> Vec<Vec<Vec<String>>> {
+fn replace_matching_tables(markdown: String, pdf_rows: &[PdfRow]) -> String {
   let lines: Vec<&str> = markdown.lines().collect();
-  table_runs(&lines)
-    .into_iter()
-    .map(|run| parse_table(lines.get(run).unwrap_or_default()))
-    .filter(|table| table.len() >= 2)
-    .collect()
-}
-
-fn replace_matching_tables(markdown: &str, grids: &[Vec<Vec<String>>]) -> String {
-  let ends_with_newline = markdown.ends_with('\n');
-  let lines: Vec<&str> = markdown.lines().collect();
-  let mut used = vec![false; grids.len()];
   let mut out: Vec<String> = Vec::new();
-  let mut index = 0;
+  let mut emitted = 0;
+  let mut cursor = 0;
   for run in table_runs(&lines) {
-    let start = run.start;
+    let table = lines.get(run.clone()).unwrap_or_default();
+    let (parsed, source_rows): (Vec<_>, Vec<_>) = table
+      .iter()
+      .filter_map(|&line| split_row(line).map(|row| (row, line)))
+      .filter(|(row, _)| !is_separator(row))
+      .unzip();
+    let Some((grid, next)) = align_table(&parsed, pdf_rows, cursor) else {
+      continue;
+    };
+    cursor = next;
+    if !placement_differs(&parsed, &grid) {
+      continue;
+    }
     out.extend(
       lines
-        .get(index..start)
+        .get(emitted..run.start)
         .unwrap_or_default()
         .iter()
         .map(|line| line.to_string()),
     );
-    index = run.end;
-    let table_lines = lines.get(start..index).unwrap_or_default();
-    let parsed = parse_table(table_lines);
-    let replacement = grids
-      .iter()
-      .zip(&mut used)
-      .find_map(|(grid, used)| {
-        if *used || !same_values(&parsed, grid) {
-          None
-        } else {
-          *used = true;
-          Some(grid)
-        }
-      })
-      .filter(|grid| placement_differs(&parsed, grid))
-      .map(|grid| render_table(grid, table_lines.get(1).copied()));
-    match replacement {
-      Some(table) => out.push(table),
-      None => {
-        for line in table_lines {
-          out.push((*line).to_string());
-        }
-      }
-    }
+    let divider = table
+      .get(1)
+      .copied()
+      .filter(|line| split_row(line).is_some_and(|row| is_separator(&row)));
+    out.push(render_table(&grid, &source_rows, divider));
+    emitted = run.end;
   }
-  out.extend(lines.iter().skip(index).map(|line| line.to_string()));
+  if emitted == 0 {
+    return markdown;
+  }
+  out.extend(lines.iter().skip(emitted).map(|line| line.to_string()));
   let mut rendered = out.join("\n");
-  if ends_with_newline {
+  if markdown.ends_with('\n') {
     rendered.push('\n');
   }
   rendered
@@ -425,21 +380,30 @@ fn placement_differs(parsed: &[Vec<String>], placed: &[Vec<String>]) -> bool {
   })
 }
 
-fn render_table(grid: &[Vec<String>], original_separator: Option<&str>) -> String {
-  let Some((header, body)) = grid.split_first() else {
+fn render_table(grid: &[Vec<String>], source_rows: &[&str], divider: Option<&str>) -> String {
+  let (Some(header), Some(&source_header)) = (grid.first(), source_rows.first()) else {
     return String::new();
   };
-  let mut lines = Vec::with_capacity(grid.len().saturating_add(1));
-  lines.push(pipe_row(header));
-  lines.push(
-    original_separator
-      .filter(|line| compatible_separator(line, header.len()))
-      .map_or_else(|| separator(header.len()), str::to_owned),
-  );
-  for row in body {
-    lines.push(pipe_row(row));
-  }
+  let mut lines: Vec<_> = grid
+    .iter()
+    .zip(source_rows)
+    .map(|(row, source)| with_margins(source, &pipe_row(row)))
+    .collect();
+  let divider_line = divider
+    .filter(|line| compatible_separator(line, header.len()))
+    .map_or_else(
+      || with_margins(divider.unwrap_or(source_header), &separator(header.len())),
+      str::to_owned,
+    );
+  lines.insert(1, divider_line);
   lines.join("\n")
+}
+
+fn with_margins(source: &str, content: &str) -> String {
+  let leading = source.len().saturating_sub(source.trim_start().len());
+  let prefix = source.get(..leading).unwrap_or_default();
+  let suffix = source.get(source.trim_end().len()..).unwrap_or_default();
+  format!("{prefix}{content}{suffix}")
 }
 
 fn compatible_separator(line: &str, columns: usize) -> bool {
@@ -523,66 +487,38 @@ mod tests {
 
   #[test]
   fn a_shifted_markdown_table_is_rewritten_and_other_text_stays() {
-    let markdown = "\
-Intro\n\
-|Date|Description|Withdrawals|Deposits|Balance|\n\
-| :--- | :---: | ---: | ---: | ---: |\n\
-|10/01|LOAN PMT|2,675.12|15,777.25||\n\
-|10/06|MOBILE DEPOSIT|6,146.48|17,352.24||\n\
-After\n";
-    let grid = place_on_columns(
-      &header(),
-      &[
-        vec![
-          (100.0, "10/01".to_string()),
-          (180.0, "LOAN PMT".to_string()),
-          (260.0, "2,675.12".to_string()),
-          (420.0, "15,777.25".to_string()),
-        ],
-        vec![
-          (100.0, "10/06".to_string()),
-          (180.0, "MOBILE DEPOSIT".to_string()),
-          (340.0, "6,146.48".to_string()),
-          (420.0, "17,352.24".to_string()),
-        ],
-      ],
-    )
-    .expect("columns are distinct");
-    let rendered = replace_matching_tables(markdown, &[grid]);
-    assert!(
-      rendered.contains("| :--- | :---: | ---: | ---: | ---: |\n"),
-      "{rendered}"
-    );
-    assert!(
-      rendered.contains("|10/01|LOAN PMT|2,675.12||15,777.25|"),
-      "{rendered}"
-    );
-    assert!(
-      rendered.contains("|10/06|MOBILE DEPOSIT||6,146.48|17,352.24|"),
-      "{rendered}"
-    );
-    assert!(rendered.starts_with("Intro\n"), "{rendered}");
-    assert!(rendered.trim_end().ends_with("After"), "{rendered}");
-    assert!(
-      !rendered.contains("|10/01|LOAN PMT|2,675.12|15,777.25||"),
-      "{rendered}"
+    let intro = "Intro\n|A|B|C|\n| :--- | :---: | ---: |\n";
+    let rows = three_column_rows(&[["A", "B", "C"], ["1", "", "2"]]);
+    assert_eq!(
+      replace_matching_tables(format!("{intro}|1|2||\nAfter\n"), &rows),
+      format!("{intro}|1||2|\nAfter\n")
     );
   }
 
   #[test]
   fn an_already_aligned_table_is_left_unchanged() {
-    let markdown = "|A|B|\n|---|---|\n|1|2|\n";
-    let grid = vec![
-      vec!["A".to_string(), "B".to_string()],
-      vec!["1".to_string(), "2".to_string()],
-    ];
-    assert_eq!(replace_matching_tables(markdown, &[grid]), markdown);
+    let markdown = "| A | B | C |\n|---|---|---|\n| 1 | 2 | 3 |\n";
+    let rows = three_column_rows(&[["A", "B", "C"], ["1", "2", "3"]]);
+    assert_eq!(
+      replace_matching_tables(markdown.to_owned(), &rows),
+      markdown
+    );
   }
 
-  fn three_column_grid(row: [&str; 3]) -> Vec<Vec<String>> {
-    [["A", "B", "C"], row]
-      .into_iter()
-      .map(|row| row.into_iter().map(str::to_owned).collect())
+  fn three_column_rows(rows: &[[&str; 3]]) -> Vec<PdfRow> {
+    rows
+      .iter()
+      .enumerate()
+      .map(|(index, row)| PdfRow {
+        page: 1,
+        y: 720.0 - index as f32 * 20.0,
+        cells: row
+          .iter()
+          .zip([72.0, 144.0, 216.0])
+          .filter(|(text, _)| !text.is_empty())
+          .map(|(&text, x)| (x, text.to_owned()))
+          .collect(),
+      })
       .collect()
   }
 
@@ -593,20 +529,22 @@ After\n";
     let markdown = format!("{first}\n{unmatched}\nBetween tables.\n\n{first}");
     let expected =
       format!("{first}\n{unmatched}\nBetween tables.\n\n|A|B|C|\n|:---|:---:|---:|\n|1||2|\n");
-    let grids = [
-      three_column_grid(["1", "2", ""]),
-      three_column_grid(["1", "", "2"]),
-    ];
-    assert_eq!(replace_matching_tables(&markdown, &grids), expected);
+    let rows = three_column_rows(&[
+      ["A", "B", "C"],
+      ["1", "2", ""],
+      ["A", "B", "C"],
+      ["1", "", "2"],
+    ]);
+    assert_eq!(replace_matching_tables(markdown, &rows), expected);
   }
 
   #[test]
   fn a_missing_or_incompatible_separator_uses_the_default() {
-    let grid = three_column_grid(["1", "", "2"]);
+    let rows = three_column_rows(&[["A", "B", "C"], ["1", "", "2"]]);
     for separator in ["", "|:---|---:|\n", "|::---|---|---:|\n"] {
       let markdown = format!("|A|B|C|\n{separator}|1|2||\n");
       assert_eq!(
-        replace_matching_tables(&markdown, std::slice::from_ref(&grid)),
+        replace_matching_tables(markdown, &rows),
         "|A|B|C|\n|---|---|---|\n|1||2|\n"
       );
     }
@@ -653,6 +591,41 @@ After\n";
       mcid: None,
       baseline_shift: 0.0,
     }
+  }
+
+  #[test]
+  fn repeated_headers_reserve_only_accepted_pdf_rows() {
+    let rows = [
+      (["A", "B", "C"], 720.0, 1),
+      (["1", "", "9"], 700.0, 1),
+      (["A", "B", "C"], 680.0, 1),
+      (["1", "", "2"], 620.0, 1),
+      (["A", "B", "C"], 570.0, 1),
+      (["1", "", "2"], 550.0, 1),
+      (["A", "B", "C"], 520.0, 1),
+      (["1", "2", ""], 500.0, 1),
+      (["A", "B", "C"], 440.0, 1),
+      (["1", "", "2"], 700.0, 2),
+      (["A", "B", "C"], 660.0, 2),
+    ];
+    let items: Vec<_> = rows
+      .into_iter()
+      .flat_map(|(cells, y, page)| {
+        cells
+          .into_iter()
+          .zip([72.0, 144.0, 216.0])
+          .filter(|(text, _)| !text.is_empty())
+          .map(move |(text, x)| text_item(text, x, 8.0, y, page))
+      })
+      .collect();
+    let heading = "|A|B|C|\n|:---|---:|:---:|\n";
+    let shifted = format!("{heading}|1|2||\n");
+    let repaired = format!("{heading}|1||2|\n");
+    let markdown = format!("{shifted}\n{shifted}\n{shifted}");
+    assert_eq!(
+      replace_matching_tables(markdown, &pdf_rows(&items)),
+      format!("{repaired}\n{shifted}\n{shifted}")
+    );
   }
 
   #[test]
