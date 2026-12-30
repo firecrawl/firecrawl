@@ -1,6 +1,11 @@
 import { fetch as undiciFetch } from "undici";
-import { getSecureDispatcher } from "../scraper/scrapeURL/engines/utils/safeFetch";
+import { config } from "../config";
+import {
+  getSecureDispatcher,
+  InsecureConnectionError,
+} from "../scraper/scrapeURL/engines/utils/safeFetch";
 import { loadMock } from "../scraper/scrapeURL/lib/mock";
+import { isPrivateTargetUrl } from "./privateTarget";
 
 export const protocolIncluded = (url: string) => {
   // if :// not in the start of the url assume http (maybe https?)
@@ -9,7 +14,8 @@ export const protocolIncluded = (url: string) => {
 };
 
 const cleanHostname = (hostname: string) => {
-  return hostname.startsWith("www.") ? hostname.slice(4) : hostname;
+  const lower = hostname.toLowerCase();
+  return lower.startsWith("www.") ? lower.slice(4) : lower;
 };
 
 const getURLobj = (
@@ -202,6 +208,149 @@ export function removeDuplicateUrls(urls: Array<string>): Array<string> {
   return [...new Set(Array.from(urlMap.values()))];
 }
 
+const REDIRECT_STATUS_CODES = new Set([301, 302, 307, 308]);
+const PERMANENT_REDIRECT_STATUS_CODES = new Set([301, 308]);
+const HEAD_FALLBACK_STATUS_CODES = new Set([400, 403, 405, 501]);
+const MAX_REDIRECT_HOPS = 10;
+
+const NON_CANONICAL_HOST_LABELS = new Set([
+  "login",
+  "signin",
+  "sso",
+  "auth",
+  "oauth",
+  "accounts",
+  "idp",
+  "error",
+  "errors",
+  "parked",
+  "parking",
+]);
+
+const NON_CANONICAL_PATH_SEGMENTS = new Set([
+  "login",
+  "signin",
+  "sign-in",
+  "log-in",
+  "sso",
+  "oauth",
+  "oauth2",
+  "authorize",
+  "authenticate",
+  "auth",
+  "saml",
+  "error",
+  "errors",
+  "404",
+  "500",
+  "503",
+  "maintenance",
+  "suspended",
+  "parked",
+  "cgi-sys",
+]);
+
+export interface HostRedirectAlias {
+  readonly fromHostname: string;
+  readonly toOrigin: string;
+}
+
+export function isSafePublicHttpUrl(url: URL): boolean {
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return false;
+  }
+  return config.ALLOW_LOCAL_WEBHOOKS === true || !isPrivateTargetUrl(url);
+}
+
+function normalizeRedirectPath(pathname: string): string {
+  return pathname.replace(/\/+$/, "");
+}
+
+function isNonCanonicalRedirectTarget(original: URL, target: URL): boolean {
+  const originalFirstLabel =
+    cleanHostname(original.hostname).split(".")[0] ?? "";
+  const targetFirstLabel = cleanHostname(target.hostname).split(".")[0] ?? "";
+  if (
+    NON_CANONICAL_HOST_LABELS.has(targetFirstLabel) &&
+    !NON_CANONICAL_HOST_LABELS.has(originalFirstLabel)
+  ) {
+    return true;
+  }
+
+  const originalSegments = new Set(
+    original.pathname.toLowerCase().split("/").filter(Boolean),
+  );
+  const targetSegments = target.pathname
+    .toLowerCase()
+    .split("/")
+    .filter(Boolean);
+  return targetSegments.some(
+    segment =>
+      NON_CANONICAL_PATH_SEGMENTS.has(segment) &&
+      !originalSegments.has(segment),
+  );
+}
+
+function shouldAdoptRedirectTarget(
+  originalUrl: string,
+  targetUrl: string,
+  { isPermanentCrossDomain }: { isPermanentCrossDomain: boolean },
+): boolean {
+  const parsedOriginal = getURLobj(originalUrl);
+  const parsedTarget = getURLobj(targetUrl);
+  if (parsedOriginal.error || parsedTarget.error) {
+    return false;
+  }
+
+  if (!isSafePublicHttpUrl(parsedTarget.urlObj)) {
+    return false;
+  }
+
+  if (isSameDomain(parsedOriginal.urlObj.href, parsedTarget.urlObj.href)) {
+    return true;
+  }
+
+  if (
+    isNonCanonicalRedirectTarget(parsedOriginal.urlObj, parsedTarget.urlObj)
+  ) {
+    return false;
+  }
+
+  if (isPermanentCrossDomain) {
+    return true;
+  }
+
+  return (
+    normalizeRedirectPath(parsedOriginal.urlObj.pathname) ===
+    normalizeRedirectPath(parsedTarget.urlObj.pathname)
+  );
+}
+
+export function rewriteRedirectedHostUrl(
+  candidateUrl: string,
+  alias: HostRedirectAlias,
+): string {
+  const parsed = getURLobj(candidateUrl);
+  if (parsed.error) {
+    return candidateUrl;
+  }
+  const urlObj = parsed.urlObj;
+  if (urlObj.protocol !== "http:" && urlObj.protocol !== "https:") {
+    return candidateUrl;
+  }
+  if (cleanHostname(urlObj.hostname) !== alias.fromHostname) {
+    return candidateUrl;
+  }
+  const parsedTarget = getURLobj(alias.toOrigin);
+  if (parsedTarget.error) {
+    return candidateUrl;
+  }
+  urlObj.protocol = parsedTarget.urlObj.protocol;
+  urlObj.hostname = parsedTarget.urlObj.hostname;
+  urlObj.port = parsedTarget.urlObj.port;
+  return urlObj.toString();
+}
+
 export async function resolveRedirects(
   url: string,
   abort?: AbortSignal,
@@ -214,8 +363,17 @@ export async function resolveRedirects(
       x => x.options.url === targetUrl && x.options.method === "HEAD",
     );
     if (mocked) {
-      return mocked.result.url ?? targetUrl;
+      const mockedUrl = mocked.result.url ?? targetUrl;
+      const parsedMock = getURLobj(mockedUrl);
+      return !parsedMock.error && isSafePublicHttpUrl(parsedMock.urlObj)
+        ? mockedUrl
+        : targetUrl;
     }
+  }
+
+  const parsedInitial = getURLobj(targetUrl);
+  if (parsedInitial.error || !isSafePublicHttpUrl(parsedInitial.urlObj)) {
+    return targetUrl;
   }
 
   const methods = ["HEAD", "GET"] as const;
@@ -227,17 +385,91 @@ export async function resolveRedirects(
       : AbortSignal.timeout(2000);
 
     try {
-      const response = await undiciFetch(targetUrl, {
-        method,
-        redirect: "follow",
-        dispatcher,
-        signal,
-      });
+      let currentUrl = targetUrl;
+      const visited = new Set<string>([parsedInitial.urlObj.href]);
+      let sawCrossDomainPermanent = false;
+      let sawCrossDomainTemporary = false;
+      let fallbackToGet = false;
 
-      return response.url;
+      for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+        const response = await undiciFetch(currentUrl, {
+          method,
+          redirect: "manual",
+          dispatcher,
+          signal,
+        });
+        void response.body?.cancel().catch(() => {});
+
+        if (REDIRECT_STATUS_CODES.has(response.status)) {
+          if (hop === MAX_REDIRECT_HOPS) {
+            return targetUrl;
+          }
+          const location = response.headers.get("location");
+          if (!location) {
+            return targetUrl;
+          }
+          let nextUrl: URL;
+          try {
+            nextUrl = new URL(location, currentUrl);
+          } catch {
+            return targetUrl;
+          }
+          if (
+            nextUrl.username ||
+            nextUrl.password ||
+            !isSafePublicHttpUrl(nextUrl) ||
+            visited.has(nextUrl.href)
+          ) {
+            return targetUrl;
+          }
+          if (!isSameDomain(currentUrl, nextUrl.href)) {
+            if (PERMANENT_REDIRECT_STATUS_CODES.has(response.status)) {
+              sawCrossDomainPermanent = true;
+            } else {
+              sawCrossDomainTemporary = true;
+            }
+          }
+          visited.add(nextUrl.href);
+          currentUrl = nextUrl.href;
+          continue;
+        }
+
+        if (response.status >= 200 && response.status < 300) {
+          const finalUrl =
+            response.url && response.url.length > 0 ? response.url : currentUrl;
+          const isPermanentCrossDomain =
+            sawCrossDomainPermanent && !sawCrossDomainTemporary;
+          return shouldAdoptRedirectTarget(targetUrl, finalUrl, {
+            isPermanentCrossDomain,
+          })
+            ? finalUrl
+            : targetUrl;
+        }
+
+        if (
+          method === "HEAD" &&
+          HEAD_FALLBACK_STATUS_CODES.has(response.status)
+        ) {
+          fallbackToGet = true;
+          break;
+        }
+
+        return targetUrl;
+      }
+
+      if (!fallbackToGet) {
+        return targetUrl;
+      }
     } catch (error) {
       if (abort?.aborted) {
         throw error;
+      }
+      if (
+        error instanceof InsecureConnectionError ||
+        (error instanceof Error &&
+          error.cause instanceof InsecureConnectionError)
+      ) {
+        return targetUrl;
       }
     }
   }

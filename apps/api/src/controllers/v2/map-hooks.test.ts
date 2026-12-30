@@ -14,7 +14,16 @@ const mocks = vi.hoisted(() => {
     getRobotsTxt: vi.fn(async () => ""),
     importRobotsTxt: vi.fn(),
     tryGetSitemap: vi.fn<
-      (cb: (urls: Array<string>) => void) => Promise<number>
+      (
+        cb: (urls: Array<string>) => void,
+        fromMap?: boolean,
+        onlySitemap?: boolean,
+        timeout?: number,
+        abort?: AbortSignal,
+        mock?: string,
+        maxAge?: number,
+        urlTransform?: (url: string) => string,
+      ) => Promise<number>
     >(async () => 0),
   };
 
@@ -595,7 +604,7 @@ describe("map lifecycle hooks", () => {
         );
         return [
           "https://docs.polars.io/user-guide/transformations",
-          "https://docs.polars.io/user-guide/transformations/pivot",
+          "https://docs.pola.rs/user-guide/transformations/pivot/",
           ...urls,
         ];
       },
@@ -608,6 +617,18 @@ describe("map lifecycle hooks", () => {
 
     expect(status).toBe(200);
     expect(body.success).toBe(true);
+    const sitemapUrlTransform = mocks.crawler.tryGetSitemap.mock.calls[0]?.[7];
+    expect(sitemapUrlTransform).toBeTypeOf("function");
+    expect(
+      sitemapUrlTransform?.(
+        "https://docs.pola.rs/user-guide/transformations/joins/",
+      ),
+    ).toBe("https://docs.polars.io/user-guide/transformations/joins/");
+    expect(
+      sitemapUrlTransform?.(
+        "https://docs.nanook.pola.rs/user-guide/transformations/sibling/",
+      ),
+    ).toBe("https://docs.nanook.pola.rs/user-guide/transformations/sibling/");
     expect(body.links).toEqual([
       {
         url: "https://docs.polars.io/user-guide/transformations",
@@ -687,6 +708,37 @@ describe("map lifecycle hooks", () => {
     ]);
     const storedCrawl = vi.mocked(crawlToCrawler).mock.calls[0]?.[1];
     expect(storedCrawl?.originUrl).toBe("https://public.example/user-guide/");
+  });
+
+  it("does not alias same-domain subdomain redirects or rewrite apex URLs", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://en.example.com/",
+    );
+    mocks.crawler.tryGetSitemap.mockImplementation(
+      async (cb: (urls: Array<string>) => void) => {
+        cb([
+          "https://example.com/pricing",
+          "https://docs.example.com/guide",
+          "https://en.example.com/home",
+        ]);
+        return 3;
+      },
+    );
+
+    installHooks();
+
+    const { status, body } = await postMap({
+      url: "https://example.com/",
+      sitemap: "include",
+    });
+
+    expect(status).toBe(200);
+    expect(body.links).toEqual([
+      { url: "https://example.com/pricing" },
+      { url: "https://docs.example.com/guide" },
+      { url: "https://en.example.com/home" },
+    ]);
+    expect(mocks.crawler.tryGetSitemap.mock.calls[0]?.[7]).toBeUndefined();
   });
 
   it("reports sitemapFound per sitemap mode and never applies maxDiscoveryDepth", async () => {
