@@ -66,9 +66,47 @@ function send(ws: CrawlStatusSocket, msg: Message): Promise<void> | undefined {
   }
 }
 
+const MAX_WS_CLOSE_REASON_BYTES = 123;
+
+function formatCloseReason(msg: Message): string {
+  const serialized = JSON.stringify(msg);
+  if (Buffer.byteLength(serialized, "utf8") <= MAX_WS_CLOSE_REASON_BYTES) {
+    return serialized;
+  }
+
+  if (msg.type === "error") {
+    const chars = Array.from(msg.error);
+    let low = 0;
+    let high = chars.length;
+    let best = JSON.stringify({ type: "error", error: "" });
+
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const suffix = mid < chars.length ? "..." : "";
+      const candidate = JSON.stringify({
+        type: "error",
+        error: chars.slice(0, mid).join("") + suffix,
+      });
+      if (Buffer.byteLength(candidate, "utf8") <= MAX_WS_CLOSE_REASON_BYTES) {
+        best = candidate;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+
+    return best;
+  }
+
+  const fallback = JSON.stringify({ type: msg.type });
+  return Buffer.byteLength(fallback, "utf8") <= MAX_WS_CLOSE_REASON_BYTES
+    ? fallback
+    : "";
+}
+
 function close(ws: CrawlStatusSocket, code: number, msg: Message) {
   if (ws.readyState <= 1) {
-    ws.close(code, JSON.stringify(msg));
+    ws.close(code, formatCloseReason(msg));
   }
 }
 
