@@ -352,6 +352,27 @@ describe("crawlStatusWSController", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("keeps the close reason within the 123-byte WebSocket limit", async () => {
+    mocks.getCrawl.mockRejectedValueOnce(new Error("redis unavailable"));
+    const ws = new MockWebSocket();
+
+    await expect(crawlStatusWSController(ws, baseReq)).resolves.toBeUndefined();
+
+    expect(ws.closedWith).toHaveLength(1);
+    expect(ws.closedWith[0].code).toBe(1011);
+    const reason = ws.closedWith[0].reason as {
+      type: string;
+      error: string;
+    };
+    expect(Buffer.byteLength(JSON.stringify(reason), "utf8"))
+      .toBeLessThanOrEqual(123);
+    expect(reason).toMatchObject({
+      type: "error",
+      error: expect.stringContaining("Error ID:"),
+    });
+    expect(reason.error).toMatch(/\.\.\.$/);
+  });
+
   it("logs document send failures with logger.warn", async () => {
     const ws = new MockWebSocket();
 
