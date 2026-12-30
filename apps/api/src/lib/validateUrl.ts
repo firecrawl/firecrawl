@@ -1,11 +1,12 @@
 import { fetch as undiciFetch } from "undici";
 import { config } from "../config";
 import {
-  getSecureDispatcher,
+  getSecureDispatcherNoRedirects,
   InsecureConnectionError,
 } from "../scraper/scrapeURL/engines/utils/safeFetch";
 import { loadMock } from "../scraper/scrapeURL/lib/mock";
 import { isPrivateTargetUrl } from "./privateTarget";
+import { parseHostname } from "./url-utils";
 
 export const protocolIncluded = (url: string) => {
   // if :// not in the start of the url assume http (maybe https?)
@@ -255,6 +256,19 @@ export interface HostRedirectAlias {
   readonly toOrigin: string;
 }
 
+export function isSameRegistrableDomain(url: string, baseUrl: string): boolean {
+  const parsed1 = getURLobj(url);
+  const parsed2 = getURLobj(baseUrl);
+  if (parsed1.error || parsed2.error) {
+    return false;
+  }
+  const host1 = cleanHostname(parsed1.urlObj.hostname);
+  const host2 = cleanHostname(parsed2.urlObj.hostname);
+  const domain1 = parseHostname(host1).domain ?? host1;
+  const domain2 = parseHostname(host2).domain ?? host2;
+  return domain1 === domain2;
+}
+
 export function isSafePublicHttpUrl(url: URL): boolean {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return false;
@@ -306,7 +320,12 @@ function shouldAdoptRedirectTarget(
     return false;
   }
 
-  if (isSameDomain(parsedOriginal.urlObj.href, parsedTarget.urlObj.href)) {
+  if (
+    isSameRegistrableDomain(
+      parsedOriginal.urlObj.href,
+      parsedTarget.urlObj.href,
+    )
+  ) {
     return true;
   }
 
@@ -377,7 +396,7 @@ export async function resolveRedirects(
   }
 
   const methods = ["HEAD", "GET"] as const;
-  const dispatcher = getSecureDispatcher(false);
+  const dispatcher = getSecureDispatcherNoRedirects(false);
 
   for (const method of methods) {
     const signal = abort
@@ -422,7 +441,7 @@ export async function resolveRedirects(
           ) {
             return targetUrl;
           }
-          if (!isSameDomain(currentUrl, nextUrl.href)) {
+          if (!isSameRegistrableDomain(currentUrl, nextUrl.href)) {
             if (PERMANENT_REDIRECT_STATUS_CODES.has(response.status)) {
               sawCrossDomainPermanent = true;
             } else {

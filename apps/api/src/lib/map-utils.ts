@@ -13,6 +13,7 @@ import {
   checkAndUpdateURLForMap,
   isSafePublicHttpUrl,
   isSameDomain,
+  isSameRegistrableDomain,
   isSameSubdomain,
   resolveRedirects,
   rewriteRedirectedHostUrl,
@@ -546,7 +547,7 @@ export async function getMapResults({
   }
 
   let hostRedirectAlias: HostRedirectAlias | undefined;
-  if (!isSameDomain(url, resolvedUrl)) {
+  if (!isSameRegistrableDomain(url, resolvedUrl)) {
     const resolvedObj = new URL(resolvedUrl);
     if (isSafePublicHttpUrl(resolvedObj)) {
       const urlObj = new URL(url);

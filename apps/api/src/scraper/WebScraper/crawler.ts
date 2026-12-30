@@ -1050,22 +1050,21 @@ export class WebCrawler {
           const mainDomainSitemapUrl = `${urlObj.protocol}//${mainDomain}/sitemap.xml`;
           sitemapCount += await fetchSitemap(mainDomainSitemapUrl, urls =>
             urlsHandler(
-              urls
-                .map(link => (urlTransform ? urlTransform(link) : link))
-                .filter(link => {
-                  try {
-                    const linkUrl = new URL(link);
-                    // Match on a DNS-label boundary so sibling hosts that
-                    // share a suffix of the final label are excluded while
-                    // real child subdomains still pass.
-                    return (
-                      linkUrl.hostname === effectiveHostname ||
-                      linkUrl.hostname.endsWith(`.${effectiveHostname}`)
-                    );
-                  } catch {
-                    return false;
-                  }
-                }),
+              urls.filter(link => {
+                try {
+                  const candidate = urlTransform ? urlTransform(link) : link;
+                  const linkUrl = new URL(candidate);
+                  // Match on a DNS-label boundary so sibling hosts that
+                  // share a suffix of the final label are excluded while
+                  // real child subdomains still pass.
+                  return (
+                    linkUrl.hostname === effectiveHostname ||
+                    linkUrl.hostname.endsWith(`.${effectiveHostname}`)
+                  );
+                } catch {
+                  return false;
+                }
+              }),
             ),
           );
         }

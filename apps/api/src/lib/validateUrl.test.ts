@@ -285,6 +285,12 @@ describe("resolveRedirects", () => {
       await expect(
         resolveRedirects("https://docs.old-host.example/guide/"),
       ).resolves.toBe("https://docs.new-host.example/v2/guide/");
+      expect(undiciFetch).toHaveBeenCalledTimes(2);
+      expect(undiciFetch).toHaveBeenNthCalledWith(
+        2,
+        "https://docs.new-host.example/v2/guide/",
+        expect.objectContaining({ method: "HEAD", redirect: "manual" }),
+      );
     }
   });
 
@@ -303,6 +309,12 @@ describe("resolveRedirects", () => {
     await expect(
       resolveRedirects("https://docs.pola.rs/user-guide/transformations/"),
     ).resolves.toBe("https://docs.polars.io/user-guide/transformations/");
+    expect(undiciFetch).toHaveBeenCalledTimes(2);
+    expect(undiciFetch).toHaveBeenNthCalledWith(
+      2,
+      "https://docs.polars.io/user-guide/transformations/",
+      expect.objectContaining({ method: "HEAD", redirect: "manual" }),
+    );
   });
 
   it("falls back from HEAD 405 to GET and follows redirects", async () => {
@@ -319,6 +331,7 @@ describe("resolveRedirects", () => {
     await expect(
       resolveRedirects("https://docs.pola.rs/user-guide/"),
     ).resolves.toBe("https://docs.polars.io/user-guide/");
+    expect(undiciFetch).toHaveBeenCalledTimes(3);
     expect(undiciFetch).toHaveBeenNthCalledWith(
       1,
       "https://docs.pola.rs/user-guide/",
@@ -328,6 +341,11 @@ describe("resolveRedirects", () => {
       2,
       "https://docs.pola.rs/user-guide/",
       expect.objectContaining({ method: "GET" }),
+    );
+    expect(undiciFetch).toHaveBeenNthCalledWith(
+      3,
+      "https://docs.polars.io/user-guide/",
+      expect.objectContaining({ method: "GET", redirect: "manual" }),
     );
   });
 
@@ -404,7 +422,34 @@ describe("resolveRedirects", () => {
       await expect(resolveRedirects("https://old.example/docs/")).resolves.toBe(
         "https://old.example/docs/",
       );
+      expect(undiciFetch).toHaveBeenCalledTimes(2);
+      expect(undiciFetch).toHaveBeenNthCalledWith(
+        2,
+        testCase.location,
+        expect.objectContaining({ method: "HEAD", redirect: "manual" }),
+      );
     }
+  });
+
+  it("treats distinct multi-part public-suffix domains as cross-domain redirects", async () => {
+    vi.mocked(undiciFetch)
+      .mockResolvedValueOnce(
+        new UndiciResponse(null, {
+          status: 302,
+          headers: { location: "https://bar.co.uk/lander" },
+        }),
+      )
+      .mockResolvedValueOnce(new UndiciResponse(null, { status: 200 }));
+
+    await expect(resolveRedirects("https://foo.co.uk/docs/")).resolves.toBe(
+      "https://foo.co.uk/docs/",
+    );
+    expect(undiciFetch).toHaveBeenCalledTimes(2);
+    expect(undiciFetch).toHaveBeenNthCalledWith(
+      2,
+      "https://bar.co.uk/lander",
+      expect.objectContaining({ method: "HEAD", redirect: "manual" }),
+    );
   });
 
   it("keeps non-redirecting URLs to a single HEAD request", async () => {
@@ -445,6 +490,12 @@ describe("resolveRedirects", () => {
     await expect(
       resolveRedirects("http://docs.pola.rs/user-guide/transformations/"),
     ).resolves.toBe("https://docs.polars.io/user-guide/transformations/");
+    expect(undiciFetch).toHaveBeenCalledTimes(3);
+    expect(undiciFetch).toHaveBeenNthCalledWith(
+      3,
+      "https://docs.polars.io/user-guide/transformations/",
+      expect.objectContaining({ method: "HEAD", redirect: "manual" }),
+    );
   });
 
   it("rejects 303 See Other cross-domain redirects, redirect loops, and hop-limit exhaustion", async () => {
@@ -489,6 +540,12 @@ describe("resolveRedirects", () => {
     await expect(resolveRedirects("https://hop-0.example/docs/")).resolves.toBe(
       "https://hop-0.example/docs/",
     );
+    expect(undiciFetch).toHaveBeenCalledTimes(11);
+    expect(undiciFetch).toHaveBeenNthCalledWith(
+      11,
+      "https://hop-10.example/docs/",
+      expect.objectContaining({ method: "HEAD", redirect: "manual" }),
+    );
   });
 
   it("stops without GET fallback on InsecureConnectionError and skips non-http inputs", async () => {
@@ -523,6 +580,12 @@ describe("resolveRedirects", () => {
     await expect(
       resolveRedirects("https://docs.old.example/auth/overview"),
     ).resolves.toBe("https://docs.new.example/auth/overview");
+    expect(undiciFetch).toHaveBeenCalledTimes(2);
+    expect(undiciFetch).toHaveBeenNthCalledWith(
+      2,
+      "https://docs.new.example/auth/overview",
+      expect.objectContaining({ method: "HEAD", redirect: "manual" }),
+    );
   });
 });
 
