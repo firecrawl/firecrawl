@@ -93,9 +93,9 @@ tasks.register<JavaExec>("runExample") {
     mainClass.set("com.firecrawl.examples.$exampleName")
     classpath = examples.runtimeClasspath
     (findProperty("args") as String?)?.let { args = it.split(" ") }
-    // Examples exit non-zero on failure, but that is the program's verdict,
-    // not a broken build - print the reason without a Gradle stack trace.
-    isIgnoreExitValue = true
+    // The documented non-environment setup: ./gradlew runExample -Pfirecrawl.apiKey=fc-...
+    // Gradle's -D does not reach a forked JVM, so forward it explicitly.
+    (findProperty("firecrawl.apiKey") as String?)?.let { systemProperty("firecrawl.apiKey", it) }
 }
 
 tasks.named("check") {
