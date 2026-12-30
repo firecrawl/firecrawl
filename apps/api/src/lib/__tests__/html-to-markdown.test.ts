@@ -48,20 +48,29 @@ describe("parseMarkdown", () => {
     }
   });
 
-  it("keeps legacy converter output by default when layoutSpacing is off", async () => {
+  it("keeps legacy converter output when layoutSpacing is off", async () => {
+    const off = { layoutSpacing: false };
+
     await expect(
       parseMarkdown(
         '<div><span>Version 4.2.3</span> <time datetime="2026-10-24">Oct 24</time></div>',
+        off,
       ),
     ).resolves.toBe("Version 4.2.3Oct 24");
 
     await expect(
-      parseMarkdown("<dl><dt>Seller</dt><dd>Bret Hardman</dd></dl>"),
+      parseMarkdown("<dl><dt>Seller</dt><dd>Bret Hardman</dd></dl>", off),
     ).resolves.toBe("SellerBret Hardman");
 
-    await expect(parseMarkdown("<p>$319<sup>34</sup></p>")).resolves.toBe(
+    await expect(parseMarkdown("<p>$319<sup>34</sup></p>", off)).resolves.toBe(
       "$31934",
     );
+
+    if (!process.env.HTML_TO_MARKDOWN_LAYOUT_SPACING) {
+      await expect(parseMarkdown("<p>$319<sup>34</sup></p>")).resolves.toBe(
+        "$31934",
+      );
+    }
   });
 
   it("preserves HTML whitespace between inline elements and definition lists when layoutSpacing is enabled", async () => {

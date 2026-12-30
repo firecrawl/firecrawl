@@ -37,8 +37,11 @@ func newSpacingConverter() *md.Converter {
 }
 
 func defaultLayoutSpacingEnabled() bool {
-	val := strings.TrimSpace(os.Getenv("HTML_TO_MARKDOWN_LAYOUT_SPACING"))
-	return strings.EqualFold(val, "true") || val == "1"
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("HTML_TO_MARKDOWN_LAYOUT_SPACING"))) {
+	case "true", "1", "yes", "y", "on", "enabled":
+		return true
+	}
+	return false
 }
 
 func convertHTMLToMarkdown(input string, layoutSpacing bool) string {
