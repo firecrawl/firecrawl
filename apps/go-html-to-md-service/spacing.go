@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	currencyPriceRe = regexp.MustCompile(`\p{Sc}\s*[-+\x{2212}]?\d+(?:,\d{3})*$`)
+	currencyPriceRe = regexp.MustCompile(`(?:^|[^\p{L}\p{N}.])(?:[A-Z]{1,3})?\p{Sc}\s*[-+\x{2212}]?\d+(?:,\d{3})*$`)
 
 	sectioningTags = strings.Fields("address article aside details dialog dl fieldset figcaption figure footer header hgroup legend main nav search section summary")
 	blockTags      = tagSet("address article aside blockquote br caption col colgroup dd details dialog div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li main nav ol p pre search section summary table tbody td tfoot th thead tr ul")
@@ -90,7 +90,7 @@ func normalizeSplitPriceSups(root *goquery.Selection) {
 	root.Find("sup").Each(func(_ int, sel *goquery.Selection) {
 		sup, cents := sel.Nodes[0], strings.TrimSpace(sel.Text())
 		if len(cents) != 2 || cents[0] < '0' || cents[0] > '9' || cents[1] < '0' || cents[1] > '9' ||
-			sel.ParentsFiltered("pre,code,kbd,samp,tt,a").Length() > 0 || sel.Find("a").Length() > 0 {
+			sel.ParentsFiltered("pre,code,kbd,samp,tt,a").Length() > 0 || sel.Find("a").Length() > 0 || strings.EqualFold(sel.AttrOr("role", ""), "doc-noteref") {
 			return
 		}
 		var parts []string

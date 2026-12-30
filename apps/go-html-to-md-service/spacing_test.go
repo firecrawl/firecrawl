@@ -117,8 +117,8 @@ func TestLayoutSpacingAndSplitPrices(t *testing.T) {
 		},
 		{
 			name: "negative: math exponents, ordinals, and linked footnotes untouched",
-			html: `<p>x<sup>2</sup>, m<sup>2</sup>, 10<sup>6</sup>, 10<sup>12</sup>, <var>E</var>=<var>m</var><var>c</var><sup>2</sup>, 1<sup>st</sup>, text<sup>1</sup>, $50<sup>1</sup>, $50<sup><a href="#fn12">12</a></sup>, $50<a href="#fn12"><sup>12</sup></a></p>`,
-			want: "x2, m2, 106, 1012, E=mc2, 1st, text1, $501, $50[12](#fn12), $50 [12](#fn12)",
+			html: `<p>x<sup>2</sup>, m<sup>2</sup>, 10<sup>6</sup>, 10<sup>12</sup>, <var>E</var>=<var>m</var><var>c</var><sup>2</sup>, 1<sup>st</sup>, text<sup>1</sup>, foo$129<sup>99</sup>, $50<sup>1</sup>, $50<sup role="doc-noteref">12</sup>, $50<sup><a href="#fn12">12</a></sup>, $50<a href="#fn12"><sup>12</sup></a></p>`,
+			want: "x2, m2, 106, 1012, E=mc2, 1st, text1, foo$12999, $501, $5012, $50[12](#fn12), $50 [12](#fn12)",
 		},
 		{
 			name: "negative: sup does not cross block boundary or rewrite inside code",
