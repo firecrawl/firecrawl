@@ -1,3 +1,4 @@
+import { config } from "../../config";
 import { parseMarkdown } from "../html-to-markdown";
 
 describe("parseMarkdown", () => {
@@ -66,7 +67,7 @@ describe("parseMarkdown", () => {
       "$31934",
     );
 
-    if (!process.env.HTML_TO_MARKDOWN_LAYOUT_SPACING) {
+    if (config.HTML_TO_MARKDOWN_LAYOUT_SPACING !== true) {
       await expect(parseMarkdown("<p>$319<sup>34</sup></p>")).resolves.toBe(
         "$31934",
       );
