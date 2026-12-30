@@ -79,6 +79,7 @@ Firecrawl Cloud runs everything Firecrawl Local does at scale, with no browser o
 Search the web and get full content from results.
 
 ```python
+# pip install firecrawl-py
 from firecrawl import Firecrawl
 
 app = Firecrawl(api_key="fc-YOUR_API_KEY")
