@@ -187,6 +187,33 @@ describe("nuq-postgres entrypoint", () => {
     expect(calls[0]).not.toContain("pg_ctl");
   });
 
+  it("does not reset an existing role to the Compose default when POSTGRES_PASSWORD is omitted", () => {
+    // docker-compose.yaml passes POSTGRES_PASSWORD=password but marks it as
+    // unconfigured, so the stored credential must be left untouched instead of
+    // being reset to the "password" fallback.
+    const { status, calls } = runEntrypoint({
+      args: ["postgres"],
+      pgVersion: true,
+      env: { FIRECRAWL_NUQ_PASSWORD_CONFIGURED: "" },
+    });
+
+    expect(status).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("docker-entrypoint-stub");
+    expect(calls[0]).not.toContain("pg_ctl");
+  });
+
+  it("reconciles when Compose signals an explicitly configured password", () => {
+    const { status, calls } = runEntrypoint({
+      args: ["postgres"],
+      pgVersion: true,
+      env: { FIRECRAWL_NUQ_PASSWORD_CONFIGURED: "s3cr'et pass" },
+    });
+
+    expect(status).toBe(0);
+    expect(calls.some(call => call.includes("psql"))).toBe(true);
+  });
+
   it("resolves POSTGRES_PASSWORD_FILE and POSTGRES_USER_FILE", () => {
     const { status, calls } = runEntrypoint({
       args: ["postgres"],

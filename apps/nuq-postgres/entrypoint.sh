@@ -144,8 +144,16 @@ if [ -s "$PGDATA/PG_VERSION" ] && wants_server_start "$@"; then
 
   # Without a configured password leave the existing role untouched, matching
   # the upstream entrypoint which does not re-apply credentials on an existing
-  # cluster.
-  if [ -n "${POSTGRES_PASSWORD:-}" ]; then
+  # cluster. Docker Compose always passes POSTGRES_PASSWORD (falling back to
+  # "postgres") and signals whether the operator actually set it through
+  # FIRECRAWL_NUQ_PASSWORD_CONFIGURED, so a reused volume is not silently reset
+  # to the Compose default.
+  reconcile_password="yes"
+  if [ -n "${FIRECRAWL_NUQ_PASSWORD_CONFIGURED+x}" ] && [ -z "${FIRECRAWL_NUQ_PASSWORD_CONFIGURED:-}" ]; then
+    reconcile_password="no"
+  fi
+
+  if [ "$reconcile_password" = "yes" ] && [ -n "${POSTGRES_PASSWORD:-}" ]; then
     if [ "$(id -u)" = '0' ]; then
       mkdir -p /run/postgresql
       chown postgres:postgres /run/postgresql
@@ -154,6 +162,8 @@ if [ -s "$PGDATA/PG_VERSION" ] && wants_server_start "$@"; then
     else
       "$0" --firecrawl-reconcile "$@"
     fi
+  elif [ "$reconcile_password" = "no" ]; then
+    echo "nuq-postgres: POSTGRES_PASSWORD is not set; leaving the existing role untouched" >&2
   fi
 fi
 
