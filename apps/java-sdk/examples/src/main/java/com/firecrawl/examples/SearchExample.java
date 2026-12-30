@@ -16,7 +16,8 @@ import java.util.Map;
 public final class SearchExample {
 
     public static void main(String[] args) {
-        String query = ExampleSupport.arg(args, 0, "firecrawl java sdk");
+        // runExample splits -Pargs on spaces, so re-join them into one query.
+        String query = args.length == 0 ? "firecrawl java sdk" : String.join(" ", args);
 
         ExampleSupport.run("Search \"" + query + "\"", () -> {
             FirecrawlClient client = ExampleSupport.client();
