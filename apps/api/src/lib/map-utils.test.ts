@@ -121,6 +121,40 @@ describe("applyMapScope", () => {
       "https://es.example.com/changes/a",
     ]);
   });
+
+  it("rewrites only exact redirected original-host URLs to the canonical origin and deduplicates them", () => {
+    const docs = [
+      {
+        url: "https://docs.polars.io/user-guide/transformations/",
+        title: "Transformations",
+      },
+      { url: "https://docs.pola.rs/user-guide/transformations/" },
+      { url: "docs.pola.rs/user-guide/transformations/joins" },
+      { url: "https://docs.nanook.pola.rs/user-guide/transformations/other/" },
+      { url: "https://docs.pola.rs/user-guide/installation/" },
+    ];
+
+    const result = applyMapScope(
+      docs,
+      "https://docs.polars.io/user-guide/transformations/",
+      {
+        hostRedirectAlias: {
+          fromHostname: "docs.pola.rs",
+          toOrigin: "https://docs.polars.io",
+        },
+      },
+    );
+
+    expect(result).toEqual([
+      {
+        url: "https://docs.polars.io/user-guide/transformations",
+        title: "Transformations",
+      },
+      {
+        url: "https://docs.polars.io/user-guide/transformations/joins",
+      },
+    ]);
+  });
 });
 
 describe("prioritizeExactHost", () => {

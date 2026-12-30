@@ -605,6 +605,7 @@ export class WebCrawler {
     abort?: AbortSignal,
     mock?: string,
     maxAge: number = SITEMAP_MAX_AGE,
+    urlTransform?: (url: string) => string,
   ): Promise<number> {
     // Lockdown: no outbound sitemap discovery to the target (index-only crawl).
     if (this.lockdown) {
@@ -621,12 +622,13 @@ export class WebCrawler {
 
     const _urlsHandler = async (urls: Array<string>) => {
       this.logger.debug("urlsHandler invoked");
+      const candidateUrls = urlTransform ? urls.map(urlTransform) : urls;
       if (fromMap && onlySitemap) {
-        deliveredCount += urls.length;
-        await urlsHandler(urls);
+        deliveredCount += candidateUrls.length;
+        await urlsHandler(candidateUrls);
       } else {
         const filteredLinksResult = await this.filterLinks(
-          [...new Set(urls)],
+          [...new Set(candidateUrls)],
           leftOfLimit,
           this.maxCrawledDepth,
           fromMap,
@@ -710,6 +712,7 @@ export class WebCrawler {
                   fetchAbort,
                   mock,
                   maxAge,
+                  urlTransform,
                 ),
               ),
           );
@@ -941,6 +944,7 @@ export class WebCrawler {
     abort?: AbortSignal,
     mock?: string,
     maxAge?: number,
+    urlTransform?: (url: string) => string,
   ): Promise<number> {
     const isExplicitSitemap =
       url.toLowerCase().endsWith(".xml") ||
@@ -1035,18 +1039,27 @@ export class WebCrawler {
           mainDomain !== hostname &&
           hostname !== `www.${mainDomain}`
         ) {
+          let effectiveHostname = hostname;
+          if (urlTransform) {
+            try {
+              effectiveHostname = new URL(urlTransform(url)).hostname;
+            } catch {
+              effectiveHostname = hostname;
+            }
+          }
           const mainDomainSitemapUrl = `${urlObj.protocol}//${mainDomain}/sitemap.xml`;
           sitemapCount += await fetchSitemap(mainDomainSitemapUrl, urls =>
             urlsHandler(
               urls.filter(link => {
                 try {
-                  const linkUrl = new URL(link);
+                  const candidate = urlTransform ? urlTransform(link) : link;
+                  const linkUrl = new URL(candidate);
                   // Match on a DNS-label boundary so sibling hosts that
                   // share a suffix of the final label are excluded while
                   // real child subdomains still pass.
                   return (
-                    linkUrl.hostname === hostname ||
-                    linkUrl.hostname.endsWith(`.${hostname}`)
+                    linkUrl.hostname === effectiveHostname ||
+                    linkUrl.hostname.endsWith(`.${effectiveHostname}`)
                   );
                 } catch {
                   return false;
