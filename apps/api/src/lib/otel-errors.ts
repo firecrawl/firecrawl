@@ -198,6 +198,71 @@ function redactedStack(error: unknown): string {
   return parts.join("\n");
 }
 
+const LOG_IDENTIFIER = /^[A-Za-z0-9_$.:-]{1,64}$/;
+
+export interface RedactedErrorLogMeta {
+  errorName?: string;
+  errorCode?: string | number;
+  stack?: string;
+}
+
+/** Error class, code and up to ten local stack frames, without the message or causes. */
+export function redactedErrorLogMeta(error: unknown): RedactedErrorLogMeta {
+  const meta: RedactedErrorLogMeta = {};
+  const name = typeOf(error);
+  if (LOG_IDENTIFIER.test(name)) {
+    meta.errorName = name;
+  }
+  const code: unknown =
+    error instanceof Error && "code" in error ? error.code : undefined;
+  if (
+    (typeof code === "number" && Number.isFinite(code)) ||
+    (typeof code === "string" && LOG_IDENTIFIER.test(code))
+  ) {
+    meta.errorCode = code;
+  }
+  const frames = appFrames(error).slice(0, 10);
+  if (frames.length > 0) {
+    meta.stack = frames.join("\n");
+  }
+  return meta;
+}
+
+const STRICT_FRAME =
+  /^\s+at (?:((?:async )?(?:new )?[A-Za-z_$<][\w$.<>]*(?: \[as [\w$]+\])?) \(([^()\s]+:\d+:\d+)\)|([^()\s]+:\d+:\d+))$/;
+
+/** Frames in node internals or under the working directory, with identifier-only function names. Empty when the stack header no longer matches the error. */
+function appFrames(error: unknown): Array<string> {
+  if (!(error instanceof Error) || typeof error.stack !== "string") {
+    return [];
+  }
+  const header = safeToString(error);
+  const rest = error.stack.startsWith(header)
+    ? error.stack.slice(header.length)
+    : "";
+  if (!rest.startsWith("\n    at ")) {
+    return [];
+  }
+  const root = process.cwd() + "/";
+  const frames: Array<string> = [];
+  for (const line of rest.split("\n")) {
+    const match = STRICT_FRAME.exec(line);
+    const location = match?.[2] ?? match?.[3];
+    if (
+      location === undefined ||
+      !(
+        location.startsWith("node:") ||
+        location.startsWith(root) ||
+        location.startsWith("file://" + root)
+      )
+    ) {
+      continue;
+    }
+    frames.push(match?.[1] ? `at ${match[1]} (${location})` : `at ${location}`);
+  }
+  return frames;
+}
+
 function safeToString(value: unknown): string {
   try {
     return String(value);

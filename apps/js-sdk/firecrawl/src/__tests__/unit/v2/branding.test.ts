@@ -183,4 +183,107 @@ describe("JS SDK v2 branding format", () => {
     expect(result.branding?.layout?.grid?.columns).toBe(12);
     expect(result.branding?.personality?.tone).toBe("professional");
   });
+
+  test("branding format supports shadows, card, h3/h4, logos, socials, and links", async () => {
+    const mockResponse = {
+      status: 200,
+      data: {
+        success: true,
+        data: {
+          branding: {
+            colorScheme: "light",
+            logo: "https://example.com/logo-dark.svg",
+            typography: {
+              fontSizes: {
+                h1: "48px",
+                h2: "36px",
+                h3: "24px",
+                h4: "18px",
+                body: "16px"
+              }
+            },
+            shadows: {
+              sm: "0px 1px 2px rgba(0, 0, 0, 0.05)",
+              md: "0px 4px 6px -1px rgba(0, 0, 0, 0.1)",
+              inner: "inset 0px 2px 4px rgba(0, 0, 0, 0.06)"
+            },
+            components: {
+              card: {
+                background: "#FFFFFF",
+                textColor: "#0F172A",
+                borderColor: "#E2E8F0",
+                borderWidth: "1px",
+                borderRadius: "12px",
+                borderRadiusCorners: {
+                  topLeft: "12px",
+                  topRight: "12px",
+                  bottomRight: "12px",
+                  bottomLeft: "12px"
+                },
+                padding: "24px",
+                shadow: "0px 4px 6px -1px rgba(0, 0, 0, 0.1)"
+              }
+            },
+            logos: [
+              {
+                url: "https://example.com/logo-dark.svg",
+                type: "logo",
+                theme: "light",
+                width: 140,
+                height: 32,
+                alt: "Example",
+                href: "/"
+              },
+              {
+                url: "https://example.com/logo-white.svg",
+                type: "logo",
+                theme: "dark",
+                width: 140,
+                height: 32,
+                alt: "Example"
+              },
+              {
+                url: "https://example.com/apple-touch-icon.png",
+                type: "icon",
+                theme: "unknown",
+                width: 180,
+                height: 180
+              }
+            ],
+            socials: {
+              x: "https://x.com/example",
+              github: "https://github.com/example",
+              linkedin: "https://www.linkedin.com/company/example"
+            },
+            links: {
+              pricing: "https://example.com/pricing",
+              docs: "https://docs.example.com/",
+              blog: "https://example.com/blog",
+              careers: "https://example.com/careers",
+              contact: "https://example.com/contact",
+              privacy: "https://example.com/privacy",
+              terms: "https://example.com/terms",
+              about: "https://example.com/about"
+            }
+          }
+        }
+      }
+    };
+
+    const http = makeHttp(() => mockResponse);
+    const result = await scrape(http, "https://example.com", { formats: ["branding"] });
+
+    expect(result.branding?.typography?.fontSizes?.h3).toBe("24px");
+    expect(result.branding?.typography?.fontSizes?.h4).toBe("18px");
+    expect(result.branding?.shadows?.sm).toBe("0px 1px 2px rgba(0, 0, 0, 0.05)");
+    expect(result.branding?.shadows?.inner).toBe("inset 0px 2px 4px rgba(0, 0, 0, 0.06)");
+    expect(result.branding?.components?.card?.borderRadius).toBe("12px");
+    expect(result.branding?.components?.card?.padding).toBe("24px");
+    expect(result.branding?.logos).toHaveLength(3);
+    expect(result.branding?.logos?.[1]?.theme).toBe("dark");
+    expect(result.branding?.logos?.[2]?.type).toBe("icon");
+    expect(result.branding?.socials?.github).toBe("https://github.com/example");
+    expect(result.branding?.links?.pricing).toBe("https://example.com/pricing");
+    expect(result.branding?.links?.docs).toBe("https://docs.example.com/");
+  });
 });

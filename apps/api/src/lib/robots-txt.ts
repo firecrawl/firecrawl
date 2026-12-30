@@ -1,4 +1,3 @@
-import type { Robot } from "robots-parser";
 import robotsParser from "robots-parser";
 import type { Logger } from "winston";
 import type { ScrapeOptions } from "../controllers/v2/types";
@@ -11,6 +10,8 @@ import type { Engine } from "../scraper/scrapeURL/engines";
 import type { DataPolicy, RequestContext } from "../service/request-context";
 import { installedService } from "../service/service";
 import { CostTracking } from "./cost-tracking";
+
+type Robot = ReturnType<typeof robotsParser>;
 
 const ROBOTS_MAX_AGE = 1 * 24 * 60 * 60 * 1000;
 

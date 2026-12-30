@@ -1,9 +1,9 @@
 import "dotenv/config";
 import { config } from "./config";
 import { shutdownLogs, shutdownTracing } from "./otel";
-import { recordError } from "./lib/otel-errors";
+import { recordError, redactedErrorLogMeta } from "./lib/otel-errors";
 import { isZeroDataRetentionActive } from "./lib/otel-tracer";
-import { getRoutePattern } from "./lib/http-metrics";
+import { getMatchedRoutePattern, getRoutePattern } from "./lib/http-metrics";
 import type {
   Express,
   NextFunction,
@@ -33,8 +33,8 @@ import type {
   ErrorResponse,
   RequestWithMaybeACUC,
 } from "./controllers/v2/types";
-import { ZodError, z } from "zod";
-import { QueueFullError } from "./lib/queue-full-error";
+import { z } from "zod";
+import { validationErrorHandler } from "./lib/validation-error-handler";
 import { v7 as uuidv7 } from "uuid";
 import { cacheableLookup } from "./scraper/scrapeURL/lib/cacheableLookup";
 import { v2Router } from "./routes/v2";
@@ -344,53 +344,7 @@ app.get("/is-production", (req, res) => {
 // the error middleware below, or Express falls back to its default HTML page.
 app.use(notFoundHandler);
 
-app.use(
-  (
-    err: unknown,
-    req: Request<Record<string, string>, ErrorResponse, undefined>,
-    res: Response<ErrorResponse>,
-    next: NextFunction,
-  ) => {
-    if (err instanceof QueueFullError) {
-      res.status(429).json({
-        success: false,
-        error: err.message,
-      });
-    } else if (err instanceof ZodError) {
-      // In zod v4, ZodError uses 'issues' instead of 'errors'
-      const issues = err.issues;
-
-      if (
-        Array.isArray(issues) &&
-        issues.some(x => x.message === "URL uses unsupported protocol")
-      ) {
-        logger.warn("Unsupported protocol error: " + JSON.stringify(req.body));
-      }
-
-      // Check for unrecognized_keys errors and replace with custom message
-      const hasUnrecognizedKeys = issues.some(
-        e => e.code === "unrecognized_keys",
-      );
-      const strictMessage =
-        "Unrecognized key in body -- please review the v2 API documentation for request body changes";
-
-      const customErrorMessage = hasUnrecognizedKeys
-        ? strictMessage
-        : issues.length > 0 && issues[0].code === "custom"
-          ? issues[0].message
-          : "Bad Request";
-
-      res.status(400).json({
-        success: false,
-        code: "BAD_REQUEST",
-        error: customErrorMessage,
-        details: issues,
-      });
-    } else {
-      next(err);
-    }
-  },
-);
+app.use(validationErrorHandler);
 
 app.use(
   (
@@ -428,28 +382,41 @@ app.use(
       (req.body as { zeroDataRetention?: unknown }).zeroDataRetention === true;
     const isZdr =
       isZeroDataRetentionActive() ||
-      req.ctx?.zeroDataRetention === true ||
+      req.ctx?.zeroDataRetention !== false ||
       req.acuc?.flags?.forceZDR === true ||
       bodyZdr;
+    const teamId = req.ctx?.teamId ?? req.caller?.teamId ?? req.acuc?.team_id;
     recordError(err, {
       source: "http",
       zdr: isZdr,
-      route: getRoutePattern(req) ?? path,
+      route: isZdr ? getMatchedRoutePattern(req) : getRoutePattern(req),
       errorId: id,
-      teamId: req.ctx?.teamId ?? req.caller?.teamId ?? req.acuc?.team_id,
+      teamId,
       statusCode: 500,
     });
 
-    logger.error(
-      "Error occurred in request! (" + path + ") -- ID " + id + " -- ",
-      {
-        error: err,
+    if (isZdr) {
+      logger.error("Error occurred in request! -- ID " + id, {
         errorId: id,
-        path,
-        teamId: req.acuc?.team_id,
-        team_id: req.acuc?.team_id,
-      },
-    );
+        teamId,
+        team_id: teamId,
+        route: getMatchedRoutePattern(req),
+        method: req.method,
+        statusCode: 500,
+        ...redactedErrorLogMeta(err),
+      });
+    } else {
+      logger.error(
+        "Error occurred in request! (" + path + ") -- ID " + id + " -- ",
+        {
+          error: err,
+          errorId: id,
+          path,
+          teamId,
+          team_id: teamId,
+        },
+      );
+    }
     res.status(500).json({
       success: false,
       code: "UNKNOWN_ERROR",

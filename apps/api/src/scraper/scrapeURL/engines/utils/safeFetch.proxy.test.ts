@@ -163,6 +163,12 @@ describe("proxy destination IP-literal guard", () => {
     "http://localhost",
     "http://LOCALHOST.",
     "http://api.localhost",
+    "http://metadata.google.internal",
+    "http://metadata.goog",
+    "http://[64:ff9b::127.0.0.1]",
+    "http://[64:ff9b:1::1]",
+    "http://[::127.0.0.1]",
+    "http://[2002:7f00:1::1]",
   ])("rejects the private target %s before dispatch", origin => {
     config.ALLOW_LOCAL_WEBHOOKS = false;
 

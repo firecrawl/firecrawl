@@ -13,7 +13,11 @@ export type {
   ErrorScrapeLog,
   TransportableErrorClass,
 } from "../lib/error";
-export type { SearchResultType, SearchV2Response } from "../lib/entities";
+export type {
+  PaperSearchResult,
+  SearchResultType,
+  SearchV2Response,
+} from "../lib/entities";
 export type { Meta } from "../scraper/scrapeURL";
 export type { EngineScrapeResult } from "../scraper/scrapeURL/engines";
 export { coreParts } from "./core-parts";

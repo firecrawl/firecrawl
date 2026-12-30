@@ -42,8 +42,8 @@ func (c *Client) ScrapeAlexandria(ctx context.Context, calls []AlexandriaCall, o
 	if len(calls) == 0 {
 		return nil, &FirecrawlError{Message: "at least one alexandria call is required"}
 	}
-	if len(calls) > 10 {
-		return nil, &FirecrawlError{Message: "at most 10 alexandria calls are allowed per request"}
+	if len(calls) > 20 {
+		return nil, &FirecrawlError{Message: "at most 20 alexandria calls are allowed per request"}
 	}
 	for i, call := range calls {
 		if strings.TrimSpace(call.Provider) == "" {

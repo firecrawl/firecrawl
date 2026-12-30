@@ -129,6 +129,7 @@ async function discover(
   onBatch?: (batch: string[]) => Promise<void>,
   timeout = 120000,
   jobId = "budget",
+  urlTransform?: (url: string) => string,
 ) {
   const crawler = new WebCrawler({ jobId, initialUrl: A, limit });
   vi.spyOn((crawler as any).logger, "warn").mockImplementation(
@@ -152,11 +153,33 @@ async function discover(
     true,
     onlySitemap,
     timeout,
+    undefined,
+    undefined,
+    undefined,
+    urlTransform,
   );
   return delivered;
 }
 
 describe("sitemap unique delivery budget", () => {
+  it.each([false, true])(
+    "transforms candidates before deduplication (sitemap only: %s)",
+    async onlySitemap => {
+      const transform = (url: string) => (url === B ? A : url);
+      const urls = await discover(
+        [[A, B, C]],
+        2,
+        false,
+        onlySitemap,
+        undefined,
+        120000,
+        "transform",
+        transform,
+      );
+      expect(urls).toEqual(onlySitemap ? [A, A, C, A] : [A, C]);
+    },
+  );
+
   it("does not spend later capacity on URLs delivered by an earlier sitemap", async () => {
     expect(
       await discover(

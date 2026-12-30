@@ -98,8 +98,8 @@ describe("coreLlmProviders and getModel", () => {
           .find(p => p.name === "ollama")
           ?.enabled(),
       ).toBe(false);
-      expect(whitespaceKey.getModel("gpt-4o-mini").provider).toBe(
-        "openai.responses",
+      expect(() => whitespaceKey.getModel("gpt-4o-mini")).toThrow(
+        expect.objectContaining({ code: "LLM_NOT_CONFIGURED" }),
       );
     } finally {
       whitespaceKey.cleanup();
@@ -280,6 +280,22 @@ describe("coreLlmProviders and getModel", () => {
       expect(openaiModel).toHaveBeenCalledTimes(1);
     } finally {
       withoutOllama.cleanup();
+    }
+  });
+
+  it("does not construct a disabled provider's model", async () => {
+    const model = vi.fn((id: string) => fakeModel(id));
+    const { getModel, cleanup } = await loadFresh([
+      { name: "openai", enabled: () => false, model },
+      { name: "ollama", enabled: () => true, model },
+    ]);
+    try {
+      expect(() => getModel("gpt-4o-mini", "openai")).toThrow(
+        expect.objectContaining({ code: "LLM_NOT_CONFIGURED" }),
+      );
+      expect(model).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
     }
   });
 

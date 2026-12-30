@@ -37,12 +37,16 @@ export interface Formats {
   rawBase64: BuiltInFormat<"rawBase64">;
   links: BuiltInFormat<"links">;
   images: BuiltInFormat<"images">;
+  emails: BuiltInFormat<"emails">;
+  phoneNumbers: BuiltInFormat<"phoneNumbers">;
   summary: BuiltInFormat<"summary">;
   json: BuiltInFormat<"json">;
   screenshot: BuiltInFormat<"screenshot">;
   attributes: BuiltInFormat<"attributes">;
+  parse: BuiltInFormat<"parse">;
   question: BuiltInFormat<"question">;
   query: BuiltInFormat<"query">;
+  network: BuiltInFormat<"network">;
 }
 
 export type FormatName = keyof Formats;

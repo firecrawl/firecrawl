@@ -16,18 +16,18 @@
     "node": ">=22.13.0"
   },
   "dependencies": {
-    "dotenv": "^16.4.5",
-    "express": "^5.2.1",
-    "ipaddr.js": "^2.3.0",
-    "playwright": "^1.65.0",
+    "dotenv": "^16.6.1",
+    "express": "^5.3.0",
+    "ipaddr.js": "^2.5.0",
+    "playwright": "^1.66.0",
     "proxy-chain": "^2.7.1",
-    "user-agents": "^1.1.669"
+    "user-agents": "^1.1.675"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
-    "@types/node": "^22.15.30",
+    "@types/node": "^22.20.8",
     "@types/user-agents": "^1.0.4",
-    "tsx": "^4.21.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3"
   },
   "packageManager": "pnpm@11.4.0"

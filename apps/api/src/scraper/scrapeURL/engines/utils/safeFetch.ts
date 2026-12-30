@@ -4,7 +4,12 @@ import { Agent, interceptors, ProxyAgent } from "undici";
 import type { Dispatcher } from "undici";
 import { CookieJar } from "tough-cookie";
 import { cookie } from "http-cookie-agent/undici";
-import IPAddr from "ipaddr.js";
+import {
+  isIPPrivate,
+  isPrivateTargetHostname,
+} from "../../../../lib/privateTarget";
+
+export { isIPPrivate };
 
 // Node's certificate verification errors, which rejectUnauthorized: false
 // suppresses. CRL and OpenSSL hostname codes are omitted: Node never checks those.
@@ -36,20 +41,12 @@ export class InsecureConnectionError extends Error {
   }
 }
 
-export function isIPPrivate(address: string): boolean {
-  if (!IPAddr.isValid(address)) {
-    return false;
-  }
-
-  const addr = IPAddr.parse(address);
-  return addr.range() !== "unicast";
-}
-
 /**
- * Reject private IP literals and localhost names before dispatch, on the
- * initial request and every redirect hop. With PROXY_SERVER set, the socket
- * check below never sees the destination, so this is the only local guard.
- * Other hostnames are resolved proxy-side and must be filtered by the proxy.
+ * Reject private IP literals, localhost, and cloud metadata hostnames before
+ * dispatch, on the initial request and every redirect hop. With PROXY_SERVER
+ * set, the socket check below never sees the destination, so this is the only
+ * local guard. Other hostnames are resolved proxy-side and must be filtered by
+ * the proxy.
  */
 export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeInterceptor =
   dispatch => (options, handler) => {
@@ -64,9 +61,7 @@ export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeIntercep
         options.origin instanceof URL
           ? options.origin
           : new URL(options.origin.toString());
-      const hostname = origin.hostname.replaceAll(/^\[|\]$/g, "");
-      privateTarget =
-        isIPPrivate(hostname) || /(^|\.)localhost\.?$/.test(hostname);
+      privateTarget = isPrivateTargetHostname(origin.hostname);
     } catch {
       // Let Undici report malformed origins through its normal path.
     }
@@ -91,7 +86,10 @@ export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeIntercep
     return dispatch(options, handler);
   };
 
-function createBaseAgent(skipTlsVerification: boolean) {
+function createBaseAgent(
+  skipTlsVerification: boolean,
+  followRedirects: boolean = true,
+) {
   const baseAgent = config.PROXY_SERVER
     ? new ProxyAgent({
         uri: config.PROXY_SERVER.includes("://")
@@ -109,6 +107,10 @@ function createBaseAgent(skipTlsVerification: boolean) {
           rejectUnauthorized: !skipTlsVerification, // Only bypass SSL verification if explicitly requested
         },
       });
+
+  if (!followRedirects) {
+    return baseAgent.compose(rejectPrivateIPLiteralTargets);
+  }
 
   // Add redirect interceptor for handling redirects
   return baseAgent.compose(
@@ -163,6 +165,16 @@ const secureDispatcherNoCookies = makeSecureDispatcherNoCookies(false);
 const secureDispatcherNoCookiesSkipTlsVerification =
   makeSecureDispatcherNoCookies(true);
 
+function makeSecureDispatcherNoRedirects(skipTlsVerification: boolean) {
+  const agent = createBaseAgent(skipTlsVerification, false);
+  attachSecurityCheck(agent);
+  return agent;
+}
+
+const secureDispatcherNoRedirects = makeSecureDispatcherNoRedirects(false);
+const secureDispatcherNoRedirectsSkipTlsVerification =
+  makeSecureDispatcherNoRedirects(true);
+
 export const getSecureDispatcher = (skipTlsVerification: boolean = false) => {
   const dispatcher = skipTlsVerification
     ? secureDispatcherSkipTlsVerification
@@ -178,3 +190,13 @@ export const getSecureDispatcherNoCookies = (
   skipTlsVerification
     ? secureDispatcherNoCookiesSkipTlsVerification
     : secureDispatcherNoCookies;
+
+export const getSecureDispatcherNoRedirects = (
+  skipTlsVerification: boolean = false,
+) => {
+  const dispatcher = skipTlsVerification
+    ? secureDispatcherNoRedirectsSkipTlsVerification
+    : secureDispatcherNoRedirects;
+
+  return dispatcher.compose(cookie({ jar: new CookieJar() }));
+};

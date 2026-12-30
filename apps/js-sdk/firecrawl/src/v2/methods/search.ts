@@ -32,6 +32,7 @@ function prepareSearchPayload(req: SearchRequest): Record<string, unknown> {
   if (req.toolDetail != null) payload.toolDetail = req.toolDetail;
   if (req.domainTools != null) payload.domainTools = req.domainTools;
   if (req.sources) payload.sources = req.sources;
+  if (req.lane != null) payload.lane = req.lane;
   if (req.enrichment != null) payload.enrichment = req.enrichment;
   if (req.categories) payload.categories = req.categories;
   if (req.includeDomains) payload.includeDomains = req.includeDomains;
@@ -51,6 +52,17 @@ function prepareSearchPayload(req: SearchRequest): Record<string, unknown> {
   if (req.threatProtection != null)
     payload.threatProtection = req.threatProtection;
   if (req.scrapeOptions) {
+    const rawFormats = (req.scrapeOptions as ScrapeOptions).formats;
+    if (
+      Array.isArray(rawFormats) &&
+      rawFormats.some(
+        fmt =>
+          (typeof fmt === "string" && fmt === "network") ||
+          (typeof fmt === "object" && fmt !== null && (fmt as { type?: unknown }).type === "network"),
+      )
+    ) {
+      throw new Error("search does not support network format");
+    }
     ensureValidScrapeOptions(req.scrapeOptions as ScrapeOptions);
     payload.scrapeOptions = req.scrapeOptions;
   }
@@ -66,6 +78,10 @@ function transformArray<ResultType>(arr: any[]): Array<ResultType | Document> {
         "html" in item ||
         "rawHtml" in item ||
         "links" in item ||
+        "linksWithText" in item ||
+        "emails" in item ||
+        "phoneNumbers" in item ||
+        "parsed" in item ||
         "screenshot" in item ||
         "changeTracking" in item ||
         "summary" in item ||

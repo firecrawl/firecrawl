@@ -348,19 +348,24 @@ export async function scrapeSearchResults(
     childZeroDataRetention === parentCtx.zeroDataRetention
       ? parentCtx
       : { ...parentCtx, zeroDataRetention: childZeroDataRetention };
+  const childLogger = childZeroDataRetention
+    ? logger.child({ zeroDataRetention: true })
+    : logger;
 
   const jobPriority = await resolveJobPriority(childCtx, 10, error => {
-    logger.error("Failed to determine job priority", { error });
+    childLogger.error("Failed to determine job priority", { error });
   });
 
-  logger.info(`Starting ${items.length} concurrent scrapes for search results`);
+  childLogger.info(
+    `Starting ${items.length} concurrent scrapes for search results`,
+  );
 
   const results = await Promise.all(
     items.map(item =>
       scrapeSearchResultDirect(
         item,
         options,
-        logger,
+        childLogger,
         flags,
         childCtx,
         jobPriority,
@@ -368,7 +373,7 @@ export async function scrapeSearchResults(
     ),
   );
 
-  logger.info(
+  childLogger.info(
     `Completed ${results.length} concurrent scrapes for search results`,
   );
 

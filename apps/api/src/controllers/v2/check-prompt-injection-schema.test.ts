@@ -83,4 +83,22 @@ describe("checkPromptInjection", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("allows checkPromptInjection when rawBase64 is combined with markdown or html", () => {
+    expect(
+      scrapeRequestSchema.safeParse({
+        url,
+        checkPromptInjection: true,
+        formats: ["rawBase64", "markdown"],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      scrapeRequestSchema.safeParse({
+        url,
+        checkPromptInjection: true,
+        formats: ["rawBase64", "html"],
+      }).success,
+    ).toBe(true);
+  });
 });

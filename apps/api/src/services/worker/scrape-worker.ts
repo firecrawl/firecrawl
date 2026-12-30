@@ -1345,6 +1345,19 @@ async function kickoffGetIndexLinks(
   return links;
 }
 
+// Custom headers only go to sitemaps on the crawl's own host, never to a
+// third-party host a robots.txt or sitemap index points at.
+function isSameHost(url: string, originUrl: string | undefined): boolean {
+  if (originUrl === undefined) {
+    return false;
+  }
+  try {
+    return new URL(url).hostname === new URL(originUrl).hostname;
+  } catch {
+    return false;
+  }
+}
+
 async function addKickoffSitemapJob(
   sitemapUrl: string,
   sourceJob: NuQJob<ScrapeJobKickoff | ScrapeJobKickoffSitemap>,
@@ -1719,6 +1732,9 @@ async function processKickoffSitemapJob(
       usOnly: crawler.usOnly,
       dataPolicy: crawler.dataPolicy,
       location: job.data.location,
+      headers: isSameHost(job.data.sitemapUrl, sc.originUrl)
+        ? sc.scrapeOptions?.headers
+        : undefined,
       crawlId: job.data.crawl_id,
       logger,
       isPreCrawl: sc.internalOptions?.isPreCrawl ?? false,

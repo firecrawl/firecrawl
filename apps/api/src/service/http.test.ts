@@ -213,6 +213,92 @@ describe("openRequest", () => {
     });
   });
 
+  it("rejects unavailable scrape formats before billing and still admits markdown", async () => {
+    const billing = {
+      authorize: vi
+        .fn<BillingModule["authorize"]>()
+        .mockResolvedValue({ ok: true }),
+      charge: vi.fn<BillingModule["charge"]>(),
+    };
+    const handler = vi.fn((_req: Request, res: Response) => {
+      res.json({ success: true });
+    });
+    const app = express();
+    app.use(express.json());
+    app.post("/scrape", authenticate("scrape"), openRequest("scrape"), handler);
+    const scrape = (formats: Array<unknown>, options = {}) =>
+      request(app)
+        .post("/scrape")
+        .send({ url: "https://example.com", formats, ...options });
+
+    await withService(testService({}, schemaParts, { billing }), async () => {
+      for (const format of [
+        "summary",
+        { type: "json", prompt: "Extract the title" },
+        { type: "query", prompt: "What is this page about?" },
+        { type: "question", question: "What is this page about?" },
+      ]) {
+        const res = await scrape(["markdown", format]);
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe("LLM_NOT_CONFIGURED");
+      }
+      for (const option of ["checkPromptInjection", "onlyCleanContent"]) {
+        const res = await scrape(["markdown"], { [option]: true });
+        expect(res.status).toBe(400);
+        expect(res.body).toMatchObject({
+          code: "LLM_NOT_CONFIGURED",
+          error: expect.stringContaining(option),
+        });
+      }
+      expect(billing.authorize).not.toHaveBeenCalled();
+      expect(billing.charge).not.toHaveBeenCalled();
+      expect(handler).not.toHaveBeenCalled();
+
+      expect((await scrape(["markdown"])).status).toBe(200);
+      expect(billing.authorize).toHaveBeenCalledTimes(1);
+      expect(handler).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.each(["openai", "ollama"] as const)(
+    "admits LLM formats with only %s enabled",
+    async name => {
+      const model = vi.fn();
+      const svc = testService({}, schemaParts, {}, [
+        {
+          name: "providers",
+          llmProviders: [{ name, enabled: () => true, model }],
+        },
+      ]);
+      const app = express();
+      app.use(express.json());
+      app.post(
+        "/scrape",
+        authenticate("scrape"),
+        openRequest("scrape"),
+        (_req, res) => {
+          res.sendStatus(200);
+        },
+      );
+      await withService(svc, async () => {
+        const response = await request(app)
+          .post("/scrape")
+          .send({
+            url: "https://example.com",
+            checkPromptInjection: true,
+            onlyCleanContent: true,
+            formats: [
+              "summary",
+              "json",
+              { type: "query", prompt: "What is this?" },
+            ],
+          });
+        expect(response.status).toBe(200);
+        expect(model).not.toHaveBeenCalled();
+      });
+    },
+  );
+
   it("emits request.rejected and halts when policy, billing, or blocklist refuses", async () => {
     const rejected = vi.fn();
     const handler = vi.fn((_req: Request, res: Response) => {

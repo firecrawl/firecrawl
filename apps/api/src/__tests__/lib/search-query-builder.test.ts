@@ -151,6 +151,17 @@ describe("Search Query Builder", () => {
       expect(result.query).toBe("web scraping filetype:pdf site:firecrawl.dev");
       expect(result.categoryMap.get("__pdf__")).toBe("pdf");
     });
+
+    it("should combine includeDomains and excludeDomains", () => {
+      const result = buildSearchQuery("web scraping", undefined, {
+        includeDomains: ["firecrawl.dev", "example.com"],
+        excludeDomains: ["blog.firecrawl.dev"],
+      });
+      expect(result.query).toBe(
+        "web scraping site:firecrawl.dev OR site:example.com -site:blog.firecrawl.dev",
+      );
+      expect(result.categoryMap.size).toBe(0);
+    });
   });
 
   describe("getCategoryFromUrl", () => {

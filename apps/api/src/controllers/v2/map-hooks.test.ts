@@ -14,7 +14,16 @@ const mocks = vi.hoisted(() => {
     getRobotsTxt: vi.fn(async () => ""),
     importRobotsTxt: vi.fn(),
     tryGetSitemap: vi.fn<
-      (cb: (urls: Array<string>) => void) => Promise<number>
+      (
+        cb: (urls: Array<string>) => void,
+        fromMap?: boolean,
+        onlySitemap?: boolean,
+        timeout?: number,
+        abort?: AbortSignal,
+        mock?: string,
+        maxAge?: number,
+        urlTransform?: (url: string) => string,
+      ) => Promise<number>
     >(async () => 0),
   };
 
@@ -49,6 +58,7 @@ vi.mock("../../lib/validateUrl", async importOriginal => {
   };
 });
 
+import { crawlToCrawler } from "../../lib/crawl-redis";
 import { jsonRecordSchema } from "../../lib/json-types";
 import type { JsonObject } from "../../lib/json-types";
 import {
@@ -59,7 +69,7 @@ import {
 import { requestContext } from "../../lib/request-context";
 import type { HookHandlers, ResponsePayload } from "../../service/hooks";
 import { createService, replaceService } from "../../service/service";
-import { mapController } from "./map";
+import { getIgnoredMapCrawlOptions, mapController } from "./map";
 import type { MapResponse } from "./types";
 
 function installHooks(
@@ -552,6 +562,270 @@ describe("map lifecycle hooks", () => {
     expect(mocks.crawler.tryGetSitemap).toHaveBeenCalledTimes(1);
   });
 
+  it("recovers full subpath URLs under the redirected canonical host when sitemap locs still reference the original host", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://docs.polars.io/user-guide/transformations/",
+    );
+    mocks.crawler.tryGetSitemap.mockImplementation(
+      async (cb: (urls: Array<string>) => void) => {
+        cb([
+          "https://docs.pola.rs/user-guide/transformations/",
+          "https://docs.pola.rs/user-guide/transformations/joins/",
+          "https://docs.pola.rs/user-guide/transformations/concatenation/",
+          "https://docs.pola.rs/user-guide/transformations/pivot/",
+          "https://docs.pola.rs/user-guide/transformations/unpivot/",
+          "https://docs.pola.rs/user-guide/transformations/time-series/parsing/",
+          "https://docs.pola.rs/user-guide/installation/",
+          "https://docs.nanook.pola.rs/user-guide/transformations/sibling/",
+          "https://unrelated.example/user-guide/transformations/external/",
+        ]);
+        return 9;
+      },
+    );
+
+    installHooks({
+      "map.collect": (urls, info) => {
+        expect(info.url).toBe(
+          "https://docs.polars.io/user-guide/transformations/",
+        );
+        info.documents?.set(
+          "https://docs.polars.io/user-guide/transformations",
+          {
+            url: "https://docs.polars.io/user-guide/transformations",
+            title: "Transformations - Polars user guide",
+          },
+        );
+        info.documents?.set(
+          "https://docs.polars.io/user-guide/transformations/pivot",
+          {
+            url: "https://docs.polars.io/user-guide/transformations/pivot",
+            title: "Pivots - Polars user guide",
+          },
+        );
+        return [
+          "https://docs.polars.io/user-guide/transformations",
+          "https://docs.pola.rs/user-guide/transformations/pivot/",
+          ...urls,
+        ];
+      },
+    });
+
+    const { status, body } = await postMap({
+      url: "https://docs.pola.rs/user-guide/transformations/",
+      sitemap: "include",
+    });
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    const sitemapUrlTransform = mocks.crawler.tryGetSitemap.mock.calls[0]?.[7];
+    expect(sitemapUrlTransform).toBeTypeOf("function");
+    expect(
+      sitemapUrlTransform?.(
+        "https://docs.pola.rs/user-guide/transformations/joins/",
+      ),
+    ).toBe("https://docs.polars.io/user-guide/transformations/joins/");
+    expect(
+      sitemapUrlTransform?.(
+        "https://docs.nanook.pola.rs/user-guide/transformations/sibling/",
+      ),
+    ).toBe("https://docs.nanook.pola.rs/user-guide/transformations/sibling/");
+    expect(body.links).toEqual([
+      {
+        url: "https://docs.polars.io/user-guide/transformations",
+        title: "Transformations - Polars user guide",
+      },
+      {
+        url: "https://docs.polars.io/user-guide/transformations/pivot",
+        title: "Pivots - Polars user guide",
+      },
+      {
+        url: "https://docs.polars.io/user-guide/transformations/joins",
+      },
+      {
+        url: "https://docs.polars.io/user-guide/transformations/concatenation",
+      },
+      {
+        url: "https://docs.polars.io/user-guide/transformations/unpivot",
+      },
+      {
+        url: "https://docs.polars.io/user-guide/transformations/time-series/parsing",
+      },
+    ]);
+  });
+
+  it("recovers original-host sitemap locs under the redirected canonical host in sitemap-only mode", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://docs.polars.io/user-guide/transformations/",
+    );
+    mocks.crawler.tryGetSitemap.mockImplementation(
+      async (cb: (urls: Array<string>) => void) => {
+        cb([
+          "https://docs.pola.rs/user-guide/transformations/",
+          "https://docs.pola.rs/user-guide/transformations/joins/",
+          "https://docs.pola.rs/user-guide/transformations/pivot/",
+          "https://docs.pola.rs/user-guide/installation/",
+        ]);
+        return 4;
+      },
+    );
+
+    installHooks();
+
+    const { status, body } = await postMap({
+      url: "https://docs.pola.rs/user-guide/transformations/",
+      sitemap: "only",
+    });
+
+    expect(status).toBe(200);
+    expect(body.links).toEqual([
+      { url: "https://docs.polars.io/user-guide/transformations" },
+      { url: "https://docs.polars.io/user-guide/transformations/joins" },
+      { url: "https://docs.polars.io/user-guide/transformations/pivot" },
+    ]);
+  });
+
+  it("ignores cross-host redirects targeting private IP literals in getMapResults", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "http://127.0.0.1/user-guide/",
+    );
+    mocks.crawler.tryGetSitemap.mockImplementation(
+      async (cb: (urls: Array<string>) => void) => {
+        cb(["https://public.example/user-guide/intro"]);
+        return 1;
+      },
+    );
+
+    installHooks();
+
+    const { status, body } = await postMap({
+      url: "https://public.example/user-guide/",
+      sitemap: "include",
+    });
+
+    expect(status).toBe(200);
+    expect(body.links).toEqual([
+      { url: "https://public.example/user-guide/intro" },
+    ]);
+    const storedCrawl = vi.mocked(crawlToCrawler).mock.calls[0]?.[1];
+    expect(storedCrawl?.originUrl).toBe("https://public.example/user-guide/");
+  });
+
+  it("does not alias same-domain subdomain redirects or rewrite apex URLs", async () => {
+    vi.mocked(resolveRedirects).mockResolvedValueOnce(
+      "https://en.example.com/",
+    );
+    mocks.crawler.tryGetSitemap.mockImplementation(
+      async (cb: (urls: Array<string>) => void) => {
+        cb([
+          "https://example.com/pricing",
+          "https://docs.example.com/guide",
+          "https://en.example.com/home",
+        ]);
+        return 3;
+      },
+    );
+
+    installHooks();
+
+    const { status, body } = await postMap({
+      url: "https://example.com/",
+      sitemap: "include",
+    });
+
+    expect(status).toBe(200);
+    expect(body.links).toEqual([
+      { url: "https://example.com/pricing" },
+      { url: "https://docs.example.com/guide" },
+      { url: "https://en.example.com/home" },
+    ]);
+    expect(mocks.crawler.tryGetSitemap.mock.calls[0]?.[7]).toBeUndefined();
+  });
+
+  it("reports sitemapFound per sitemap mode and never applies maxDiscoveryDepth", async () => {
+    installHooks();
+    mocks.crawler.tryGetSitemap.mockImplementation(
+      async (cb: (urls: Array<string>) => void) => {
+        cb(["https://example.com/docs/page"]);
+        return 1;
+      },
+    );
+
+    const found = await postMap({
+      url: "https://example.com",
+      sitemap: "include",
+      maxDiscoveryDepth: 0,
+    });
+
+    expect(found.status).toBe(200);
+    expect(found.body.sitemapFound).toBe(true);
+    expect(found.body.links).toEqual([
+      { url: "https://example.com/docs/page" },
+    ]);
+    expect(found.body.warning).toEqual(
+      expect.stringContaining(
+        "remove them from the request: maxDiscoveryDepth.",
+      ),
+    );
+    const storedCrawl = vi.mocked(crawlToCrawler).mock.calls[0]?.[1];
+    expect(storedCrawl?.crawlerOptions?.maxDiscoveryDepth).toBeUndefined();
+
+    mocks.crawler.tryGetSitemap.mockResolvedValue(0);
+    const missing = await postMap({
+      url: "https://example.com",
+      sitemap: "only",
+    });
+
+    expect(missing.status).toBe(200);
+    expect(missing.body.sitemapFound).toBe(false);
+    expect(missing.body.links).toEqual([]);
+
+    const emptyInclude = await postMap({
+      url: "https://example.com",
+      sitemap: "include",
+    });
+
+    expect(emptyInclude.status).toBe(200);
+    expect(emptyInclude.body.sitemapFound).toBe(false);
+
+    const skipped = await postMap({
+      url: "https://example.com",
+      sitemap: "skip",
+    });
+
+    expect(skipped.status).toBe(200);
+    expect(skipped.body).not.toHaveProperty("sitemapFound");
+  });
+
+  it("omits sitemapFound for index-only lockdown requests", async () => {
+    installHooks();
+    mocks.crawler.tryGetSitemap.mockResolvedValue(1);
+    const ctx = {
+      ...requestContext({ teamId: "team-map-1", zeroDataRetention: false }),
+      lockdown: true,
+    };
+
+    const include = await getMapResults({
+      url: "https://example.com",
+      teamId: "team-map-1",
+      flags: null,
+      crawlerOptions: { sitemap: "include" },
+      ctx,
+    });
+
+    expect(include).not.toHaveProperty("sitemapFound");
+    expect(mocks.crawler.tryGetSitemap).not.toHaveBeenCalled();
+
+    const only = await getMapResults({
+      url: "https://example.com",
+      teamId: "team-map-1",
+      flags: null,
+      crawlerOptions: { sitemap: "only" },
+      ctx,
+    });
+
+    expect(only).not.toHaveProperty("sitemapFound");
+  });
+
   it("refuses same-domain redirects when the resolved URL is blocked", async () => {
     vi.mocked(resolveRedirects).mockResolvedValueOnce(
       "https://blocked.example.com/restricted",
@@ -813,6 +1087,110 @@ describe("map lifecycle hooks", () => {
         { url: "https://blog.example.com/changes/blog-only" },
         { url: "https://example.com/changes/hook" },
       ]);
+    });
+
+    it("warns and logs ignoredCrawlOptions when crawl-only options are passed to /v2/map", async () => {
+      let ignoredCrawlOptions: ReadonlyArray<string> | undefined;
+      installHooks({
+        "map.finished": event => {
+          ignoredCrawlOptions = event.options?.ignoredCrawlOptions;
+        },
+      });
+
+      const res = await postMap({
+        url: "https://example.com/some/path",
+        sitemap: "skip",
+        includePaths: ["^/blog/.*"],
+        delay: 1,
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.warning).toEqual(
+        expect.stringContaining(
+          "have no effect on /map, so remove them from the request: includePaths, delay.",
+        ),
+      );
+      expect(res.body.warning).toEqual(expect.stringContaining("base domain"));
+      expect(ignoredCrawlOptions).toEqual(["includePaths", "delay"]);
+
+      ignoredCrawlOptions = undefined;
+      const clean = await postMap({
+        url: "https://example.com",
+        sitemap: "skip",
+      });
+      expect(clean.status).toBe(200);
+      expect(clean.body.warning).toBeUndefined();
+      expect(ignoredCrawlOptions).toBeUndefined();
+
+      ignoredCrawlOptions = undefined;
+      let capturedParsedFallback: unknown;
+      const parsedApp = express();
+      parsedApp.use(express.json());
+      parsedApp.post(
+        "/v2/map",
+        async (req, res: Response<MapResponse | ResponsePayload>) => {
+          const originalJson = res.json.bind(res);
+          res.json = (payload: MapResponse | ResponsePayload) => {
+            capturedParsedFallback = payload;
+            originalJson(payload);
+            return res;
+          };
+          const authedReq = Object.assign(req, {
+            auth: { team_id: "team-map-1" },
+            ctx: { teamId: "team-map-1", zeroDataRetention: false },
+          });
+          await mapController(authedReq, res);
+        },
+      );
+      const parsedRes = await request(parsedApp).post("/v2/map").send({
+        url: "https://example.com",
+        origin: "api",
+        integration: null,
+        includeSubdomains: true,
+        ignoreQueryParameters: true,
+        sitemap: "skip",
+        limit: 5000,
+        filterByPath: true,
+        includePaths: [],
+        excludePaths: [],
+        regexOnFullURL: false,
+        deduplicateSimilarURLs: true,
+        ignoreRobotsTxt: false,
+        allowExternalLinks: false,
+        allowSubdomains: false,
+      });
+      expect(parsedRes.status).toBe(200);
+      expect(
+        jsonRecordSchema.parse(capturedParsedFallback).warning,
+      ).toBeUndefined();
+      expect(ignoredCrawlOptions).toBeUndefined();
+    });
+
+    it("getIgnoredMapCrawlOptions handles non-objects, undefined values, prototype properties, and excludes robotsUserAgent", () => {
+      expect(getIgnoredMapCrawlOptions(null)).toBeUndefined();
+      expect(getIgnoredMapCrawlOptions(undefined)).toBeUndefined();
+      expect(getIgnoredMapCrawlOptions("string")).toBeUndefined();
+      expect(getIgnoredMapCrawlOptions(["includePaths"])).toBeUndefined();
+      expect(
+        getIgnoredMapCrawlOptions({
+          includePaths: undefined,
+          robotsUserAgent: "CustomBot/1.0",
+        }),
+      ).toBeUndefined();
+
+      const inherited: unknown = Object.create({
+        includePaths: ["^/blog/.*"],
+        delay: 1,
+      });
+      expect(getIgnoredMapCrawlOptions(inherited)).toBeUndefined();
+
+      expect(
+        getIgnoredMapCrawlOptions({
+          includePaths: ["^/blog/.*"],
+          robotsUserAgent: "CustomBot/1.0",
+          delay: 1,
+        }),
+      ).toEqual(["includePaths", "delay"]);
     });
   });
 });

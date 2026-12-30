@@ -1,6 +1,7 @@
 // TODO: refactor
 
-import type { AnyNode, Cheerio } from "cheerio";
+import type { Cheerio } from "cheerio";
+import type { AnyNode } from "domhandler";
 import { load } from "cheerio"; // rustified
 import type { ScrapeOptions } from "../../../controllers/v2/types";
 import type {
@@ -68,6 +69,298 @@ const emptyNonMainFrames = [
   '[data-original-tag="iframe"][src*="youtube.com/embed/"]',
   '[data-original-tag="iframe"][src*="youtube-nocookie.com/embed/"]',
 ];
+
+const HAS_IFRAME_CANDIDATE_RE =
+  /(?:data-original-tag\s*=\s*["'](?:iframe|frame)["']|<iframe\b|<frame\b)/i;
+
+const AUTO_FRAME_NON_CONTENT_URL_PATTERNS = [
+  "doubleclick.net",
+  "googlesyndication.com",
+  "googleadservices.com",
+  "safeframe.googlesyndication.com",
+  "adnxs.com",
+  "amazon-adsystem.com",
+  "criteo.com",
+  "taboola.com",
+  "outbrain.com",
+  "pubmatic.com",
+  "rubiconproject.com",
+  "openx.net",
+  "casalemedia.com",
+  "adsafeprotected.com",
+  "moatads.com",
+  "2mdn.net",
+  "adroll.com",
+  "adsrvr.org",
+  "bidswitch.net",
+  "media.net/",
+  "yieldmo.com",
+  "sharethrough.com",
+  "indexww.com",
+  "lijit.com",
+  "gumgum.com",
+  "teads.tv",
+  "spotxchange.com",
+  "googletagmanager.com",
+  "google-analytics.com",
+  "analytics.google.com",
+  "segment.com",
+  "hotjar.com",
+  "fullstory.com",
+  "clarity.ms",
+  "newrelic.com",
+  "nr-data.net",
+  "sentry.io",
+  "datadoghq.com",
+  "mixpanel.com",
+  "amplitude.com",
+  "bat.bing.com",
+  "pixel.advertising.com",
+  "demdex.net",
+  "omtrdc.net",
+  "scorecardresearch.com",
+  "quantserve.com",
+  "bluekai.com",
+  "krxd.net",
+  "everesttech.net",
+  "rlcdn.com",
+  "tapad.com",
+  "liadm.com",
+  "google.com/recaptcha/",
+  "recaptcha.net/recaptcha/",
+  "hcaptcha.com",
+  "challenges.cloudflare.com",
+  "geo.captcha-delivery.com",
+  "arkoselabs.com",
+  "funcaptcha.com",
+  "consent.trustarc.com",
+  "consentcdn.cookiebot.com",
+  "cdn.privacy-mgmt.com",
+  "widget.intercom.io",
+  "intercom.io",
+  "js.driftt.com",
+  "drift.com",
+  "static.zdassets.com",
+  "zendesk.com/embeddable",
+  "crisp.chat",
+  "tawk.to",
+  "livechatinc.com",
+  "freshchat.com",
+  "js.usemessages.com",
+  "olark.com",
+  "tidio.co",
+  "ada.support",
+  "gorgias.chat",
+  "qualified.com",
+  "platform.twitter.com/widgets",
+  "facebook.com/plugins/",
+  "connect.facebook.net",
+  "platform.linkedin.com",
+  "buttons.github.io",
+  "accounts.google.com/gsi/",
+  "player.vimeo.com/",
+  "youtube.com/embed/",
+  "youtube-nocookie.com/embed/",
+  "open.spotify.com/embed",
+  "js.stripe.com",
+  "hooks.stripe.com",
+  "m.stripe.network",
+  "pay.google.com",
+  "paypal.com/smart/buttons",
+];
+
+const AUTO_FRAME_NON_CONTENT_ATTR_PATTERNS = [
+  "google_ads_iframe",
+  "aswift_",
+  "recaptcha",
+  "hcaptcha",
+  "intercom",
+  "hubspot-messages",
+  "sp_message_iframe",
+  "cookie-consent",
+  "cookie_consent",
+  "cookieconsent",
+  "cookiebot",
+  "onetrust",
+  "didomi",
+  "advertisement",
+  "ad-frame",
+  "ad_frame",
+  "tracking-pixel",
+  "google-analytics",
+  "analytics-pixel",
+  "analytics-frame",
+];
+
+const FRAME_EXCLUDE_SELECTORS = [
+  'div[data-original-tag="iframe"]',
+  'div[data-original-tag="frame"]',
+  "iframe",
+  "frame",
+];
+
+function parsePxAttr(raw: string | undefined): number | null {
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed.endsWith("%")) {
+    return null;
+  }
+  const numeric = trimmed.endsWith("px")
+    ? trimmed.slice(0, -2).trim()
+    : trimmed;
+  if (!numeric) {
+    return null;
+  }
+  const parsed = Number(numeric);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function hasHiddenFrameStyle(style: string | undefined): boolean {
+  if (!style) {
+    return false;
+  }
+  for (const decl of style.split(";")) {
+    const colon = decl.indexOf(":");
+    if (colon === -1) {
+      continue;
+    }
+    const prop = decl.slice(0, colon).trim().toLowerCase();
+    const val = (
+      decl
+        .slice(colon + 1)
+        .trim()
+        .replace(/\s*!important$/i, "")
+        .trim()
+        .split(/\s+/)[0] ?? ""
+    ).toLowerCase();
+    if (
+      (prop === "display" && val === "none") ||
+      (prop === "visibility" && val === "hidden") ||
+      (prop === "opacity" &&
+        val.length > 0 &&
+        Number.isFinite(Number(val)) &&
+        Number(val) <= 0)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isTinyTrackingElement(
+  attribs: Record<string, string> | undefined,
+): boolean {
+  if (!attribs) {
+    return false;
+  }
+  const width = parsePxAttr(attribs.width);
+  const height = parsePxAttr(attribs.height);
+  return (
+    (width !== null && width <= 2) ||
+    (height !== null && height <= 2) ||
+    (width !== null && height !== null && width <= 10 && height <= 10)
+  );
+}
+
+function hasMeaningfulRenderedDom(
+  soup: ReturnType<typeof load>,
+  container: Cheerio<AnyNode>,
+): boolean {
+  const clone = container.clone();
+  clone
+    .find(
+      'script, style, noscript, template, head, title, meta, [hidden], [aria-hidden="true"]',
+    )
+    .remove();
+  clone.find("[style]").each((_, child) => {
+    if (child.type === "tag" && hasHiddenFrameStyle(child.attribs.style)) {
+      soup(child).remove();
+    }
+  });
+  let hasRenderedMediaOrInteractive = false;
+  clone
+    .find("img, video, audio, canvas, svg, table, form, object, embed")
+    .each((_, media) => {
+      if (media.type === "tag" && !isTinyTrackingElement(media.attribs)) {
+        hasRenderedMediaOrInteractive = true;
+        return false;
+      }
+      return undefined;
+    });
+  if (hasRenderedMediaOrInteractive) {
+    return true;
+  }
+  clone.find("svg").remove();
+  return clone.text().trim().length > 0;
+}
+
+function isNonContentFrame(
+  attribs: Record<string, string> | undefined,
+  hasRenderedContent: boolean,
+): boolean {
+  if (attribs) {
+    if ("hidden" in attribs) {
+      return true;
+    }
+    if (attribs["aria-hidden"]?.trim().toLowerCase() === "true") {
+      return true;
+    }
+    if (hasHiddenFrameStyle(attribs.style)) {
+      return true;
+    }
+
+    if (isTinyTrackingElement(attribs)) {
+      return true;
+    }
+
+    const src = (attribs.src ?? "").trim().toLowerCase();
+    if (
+      src.startsWith("javascript:") ||
+      src.startsWith("chrome-error://") ||
+      AUTO_FRAME_NON_CONTENT_URL_PATTERNS.some(pat => src.includes(pat))
+    ) {
+      return true;
+    }
+
+    for (const key of ["id", "name", "title", "class"]) {
+      const val = attribs[key]?.toLowerCase();
+      if (
+        val &&
+        AUTO_FRAME_NON_CONTENT_ATTR_PATTERNS.some(pat => val.includes(pat))
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return !hasRenderedContent;
+}
+
+function filterAutoFramesHtml(html: string): string {
+  if (!HAS_IFRAME_CANDIDATE_RE.test(html)) {
+    return html;
+  }
+  const soup = load(html);
+  soup(
+    'div[data-original-tag="iframe"], div[data-original-tag="frame"], iframe, frame',
+  ).each((_, el) => {
+    const $el = soup(el);
+    let hasRenderedContent = hasMeaningfulRenderedDom(soup, $el);
+    if (!hasRenderedContent && el.attribs.srcdoc?.trim()) {
+      const srcdocSoup = load(el.attribs.srcdoc);
+      hasRenderedContent = hasMeaningfulRenderedDom(
+        srcdocSoup,
+        srcdocSoup.root(),
+      );
+    }
+    if (isNonContentFrame(el.attribs, hasRenderedContent)) {
+      $el.remove();
+    }
+  });
+  return soup.html();
+}
 
 // CMS-declared main content containers: nothing inside them is stripped as non-main.
 const mainContentRoots = ['[data-cprole="mainContentContainer"]'];
@@ -705,15 +998,20 @@ const transformHtmlSingle = async (
   suppressFallbackWarn = false,
   misfireMode: OnlyMainContentMisfireFallbackMode = "off",
 ): Promise<string> => {
+  const effectiveExcludeTags = [
+    ...(scrapeOptions.excludeTags ?? [])
+      .map(x => x.trim())
+      .filter(x => x.length !== 0),
+    ...(scrapeOptions.includeFrames === false ? FRAME_EXCLUDE_SELECTORS : []),
+  ];
+
   const opts: TransformHtmlOptions = {
     html,
     url,
     includeTags: (scrapeOptions.includeTags ?? [])
       .map(x => x.trim())
       .filter(x => x.length !== 0),
-    excludeTags: (scrapeOptions.excludeTags ?? [])
-      .map(x => x.trim())
-      .filter(x => x.length !== 0),
+    excludeTags: effectiveExcludeTags,
     onlyMainContent: scrapeOptions.onlyMainContent,
     preserveSectionHeaders: flags.preserveSectionHeaders,
     stripPermalinksAndBoilerplate: flags.stripPermalinksAndBoilerplate,
@@ -746,7 +1044,14 @@ const transformHtmlSingle = async (
     }
   }
 
-  return transformHtmlCheerio(html, url, scrapeOptions, flags);
+  return transformHtmlCheerio(
+    html,
+    url,
+    scrapeOptions.includeFrames === false
+      ? { ...scrapeOptions, excludeTags: effectiveExcludeTags }
+      : scrapeOptions,
+    flags,
+  );
 };
 
 const runSectionHeadersShadow = async (
@@ -837,8 +1142,11 @@ export const htmlTransform = async (
   url: string,
   scrapeOptions: ScrapeOptions,
 ) => {
+  const preparedHtml =
+    scrapeOptions.includeFrames === "auto" ? filterAutoFramesHtml(html) : html;
+
   if (!scrapeOptions.onlyMainContent) {
-    return transformHtmlSingle(html, url, scrapeOptions, {
+    return transformHtmlSingle(preparedHtml, url, scrapeOptions, {
       preserveSectionHeaders: false,
       stripPermalinksAndBoilerplate: false,
     });
@@ -851,7 +1159,7 @@ export const htmlTransform = async (
   const enforceBoilerplate = boilerplateMode === "enforce";
 
   const baseline = await transformHtmlSingle(
-    html,
+    preparedHtml,
     url,
     scrapeOptions,
     {
@@ -864,12 +1172,12 @@ export const htmlTransform = async (
 
   if (
     sectionHeadersMode === "shadow" &&
-    HAS_MAIN_OR_ARTICLE_RE.test(html) &&
-    HAS_HEADER_CANDIDATE_RE.test(html)
+    HAS_MAIN_OR_ARTICLE_RE.test(preparedHtml) &&
+    HAS_HEADER_CANDIDATE_RE.test(preparedHtml)
   ) {
     // Run detached so shadow comparison never adds latency to the scrape path.
     void runSectionHeadersShadow(
-      html,
+      preparedHtml,
       url,
       scrapeOptions,
       baseline,
@@ -877,9 +1185,12 @@ export const htmlTransform = async (
     ).catch(() => {});
   }
 
-  if (boilerplateMode === "shadow" && HAS_BOILERPLATE_CANDIDATE_RE.test(html)) {
+  if (
+    boilerplateMode === "shadow" &&
+    HAS_BOILERPLATE_CANDIDATE_RE.test(preparedHtml)
+  ) {
     void runBoilerplateShadow(
-      html,
+      preparedHtml,
       url,
       scrapeOptions,
       baseline,

@@ -1,4 +1,6 @@
 import { createLogger } from "winston";
+import { MockLanguageModelV3 } from "ai/test";
+import { createService, replaceService } from "../../../service/service";
 import type {
   LoadAPIKeyError as LoadAPIKeyErrorCtor,
   NoObjectGeneratedError as NoObjectGeneratedErrorCtor,
@@ -42,9 +44,6 @@ vi.mock("ai", async importOriginal => ({
 }));
 vi.mock("../../../lib/ai-telemetry", () => ({
   aiTelemetry: (options: unknown) => options,
-}));
-vi.mock("../../../lib/generic-ai", () => ({
-  getModel: vi.fn().mockReturnValue({ modelId: "gpt-4o-mini" }),
 }));
 
 const noopLogger = createLogger({ silent: true });
@@ -124,6 +123,32 @@ describe("chunkByChars", () => {
 });
 
 describe("checkForPromptInjection", () => {
+  const ollamaModel = vi.fn(
+    (modelId: string) =>
+      new MockLanguageModelV3({ modelId, provider: "ollama" }),
+  );
+
+  beforeAll(() => {
+    const previous = replaceService(
+      createService(
+        {},
+        {
+          core: {
+            name: "core",
+            llmProviders: [
+              { name: "openai", enabled: () => false, model: vi.fn() },
+              { name: "ollama", enabled: () => true, model: ollamaModel },
+            ],
+          },
+          logger: { error: vi.fn() },
+        },
+      ),
+    );
+    return () => {
+      replaceService(previous);
+    };
+  });
+
   // Three chunks at the guard's 32k chunk size with 2k overlap.
   const threeChunkMarkdown = "x".repeat(80_000);
 
@@ -138,13 +163,15 @@ describe("checkForPromptInjection", () => {
 
   beforeEach(() => {
     mocks.generateObject.mockReset();
+    ollamaModel.mockClear();
   });
 
-  it("resolves true and records a clean verdict per chunk when every chunk scans", async () => {
+  it("scans every chunk with Ollama when OpenAI is disabled", async () => {
     mocks.generateObject.mockResolvedValue(verdict(false));
     const costTracking = new CostTracking();
 
     await expect(run(costTracking)).resolves.toBe(true);
+    expect(ollamaModel).toHaveBeenCalledTimes(1);
     expect(guardVerdicts(costTracking)).toEqual(["clean", "clean", "clean"]);
   });
 

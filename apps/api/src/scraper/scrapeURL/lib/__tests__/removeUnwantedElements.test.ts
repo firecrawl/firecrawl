@@ -621,4 +621,178 @@ describe("htmlTransform cheerio fallback", () => {
       expect(mockTransformHtmlChecked).not.toHaveBeenCalled();
     });
   });
+
+  describe("includeFrames handling", () => {
+    const htmlWithFrames = [
+      "<html><body>",
+      "<main><h1>Careers</h1></main>",
+      '<div data-original-tag="iframe" src="https://boards.greenhouse.io/acme" width="800" height="600"><div><h2>Open Roles</h2><p>Systems Engineer</p></div></div>',
+      '<div data-original-tag="iframe" id="google_ads_iframe_1" src="https://tpc.googlesyndication.com/safeframe/ad" width="300" height="250"><div><p>Sponsored Ad</p></div></div>',
+      '<div data-original-tag="iframe" src="https://www.googletagmanager.com/ns.html" width="1" height="1"><div><p>Tracker</p></div></div>',
+      '<div data-original-tag="iframe" src="https://widget.intercom.io/widget/abc"><div><p>Chat with us</p></div></div>',
+      '<div data-original-tag="iframe" src="https://example.com/hidden" style="display: none"><div><p>Hidden frame</p></div></div>',
+      '<div data-original-tag="iframe" src="https://example.com/script-only"><div><script>window.x = 1;</script></div></div>',
+      "</body></html>",
+    ].join("");
+
+    it("passes iframe exclude selectors when includeFrames is false", async () => {
+      mockTransformHtml.mockResolvedValue("<main><h1>Careers</h1></main>");
+
+      await htmlTransform(htmlWithFrames, "https://example.com/careers", {
+        ...baseOptions,
+        onlyMainContent: false,
+        includeFrames: false,
+      });
+
+      expect(mockTransformHtml).toHaveBeenCalledTimes(1);
+      const passedOpts = mockTransformHtml.mock.calls[0]?.[0];
+      expect(passedOpts?.excludeTags).toEqual(
+        expect.arrayContaining([
+          'div[data-original-tag="iframe"]',
+          'div[data-original-tag="frame"]',
+          "iframe",
+          "frame",
+        ]),
+      );
+    });
+
+    it("strips all frames in cheerio fallback when includeFrames is false", async () => {
+      mockTransformHtml.mockRejectedValue(new Error("native unavailable"));
+
+      const out = await htmlTransform(
+        htmlWithFrames,
+        "https://example.com/careers",
+        {
+          ...baseOptions,
+          onlyMainContent: false,
+          includeFrames: false,
+        },
+      );
+
+      expect(out).toContain("Careers");
+      expect(out).not.toContain("Systems Engineer");
+      expect(out).not.toContain("Sponsored Ad");
+      expect(out).not.toContain("Chat with us");
+    });
+
+    it("keeps content-bearing iframes and strips noise iframes when includeFrames is auto", async () => {
+      mockTransformHtml.mockRejectedValue(new Error("native unavailable"));
+
+      const out = await htmlTransform(
+        htmlWithFrames,
+        "https://example.com/careers",
+        {
+          ...baseOptions,
+          onlyMainContent: false,
+          includeFrames: "auto",
+        },
+      );
+
+      expect(out).toContain("Careers");
+      expect(out).toContain("Open Roles");
+      expect(out).toContain("Systems Engineer");
+      expect(out).not.toContain("Sponsored Ad");
+      expect(out).not.toContain("Tracker");
+      expect(out).not.toContain("Chat with us");
+      expect(out).not.toContain("Hidden frame");
+    });
+
+    it("keeps all frames when includeFrames is true and onlyMainContent is false", async () => {
+      mockTransformHtml.mockRejectedValue(new Error("native unavailable"));
+
+      const out = await htmlTransform(
+        htmlWithFrames,
+        "https://example.com/careers",
+        {
+          ...baseOptions,
+          onlyMainContent: false,
+          includeFrames: true,
+        },
+      );
+
+      expect(out).toContain("Systems Engineer");
+      expect(out).toContain("Sponsored Ad");
+      expect(out).toContain("Chat with us");
+    });
+
+    it("strips frames in cheerio fallback when includeFrames is false even if excludeTags contains blank entries", async () => {
+      mockTransformHtml.mockRejectedValue(new Error("native unavailable"));
+
+      const out = await htmlTransform(
+        htmlWithFrames,
+        "https://example.com/careers",
+        {
+          ...baseOptions,
+          onlyMainContent: false,
+          excludeTags: ["", "  ", "\t", "\n"],
+          includeFrames: false,
+        },
+      );
+
+      expect(out).toContain("Careers");
+      expect(out).not.toContain("Systems Engineer");
+      expect(out).not.toContain("Sponsored Ad");
+    });
+
+    it("preserves analytics dashboard title frames and strips opacity: 0.00 !IMPORTANT in auto mode", async () => {
+      mockTransformHtml.mockRejectedValue(new Error("native unavailable"));
+
+      const html = [
+        "<html><body>",
+        '<div data-original-tag="iframe" title="Sales Analytics" src="https://charts.example.com/q4" width="900" height="600"><div><p>Q4 Revenue Dashboard</p></div></div>',
+        '<div data-original-tag="iframe" src="https://example.com/inv" style="opacity: 0.00 !IMPORTANT"><div><p>Invisible Text</p></div></div>',
+        "</body></html>",
+      ].join("");
+
+      const out = await htmlTransform(html, "https://example.com/report", {
+        ...baseOptions,
+        onlyMainContent: false,
+        includeFrames: "auto",
+      });
+
+      expect(out).toContain("Q4 Revenue Dashboard");
+      expect(out).not.toContain("Invisible Text");
+    });
+
+    it("preserves rendered media-only embeds and strips frames whose only text is hidden in auto mode", async () => {
+      mockTransformHtml.mockRejectedValue(new Error("native unavailable"));
+
+      const html = [
+        "<html><body>",
+        '<div data-original-tag="iframe" src="https://charts.example.com/map" width="800" height="500"><div><img src="https://charts.example.com/map.png" width="800" height="500" alt="Map" /></div></div>',
+        '<div data-original-tag="iframe" src="https://example.com/hidden-text-only"><div><span style="display: none">Hidden tracker label</span><p aria-hidden="true">Screen hidden</p></div></div>',
+        "</body></html>",
+      ].join("");
+
+      const out = await htmlTransform(html, "https://example.com/visual", {
+        ...baseOptions,
+        onlyMainContent: false,
+        includeFrames: "auto",
+      });
+
+      expect(out).toContain("https://charts.example.com/map.png");
+      expect(out).not.toContain("Hidden tracker label");
+      expect(out).not.toContain("Screen hidden");
+    });
+
+    it("preserves non-empty srcdoc iframes and strips script-only srcdoc iframes in auto mode", async () => {
+      mockTransformHtml.mockRejectedValue(new Error("native unavailable"));
+
+      const html = [
+        "<html><body>",
+        '<iframe srcdoc="<p>Inline Srcdoc Article</p>" width="800" height="400"></iframe>',
+        '<iframe srcdoc="<script>window.__t = 1;</script>"></iframe>',
+        "</body></html>",
+      ].join("");
+
+      const out = await htmlTransform(html, "https://example.com/srcdoc", {
+        ...baseOptions,
+        onlyMainContent: false,
+        includeFrames: "auto",
+      });
+
+      expect(out).toContain("Inline Srcdoc Article");
+      expect(out).not.toContain("window.__t");
+    });
+  });
 });

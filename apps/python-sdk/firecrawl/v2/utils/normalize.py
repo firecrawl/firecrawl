@@ -84,6 +84,12 @@ def normalize_document_input(doc: Dict[str, Any]) -> Dict[str, Any]:
     if "changeTracking" in normalized and "change_tracking" not in normalized:
         normalized["change_tracking"] = normalized.pop("changeTracking")
 
+    if "linksWithText" in normalized and "links_with_text" not in normalized:
+        normalized["links_with_text"] = normalized.pop("linksWithText")
+
+    if "phoneNumbers" in normalized and "phone_numbers" not in normalized:
+        normalized["phone_numbers"] = normalized.pop("phoneNumbers")
+
     md = normalized.get("metadata")
     if isinstance(md, dict):
         mapped = _map_metadata_keys(md)

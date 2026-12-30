@@ -60,6 +60,38 @@ export interface LlmProviderRegistry {
   get(name: LlmProviderName | (string & {})): LlmProvider | undefined;
 }
 
+// Structured output, including the injection guard, prefers OpenAI-compatible endpoints.
+export function extractionProvider(providers: LlmProviderRegistry) {
+  if (providers.get("openai")?.enabled()) {
+    return "openai";
+  }
+  if (providers.get("ollama")?.enabled()) {
+    return "ollama";
+  }
+  return undefined;
+}
+
+// Keep the query fallback order (including the final Vertex retry) shared
+// between request admission and both query modes.
+export function queryProviders(providers: LlmProviderRegistry): Array<string> {
+  const chain: Array<string> = [];
+  const vertex = providers.get("vertex")?.enabled();
+  if (vertex) {
+    chain.push("vertex");
+  } else if (providers.get("google")?.enabled()) {
+    chain.push("google");
+  }
+  if (providers.get("ollama")?.enabled()) {
+    chain.push("ollama");
+  } else if (providers.get("openai")?.enabled()) {
+    chain.push("openai");
+  }
+  if (vertex) {
+    chain.push("vertex");
+  }
+  return chain;
+}
+
 /** @internal */
 export interface LlmProviderRegistrySource {
   owner: string;
