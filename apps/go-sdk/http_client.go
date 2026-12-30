@@ -72,10 +72,12 @@ func (h *httpClient) getAbsolute(ctx context.Context, absoluteURL string) (json.
 	return h.doJSON(ctx, "GET", pinned, nil, nil)
 }
 
-// pinToAPIOrigin rewrites an absolute or protocol-relative URL onto apiURL's
-// scheme and host, keeping its path and query, so credentials never leave the
-// API origin. Relative URLs are resolved against apiURL. It returns an error if
-// apiURL is not an absolute URL.
+// pinToAPIOrigin rewrites next onto apiURL's scheme, host, and mount path so
+// credentials never leave the API origin. Absolute, protocol-relative, and
+// root-relative URLs keep their path and query (fragment dropped) and gain
+// apiURL's mount prefix when that path does not already carry it at a segment
+// boundary. Path-relative URLs are resolved against apiURL. An error is
+// returned when apiURL is not absolute.
 func pinToAPIOrigin(apiURL, rawURL string) (string, error) {
 	base, err := url.Parse(apiURL)
 	if err != nil || base.Scheme == "" || base.Host == "" {
@@ -87,7 +89,8 @@ func pinToAPIOrigin(apiURL, rawURL string) (string, error) {
 	}
 	ref.Fragment = ""
 	ref.RawFragment = ""
-	if ref.Scheme == "" && ref.Host == "" {
+	// A leading slash is root-relative: ResolveReference would drop the mount.
+	if ref.Scheme == "" && ref.Host == "" && !strings.HasPrefix(ref.Path, "/") {
 		if !strings.HasSuffix(base.Path, "/") {
 			base.Path += "/"
 			if base.RawPath != "" {
@@ -96,11 +99,111 @@ func pinToAPIOrigin(apiURL, rawURL string) (string, error) {
 		}
 		return base.ResolveReference(ref).String(), nil
 	}
-	pinned := url.URL{Scheme: base.Scheme, Host: base.Host, Path: ref.Path, RawPath: ref.RawPath, RawQuery: ref.RawQuery}
-	if pinned.Path == "" {
-		pinned.Path = "/"
+	path, rawPath := pathWithMountPrefix(base, ref)
+	pinned := url.URL{
+		Scheme:   base.Scheme,
+		Host:     base.Host,
+		Path:     path,
+		RawPath:  rawPath,
+		RawQuery: ref.RawQuery,
 	}
 	return pinned.String(), nil
+}
+
+// pathWithMountPrefix returns ref's path rooted at base's mount path.
+// An apiURL at the origin root has no mount. A mount already present on ref
+// at a segment boundary is left in place, so "/firecrawl" does not also match
+// "/firecrawl-other", and RawPath is kept when it encodes Path non-canonically.
+func pathWithMountPrefix(base, ref *url.URL) (string, string) {
+	mountPath, mountEscaped := normalizedMount(base)
+	refPath := ref.Path
+	refEscaped := ref.EscapedPath()
+	if refPath == "" {
+		refPath = "/"
+		refEscaped = "/"
+	}
+	if mountPath == "" || escapedHasMountPrefix(refEscaped, mountEscaped) {
+		return refPath, nonDefaultRawPath(refPath, refEscaped)
+	}
+	if !strings.HasPrefix(refPath, "/") {
+		refPath = "/" + refPath
+	}
+	if !strings.HasPrefix(refEscaped, "/") {
+		refEscaped = "/" + refEscaped
+	}
+	joinedPath := mountPath + refPath
+	joinedEscaped := mountEscaped + refEscaped
+	return joinedPath, nonDefaultRawPath(joinedPath, joinedEscaped)
+}
+
+// normalizedMount is base's path without trailing slashes.
+// The origin root ("", "/") yields an empty prefix.
+func normalizedMount(base *url.URL) (path, escaped string) {
+	path = base.Path
+	escaped = base.EscapedPath()
+	for len(path) > 1 && strings.HasSuffix(path, "/") {
+		path = strings.TrimSuffix(path, "/")
+		if strings.HasSuffix(escaped, "/") {
+			escaped = strings.TrimSuffix(escaped, "/")
+		}
+	}
+	if path == "" || path == "/" {
+		return "", ""
+	}
+	return path, escaped
+}
+
+// escapedHasMountPrefix reports whether escaped begins with mountEscaped at a
+// path-segment boundary. Segments are split on "/" and then unescaped, so
+// "%2F" stays inside a segment and hex case does not matter.
+func escapedHasMountPrefix(escaped, mountEscaped string) bool {
+	mountSegs := splitEscapedPath(mountEscaped)
+	if len(mountSegs) == 0 {
+		return false
+	}
+	pathSegs := splitEscapedPath(escaped)
+	if len(pathSegs) < len(mountSegs) {
+		return false
+	}
+	for i := range mountSegs {
+		if pathSegs[i] != mountSegs[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func splitEscapedPath(escaped string) []string {
+	trimmed := strings.Trim(escaped, "/")
+	if trimmed == "" {
+		return nil
+	}
+	parts := strings.Split(trimmed, "/")
+	segs := make([]string, len(parts))
+	for i, part := range parts {
+		decoded, err := url.PathUnescape(part)
+		if err != nil {
+			segs[i] = part
+			continue
+		}
+		segs[i] = decoded
+	}
+	return segs
+}
+
+// nonDefaultRawPath returns escaped when it is a valid, non-default encoding
+// of path. Otherwise Path's own escaping is enough and RawPath stays empty.
+func nonDefaultRawPath(path, escaped string) string {
+	if escaped == "" || escaped == path {
+		return ""
+	}
+	if (&url.URL{Path: path, RawPath: escaped}).EscapedPath() != escaped {
+		return ""
+	}
+	if (&url.URL{Path: path}).EscapedPath() == escaped {
+		return ""
+	}
+	return escaped
 }
 
 // delete sends a DELETE request.
