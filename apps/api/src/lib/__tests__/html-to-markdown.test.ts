@@ -47,4 +47,63 @@ describe("parseMarkdown", () => {
       await expect(parseMarkdown(html)).resolves.toBe(expected);
     }
   });
+
+  it("preserves whitespace between adjacent metadata and definition-list elements", async () => {
+    await expect(
+      parseMarkdown(
+        '<div><span>Version 4.2.3</span><time datetime="2026-10-24">Oct 24</time></div>',
+      ),
+    ).resolves.toBe("Version 4.2.3 Oct 24");
+
+    await expect(
+      parseMarkdown(
+        "<dl><dt>Seller</dt><dd>Bret Hardman</dd><dt>Category</dt><dd>Productivity</dd></dl>",
+      ),
+    ).resolves.toBe("Seller\nBret Hardman\n\nCategory\nProductivity");
+
+    await expect(
+      parseMarkdown(
+        "<h1><span>hermit-abi</span><small>v0.6.0</small></h1><div><span>44</span><span>Versions published</span></div>",
+      ),
+    ).resolves.toBe("# hermit-abi v0.6.0\n\n44 Versions published");
+
+    await expect(
+      parseMarkdown(
+        '<a href="/releases"><span>v4.6.4</span><span>Latest</span></a> <a href="/search"><span>JavaScript</span><span>76.1%</span></a>',
+      ),
+    ).resolves.toBe("[v4.6.4 Latest](/releases) [JavaScript 76.1%](/search)");
+
+    await expect(
+      parseMarkdown(
+        "<strong>News Desk</strong><span>@news@example.social</span>",
+      ),
+    ).resolves.toBe("**News Desk** @news@example.social");
+  });
+
+  it("separates superscript price cents without altering exponents or footnotes", async () => {
+    await expect(parseMarkdown("<p>$319<sup>34</sup></p>")).resolves.toBe(
+      "$319.34",
+    );
+    await expect(
+      parseMarkdown("<p><span>$</span><span>319</span><sup>34</sup></p>"),
+    ).resolves.toBe("$319.34");
+    await expect(
+      parseMarkdown("<p>$319<span><sup>34</sup></span></p>"),
+    ).resolves.toBe("$319.34");
+    await expect(
+      parseMarkdown(
+        "<p>x<sup>2</sup>, 10<sup>6</sup>, text<sup>1</sup>, 1<sup>st</sup></p>",
+      ),
+    ).resolves.toBe("x2, 106, text1, 1st");
+  });
+
+  it("preserves mid-word inline formatting and punctuation attachment", async () => {
+    await expect(
+      parseMarkdown(
+        '<p><b>un</b>believable <span>un</span>believable <code>foo</code>.bar <a href="https://example.com">link</a>, <em>word</em>!</p>',
+      ),
+    ).resolves.toBe(
+      "**un**believable unbelievable `foo`.bar [link](https://example.com), _word_!",
+    );
+  });
 });

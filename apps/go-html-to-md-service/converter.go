@@ -15,6 +15,7 @@ func NewConverter() *Converter {
 	converter := md.NewConverter("", true, nil)
 	converter.Use(plugin.GitHubFlavored())
 	converter.Use(plugin.RobustCodeBlock())
+	converter.Use(layoutSpacingPlugin())
 
 	return &Converter{
 		converter: converter,
@@ -25,4 +26,3 @@ func NewConverter() *Converter {
 func (c *Converter) ConvertHTMLToMarkdown(html string) (string, error) {
 	return c.converter.ConvertString(html)
 }
-
