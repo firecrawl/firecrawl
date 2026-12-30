@@ -39,4 +39,40 @@ describe("Testing getURLDepth and getAdjustedMaxDepth", () => {
     const enteredURL = "https://scrapethissite.com/pages/articles";
     expect(getAdjustedMaxDepth(enteredURL, 2)).toBe(4);
   });
+
+  it("should return 0 for example.com/Index.HTML", () => {
+    const enteredURL = "https://example.com/Index.HTML";
+    expect(getURLDepth(enteredURL)).toBe(0);
+    expect(getURLDepth(enteredURL)).toBe(
+      getURLDepth("https://example.com/index.html"),
+    );
+  });
+
+  it("should return 0 for example.com/INDEX.PHP", () => {
+    const enteredURL = "https://example.com/INDEX.PHP";
+    expect(getURLDepth(enteredURL)).toBe(0);
+    expect(getURLDepth(enteredURL)).toBe(
+      getURLDepth("https://example.com/index.php"),
+    );
+  });
+
+  it("should return 1 for example.com/foo/index.HTML", () => {
+    const enteredURL = "https://example.com/foo/index.HTML";
+    expect(getURLDepth(enteredURL)).toBe(1);
+    expect(getURLDepth(enteredURL)).toBe(
+      getURLDepth("https://example.com/foo/index.html"),
+    );
+  });
+
+  it("Adjusted maxDepth should match lowercase index documents", () => {
+    expect(getAdjustedMaxDepth("https://example.com/Index.HTML", 2)).toBe(
+      getAdjustedMaxDepth("https://example.com/index.html", 2),
+    );
+    expect(getAdjustedMaxDepth("https://example.com/INDEX.PHP", 2)).toBe(
+      getAdjustedMaxDepth("https://example.com/index.php", 2),
+    );
+    expect(getAdjustedMaxDepth("https://example.com/foo/index.HTML", 2)).toBe(
+      getAdjustedMaxDepth("https://example.com/foo/index.html", 2),
+    );
+  });
 });
