@@ -16,6 +16,7 @@ interface TurndownNode {
   nodeName: string;
   title?: string;
   getAttribute(name: string): string | null;
+  matches?(selector: string): boolean;
 }
 
 interface TurndownOptions {
@@ -33,6 +34,14 @@ interface TurndownInstance {
   addRule(key: string, rule: TurndownRule): this;
   use(plugin: TurndownPlugin): this;
   turndown(html: string): string;
+}
+
+export interface CustomMarkdownRule {
+  /** CSS selector matching elements to serialize with this rule. */
+  selector: string;
+  /** Text surrounding the converted child content. */
+  prefix: string;
+  suffix: string;
 }
 
 type TurndownConstructor = new () => TurndownInstance;
@@ -105,6 +114,7 @@ export async function parseMarkdown(
     logger?: Logger;
     requestId?: string;
     zeroDataRetention?: boolean;
+    customRules?: CustomMarkdownRule[];
   },
 ): Promise<string> {
   if (!html) {
@@ -115,8 +125,9 @@ export async function parseMarkdown(
   const requestId = context?.requestId;
   const zeroDataRetention = context?.zeroDataRetention === true;
 
-  // Try HTTP service first if enabled
-  if (config.HTML_TO_MARKDOWN_SERVICE_URL) {
+  // The external converters cannot apply caller-supplied per-request rules.
+  // Use the local Turndown converter when custom rules are requested.
+  if (!context?.customRules?.length && config.HTML_TO_MARKDOWN_SERVICE_URL) {
     try {
       let markdownContent = await convertHTMLToMarkdownWithHttpService(html, {
         logger: contextLogger,
@@ -134,7 +145,7 @@ export async function parseMarkdown(
   }
 
   try {
-    if (config.USE_GO_MARKDOWN_PARSER) {
+    if (!context?.customRules?.length && config.USE_GO_MARKDOWN_PARSER) {
       const converter = await GoMarkdownConverter.getInstance();
       let markdownContent = await converter.convertHTMLToMarkdown(html);
       markdownContent = await postProcessMarkdown(markdownContent);
@@ -187,6 +198,22 @@ export async function parseMarkdown(
     },
   });
   turndownService.use(gfm);
+
+  for (const [index, rule] of (context?.customRules ?? []).entries()) {
+    turndownService.addRule(`custom-${index}`, {
+      filter(node) {
+        if (!node.matches) return false;
+        try {
+          return node.matches(rule.selector);
+        } catch {
+          return false;
+        }
+      },
+      replacement(content) {
+        return `${rule.prefix}${content}${rule.suffix}`;
+      },
+    });
+  }
 
   try {
     let markdownContent = turndownService.turndown(html);

@@ -237,6 +237,7 @@ async function deriveMarkdownFromHTML(
     logger: meta.logger,
     requestId,
     zeroDataRetention: meta.internalOptions.zeroDataRetention,
+    customRules: hasFormatOfType(meta.options.formats, "markdown")?.customRules,
   });
 
   if (
@@ -260,6 +261,7 @@ async function deriveMarkdownFromHTML(
       logger: meta.logger,
       requestId,
       zeroDataRetention: meta.internalOptions.zeroDataRetention,
+      customRules: hasFormatOfType(meta.options.formats, "markdown")?.customRules,
     });
 
     meta.logger.info("Fallback to full content extraction completed", {
