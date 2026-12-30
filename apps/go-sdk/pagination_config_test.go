@@ -248,3 +248,53 @@ func TestMonitorCheckPaginationMaxPagesStops(t *testing.T) {
 		t.Fatal("Next should keep the cursor where pagination stopped")
 	}
 }
+
+func TestPaginationNegativeBoundsAreUnbounded(t *testing.T) {
+	srv, _ := pageServer(t, func(step int, srvURL string) string {
+		if step >= 3 {
+			return ""
+		}
+		return fmt.Sprintf("%s/page/%d", srvURL, step+1)
+	})
+	c := newTestClient(t, srv.URL)
+
+	job, err := c.Crawl(context.Background(), "https://example.com",
+		&CrawlOptions{Pagination: &PaginationConfig{MaxPages: -1, MaxResults: -1, MaxWaitTime: -time.Second}})
+	if err != nil {
+		t.Fatalf("Crawl: %v", err)
+	}
+	// A malformed negative bound must not truncate: three pages, complete result.
+	if len(job.Data) != 3 || job.Next != "" {
+		t.Fatalf("docs=%d next=%q, want 3 documents and a complete result", len(job.Data), job.Next)
+	}
+}
+
+func TestMonitorCheckInitialBudgetSpentStopsImmediately(t *testing.T) {
+	var hits int32
+	mux := http.NewServeMux()
+	var srv *httptest.Server
+	mux.HandleFunc("/v2/monitor/mon-1/checks/chk-1", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		fmt.Fprintf(w, `{"success":true,"next":%q,"data":{"pages":[{"url":"https://a"},{"url":"https://b"}]}}`,
+			srv.URL+"/page/2")
+	})
+	mux.HandleFunc("/page/", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		fmt.Fprint(w, `{"success":true,"data":{"pages":[{"url":"https://c"}]}}`)
+	})
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	c := newTestClient(t, srv.URL)
+	detail, err := c.GetMonitorCheck(context.Background(), "mon-1", "chk-1",
+		&GetMonitorCheckOptions{Pagination: &PaginationConfig{MaxResults: 2}})
+	if err != nil {
+		t.Fatalf("GetMonitorCheck: %v", err)
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("requests = %d, want 1: the first response already met MaxResults", got)
+	}
+	if len(detail.Pages) != 2 {
+		t.Fatalf("pages = %d, want 2", len(detail.Pages))
+	}
+}
