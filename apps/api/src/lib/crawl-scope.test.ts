@@ -67,4 +67,22 @@ describe("stripNonRouteHash", () => {
       "https://example.com/docs/",
     );
   });
+
+  it("preserves root SPA hash routes and strips section anchors", () => {
+    expect(stripNonRouteHash("https://example.com/app#/")).toBe(
+      "https://example.com/app#/",
+    );
+    expect(stripNonRouteHash("https://example.com/app#!/")).toBe(
+      "https://example.com/app#!/",
+    );
+    expect(stripNonRouteHash("https://example.com/app#")).toBe(
+      "https://example.com/app",
+    );
+    expect(stripNonRouteHash("https://example.com/app#a")).toBe(
+      "https://example.com/app",
+    );
+    expect(stripNonRouteHash("https://example.com/app#section")).toBe(
+      "https://example.com/app",
+    );
+  });
 });
