@@ -92,15 +92,17 @@ describe("NuQ prefetch name-resolution failures", () => {
   });
 
   it("stops after five attempts and preserves the final error", async () => {
-    const error = dnsError();
+    const errors = Array.from({ length: 5 }, () => dnsError());
     const attempts: Array<number> = [];
     mocks.query.mockImplementation(() => {
+      const error = errors[attempts.length];
       attempts.push(Date.now());
       return Promise.reject(error);
     });
-    const result = expect(scrapeQueue.prefetchJobs()).rejects.toBe(error);
-    await vi.runAllTimersAsync();
-    await result;
+    await Promise.all([
+      expect(scrapeQueue.prefetchJobs()).rejects.toBe(errors[4]),
+      vi.runAllTimersAsync(),
+    ]);
     expect(mocks.query).toHaveBeenCalledTimes(5);
     expect(attempts).toEqual([0, 1000, 3000, 7000, 15_000]);
     expect(mocks.warn).toHaveBeenCalledTimes(4);
