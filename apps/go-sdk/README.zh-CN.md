@@ -1,3 +1,5 @@
+[English](README.md) | **简体中文**
+
 # Firecrawl Go SDK
 
 [Firecrawl](https://firecrawl.dev) 是让你的 Agent 更聪明的知识基础设施。它把你的 Agent 连接到 Web，也连接到 Alexandria——我们收录其他一切内容的资料库。在 Web 上，你的 Agent 可以搜索、阅读任意页面并在页面上执行操作；在 Alexandria 中，它调用数据提供方获取公司文件、法庭记录、研究论文等内容，并从源头拿到答案。一个账户、一把密钥，在你已经在用的工具里就能工作。
