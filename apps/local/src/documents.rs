@@ -228,6 +228,49 @@ mod tests {
     );
   }
 
+  const SHIFTED_STATEMENT: &str = concat!(
+    "|Date|Description|Withdrawals|Deposits|Balance|\n",
+    "|---|---|---|---|---|\n",
+    "|10/01|LOAN PMT|2,675.12|15,777.25||\n",
+    "|10/06|MOBILE DEPOSIT|6,146.48|17,352.24||\n",
+  );
+
+  fn assert_statement_realigned_after(prefix: &str) {
+    let pdf = include_bytes!("fixtures/empty-cells-statement.pdf");
+    let markdown = format!("{prefix}{SHIFTED_STATEMENT}");
+    let expected = format!(
+      "{prefix}{}",
+      concat!(
+        "|Date|Description|Withdrawals|Deposits|Balance|\n",
+        "|---|---|---|---|---|\n",
+        "|10/01|LOAN PMT|2,675.12||15,777.25|\n",
+        "|10/06|MOBILE DEPOSIT||6,146.48|17,352.24|\n",
+      ),
+    );
+    assert_eq!(
+      crate::pdf_table_align::realign_tagged_tables(pdf, markdown, None),
+      expected
+    );
+  }
+
+  #[test]
+  fn pdf_table_fence_inline_backticks_do_not_hide_the_table() {
+    assert_statement_realigned_after("```literal```\n\n");
+  }
+
+  #[test]
+  fn pdf_table_fence_over_indented_opener_does_not_hide_the_table() {
+    assert_statement_realigned_after("    ```text\n\n");
+  }
+
+  #[test]
+  fn pdf_table_fence_over_indented_closer_stays_inside_the_example() {
+    for fence in ["```", "   ```"] {
+      let prefix = format!("{fence}\n    ```\n{SHIFTED_STATEMENT}{fence}\n\n");
+      assert_statement_realigned_after(&prefix);
+    }
+  }
+
   #[test]
   fn pdf_without_a_table_is_not_rewritten_into_one() {
     let pdf = include_bytes!("fixtures/plain-sentence.pdf");

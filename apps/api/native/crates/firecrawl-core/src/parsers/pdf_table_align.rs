@@ -270,24 +270,31 @@ fn column_for(x: f32, xs: &[f32], slack: f32, last_width: f32) -> Option<usize> 
   })
 }
 
+fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
+  let marker_line = line.trim_start_matches(' ');
+  if line.len().saturating_sub(marker_line.len()) > 3 {
+    return None;
+  }
+  let marker = *marker_line.as_bytes().first()?;
+  if !matches!(marker, b'`' | b'~') {
+    return None;
+  }
+  let width = marker_line
+    .bytes()
+    .take_while(|&byte| byte == marker)
+    .count();
+  (width >= 3).then_some((marker, width, marker_line.get(width..)?))
+}
+
 fn table_runs(lines: &[&str]) -> Vec<Range<usize>> {
   let mut runs: Vec<Range<usize>> = Vec::new();
   let mut fence = None;
   for (index, line) in lines.iter().enumerate() {
-    let line = line.trim_start();
-    if let Some(marker) = line
-      .as_bytes()
-      .first()
-      .copied()
-      .filter(|marker| matches!(marker, b'`' | b'~'))
-    {
-      let width = line.bytes().take_while(|&byte| byte == marker).count();
+    if let Some((marker, width, tail)) = fence_marker(line) {
       match fence {
-        None if width >= 3 => fence = Some((marker, width)),
+        None if marker != b'`' || !tail.contains('`') => fence = Some((marker, width)),
         Some((opening, minimum))
-          if marker == opening
-            && width >= minimum
-            && line.get(width..).is_some_and(|tail| tail.trim().is_empty()) =>
+          if marker == opening && width >= minimum && tail.trim_matches([' ', '\t']).is_empty() =>
         {
           fence = None;
         }
@@ -591,17 +598,6 @@ After\n";
       three_column_grid(["1", "", "2"]),
     ];
     assert_eq!(replace_matching_tables(&markdown, &grids), expected);
-  }
-
-  #[test]
-  fn table_like_code_stays_literal() {
-    let table = "|A|B|C|\n|---|---|---|\n|1|2||";
-    let code_and_prose = format!("```text\n{table}\n```\n\nBetween blocks.\n\n");
-    let markdown = format!("{code_and_prose}{table}\n");
-    assert_eq!(markdown_tables(&markdown).len(), 1);
-    let expected = format!("{code_and_prose}|A|B|C|\n|---|---|---|\n|1||2|\n");
-    let grid = three_column_grid(["1", "", "2"]);
-    assert_eq!(replace_matching_tables(&markdown, &[grid]), expected);
   }
 
   #[test]
