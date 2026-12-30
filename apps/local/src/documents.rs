@@ -253,6 +253,29 @@ mod tests {
     assert_eq!(rendered, format!("{prefix}{heading}{repaired}{suffix}"));
   }
 
+  #[test]
+  fn pdf_repeated_header_cannot_skip_an_intervening_table() {
+    let pdf = include_bytes!("fixtures/neighboring-pdf-tables.pdf");
+    let a = "|A|B|C|\n|:---|---:|:---:|\n|1|2||\n";
+    let b = "|D|E|F|\n|---|---|---|\n|3|4||\n";
+    let repaired_a = "|A|B|C|\n|:---|---:|:---:|\n|1||2|\n";
+    let repaired_b = "|D|E|F|\n|---|---|---|\n|3||4|\n";
+    assert_eq!(
+      crate::pdf_table_align::realign_tagged_tables(pdf, b.to_owned(), None),
+      repaired_b
+    );
+    for unmatched in ["", "|G|H|I|\n|---|---|---|\n|5|6||\n\n"] {
+      assert_eq!(
+        crate::pdf_table_align::realign_tagged_tables(
+          pdf,
+          format!("{a}\n{unmatched}{b}\n{a}"),
+          None
+        ),
+        format!("{a}\n{unmatched}{repaired_b}\n{repaired_a}"),
+      );
+    }
+  }
+
   const SHIFTED_STATEMENT: &str = concat!(
     "|Date|Description|Withdrawals|Deposits|Balance|\n",
     "|---|---|---|---|---|\n",

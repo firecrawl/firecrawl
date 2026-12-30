@@ -164,8 +164,8 @@ fn word_boundary(previous: &str, next: &str) -> bool {
 fn align_table(
   parsed: &[Vec<String>],
   pdf_rows: &[PdfRow],
-  cursor: usize,
-) -> Option<(Vec<Vec<String>>, usize)> {
+  starts: Range<usize>,
+) -> Option<(Vec<Vec<String>>, Range<usize>)> {
   if parsed.len() < 2 {
     return None;
   }
@@ -173,7 +173,8 @@ fn align_table(
   pdf_rows
     .windows(parsed.len())
     .enumerate()
-    .skip(cursor)
+    .take(starts.end)
+    .skip(starts.start)
     .find_map(|(start, rows)| {
       let (header_row, body_rows) = rows.split_first()?;
       if header_row
@@ -194,7 +195,7 @@ fn align_table(
         body.push(row.cells.clone());
       }
       let grid = place_on_columns(&header_row.cells, &body)?;
-      same_values(parsed, &grid).then_some((grid, start.saturating_add(rows.len())))
+      same_values(parsed, &grid).then_some((grid, start..start.saturating_add(rows.len())))
     })
 }
 
@@ -292,20 +293,36 @@ fn table_runs(lines: &[&str]) -> Vec<Range<usize>> {
 
 fn replace_matching_tables(markdown: String, pdf_rows: &[PdfRow]) -> String {
   let lines: Vec<&str> = markdown.lines().collect();
+  let tables: Vec<_> = table_runs(&lines)
+    .into_iter()
+    .filter_map(|run| {
+      let (parsed, sources): (Vec<_>, Vec<_>) = lines
+        .get(run.clone())?
+        .iter()
+        .filter_map(|&line| split_row(line).map(|row| (row, line)))
+        .filter(|(row, _)| !is_separator(row))
+        .unzip();
+      (parsed.len() >= 2).then_some((run, parsed, sources))
+    })
+    .collect();
+  let mut tables = tables.into_iter();
   let mut out: Vec<String> = Vec::new();
   let mut emitted = 0;
   let mut cursor = 0;
-  for run in table_runs(&lines) {
-    let table = lines.get(run.clone()).unwrap_or_default();
-    let (parsed, source_rows): (Vec<_>, Vec<_>) = table
-      .iter()
-      .filter_map(|&line| split_row(line).map(|row| (row, line)))
-      .filter(|(row, _)| !is_separator(row))
-      .unzip();
-    let Some((grid, next)) = align_table(&parsed, pdf_rows, cursor) else {
+  while let Some((run, parsed, source_rows)) = tables.next() {
+    let Some((grid, matched)) = align_table(&parsed, pdf_rows, cursor..pdf_rows.len()) else {
       continue;
     };
-    cursor = next;
+    // A different later table may already have a valid match in the skipped rows.
+    if matched.start > cursor
+      && tables.as_slice().iter().any(|(_, later, _)| {
+        !same_values(&parsed, later)
+          && align_table(later, pdf_rows, cursor..matched.start).is_some()
+      })
+    {
+      continue;
+    }
+    cursor = matched.end;
     if !placement_differs(&parsed, &grid) {
       continue;
     }
@@ -316,8 +333,8 @@ fn replace_matching_tables(markdown: String, pdf_rows: &[PdfRow]) -> String {
         .iter()
         .map(|line| line.to_string()),
     );
-    let divider = table
-      .get(1)
+    let divider = lines
+      .get(run.start.saturating_add(1))
       .copied()
       .filter(|line| split_row(line).is_some_and(|row| is_separator(&row)));
     out.push(render_table(&grid, &source_rows, divider));
@@ -355,12 +372,11 @@ fn is_separator(row: &[String]) -> bool {
     })
 }
 
-fn nonempty(row: &[String]) -> Vec<&str> {
+fn nonempty(row: &[String]) -> impl Iterator<Item = &str> {
   row
     .iter()
     .map(|cell| cell.trim())
     .filter(|cell| !cell.is_empty())
-    .collect()
 }
 
 fn same_values(parsed: &[Vec<String>], placed: &[Vec<String>]) -> bool {
@@ -368,7 +384,7 @@ fn same_values(parsed: &[Vec<String>], placed: &[Vec<String>]) -> bool {
     && parsed
       .iter()
       .zip(placed)
-      .all(|(left, right)| left.len() == right.len() && nonempty(left) == nonempty(right))
+      .all(|(left, right)| left.len() == right.len() && nonempty(left).eq(nonempty(right)))
 }
 
 fn placement_differs(parsed: &[Vec<String>], placed: &[Vec<String>]) -> bool {
