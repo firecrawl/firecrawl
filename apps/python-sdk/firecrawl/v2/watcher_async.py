@@ -121,7 +121,7 @@ class AsyncWatcher:
                         self._status = "failed"
                         # Yield a terminal snapshot
                         if self._kind == "crawl":
-                            yield CrawlJob(status="failed", completed=0, total=0, credits_used=0, expires_at=None, next=None, data=[])
+                            yield CrawlJob(id=self._job_id, status="failed")
                         else:
                             yield BatchScrapeJob(status="failed", completed=0, total=0, credits_used=0, expires_at=None, next=None, data=[])
                         return
@@ -205,6 +205,7 @@ class AsyncWatcher:
 
         if self._kind == "crawl":
             return CrawlJob(
+                id=self._job_id,
                 status=status,
                 completed=payload.get("completed", 0),
                 total=payload.get("total", 0),
