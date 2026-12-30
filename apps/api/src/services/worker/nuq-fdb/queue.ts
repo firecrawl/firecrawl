@@ -63,6 +63,7 @@ import {
   groupJobIndexValueSchema,
 } from "./ops";
 import { NuqFdbGroupOps } from "./groups";
+import { GroupNotActiveError } from "../nuq-group-error";
 
 export const DATA_CHUNK_BYTES = 90 * 1024;
 // FoundationDB caps transactions at 10,000,000 bytes of affected data. Keep
@@ -145,6 +146,7 @@ export type NuQFdbJobOptions = {
   listenable?: boolean;
   ownerId?: string;
   groupId?: string;
+  requireActiveGroup?: boolean;
   // when set, the job bypasses both concurrency gates (kickoff jobs)
   bypassGate?: boolean;
   // backlog timeout: if the job is still waiting for a slot at this time, it
@@ -608,6 +610,16 @@ export class TypedNuQFdbQueue<JobData, JobReturnValue, JobDataInput = JobData> {
       let granted = 0;
       let keyGranted = 0;
       const crawlAcquired = new Map<string, number>();
+
+      for (const job of jobs) {
+        const { requireActiveGroup, groupId } = job.options;
+        if (
+          requireActiveGroup &&
+          (!groupId || groupMetas.get(groupId)?.s !== "active")
+        ) {
+          throw new GroupNotActiveError(groupId);
+        }
+      }
 
       for (const j of jobs) {
         const gid = j.options.groupId;
