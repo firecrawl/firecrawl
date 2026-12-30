@@ -286,6 +286,7 @@ const HANDOFF_SNIFF_BYTES = Math.max(
 // the document parser.
 const ZIP_ARCHIVE_MEDIA_TYPES = new Set([
   "application/zip",
+  "application/x-zip",
   "application/x-zip-compressed",
   "application/java-archive",
 ]);
@@ -528,9 +529,7 @@ export async function specialtyScrapeCheck(
     "application/x-sharedlib",
     "application/java-archive",
   ];
-  if (
-    unsupportedBinaryPrefixes.some(prefix => contentType.startsWith(prefix))
-  ) {
+  if (unsupportedBinaryPrefixes.some(prefix => mediaType.startsWith(prefix))) {
     throw new UnsupportedFileError(contentType);
   }
 }
