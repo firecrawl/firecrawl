@@ -81,7 +81,8 @@ func (h *Handler) Index(w http.ResponseWriter, r *http.Request) {
 
 // ConvertRequest represents the conversion request payload
 type ConvertRequest struct {
-	HTML string `json:"html"`
+	HTML          string `json:"html"`
+	LayoutSpacing *bool  `json:"layoutSpacing,omitempty"`
 }
 
 // ConvertResponse represents the conversion response payload
@@ -138,7 +139,12 @@ func (h *Handler) ConvertHTML(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Convert HTML to Markdown
-	markdown, err := h.converter.ConvertHTMLToMarkdown(req.HTML)
+	var markdown string
+	if req.LayoutSpacing != nil {
+		markdown, err = h.converter.ConvertHTMLToMarkdownWithOptions(req.HTML, *req.LayoutSpacing)
+	} else {
+		markdown, err = h.converter.ConvertHTMLToMarkdown(req.HTML)
+	}
 	if err != nil {
 		logger.Error().Err(err).Msg("Failed to convert HTML to Markdown")
 		h.sendError(w, "Failed to convert HTML to Markdown", err.Error(), http.StatusInternalServerError)

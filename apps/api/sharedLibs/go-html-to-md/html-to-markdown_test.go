@@ -7,6 +7,42 @@ import (
 	"testing"
 )
 
+func TestConvertHTMLToMarkdownDefaultOffMatchesLegacy(t *testing.T) {
+	t.Setenv("HTML_TO_MARKDOWN_LAYOUT_SPACING", "")
+	if defaultLayoutSpacingEnabled() {
+		t.Fatal("expected defaultLayoutSpacingEnabled() to be false when env var is unset")
+	}
+
+	cases := []struct {
+		html string
+		want string
+	}{
+		{
+			html: `<div><span>Version 4.2.3</span> <time>Oct 24</time></div>`,
+			want: "Version 4.2.3Oct 24",
+		},
+		{
+			html: `<dl><dt>Seller</dt><dd>Bret Hardman</dd></dl>`,
+			want: "SellerBret Hardman",
+		},
+		{
+			html: `<p>$319<sup>34</sup></p>`,
+			want: "$31934",
+		},
+	}
+
+	for _, tc := range cases {
+		if got := convertHTMLToMarkdown(tc.html, false); got != tc.want {
+			t.Errorf("layoutSpacing=false for %q: got %q, want %q", tc.html, got, tc.want)
+		}
+	}
+
+	t.Setenv("HTML_TO_MARKDOWN_LAYOUT_SPACING", "true")
+	if !defaultLayoutSpacingEnabled() {
+		t.Fatal("expected defaultLayoutSpacingEnabled() to be true when env var is true")
+	}
+}
+
 func TestConvertHTMLToMarkdownSpacingAndSplitPrices(t *testing.T) {
 	tests := []struct {
 		name string
@@ -39,9 +75,9 @@ func TestConvertHTMLToMarkdownSpacingAndSplitPrices(t *testing.T) {
 			want: "$319.34 / $319.34 / $319.34 / €49.95 / $319.34",
 		},
 		{
-			name: "negative inline typography exponents ordinals and linked footnotes",
-			html: `<p><span>un</span>believable <code>foo</code>.bar <a href="https://example.com">link</a>, <em>word</em>! x<sup>2</sup> 10<sup>6</sup> 1<sup>st</sup> $50<sup>1</sup> $50<sup><a href="#fn12">12</a></sup> $50<a href="#fn12"><sup>12</sup></a></p>`,
-			want: "unbelievable `foo`.bar [link](https://example.com), _word_! x2 106 1st $501 $50[12](#fn12) $50 [12](#fn12)",
+			name: "negative inline typography exponents ordinals and footnotes",
+			html: `<p><span>un</span>believable <code>foo</code>.bar <a href="https://example.com">link</a>, <em>word</em>! x<sup>2</sup> 10<sup>6</sup> 1<sup>st</sup> foo$129<sup>99</sup> $50<sup>1</sup> $50<sup role="doc-noteref">12</sup> $50<sup><a href="#fn12">12</a></sup> $50<a href="#fn12"><sup>12</sup></a></p>`,
+			want: "unbelievable `foo`.bar [link](https://example.com), _word_! x2 106 1st foo$12999 $501 $5012 $50[12](#fn12) $50 [12](#fn12)",
 		},
 		{
 			name: "negative code block with currency sup and table with split price",
@@ -52,7 +88,7 @@ func TestConvertHTMLToMarkdownSpacingAndSplitPrices(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := convertHTMLToMarkdown(tc.html)
+			got := convertHTMLToMarkdown(tc.html, true)
 			if got != tc.want {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
@@ -73,7 +109,7 @@ func TestLayoutSpacingParityWithService(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read html-to-markdown.go: %v", err)
 	}
-	const marker = "var ("
+	const marker = "currencyPriceRe"
 	serviceIdx := strings.Index(string(serviceBytes), marker)
 	libIdx := strings.Index(string(libBytes), marker)
 	if serviceIdx < 0 || libIdx < 0 {

@@ -5,6 +5,7 @@ package main
 */
 import "C"
 import (
+	"os"
 	"regexp"
 	"strings"
 	"unicode"
@@ -17,18 +18,35 @@ import (
 	"golang.org/x/net/html"
 )
 
-var sharedConverter = newMarkdownConverter()
+var (
+	baseConverter    = newBaseConverter()
+	spacingConverter = newSpacingConverter()
+)
 
-func newMarkdownConverter() *md.Converter {
+func newBaseConverter() *md.Converter {
 	converter := md.NewConverter("", true, nil)
 	converter.Use(plugin.GitHubFlavored())
 	converter.Use(plugin.RobustCodeBlock())
+	return converter
+}
+
+func newSpacingConverter() *md.Converter {
+	converter := newBaseConverter()
 	converter.Use(layoutSpacingPlugin())
 	return converter
 }
 
-func convertHTMLToMarkdown(input string) string {
-	markdown, err := sharedConverter.ConvertString(input)
+func defaultLayoutSpacingEnabled() bool {
+	val := strings.TrimSpace(os.Getenv("HTML_TO_MARKDOWN_LAYOUT_SPACING"))
+	return strings.EqualFold(val, "true") || val == "1"
+}
+
+func convertHTMLToMarkdown(input string, layoutSpacing bool) string {
+	converter := baseConverter
+	if layoutSpacing {
+		converter = spacingConverter
+	}
+	markdown, err := converter.ConvertString(input)
 	if err != nil {
 		return ""
 	}
@@ -37,7 +55,12 @@ func convertHTMLToMarkdown(input string) string {
 
 //export ConvertHTMLToMarkdown
 func ConvertHTMLToMarkdown(html *C.char) *C.char {
-	return C.CString(convertHTMLToMarkdown(C.GoString(html)))
+	return C.CString(convertHTMLToMarkdown(C.GoString(html), defaultLayoutSpacingEnabled()))
+}
+
+//export ConvertHTMLToMarkdownWithOptions
+func ConvertHTMLToMarkdownWithOptions(html *C.char, layoutSpacing C.int) *C.char {
+	return C.CString(convertHTMLToMarkdown(C.GoString(html), layoutSpacing != 0))
 }
 
 //export FreeCString

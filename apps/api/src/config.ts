@@ -183,6 +183,7 @@ const configSchema = z.object({
 
   // System & Observability
   USE_GO_MARKDOWN_PARSER: z.stringbool().optional(),
+  HTML_TO_MARKDOWN_LAYOUT_SPACING: z.stringbool().optional(),
 
   // OpenTelemetry. Tracing and exception log export stay off unless an OTLP
   // endpoint is set; records are exported over http/protobuf and the SDK honors

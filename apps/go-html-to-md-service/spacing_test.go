@@ -1,11 +1,112 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/gorilla/mux"
 )
+
+func TestLayoutSpacingDefaultOffAndEnvToggle(t *testing.T) {
+	t.Setenv("HTML_TO_MARKDOWN_LAYOUT_SPACING", "")
+	offConverter := NewConverter()
+
+	cases := []struct {
+		html    string
+		wantOff string
+		wantOn  string
+	}{
+		{
+			html:    `<div><span>Version 4.2.3</span> <time>Oct 24</time></div>`,
+			wantOff: "Version 4.2.3Oct 24",
+			wantOn:  "Version 4.2.3 Oct 24",
+		},
+		{
+			html:    `<dl><dt>Seller</dt><dd>Bret Hardman</dd></dl>`,
+			wantOff: "SellerBret Hardman",
+			wantOn:  "Seller\nBret Hardman",
+		},
+		{
+			html:    `<p>$319<sup>34</sup></p>`,
+			wantOff: "$31934",
+			wantOn:  "$319.34",
+		},
+	}
+
+	for _, tc := range cases {
+		gotOff, err := offConverter.ConvertHTMLToMarkdown(tc.html)
+		if err != nil {
+			t.Fatalf("ConvertHTMLToMarkdown error: %v", err)
+		}
+		if gotOff != tc.wantOff {
+			t.Errorf("default OFF for %q: got %q, want %q", tc.html, gotOff, tc.wantOff)
+		}
+		gotOptOn, err := offConverter.ConvertHTMLToMarkdownWithOptions(tc.html, true)
+		if err != nil {
+			t.Fatalf("ConvertHTMLToMarkdownWithOptions(true) error: %v", err)
+		}
+		if gotOptOn != tc.wantOn {
+			t.Errorf("per-call ON for %q: got %q, want %q", tc.html, gotOptOn, tc.wantOn)
+		}
+	}
+
+	t.Setenv("HTML_TO_MARKDOWN_LAYOUT_SPACING", "true")
+	onConverter := NewConverter()
+	for _, tc := range cases {
+		gotEnvOn, err := onConverter.ConvertHTMLToMarkdown(tc.html)
+		if err != nil {
+			t.Fatalf("env ON error: %v", err)
+		}
+		if gotEnvOn != tc.wantOn {
+			t.Errorf("env ON for %q: got %q, want %q", tc.html, gotEnvOn, tc.wantOn)
+		}
+		gotOptOff, err := onConverter.ConvertHTMLToMarkdownWithOptions(tc.html, false)
+		if err != nil {
+			t.Fatalf("per-call OFF override error: %v", err)
+		}
+		if gotOptOff != tc.wantOff {
+			t.Errorf("per-call OFF override for %q: got %q, want %q", tc.html, gotOptOff, tc.wantOff)
+		}
+	}
+}
+
+func TestConvertHTML_HTTPLayoutSpacingToggle(t *testing.T) {
+	t.Setenv("HTML_TO_MARKDOWN_LAYOUT_SPACING", "")
+	handler := NewHandler(NewConverter())
+	router := mux.NewRouter()
+	handler.RegisterRoutes(router)
+
+	post := func(payload string) string {
+		req := httptest.NewRequest(http.MethodPost, "/convert", bytes.NewBufferString(payload))
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("POST /convert status=%d body=%s", rr.Code, rr.Body.String())
+		}
+		var resp ConvertResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal response: %v", err)
+		}
+		return resp.Markdown
+	}
+
+	if got := post(`{"html":"<p>$319<sup>34</sup></p>"}`); got != "$31934" {
+		t.Errorf("default HTTP /convert: got %q, want %q", got, "$31934")
+	}
+	if got := post(`{"html":"<p>$319<sup>34</sup></p>","layoutSpacing":true}`); got != "$319.34" {
+		t.Errorf("layoutSpacing=true HTTP /convert: got %q, want %q", got, "$319.34")
+	}
+	if got := post(`{"html":"<p>$319<sup>34</sup></p>","layoutSpacing":false}`); got != "$31934" {
+		t.Errorf("layoutSpacing=false HTTP /convert: got %q, want %q", got, "$31934")
+	}
+}
 
 func TestLayoutSpacingAndSplitPrices(t *testing.T) {
 	converter := NewConverter()
@@ -129,9 +230,9 @@ func TestLayoutSpacingAndSplitPrices(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := converter.ConvertHTMLToMarkdown(tc.html)
+			got, err := converter.ConvertHTMLToMarkdownWithOptions(tc.html, true)
 			if err != nil {
-				t.Fatalf("ConvertHTMLToMarkdown returned error: %v", err)
+				t.Fatalf("ConvertHTMLToMarkdownWithOptions returned error: %v", err)
 			}
 			if got != tc.want {
 				t.Errorf("got %q, want %q", got, tc.want)
@@ -148,10 +249,16 @@ func TestConverterConcurrency(t *testing.T) {
 		`<dl><dt>Seller</dt><dd>Acme</dd></dl>`,
 		`<p><span>un</span>believable <code>foo</code>.bar</p>`,
 	}
-	wants := []string{
+	wantsOn := []string{
 		"Version 4.2.3 Oct 24",
 		"$319.34",
 		"Seller\nAcme",
+		"unbelievable `foo`.bar",
+	}
+	wantsOff := []string{
+		"Version 4.2.3Oct 24",
+		"$31934",
+		"SellerAcme",
 		"unbelievable `foo`.bar",
 	}
 
@@ -163,13 +270,18 @@ func TestConverterConcurrency(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < 20; i++ {
 				idx := (id + i) % len(inputs)
-				got, err := converter.ConvertHTMLToMarkdown(inputs[idx])
+				enabled := (id+i)%2 == 0
+				got, err := converter.ConvertHTMLToMarkdownWithOptions(inputs[idx], enabled)
 				if err != nil {
 					errs <- err
 					return
 				}
-				if got != wants[idx] {
-					errs <- fmt.Errorf("input %d: got %q, want %q", idx, got, wants[idx])
+				want := wantsOff[idx]
+				if enabled {
+					want = wantsOn[idx]
+				}
+				if got != want {
+					errs <- fmt.Errorf("input %d (enabled=%v): got %q, want %q", idx, enabled, got, want)
 					return
 				}
 			}
@@ -192,9 +304,9 @@ func TestLargeSiblingSpanList(t *testing.T) {
 	}
 	b.WriteString("</div>")
 
-	out, err := converter.ConvertHTMLToMarkdown(b.String())
+	out, err := converter.ConvertHTMLToMarkdownWithOptions(b.String(), true)
 	if err != nil {
-		t.Fatalf("ConvertHTMLToMarkdown failed: %v", err)
+		t.Fatalf("ConvertHTMLToMarkdownWithOptions failed: %v", err)
 	}
 	want := strings.TrimSpace(strings.Repeat("Item 42 ", count))
 	if out != want {
