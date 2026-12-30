@@ -1,0 +1,7 @@
+**
+!api/sharedLibs/go-html-to-md/go.mod
+!api/sharedLibs/go-html-to-md/markdown/*.go
+!go-html-to-md-service/go.mod
+!go-html-to-md-service/go.sum
+!go-html-to-md-service/*.go
+**/*_test.go

@@ -8,6 +8,7 @@ import {
   TEST_SUITE_WEBSITE,
 } from "../lib";
 import crypto from "node:crypto";
+import { marked } from "marked";
 import type { Identity } from "./lib";
 import request, {
   idmux,
@@ -276,6 +277,46 @@ describe("/v2/parse", () => {
         expect(result.metadata.creditsUsed).toBeUndefined();
       }
       expect(result.metadata.sourceURL).toBe("upload.html");
+    },
+    scrapeTimeout,
+  );
+
+  itIf(config.USE_GO_MARKDOWN_PARSER === true)(
+    "preserves merged HTML cells in one Markdown table",
+    async () => {
+      const result = await parse(
+        {
+          options: { formats: ["markdown"] },
+          file: {
+            content: `<table>
+              <thead><tr><th rowspan="2">Room</th><th colspan="2">Weekend</th></tr>
+                <tr><th>Sat</th><th>Sun</th></tr></thead>
+              <tbody><tr><th rowspan="2">Hall</th><td>4</td><td>6</td></tr>
+                <tr><td colspan="2">Closed</td></tr></tbody>
+            </table>`,
+            filename: "schedule.html",
+            contentType: "text/html",
+          },
+        },
+        identity,
+      );
+
+      const tables = marked
+        .lexer(result.markdown ?? "")
+        .filter(token => token.type === "table");
+      expect(tables).toMatchObject([
+        {
+          header: [
+            { text: "Room" },
+            { text: "Weekend / Sat" },
+            { text: "Weekend / Sun" },
+          ],
+          rows: [
+            [{ text: "Hall" }, { text: "4" }, { text: "6" }],
+            [{ text: "Hall" }, { text: "Closed" }, { text: "Closed" }],
+          ],
+        },
+      ]);
     },
     scrapeTimeout,
   );

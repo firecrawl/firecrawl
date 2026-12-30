@@ -7,21 +7,13 @@ import "C"
 import (
 	"unsafe"
 
-	md "github.com/firecrawl/html-to-markdown"
-	"github.com/firecrawl/html-to-markdown/plugin"
+	"github.com/firecrawl/firecrawl/apps/api/sharedLibs/go-html-to-md/markdown"
 )
 
 //export ConvertHTMLToMarkdown
 func ConvertHTMLToMarkdown(html *C.char) *C.char {
-	converter := md.NewConverter("", true, nil)
-	converter.Use(plugin.GitHubFlavored())
-	converter.Use(plugin.RobustCodeBlock())
-
-	markdown, err := converter.ConvertString(C.GoString(html))
-	if err != nil {
-		// log.Fatal(err)
-	}
-	return C.CString(markdown)
+	result, _ := markdown.NewConverter().ConvertString(C.GoString(html))
+	return C.CString(result)
 }
 
 //export FreeCString

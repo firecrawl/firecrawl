@@ -6,12 +6,14 @@ on:
       - main
     paths:
       - apps/go-html-to-md-service/**
+      - apps/api/sharedLibs/go-html-to-md/**
       - .github/workflows/test-go-html-to-md-service.yml
   push:
     branches:
       - main
     paths:
       - apps/go-html-to-md-service/**
+      - apps/api/sharedLibs/go-html-to-md/**
   workflow_dispatch:
 
 jobs:
@@ -42,3 +44,9 @@ jobs:
       - name: Test
         working-directory: ./apps/go-html-to-md-service
         run: go test ./...
+
+      - name: Check shared converter
+        working-directory: ./apps/api/sharedLibs/go-html-to-md
+        run: |
+          go vet ./...
+          go test ./...
