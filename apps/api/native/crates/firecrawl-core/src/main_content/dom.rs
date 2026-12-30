@@ -48,7 +48,7 @@ pub const FLAG_ATTR_FOOTER_HARD: u64 = 1 << 35;
 pub const FLAG_ATTR_SIDEBAR_RELATED: u64 = 1 << 36;
 pub const FLAG_ATTR_READ_POS: u64 = 1 << 37;
 pub const FLAG_ATTR_READ_NEG: u64 = 1 << 38;
-pub const FLAG_HAS_DIRECT_IMG: u64 = 1 << 39;
+pub const FLAG_FRAGMENT_HREF: u64 = 1 << 40;
 
 struct AttrMatcher {
   ac: AhoCorasick,
@@ -1617,8 +1617,12 @@ fn parse_attrs_zero_alloc<'a>(
         }
       }
       (b'h', 4) if eq_ci(key_bytes, b"href") => {
-        if !val_str.trim().is_empty() {
+        let href = val_str.trim();
+        if !href.is_empty() {
           res.flags |= FLAG_HAS_HREF;
+          if href.starts_with('#') {
+            res.flags |= FLAG_FRAGMENT_HREF;
+          }
         }
       }
       (b'h', 6) if eq_ci(key_bytes, b"hidden") => {
@@ -2250,7 +2254,6 @@ pub fn parse_html(html: &str) -> ArenaDom {
       } else if tlow == b"img" {
         b.nodes[parent as usize].sub_img_count =
           b.nodes[parent as usize].sub_img_count.saturating_add(1);
-        b.nodes[parent as usize].flags |= FLAG_HAS_DIRECT_IMG;
       } else if tlow == b"input" {
         let pa = parse_attrs_zero_alloc(
           &html[t_end..attr_end],
@@ -2490,6 +2493,21 @@ pub(super) fn count_text_stats(txt: &str) -> TextStats {
   st
 }
 
+fn has_heading_ancestor(dom: &ArenaDom, id: u32) -> bool {
+  let mut cur = dom.nodes[id as usize].parent;
+  while cur != NO_NODE {
+    let p = &dom.nodes[cur as usize];
+    if p.tag.is_heading() {
+      return true;
+    }
+    if p.tag.is_block() {
+      return false;
+    }
+    cur = p.parent;
+  }
+  false
+}
+
 fn compute_subtree_stats(dom: &mut ArenaDom) {
   let n = dom.nodes.len();
   for id in (0..n).rev() {
@@ -2510,6 +2528,9 @@ fn compute_subtree_stats(dom: &mut ArenaDom) {
       node.sub_copy_sym = st.copy_sym;
       node.struct_sig = tag as u64;
     } else if dom.nodes[id].first_child == NO_NODE {
+      let is_heading_fragment = tag == TagId::A
+        && (dom.nodes[id].flags & FLAG_FRAGMENT_HREF) != 0
+        && has_heading_ancestor(dom, id as u32);
       let node = &mut dom.nodes[id];
       node.sub_p_count = u16::from(tag == TagId::P);
       node.sub_h1_count = u16::from(tag == TagId::H1);
@@ -2520,7 +2541,7 @@ fn compute_subtree_stats(dom: &mut ArenaDom) {
       node.sub_form_ctrl_count = node
         .sub_form_ctrl_count
         .saturating_add(u16::from(matches!(tag, TagId::Button | TagId::Label)));
-      if tag == TagId::A && (node.flags & FLAG_HAS_HREF) != 0 {
+      if tag == TagId::A && (node.flags & FLAG_HAS_HREF) != 0 && !is_heading_fragment {
         node.sub_link_count = 1;
       }
       if tag == TagId::Time {
@@ -2611,10 +2632,14 @@ fn compute_subtree_stats(dom: &mut ArenaDom) {
         sub_p_chars = sub_chars;
       }
       if tag == TagId::A && (dom.nodes[id].flags & FLAG_HAS_HREF) != 0 {
-        sub_link_chars = sub_chars;
-        sub_link_count = sub_link_count.max(1);
-        if sub_heading_count > 0 {
-          has_linked_heading = true;
+        let is_heading_fragment = (dom.nodes[id].flags & FLAG_FRAGMENT_HREF) != 0
+          && (sub_heading_count > 0 || has_heading_ancestor(dom, id as u32));
+        if !is_heading_fragment {
+          sub_link_chars = sub_chars;
+          sub_link_count = sub_link_count.max(1);
+          if sub_heading_count > 0 {
+            has_linked_heading = true;
+          }
         }
       }
       if tag.is_heading() && sub_chars > 0 && sub_link_chars.saturating_mul(2) >= sub_chars {

@@ -3,6 +3,451 @@ mod features;
 mod gbdt;
 mod model_weights;
 
+use features::{BlockKind, ExtractedBlocks};
+use rustc_hash::FxHashMap;
+
+const EXPLICIT_HIDDEN_FLAGS: u64 = dom::FLAG_STYLE_HIDDEN
+  | dom::FLAG_HIDDEN_ATTR
+  | dom::FLAG_ARIA_HIDDEN
+  | dom::FLAG_CSS_CLASS_HIDDEN
+  | dom::FLAG_KATEX_VISUAL;
+
+const EXPLICIT_HIDDEN_NON_ARIA_FLAGS: u64 = dom::FLAG_STYLE_HIDDEN
+  | dom::FLAG_HIDDEN_ATTR
+  | dom::FLAG_CSS_CLASS_HIDDEN
+  | dom::FLAG_KATEX_VISUAL;
+
+const ZERO_TEXT_CHROME_FLAGS: u64 = dom::FLAG_STYLE_HIDDEN
+  | dom::FLAG_HIDDEN_ATTR
+  | dom::FLAG_CSS_CLASS_HIDDEN
+  | dom::FLAG_ATTR_MODAL_COOKIE
+  | dom::FLAG_ATTR_FOOTER_HARD
+  | dom::FLAG_ARIA_BANNER
+  | dom::FLAG_ARIA_NAV
+  | dom::FLAG_ARIA_COMPLEMENTARY
+  | dom::FLAG_ARIA_CONTENTINFO;
+
+const CHROME_OR_HIDDEN_FLAGS: u64 = ZERO_TEXT_CHROME_FLAGS
+  | dom::FLAG_ARIA_HIDDEN
+  | dom::FLAG_KATEX_VISUAL
+  | dom::FLAG_ATTR_CAROUSEL_RECIRC
+  | dom::FLAG_ATTR_SIDEBAR_RELATED;
+
+#[inline]
+fn kind_disc(k: BlockKind) -> u8 {
+  match k {
+    BlockKind::Paragraph => 0,
+    BlockKind::Heading(_) => 1,
+    BlockKind::ListItem => 2,
+    BlockKind::Table => 3,
+    BlockKind::Code => 4,
+    BlockKind::Quote => 5,
+    BlockKind::TextBlock => 6,
+    BlockKind::DirectInline => 7,
+  }
+}
+
+#[inline]
+fn is_protected(kind: BlockKind) -> bool {
+  matches!(
+    kind,
+    BlockKind::Table | BlockKind::Code | BlockKind::Heading(1)
+  )
+}
+
+fn prune_link_group(
+  indices: &[usize],
+  extracted: &ExtractedBlocks,
+  scores: &[f32],
+  keep: &mut [bool],
+  kept_chars: &mut usize,
+  (min_lr, max_ch, max_sc): (f32, f32, f32),
+) {
+  if indices.len() < 3 {
+    return;
+  }
+  let nf = indices.len() as f32;
+  let mut sum_lr = 0.0f32;
+  let mut sum_ch = 0usize;
+  let mut sum_sc = 0.0f32;
+  for &i in indices {
+    let Some(block) = extracted.blocks.get(i) else {
+      return;
+    };
+    let Some(bf) = extracted.features.get(block.feat_idx as usize) else {
+      return;
+    };
+    let Some(&sc) = scores.get(i) else {
+      return;
+    };
+    sum_lr += bf[3];
+    sum_ch = sum_ch.saturating_add(block.chars as usize);
+    sum_sc += sc;
+  }
+  let mean_lr = sum_lr / nf;
+  let mean_ch = (sum_ch as f32) / nf;
+  let mean_sc = sum_sc / nf;
+  if mean_lr >= min_lr && mean_ch <= max_ch && mean_sc < max_sc {
+    for &i in indices {
+      let ch = extracted.blocks.get(i).map_or(0, |b| b.chars as usize);
+      let Some(slot) = keep.get_mut(i) else {
+        continue;
+      };
+      if *slot && kept_chars.saturating_sub(ch) >= 120 {
+        *slot = false;
+        *kept_chars = kept_chars.saturating_sub(ch);
+      }
+    }
+  }
+}
+
+fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32) -> Vec<bool> {
+  let blocks = &extracted.blocks;
+  let features = &extracted.features;
+  let n = blocks.len();
+  let mut keep = vec![false; n];
+  if n == 0 {
+    return keep;
+  }
+
+  let mut kept_chars = 0usize;
+  let ln3 = 2.0f32.ln_1p();
+
+  for (i, block) in blocks.iter().enumerate() {
+    if block.hard_hidden || block.chars == 0 {
+      continue;
+    }
+    let Some(bf) = features.get(block.feat_idx as usize) else {
+      continue;
+    };
+    let Some(&score) = scores.get(i) else {
+      continue;
+    };
+    let mut eff_thr = threshold;
+    if matches!(block.kind, BlockKind::Table) {
+      let clean_data_table = bf[94] >= ln3
+        && bf[95] >= ln3
+        && bf[3] < 0.55
+        && bf[28] < 0.5
+        && bf[29] < 0.5
+        && bf[31] < 0.5
+        && bf[32] < 0.5
+        && bf[101] < 0.5
+        && bf[103] < 0.5
+        && bf[105] < 0.5
+        && bf[107] < 0.5;
+      if clean_data_table {
+        eff_thr = (threshold - 0.14).max(0.36);
+      }
+    } else if !is_protected(block.kind) {
+      if bf[29] > 0.5 {
+        eff_thr = eff_thr.max((threshold + 0.20).min(0.88));
+      }
+      if bf[32] > 0.5 && bf[26] < 0.5 && bf[27] < 0.5 {
+        eff_thr = eff_thr.max((threshold + 0.20).min(0.88));
+      }
+      if bf[30] > 0.5 && (bf[55] >= 0.40 || bf[3] >= 0.50) {
+        eff_thr = eff_thr.max((threshold + 0.18).min(0.86));
+      }
+      if bf[121] > 0.5 {
+        let is_chrome_outside = (bf[107] > 0.5 && bf[108] < 0.35 && bf[55] >= 0.35)
+          || bf[115] >= 0.85
+          || (bf[111] > 0.5 && bf[89] >= 0.25)
+          || (bf[3] >= 0.90 && bf[55] >= 0.85 && bf[89] >= 0.25);
+        if is_chrome_outside {
+          eff_thr = eff_thr.max((threshold + 0.20).min(0.86));
+        }
+      }
+    }
+    if score >= eff_thr {
+      if let Some(slot) = keep.get_mut(i) {
+        *slot = true;
+      }
+      kept_chars = kept_chars.saturating_add(block.chars as usize);
+    }
+  }
+
+  for i in 0..n.saturating_sub(1) {
+    if keep.get(i).copied().unwrap_or(false) {
+      continue;
+    }
+    let Some(block) = blocks.get(i) else {
+      continue;
+    };
+    let Some(&score) = scores.get(i) else {
+      continue;
+    };
+    let BlockKind::Heading(lvl) = block.kind else {
+      continue;
+    };
+    if block.hard_hidden || lvl > 4 || score < (threshold - 0.16).max(0.25) {
+      continue;
+    }
+    let Some(bf) = features.get(block.feat_idx as usize) else {
+      continue;
+    };
+    let clean = bf[3] < 0.35
+      && bf[28] < 0.5
+      && bf[29] < 0.5
+      && bf[30] < 0.5
+      && bf[31] < 0.5
+      && bf[32] < 0.5
+      && bf[38] < 0.5
+      && bf[39] < 0.5
+      && bf[40] < 0.5
+      && bf[62] < 0.25
+      && bf[101] < 0.5
+      && bf[103] < 0.5
+      && bf[105] < 0.5
+      && bf[107] < 0.5
+      && bf[111] < 0.5
+      && bf[114] < 0.5;
+    if !clean {
+      continue;
+    }
+    let look_start = i.saturating_add(1);
+    let look_end = i.saturating_add(4).min(n);
+    let next_strong = (look_start..look_end).any(|j| {
+      keep.get(j).copied().unwrap_or(false)
+        && blocks
+          .get(j)
+          .is_some_and(|b| !matches!(b.kind, BlockKind::Heading(_)) && b.chars >= 20)
+        && scores
+          .get(j)
+          .is_some_and(|&s| s >= (threshold + 0.08).min(0.95))
+    });
+    if next_strong {
+      if let Some(slot) = keep.get_mut(i) {
+        *slot = true;
+      }
+      kept_chars = kept_chars.saturating_add(block.chars as usize);
+    }
+  }
+
+  let mut peak_i = 0usize;
+  let mut peak_nl = 0.0f32;
+  let mut doc_main_nl = 0.0f32;
+  let mut kept_nl_total = 0.0f32;
+  for (i, block) in blocks.iter().enumerate() {
+    if !keep.get(i).copied().unwrap_or(false) {
+      continue;
+    }
+    let Some(bf) = features.get(block.feat_idx as usize) else {
+      continue;
+    };
+    let nl = (block.chars as f32) * (1.0 - bf[3]).max(0.0);
+    kept_nl_total += nl;
+    if !matches!(block.kind, BlockKind::Table | BlockKind::Code) && nl > peak_nl {
+      peak_nl = nl;
+      peak_i = i;
+    }
+    if bf[26] > 0.5 || bf[27] > 0.5 {
+      doc_main_nl += nl;
+    }
+  }
+  let kept_nl_ratio = if kept_chars > 0 {
+    kept_nl_total / (kept_chars as f32)
+  } else {
+    0.0
+  };
+  let is_article_prose_page = peak_nl >= 140.0 && kept_nl_ratio >= 0.42;
+  let has_rich_doc_main = doc_main_nl >= 400.0;
+
+  for (i, block) in blocks.iter().enumerate() {
+    if !keep.get(i).copied().unwrap_or(false) || is_protected(block.kind) {
+      continue;
+    }
+    let Some(bf) = features.get(block.feat_idx as usize) else {
+      continue;
+    };
+    let Some(&sc) = scores.get(i) else {
+      continue;
+    };
+    let lr = bf[3];
+    let is_unlinked_hdg = matches!(block.kind, BlockKind::Heading(_)) && lr < 0.70;
+    let ch = block.chars as usize;
+
+    let drop_card_grid =
+      is_article_prose_page && i > peak_i && bf[111] > 0.5 && lr >= 0.80 && sc < 0.88;
+    let drop_iso_widget =
+      is_article_prose_page && i > peak_i && bf[114] > 0.5 && lr >= 0.85 && sc < 0.88;
+    let drop_out_main_link =
+      !is_unlinked_hdg && bf[45] > 0.5 && lr >= 0.80 && ch < 240 && sc < 0.88;
+    let drop_out_core_menu =
+      !is_unlinked_hdg && (bf[121] > 0.5 || bf[45] > 0.5) && lr >= 0.92 && sc < 0.86;
+    let drop_out_main_tail =
+      !is_unlinked_hdg && has_rich_doc_main && bf[45] > 0.5 && bf[49] >= 0.70 && sc < 0.85;
+    let drop_nav_footer_link = (bf[28] > 0.5 || bf[31] > 0.5) && lr >= 0.60 && sc < 0.85;
+    let drop_sidebar_link = !is_unlinked_hdg
+      && bf[107] > 0.5
+      && lr >= 0.78
+      && sc < 0.84
+      && (bf[45] > 0.5 || (is_article_prose_page && i > peak_i));
+
+    if (drop_card_grid
+      || drop_iso_widget
+      || drop_out_main_link
+      || drop_out_core_menu
+      || drop_out_main_tail
+      || drop_nav_footer_link
+      || drop_sidebar_link)
+      && kept_chars.saturating_sub(ch) >= 120
+    {
+      if let Some(slot) = keep.get_mut(i) {
+        *slot = false;
+      }
+      kept_chars = kept_chars.saturating_sub(ch);
+    }
+  }
+
+  if is_article_prose_page && extracted.doc_prose_ratio >= 0.35 && kept_chars >= 260 {
+    let mut by_parent: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
+    let mut by_section: FxHashMap<(u32, u8), Vec<usize>> = FxHashMap::default();
+    for i in peak_i.saturating_add(1)..n {
+      if !keep.get(i).copied().unwrap_or(false) {
+        continue;
+      }
+      let Some(block) = blocks.get(i) else {
+        continue;
+      };
+      if is_protected(block.kind) {
+        continue;
+      }
+      if matches!(block.kind, BlockKind::Heading(_))
+        && features
+          .get(block.feat_idx as usize)
+          .is_some_and(|bf| bf[3] < 0.70)
+      {
+        continue;
+      }
+      by_parent.entry(block.parent_id).or_default().push(i);
+      by_section
+        .entry((block.section_id, kind_disc(block.kind)))
+        .or_default()
+        .push(i);
+    }
+    let mut parent_groups: Vec<Vec<usize>> = by_parent.into_values().collect();
+    parent_groups.sort_unstable_by_key(|g| g.first().copied().unwrap_or(usize::MAX));
+    for grp in &parent_groups {
+      prune_link_group(
+        grp,
+        extracted,
+        scores,
+        &mut keep,
+        &mut kept_chars,
+        (0.78, 150.0, 0.84),
+      );
+    }
+    let mut section_groups: Vec<Vec<usize>> = by_section.into_values().collect();
+    section_groups.sort_unstable_by_key(|g| g.first().copied().unwrap_or(usize::MAX));
+    for grp in &section_groups {
+      let active: Vec<usize> = grp
+        .iter()
+        .copied()
+        .filter(|&i| keep.get(i).copied().unwrap_or(false))
+        .collect();
+      prune_link_group(
+        &active,
+        extracted,
+        scores,
+        &mut keep,
+        &mut kept_chars,
+        (0.84, 130.0, 0.82),
+      );
+    }
+  }
+
+  if kept_chars >= 260 {
+    for i in (0..n).rev() {
+      if !keep.get(i).copied().unwrap_or(false) {
+        continue;
+      }
+      let Some(block) = blocks.get(i) else {
+        continue;
+      };
+      let Some(bf) = features.get(block.feat_idx as usize) else {
+        continue;
+      };
+      if bf[49] < 0.80 {
+        break;
+      }
+      let ch = block.chars as usize;
+      if bf[119] > 0.5 && kept_chars.saturating_sub(ch) >= 140 {
+        if let Some(slot) = keep.get_mut(i) {
+          *slot = false;
+        }
+        kept_chars = kept_chars.saturating_sub(ch);
+      }
+    }
+  }
+
+  for i in 0..n {
+    if !keep.get(i).copied().unwrap_or(false) {
+      continue;
+    }
+    let Some(block) = blocks.get(i) else {
+      continue;
+    };
+    let Some(bf) = features.get(block.feat_idx as usize) else {
+      continue;
+    };
+    let Some(&sc) = scores.get(i) else {
+      continue;
+    };
+    let ch = block.chars as usize;
+    if !is_protected(block.kind) && ch <= 55 && bf[9] == 0.0 && sc < (threshold + 0.14).min(0.92) {
+      let win_start = i.saturating_add(1);
+      let win_end = i.saturating_add(4).min(n);
+      let dropped_after = keep
+        .get(win_start..win_end)
+        .map_or(0, |s| s.iter().filter(|&&k| !k).count());
+      if dropped_after >= 2 {
+        let has_kept_sib = (win_start..n)
+          .take_while(|&j| {
+            blocks
+              .get(j)
+              .is_some_and(|b| b.parent_id == block.parent_id)
+          })
+          .any(|j| keep.get(j).copied().unwrap_or(false));
+        if !has_kept_sib {
+          if let Some(slot) = keep.get_mut(i) {
+            *slot = false;
+          }
+          kept_chars = kept_chars.saturating_sub(ch);
+        }
+      }
+    }
+  }
+
+  let mut has_body_for_level = [false; 7];
+  for i in (0..n).rev() {
+    if !keep.get(i).copied().unwrap_or(false) {
+      continue;
+    }
+    let Some(block) = blocks.get(i) else {
+      continue;
+    };
+    match block.kind {
+      BlockKind::Heading(lvl) => {
+        let l = usize::from(lvl).min(6);
+        let has_body = has_body_for_level.get(l).copied().unwrap_or(false);
+        if l >= 2 && !has_body {
+          if let Some(slot) = keep.get_mut(i) {
+            *slot = false;
+          }
+        } else if let Some(slots) = has_body_for_level.get_mut(l..) {
+          slots.fill(false);
+        }
+      }
+      _ => {
+        has_body_for_level.fill(true);
+      }
+    }
+  }
+
+  keep
+}
+
 /// Prunes non-main-content subtrees and raw `<script>`/`<style>` spans from HTML
 /// by slicing byte ranges out of the original document without re-serializing kept markup.
 pub fn prune_main_content_html(html: &str) -> String {
@@ -23,25 +468,79 @@ pub fn prune_main_content_html(html: &str) -> String {
     let extracted = features::extract_blocks(&dom);
     let scores = model_weights::EMBEDDED_MODEL.score_blocks(&extracted);
     let threshold = model_weights::EMBEDDED_MODEL.threshold;
+    let keep = compute_keep_mask(&extracted, &scores, threshold);
 
+    let mut explicit_dropped = vec![false; n_nodes];
     let mut node_has_kept = vec![false; n_nodes];
     let mut node_has_dropped = vec![false; n_nodes];
 
-    for (block, &score) in extracted.blocks.iter().zip(scores.iter()) {
-      if score >= threshold {
-        let start = block.nodes_start as usize;
-        let end = start.saturating_add(block.nodes_len as usize);
-        if let Some(nids) = extracted.block_nodes.get(start..end) {
-          for &nid in nids {
-            if let Some(slot) = node_has_kept.get_mut(nid as usize) {
-              *slot = true;
-            }
+    for (block, &kept) in extracted.blocks.iter().zip(keep.iter()) {
+      let start = block.nodes_start as usize;
+      let end = start.saturating_add(block.nodes_len as usize);
+      let Some(nids) = extracted.block_nodes.get(start..end) else {
+        continue;
+      };
+      for &nid in nids {
+        let idx = nid as usize;
+        if kept {
+          if let Some(slot) = node_has_kept.get_mut(idx) {
+            *slot = true;
           }
+        } else if let Some(slot) = explicit_dropped.get_mut(idx) {
+          *slot = true;
         }
       }
     }
 
-    // Arena node ids satisfy parent < child, so one reverse pass propagates flags to every ancestor.
+    // Arena ids satisfy parent < child, so 1..n_nodes visits parents before descendants.
+    let mut in_kept_block = node_has_kept.clone();
+    let mut in_main_or_article = vec![false; n_nodes];
+    let mut in_code_or_math = vec![false; n_nodes];
+    for id in 1..n_nodes {
+      let Some(node) = dom.nodes.get(id) else {
+        continue;
+      };
+      let parent_idx = (node.parent != dom::NO_NODE).then_some(node.parent as usize);
+      let parent_main = parent_idx
+        .and_then(|p| in_main_or_article.get(p).copied())
+        .unwrap_or(false);
+      let is_main = parent_main
+        || matches!(node.tag, dom::TagId::Main | dom::TagId::Article)
+        || (node.flags & (dom::FLAG_ARIA_MAIN | dom::FLAG_ARIA_ARTICLE | dom::FLAG_ITEMPROP_BODY))
+          != 0;
+      if let Some(slot) = in_main_or_article.get_mut(id) {
+        *slot = is_main;
+      }
+
+      let parent_code_math = parent_idx
+        .and_then(|p| in_code_or_math.get(p).copied())
+        .unwrap_or(false);
+      let is_code_math = parent_code_math || matches!(node.tag, dom::TagId::Pre | dom::TagId::Math);
+      if let Some(slot) = in_code_or_math.get_mut(id) {
+        *slot = is_code_math;
+      }
+
+      let parent_kept_block = parent_idx
+        .and_then(|p| in_kept_block.get(p).copied())
+        .unwrap_or(false);
+      let hidden_mask = if is_code_math {
+        EXPLICIT_HIDDEN_NON_ARIA_FLAGS
+      } else {
+        EXPLICIT_HIDDEN_FLAGS
+      };
+      if parent_kept_block
+        && !explicit_dropped.get(id).copied().unwrap_or(false)
+        && (node.flags & hidden_mask) == 0
+      {
+        if let Some(slot) = in_kept_block.get_mut(id) {
+          *slot = true;
+        }
+        if let Some(slot) = node_has_kept.get_mut(id) {
+          *slot = true;
+        }
+      }
+    }
+
     for id in (1..n_nodes).rev() {
       if !node_has_kept.get(id).copied().unwrap_or(false) {
         continue;
@@ -56,21 +555,35 @@ pub fn prune_main_content_html(html: &str) -> String {
       }
     }
 
-    for (block, &score) in extracted.blocks.iter().zip(scores.iter()) {
-      if score < threshold {
-        let start = block.nodes_start as usize;
-        let end = start.saturating_add(block.nodes_len as usize);
-        if let Some(nids) = extracted.block_nodes.get(start..end) {
-          for &nid in nids {
-            let idx = nid as usize;
-            if let Some(slot) = (!node_has_kept.get(idx).copied().unwrap_or(false))
-              .then(|| node_has_dropped.get_mut(idx))
-              .flatten()
-            {
-              *slot = true;
-            }
-          }
-        }
+    for id in 1..n_nodes {
+      if node_has_kept.get(id).copied().unwrap_or(false) {
+        continue;
+      }
+      let Some(node) = dom.nodes.get(id) else {
+        continue;
+      };
+      let parent_main = (node.parent != dom::NO_NODE)
+        .then_some(node.parent as usize)
+        .and_then(|p| in_main_or_article.get(p).copied())
+        .unwrap_or(false);
+      let is_main = in_main_or_article.get(id).copied().unwrap_or(false);
+      let is_code_math = in_code_or_math.get(id).copied().unwrap_or(false);
+
+      let zero_text_chrome = (node.flags & dom::FLAG_KATEX_VISUAL) != 0
+        || (node.sub_chars == 0
+          && (matches!(node.tag, dom::TagId::Nav | dom::TagId::Aside)
+            || (matches!(node.tag, dom::TagId::Header | dom::TagId::Footer) && !parent_main)
+            || (node.flags & ZERO_TEXT_CHROME_FLAGS) != 0
+            || ((node.flags & dom::FLAG_ARIA_HIDDEN) != 0 && !is_code_math)
+            || ((node.flags & (dom::FLAG_ATTR_SIDEBAR_RELATED | dom::FLAG_ATTR_CAROUSEL_RECIRC))
+              != 0
+              && !is_main)));
+
+      if !explicit_dropped.get(id).copied().unwrap_or(false) && !zero_text_chrome {
+        continue;
+      }
+      if let Some(slot) = node_has_dropped.get_mut(id) {
+        *slot = true;
       }
     }
 
@@ -91,24 +604,32 @@ pub fn prune_main_content_html(html: &str) -> String {
     if node_has_kept.first().copied().unwrap_or(false)
       && node_has_dropped.first().copied().unwrap_or(false)
     {
-      let mut stack: Vec<u32> = Vec::with_capacity(64);
-      stack.push(0);
-      while let Some(id) = stack.pop() {
+      let mut stack: Vec<(u32, bool)> = Vec::with_capacity(64);
+      stack.push((0, false));
+      while let Some((id, in_chrome)) = stack.pop() {
         let idx = id as usize;
         let Some(node) = dom.nodes.get(idx) else {
           continue;
         };
         let kept = node_has_kept.get(idx).copied().unwrap_or(false);
         let dropped = node_has_dropped.get(idx).copied().unwrap_or(false);
-        let is_chrome_landmark = matches!(
-          node.tag,
-          dom::TagId::Header | dom::TagId::Nav | dom::TagId::Aside | dom::TagId::Footer
-        );
+        let parent_idx = (node.parent != dom::NO_NODE).then_some(node.parent as usize);
+        let parent_kept = parent_idx
+          .and_then(|p| node_has_kept.get(p).copied())
+          .unwrap_or(false);
+        let parent_main = parent_idx
+          .and_then(|p| in_main_or_article.get(p).copied())
+          .unwrap_or(false);
+        let is_chrome_node = matches!(node.tag, dom::TagId::Nav | dom::TagId::Aside)
+          || (matches!(node.tag, dom::TagId::Header | dom::TagId::Footer) && !parent_main)
+          || (node.flags & CHROME_OR_HIDDEN_FLAGS) != 0;
+        let next_in_chrome = in_chrome || is_chrome_node;
+
+        let is_protected_figure = node.tag == dom::TagId::Figure && !next_in_chrome && parent_kept;
         let protect = matches!(
           node.tag,
           dom::TagId::Root | dom::TagId::Html | dom::TagId::Body
-        ) || (node.flags & dom::FLAG_HAS_DIRECT_IMG) != 0
-          || (!is_chrome_landmark && node.sub_img_count > 0);
+        ) || is_protected_figure;
 
         if !protect && !kept && dropped {
           drop_spans.push((node.span_start as usize, node.span_end as usize));
@@ -119,7 +640,7 @@ pub fn prune_main_content_html(html: &str) -> String {
           while child != dom::NO_NODE {
             let cidx = child as usize;
             if node_has_dropped.get(cidx).copied().unwrap_or(false) {
-              stack.push(child);
+              stack.push((child, next_in_chrome));
             }
             child = dom.nodes.get(cidx).map_or(dom::NO_NODE, |n| n.next_sibling);
           }
@@ -298,7 +819,7 @@ mod tests {
   }
 
   #[test]
-  fn preserves_img_across_dropped_text_abrupt_comments_and_rawtext_close_boundaries() {
+  fn preserves_figure_img_while_dropping_chrome_images_comments_and_rawtext() {
     let html = concat!(
       "<html><body>",
       "<!--><!--->",
@@ -309,7 +830,7 @@ mod tests {
       "<h1>Reliability Report</h1>",
       "<p>Arena spans keep every slice aligned to tag boundaries without swallowing adjacent images or custom elements across malformed markup.</p>",
       r#"<figure><img src="chart.png" alt="Throughput chart"><figcaption><a href="/credit">Credit</a></figcaption></figure>"#,
-      r#"<aside class="rail">Ad<img src="keep-inline.png" alt="Inline">More</aside>"#,
+      r#"<aside class="rail">Ad<img src="rail-ad.png" alt="Ad">More</aside>"#,
       "</article></main></my-page>",
       "</body></html>"
     );
@@ -319,10 +840,132 @@ mod tests {
     assert!(pruned.contains("Reliability Report"));
     assert!(pruned.contains("Arena spans keep every slice aligned"));
     assert!(pruned.contains(r#"src="chart.png""#));
-    assert!(pruned.contains(r#"src="keep-inline.png""#));
+    assert!(!pruned.contains(r#"src="rail-ad.png""#));
     assert!(!pruned.contains("__LEAK__"));
     assert!(!pruned.contains("color: red"));
     assert!(!pruned.contains(r#"<nav><a href="/1">Home</a>"#));
+  }
+
+  #[test]
+  fn drops_non_landmark_chrome_containers_with_images_and_zero_text_banners() {
+    let html = r#"<html><body>
+      <header class="top-banner"><a href="/"><img src="header-logo.png" alt="Logo"></a></header>
+      <div class="site-header">
+        <a href="/"><img src="div-header-logo.png" alt="Brand"></a>
+        <a href="/products">Products</a>
+        <a href="/pricing">Pricing</a>
+        <a href="/login">Log in</a>
+      </div>
+      <div class="sidebar">
+        <img src="sidebar-ad.png" alt="Promo">
+        <a href="/promo">Special offer</a>
+      </div>
+      <div class="site-footer">
+        <img src="footer-badge.png" alt="Badge">
+        <p>&copy; 2026 Acme Corp. All rights reserved.</p>
+      </div>
+      <main><article>
+        <h1>Distributed Storage Internals</h1>
+        <p>Write-ahead logs append immutable segments sequentially to disk so recovery replays only uncommitted pages after an unexpected restart.</p>
+        <p>Compaction merges sorted runs in the background while readers continue serving queries from memory-mapped indexes without blocking writers.</p>
+        <figure><img src="wal-architecture.png" alt="WAL architecture"></figure>
+      </article></main>
+    </body></html>"#;
+
+    let pruned = prune_main_content_html(html);
+
+    assert!(pruned.contains("Distributed Storage Internals"));
+    assert!(pruned.contains(r#"src="wal-architecture.png""#));
+    assert!(!pruned.contains("header-logo.png"));
+    assert!(!pruned.contains("div-header-logo.png"));
+    assert!(!pruned.contains("sidebar-ad.png"));
+    assert!(!pruned.contains("footer-badge.png"));
+    assert!(!pruned.contains("All rights reserved"));
+  }
+
+  #[test]
+  fn drops_hard_hidden_cookie_modal_recirc_and_hidden_blocks() {
+    let html = r##"<html><body>
+      <div class="cookie-banner">
+        <p>We store cookies on your device to personalize content, analyze traffic, and measure campaign effectiveness across every browser session.</p>
+        <button>Accept all</button>
+      </div>
+      <div style="display:none"><p>Hidden inline modal text that must never appear in extracted main content output.</p></div>
+      <div data-nosnippet><p>Excluded nosnippet notice that should be dropped cleanly during pruning.</p></div>
+      <div role="tablist"><a href="#t1">Tab One</a> <a href="#t2">Tab Two</a></div>
+      <main><article>
+        <h1>Query Planner Overview</h1>
+        <p>The cost-based optimizer estimates selectivity from column histograms and picks hash joins when the build input fits inside the configured work memory budget.</p>
+        <p>Predicate pushdown moves filter expressions below joins and scans so storage engines skip non-matching row groups before deserializing column values.</p>
+      </article></main>
+      <div class="related-posts">
+        <p>Read our next article on storage compaction, index tuning, and distributed failover across multi-region database clusters.</p>
+      </div>
+    </body></html>"##;
+
+    let pruned = prune_main_content_html(html);
+
+    assert!(pruned.contains("Query Planner Overview"));
+    assert!(pruned.contains("cost-based optimizer"));
+    assert!(!pruned.contains("We store cookies on your device"));
+    assert!(!pruned.contains("Hidden inline modal text"));
+    assert!(!pruned.contains("Excluded nosnippet notice"));
+    assert!(!pruned.contains("Tab One"));
+    assert!(!pruned.contains("Read our next article on storage compaction"));
+  }
+
+  #[test]
+  fn preserves_p_bearing_data_table_with_thead_and_th_without_mid_table_slicing() {
+    let html = r#"<html><body>
+      <nav><a href="/">Home</a> <a href="/docs">Docs</a> <a href="/pricing">Pricing</a></nav>
+      <main><article>
+        <h1>Plan Comparison</h1>
+        <p>Compare resource limits and support tiers across every deployment option before selecting a plan for your team.</p>
+        <table>
+          <thead>
+            <tr><th>Feature</th><th>Free</th><th>Pro</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><p>Bandwidth</p></td><td><p>10 GB</p></td><td><p>1 TB</p></td></tr>
+            <tr><td><p>Workers</p></td><td><p>Yes</p></td><td><p>Yes</p></td></tr>
+            <tr><td><p>SSO</p></td><td><p>No</p></td><td><p>Yes</p></td></tr>
+            <tr><td><p>Audit logs</p></td><td><p>7d</p></td><td><p>90d</p></td></tr>
+            <tr><td><p>Support</p></td><td><p>Forum</p></td><td><p>24/7</p></td></tr>
+            <tr><td><p>SLA</p></td><td><p>None</p></td><td><p>99.9%</p></td></tr>
+          </tbody>
+        </table>
+      </article></main>
+    </body></html>"#;
+
+    let pruned = prune_main_content_html(html);
+
+    assert!(pruned.contains("<table>"));
+    assert!(pruned.contains("<thead>"));
+    assert!(pruned.contains("<th>Feature</th>"));
+    assert!(pruned.contains("<td><p>Bandwidth</p></td><td><p>10 GB</p></td><td><p>1 TB</p></td>"));
+    assert!(pruned.contains("<td><p>SSO</p></td><td><p>No</p></td><td><p>Yes</p></td>"));
+    assert!(pruned.contains("<td><p>SLA</p></td><td><p>None</p></td><td><p>99.9%</p></td>"));
+  }
+
+  #[test]
+  fn preserves_fragment_anchor_headings_inside_or_wrapping_headings() {
+    let html = r##"<html><body>
+      <nav><a href="#top">Top</a> <a href="#pricing">Pricing</a> <a href="#faq">FAQ</a></nav>
+      <main><article>
+        <h1>API Reference</h1>
+        <p>This guide documents the HTTP endpoints, authentication headers, and pagination cursors used by the client libraries.</p>
+        <h2><a href="#authentication">Authentication</a></h2>
+        <p>Pass your bearer token in the Authorization header on every request to authenticate against the API gateway and verify workspace permissions.</p>
+        <a href="#rate-limits"><h3>Rate Limits</h3></a>
+        <p>Responses include remaining quota counters and reset timestamps so clients can pace retries smoothly without dropping queued jobs.</p>
+      </article></main>
+    </body></html>"##;
+
+    let pruned = prune_main_content_html(html);
+
+    assert!(pruned.contains("Authentication"));
+    assert!(pruned.contains("Rate Limits"));
+    assert!(!pruned.contains(r##"<a href="#pricing">Pricing</a>"##));
   }
 
   #[test]

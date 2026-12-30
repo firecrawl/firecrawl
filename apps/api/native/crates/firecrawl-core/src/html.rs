@@ -663,6 +663,9 @@ const HEADER_NON_MAIN_SELECTORS: [&str; 3] = ["header", ".header", "#header"];
 static HEADER_CONTENT_ANCESTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile("main, article").ok());
 
+static MAIN_OR_ARTICLE_SELECTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile("main, article, [role=\"main\" i]").ok());
+
 const FORCE_INCLUDE_MAIN_TAGS: [&str; 14] = [
   "#main",
   "[data-cprole=\"mainContentContainer\"]",
@@ -984,7 +987,7 @@ fn has_ancestor_matching(
     .is_some_and(|s| el.as_node().ancestors().elements().any(|a| s.matches(&a)))
 }
 
-fn strip_heading_permalinks_and_boilerplate(
+fn strip_heading_permalinks(
   document: &NodeRef,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
   let heading_anchors: Vec<_> = document
@@ -1047,6 +1050,12 @@ fn strip_heading_permalinks_and_boilerplate(
     }
   }
 
+  Ok(())
+}
+
+fn strip_skip_links_and_boilerplate(
+  document: &NodeRef,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
   let fragment_links: Vec<_> = document
     .select("a[href^=\"#\"]")
     .map_err(|_| "Failed to select fragment links")?
@@ -1099,6 +1108,13 @@ fn strip_heading_permalinks_and_boilerplate(
   }
 
   Ok(())
+}
+
+fn strip_heading_permalinks_and_boilerplate(
+  document: &NodeRef,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+  strip_heading_permalinks(document)?;
+  strip_skip_links_and_boilerplate(document)
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -2098,11 +2114,18 @@ fn clean_relative_time_and_boilerplate_sections(document: &NodeRef, prune_sectio
   }
 }
 
-fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
-  detach_compiled(document, &EXCLUDE_ALWAYS_CHROME_SELECTORS, |el| {
-    has_ancestor_tag(el.as_node(), "pre") || is_protected_el(el, false)
-  });
+fn is_heading_only_button(node: &NodeRef, btn_len: usize) -> bool {
+  btn_len > 0
+    && HEADING_ANCESTORS.as_ref().is_some_and(|s| {
+      node
+        .ancestors()
+        .elements()
+        .find(|a| s.matches(a))
+        .is_some_and(|h| non_ws_len(h.as_node()) == btn_len)
+    })
+}
 
+fn strip_hidden_dom_svg_and_inputs(document: &NodeRef) {
   detach_where(document, "svg", |svg| {
     let node = svg.as_node();
     has_ancestor_tag(node, "pre")
@@ -2143,23 +2166,42 @@ fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
   detach_where(document, "select, input, textarea", |el| {
     has_ancestor_tag(el.as_node(), "pre") || has_ancestor_matching(el, &MAIN_CONTENT_ROOT_SELECTORS)
   });
+}
+
+fn empty_frame_children(
+  document: &NodeRef,
+  include_raw_iframes: bool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+  let raw = include_raw_iframes.then_some("iframe");
+  for selector in EMPTY_NON_MAIN_FRAMES.iter().copied().chain(raw) {
+    let frames: Vec<_> = document
+      .select(selector)
+      .map_err(|_| "Failed to select frames")?
+      .collect();
+    for frame in frames {
+      while let Some(child) = frame.as_node().first_child() {
+        child.detach();
+      }
+    }
+  }
+  Ok(())
+}
+
+fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
+  detach_compiled(document, &EXCLUDE_ALWAYS_CHROME_SELECTORS, |el| {
+    has_ancestor_tag(el.as_node(), "pre") || is_protected_el(el, false)
+  });
+
+  strip_hidden_dom_svg_and_inputs(document);
 
   detach_where(document, "button", |btn| {
     let node = btn.as_node();
     let btn_len = non_ws_len(node);
-    let is_heading_only_button = btn_len > 0
-      && HEADING_ANCESTORS.as_ref().is_some_and(|s| {
-        node
-          .ancestors()
-          .elements()
-          .find(|a| s.matches(a))
-          .is_some_and(|h| non_ws_len(h.as_node()) == btn_len)
-      });
     has_ancestor_tag(node, "pre")
       || has_ancestor_matching(btn, &MAIN_CONTENT_ROOT_SELECTORS)
       || matches_self_or_descendant(btn, &FORCE_INCLUDE_SELECTORS)
       || matches_self_or_descendant(btn, &HEADING_ANCESTORS)
-      || is_heading_only_button
+      || is_heading_only_button(node, btn_len)
       || btn_len > 150
       || wraps_described_image(node)
   });
@@ -2201,6 +2243,69 @@ fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
       || is_protected_el(el, false)
       || over_size_guard(el.as_node())
   });
+}
+
+#[derive(Copy, Clone)]
+enum MainContentPass {
+  Legacy { class_rules: bool },
+  PostGbdt,
+}
+
+fn strip_post_gbdt_hygiene(
+  document: &NodeRef,
+  strip_boilerplate: bool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+  strip_hidden_dom_svg_and_inputs(document);
+
+  detach_where(document, "button", |btn| {
+    let node = btn.as_node();
+    let btn_len = non_ws_len(node);
+    let has_meta_or_accordion = {
+      let attrs = btn.attributes.borrow();
+      attrs.get("aria-expanded").is_some()
+        || attrs.get("aria-controls").is_some()
+        || attrs.get("aria-selected").is_some()
+        || attrs.get("aria-pressed").is_some()
+        || attrs.get("itemprop").is_some()
+        || attrs.get("data-license").is_some()
+        || attrs.get("data-meta").is_some()
+        || attrs.get("data-tag").is_some()
+        || attrs.get("data-value").is_some()
+        || attrs
+          .get("role")
+          .is_some_and(|r| r.eq_ignore_ascii_case("tab"))
+    };
+    has_ancestor_tag(node, "pre")
+      || has_ancestor_matching(btn, &MAIN_CONTENT_ROOT_SELECTORS)
+      || matches_self_or_descendant(btn, &FORCE_INCLUDE_SELECTORS)
+      || matches_self_or_descendant(btn, &HEADING_ANCESTORS)
+      || is_heading_only_button(node, btn_len)
+      || wraps_described_image(node)
+      || (btn_len > 0 && has_ancestor_matching(btn, &MAIN_OR_ARTICLE_SELECTORS))
+      || (btn_len > 0 && has_meta_or_accordion)
+      || btn_len > 40
+  });
+
+  empty_frame_children(document, true)?;
+
+  strip_heading_permalinks(document)?;
+  if strip_boilerplate {
+    strip_skip_links_and_boilerplate(document)?;
+  }
+
+  detach_where(document, "a", |anchor| {
+    let node = anchor.as_node();
+    has_ancestor_tag(node, "pre")
+      || has_ancestor_matching(anchor, &MAIN_CONTENT_ROOT_SELECTORS)
+      || matches_self_or_descendant(anchor, &FORCE_INCLUDE_SELECTORS)
+      || non_ws_len(node) > 0
+      || node
+        .select("img, picture, video, audio, svg, canvas, math")
+        .is_ok_and(|mut it| it.next().is_some())
+  });
+
+  clean_relative_time_and_boilerplate_sections(document, false);
+  Ok(())
 }
 
 /// Transform and clean HTML content based on provided options.
@@ -2249,11 +2354,7 @@ fn transform_html_gbdt_document(
     strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate,
     use_gbdt_main_content: false,
   };
-  let cleaned = transform_document_with(document, &opts_without_only_main, false)?;
-  if opts.strip_permalinks_and_boilerplate {
-    strip_heading_permalinks_and_boilerplate(&cleaned)?;
-  }
-  Ok(cleaned)
+  transform_document_with(document, &opts_without_only_main, MainContentPass::PostGbdt)
 }
 
 pub fn transform_html(
@@ -2316,7 +2417,8 @@ pub fn transform_html_checked(
   }
 
   let again = parse_html().one(opts.html.as_ref()).document_node;
-  let redone = transform_document_with(again, &opts, false)?;
+  let redone =
+    transform_document_with(again, &opts, MainContentPass::Legacy { class_rules: false })?;
   let fallback_text_chars = substantive_text_chars(&redone, &[], opts.preserve_section_headers);
   if fallback_text_chars <= text_after_chars {
     return Ok(TransformHtmlChecked {
@@ -2376,19 +2478,19 @@ pub fn transform_document(
       strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate,
       use_gbdt_main_content: false,
     };
-    let cleaned = transform_document_with(reparsed, &opts_without_only_main, false)?;
-    if opts.strip_permalinks_and_boilerplate {
-      strip_heading_permalinks_and_boilerplate(&cleaned)?;
-    }
-    return Ok(cleaned);
+    return transform_document_with(reparsed, &opts_without_only_main, MainContentPass::PostGbdt);
   }
-  transform_document_with(document, opts, true)
+  transform_document_with(
+    document,
+    opts,
+    MainContentPass::Legacy { class_rules: true },
+  )
 }
 
 fn transform_document_with(
   mut document: NodeRef,
   opts: &TransformHtmlOptions,
-  class_rules: bool,
+  main_content_pass: MainContentPass,
 ) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
   limit_nesting_depth(&document);
 
@@ -2444,71 +2546,67 @@ fn transform_document_with(
 
   let viewer_pres = normalize_code_blocks(&document, &url);
 
-  if opts.only_main_content {
-    strip_chrome_and_hidden_dom(&document, class_rules);
+  match main_content_pass {
+    MainContentPass::PostGbdt => {
+      strip_post_gbdt_hygiene(&document, opts.strip_permalinks_and_boilerplate)?;
+    }
+    MainContentPass::Legacy { class_rules } if opts.only_main_content => {
+      strip_chrome_and_hidden_dom(&document, class_rules);
 
-    let extra_excludes: &[&str] = if class_rules {
-      &[]
-    } else {
-      &MISFIRE_FALLBACK_EXCLUDES
-    };
-    for x in EXCLUDE_NON_MAIN_TAGS.iter().chain(extra_excludes.iter()) {
-      if !class_rules
-        && (x.starts_with('.') || x.starts_with('#'))
-        && !ALWAYS_NON_MAIN_CLASS_SELECTORS.contains(x)
-      {
-        continue;
-      }
-      let is_header_selector =
-        opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
-      let matches: Vec<_> = document
-        .select(x)
-        .map_err(|_| "Failed to select tags")?
-        .collect();
-      for tag in matches {
-        if tag.as_node().ancestors().elements().any(|a| {
-          MAIN_CONTENT_ROOT_SELECTORS
-            .as_ref()
-            .is_some_and(|s| s.matches(&a))
-            || (is_header_selector
-              && HEADER_CONTENT_ANCESTORS
-                .as_ref()
-                .is_some_and(|s| s.matches(&a)))
-        }) {
+      let extra_excludes: &[&str] = if class_rules {
+        &[]
+      } else {
+        &MISFIRE_FALLBACK_EXCLUDES
+      };
+      for x in EXCLUDE_NON_MAIN_TAGS.iter().chain(extra_excludes.iter()) {
+        if !class_rules
+          && (x.starts_with('.') || x.starts_with('#'))
+          && !ALWAYS_NON_MAIN_CLASS_SELECTORS.contains(x)
+        {
           continue;
         }
-        if !FORCE_INCLUDE_MAIN_TAGS.iter().any(|x| {
-          tag
-            .as_node()
-            .select(x)
-            .is_ok_and(|mut x| x.next().is_some())
-        }) {
-          tag.as_node().detach();
+        let is_header_selector =
+          opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
+        let matches: Vec<_> = document
+          .select(x)
+          .map_err(|_| "Failed to select tags")?
+          .collect();
+        for tag in matches {
+          if tag.as_node().ancestors().elements().any(|a| {
+            MAIN_CONTENT_ROOT_SELECTORS
+              .as_ref()
+              .is_some_and(|s| s.matches(&a))
+              || (is_header_selector
+                && HEADER_CONTENT_ANCESTORS
+                  .as_ref()
+                  .is_some_and(|s| s.matches(&a)))
+          }) {
+            continue;
+          }
+          if !FORCE_INCLUDE_MAIN_TAGS.iter().any(|x| {
+            tag
+              .as_node()
+              .select(x)
+              .is_ok_and(|mut x| x.next().is_some())
+          }) {
+            tag.as_node().detach();
+          }
         }
       }
-    }
 
-    for x in EMPTY_NON_MAIN_FRAMES.iter() {
-      let frames: Vec<_> = document
-        .select(x)
-        .map_err(|_| "Failed to select frames")?
-        .collect();
-      for frame in frames {
-        while let Some(child) = frame.as_node().first_child() {
-          child.detach();
-        }
+      empty_frame_children(&document, false)?;
+
+      if opts.strip_permalinks_and_boilerplate {
+        strip_heading_permalinks_and_boilerplate(&document)?;
       }
-    }
 
-    if opts.strip_permalinks_and_boilerplate {
-      strip_heading_permalinks_and_boilerplate(&document)?;
-    }
+      if class_rules && opts.include_tags.is_empty() {
+        scope_to_main_content(&document, &viewer_pres);
+      }
 
-    if class_rules && opts.include_tags.is_empty() {
-      scope_to_main_content(&document, &viewer_pres);
+      clean_relative_time_and_boilerplate_sections(&document, class_rules);
     }
-
-    clean_relative_time_and_boilerplate_sections(&document, class_rules);
+    MainContentPass::Legacy { .. } => {}
   }
 
   // Resolve images, including lazy-loaded ones. Many sites ship a tiny
@@ -4170,7 +4268,8 @@ mod tests {
           <article>
             <h1>Storage Engine Design</h1>
             <p>Our arena allocator lays out every parsed node in a flat buffer so sequential scans stay resident in CPU cache across millions of HTML documents.</p>
-            <p>See the <a href="guide/layout.html">layout guide</a> and <img data-src="img/diagram.png" alt="diagram">.</p>
+            <p>Detailed buffer invariants and alignment rules are documented in the <a href="guide/layout.html">layout guide</a> for contributors working on the parser.</p>
+            <figure><img data-src="img/diagram.png" alt="diagram"></figure>
             <div class="callout-remove"><p>Custom excluded callout paragraph that caller asked to strip explicitly.</p></div>
           </article>
         </main>
@@ -4312,5 +4411,89 @@ mod tests {
     .expect("relative base href with exclude_tags should resolve once");
     assert!(rel_base_out.contains(r#"href="https://example.com/site/docs/guide.html""#));
     assert!(!rel_base_out.contains("/docs/docs/"));
+  }
+
+  #[test]
+  fn gbdt_post_hygiene_strips_empty_svg_anchors_hidden_dom_and_permalinks_while_keeping_license_buttons()
+   {
+    let html = r##"<html><body>
+      <main>
+        <article>
+          <h1>Model Card <a href="#model-card">#</a></h1>
+          <h2>Specifications <a href="#specs">¶</a><a href="#sec">§</a></h2>
+          <button>License: apache-2.0</button>
+          <p>This open weights model supports long context summarization and structured extraction across technical documentation.</p>
+          <p>Updated <relative-time datetime="2026-01-01"><span part="root">on Jan 1, 2026</span>on Jan 1, 2026</relative-time>.</p>
+          <a href="/icon-only"><svg viewBox="0 0 16 16"><path d="M0 0h16v16H0z"/></svg></a>
+          <a href="/keep-img"><img src="https://example.com/chart.png" alt="Chart"></a>
+          <div hidden><p>Hidden attribute notice with enough prose to pass block scoring if the hidden attribute guard were missing.</p></div>
+          <div style="display: none"><p>Display none notice with enough prose to pass block scoring if inline hidden style stripping were missing.</p></div>
+          <div style="visibility: hidden"><p>Visibility hidden notice with enough prose to pass block scoring if visibility stripping were missing.</p></div>
+          <div aria-hidden="true"><p>Aria hidden notice with enough prose to pass block scoring if aria hidden stripping were missing from hygiene.</p></div>
+          <div role="tabpanel" aria-hidden="true"><p>Tab panel content stays visible when a tabbed documentation section carries enough substantive documentation text for readers.</p></div>
+          <pre><code><span aria-hidden="true">const</span> x = 1;</code></pre>
+          <select><option>Choose version</option></select>
+          <input type="text" value="search">
+          <textarea>Draft comment</textarea>
+          <iframe src="https://example.com/embed">Fallback iframe text</iframe>
+        </article>
+      </main>
+    </body></html>"##;
+
+    let out = transform_html(TransformHtmlOptions {
+      html: html.to_string(),
+      url: "https://example.com/models/demo".to_string(),
+      include_tags: Vec::new(),
+      exclude_tags: Vec::new(),
+      only_main_content: true,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+      use_gbdt_main_content: true,
+    })
+    .expect("transform_html with use_gbdt_main_content should succeed");
+
+    assert!(out.contains("Model Card"));
+    assert!(out.contains("License: apache-2.0"));
+    assert!(out.contains("Tab panel content stays visible"));
+    assert!(out.contains("const</span> x = 1;"));
+    assert!(out.contains(r#"href="https://example.com/keep-img""#));
+    assert!(out.contains(r#"src="https://example.com/chart.png""#));
+    assert_eq!(out.matches("on Jan 1, 2026").count(), 1);
+
+    assert!(!out.contains("/icon-only"));
+    assert!(!out.contains("<svg"));
+    assert!(!out.contains("Hidden attribute notice"));
+    assert!(!out.contains("Display none notice"));
+    assert!(!out.contains("Visibility hidden notice"));
+    assert!(!out.contains("Aria hidden notice"));
+    assert!(!out.contains("Choose version"));
+    assert!(!out.contains("Draft comment"));
+    assert!(!out.contains("Fallback iframe text"));
+    assert!(!out.contains("#model-card"));
+    assert!(!out.contains("#specs"));
+    assert!(!out.contains("#sec"));
+
+    let non_main_buttons = r##"<html><body>
+      <a href="#content" class="skip-link">Skip to content</a>
+      <div class="content">
+        <h1>Release Notes</h1>
+        <p>This release lowers tail latency across ingestion workers and keeps every parser allocation bounded during concurrent scrapes. <button>Follow</button> <button aria-expanded="false">Expand details</button></p>
+      </div>
+    </body></html>"##;
+    let btn_out = transform_html(TransformHtmlOptions {
+      html: non_main_buttons.to_string(),
+      url: "https://example.com/releases".to_string(),
+      include_tags: Vec::new(),
+      exclude_tags: Vec::new(),
+      only_main_content: true,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: true,
+      use_gbdt_main_content: true,
+    })
+    .expect("transform_html on non-main button page should succeed");
+
+    assert!(btn_out.contains("Expand details"));
+    assert!(!btn_out.contains("<button>Follow</button>"));
+    assert!(!btn_out.contains("Skip to content"));
   }
 }
