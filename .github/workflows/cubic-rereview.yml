@@ -2,7 +2,7 @@ name: Cubic re-review
 
 # Cubic's approval must cover the latest push. When a push lands after Cubic approved
 # and Cubic has not approved the new head 20 minutes later, ask it for a full review once per head.
-# Heads older than 3 days are skipped so abandoned PRs are not re-reviewed.
+# A head's push time is its first check suite; heads pushed over 3 days ago are skipped.
 on:
   schedule:
     - cron: "17 * * * *"
@@ -10,6 +10,9 @@ on:
 
 permissions:
   pull-requests: write
+
+concurrency:
+  group: cubic-rereview
 
 jobs:
   nudge:
@@ -25,17 +28,20 @@ jobs:
           set -euo pipefail
           OWNER=${REPO%/*} NAME=${REPO#*/}
           BASE=$(gh api "repos/$REPO" -q .default_branch)
-          query='query($owner:String!,$name:String!,$base:String!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,baseRefName:$base,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number isDraft headRefOid commits(last:1){nodes{commit{committedDate}}} reviews(last:50,author:"cubic-dev-ai[bot]"){nodes{state commit{oid}}} comments(last:50){nodes{body}}}}}}'
+          query='query($owner:String!,$name:String!,$base:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,baseRefName:$base,first:50,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{number isDraft headRefOid commits(last:1){nodes{commit{committedDate checkSuites(first:20){nodes{createdAt}}}}} reviews(last:100){nodes{author{login} state commit{oid}}} comments(last:100){nodes{author{login} body}}}}}}'
           cutoff=$(date -u -d '20 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
           since=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
-          gh api graphql -f query="$query" -f owner="$OWNER" -f name="$NAME" -f base="$BASE" \
+          gh api graphql --paginate -f query="$query" -f owner="$OWNER" -f name="$NAME" -f base="$BASE" \
             | jq -r --arg cutoff "$cutoff" --arg since "$since" '.data.repository.pullRequests.nodes[]
                 | select(.isDraft | not)
                 | .headRefOid as $head
-                | select([.reviews.nodes[] | select(.state == "APPROVED")] | length > 0)
-                | select([.reviews.nodes[] | select(.state == "APPROVED" and .commit.oid == $head)] | length == 0)
-                | select(.commits.nodes[0].commit.committedDate < $cutoff and .commits.nodes[0].commit.committedDate > $since)
-                | select([.comments.nodes[] | select(.body | contains("head " + $head[0:12]))] | length == 0)
+                | [.reviews.nodes[] | select(.author.login == "cubic-dev-ai" and (.state == "APPROVED" or .state == "DISMISSED"))] as $approvals
+                | select($approvals | length > 0)
+                | select([$approvals[] | select(.commit.oid == $head and .state == "APPROVED")] | length == 0)
+                | .commits.nodes[0].commit as $c
+                | ([$c.checkSuites.nodes[].createdAt] | min // $c.committedDate) as $pushed
+                | select($pushed < $cutoff and $pushed > $since)
+                | select([.comments.nodes[] | select(.author.login == "github-actions" and (.body | contains("head " + $head[0:12])))] | length == 0)
                 | "\(.number) \($head[0:12])"' \
             | while read -r number head; do
                 echo "PR #$number: Cubic has not approved head $head"
