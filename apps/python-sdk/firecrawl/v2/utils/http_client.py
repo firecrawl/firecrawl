@@ -2,6 +2,7 @@
 HTTP client utilities for v2 API.
 """
 
+import os
 import time
 from typing import Dict, Any, Optional
 from urllib.parse import urlparse, urljoin
@@ -11,6 +12,26 @@ from .caller_origin import default_origin
 from .get_version import get_version
 
 version = get_version()
+
+DEFAULT_API_URL = "https://api.firecrawl.dev"
+
+
+def resolve_api_url(api_url: Optional[str] = None) -> str:
+    """Resolve the API base URL.
+
+    An explicit ``api_url`` always wins over ``FIRECRAWL_API_URL``. When
+    ``api_url`` is omitted or ``None``, that environment variable is used.
+    Unset, empty, or whitespace-only values fall back to the cloud API.
+    Surrounding whitespace and trailing slashes are stripped from the value
+    that is chosen.
+    """
+    if api_url is None:
+        api_url = os.getenv("FIRECRAWL_API_URL")
+    if api_url is None:
+        return DEFAULT_API_URL
+    normalized = api_url.strip().rstrip("/")
+    return normalized or DEFAULT_API_URL
+
 
 class HttpClient:
     """HTTP client with retry logic and error handling."""
