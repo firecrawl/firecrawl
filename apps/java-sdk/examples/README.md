@@ -87,7 +87,7 @@ $ ./gradlew runExample -Pexample=ScrapeExample
 === Scrape https://example.com ===
 No API key found.
   export FIRECRAWL_API_KEY=fc-your-api-key
-  (or pass -Dfirecrawl.apiKey=fc-... to the JVM)
+  (or pass -Pfirecrawl.apiKey=fc-... to Gradle, which forwards it to the JVM)
 ```
 
 ## Where these live
