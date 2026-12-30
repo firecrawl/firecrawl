@@ -110,7 +110,10 @@ function parseHtmlTag(html: string, start: number): HtmlTag | null {
       }
       i++;
     }
-    return null;
+    // Unterminated: consume the rest verbatim in one step. Returning null
+    // would make the caller advance one char and rescan the remainder at
+    // every "<", which is quadratic on malformed input.
+    return { end: html.length, name: "", closing: false, selfClosing: true };
   }
   const nameStart = i;
   while (i < html.length && /[A-Za-z0-9:-]/.test(html[i])) {
@@ -142,7 +145,8 @@ function parseHtmlTag(html: string, start: number): HtmlTag | null {
     }
     i++;
   }
-  return null; // unterminated tag
+  // Unterminated tag: consume the rest verbatim in one step, as above.
+  return { end: html.length, name: "", closing: false, selfClosing: true };
 }
 
 export function preserveWhitespaceOnlySpans(html: string): string {

@@ -22,7 +22,7 @@ describe("parseMarkdown", () => {
     const html =
       '<p><span>Agents</span><span class="j-gap"> </span><span>interact</span>' +
       "<span> </span><span>with</span><span>\n</span><span>tools</span></p>";
-    await expect(parseMarkdown(html)).resolves.toBe(
+    await expect(parseMarkdown(html, { layoutSpacing: true })).resolves.toBe(
       "Agents interact with tools",
     );
   });
@@ -202,5 +202,14 @@ describe("preserveWhitespaceOnlySpans", () => {
       " word",
     );
     expect(preserveWhitespaceOnlySpans("<span> word")).toBe("<span> word");
+  });
+
+  it("keeps an unterminated trailing tag verbatim", () => {
+    expect(preserveWhitespaceOnlySpans("<span> </span>word <div <span")).toBe(
+      " word <div <span",
+    );
+    expect(
+      preserveWhitespaceOnlySpans('<span> </span>word <a title="unterminated'),
+    ).toBe(' word <a title="unterminated');
   });
 });
