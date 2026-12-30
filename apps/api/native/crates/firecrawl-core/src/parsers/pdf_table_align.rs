@@ -18,10 +18,21 @@ struct PdfRow {
 
 /// Restore empty cells in matching Markdown tables using the PDF text positions.
 pub fn realign_tagged_tables(pdf: &[u8], markdown: String, max_pages: Option<u32>) -> String {
-  if pdf.is_empty() || !has_pipe_table(&markdown) {
+  realign_tagged_tables_with_pdf(markdown, max_pages, || Some(pdf))
+}
+
+pub(super) fn realign_tagged_tables_with_pdf<P: AsRef<[u8]>>(
+  markdown: String,
+  max_pages: Option<u32>,
+  read_pdf: impl FnOnce() -> Option<P>,
+) -> String {
+  if !may_need_table_alignment(&markdown) {
     return markdown;
   }
-  let items = match positioned_text(pdf, max_pages) {
+  let Some(pdf) = read_pdf().filter(|pdf| !pdf.as_ref().is_empty()) else {
+    return markdown;
+  };
+  let items = match positioned_text(pdf.as_ref(), max_pages) {
     Ok(items) => items,
     Err(_) => return markdown,
   };
@@ -45,10 +56,14 @@ fn positioned_text(
   }
 }
 
-fn has_pipe_table(markdown: &str) -> bool {
-  markdown
-    .lines()
-    .any(|line| line.starts_with('|') && line.ends_with('|') && line.matches('|').count() >= 3)
+fn may_need_table_alignment(markdown: &str) -> bool {
+  // Alignment preserves the number and order of values. Only a row that
+  // contains both empty and filled cells can have a value in the wrong column.
+  markdown.lines().filter_map(pipe_row_body).any(|row| {
+    let mut cells = row.split('|').map(str::trim);
+    let first_empty = cells.next().is_some_and(str::is_empty);
+    cells.any(|cell| cell.is_empty() != first_empty)
+  })
 }
 
 fn grids_for_markdown(markdown: &str, items: &[TextItem]) -> Vec<Vec<Vec<String>>> {
@@ -325,10 +340,13 @@ fn replace_matching_tables(markdown: &str, grids: &[Vec<Vec<String>>]) -> String
   rendered
 }
 
+fn pipe_row_body(line: &str) -> Option<&str> {
+  line.trim().strip_prefix('|')?.strip_suffix('|')
+}
+
 fn split_row(line: &str) -> Option<Vec<String>> {
-  let inner = line.trim().strip_prefix('|')?.strip_suffix('|')?;
   Some(
-    inner
+    pipe_row_body(line)?
       .split('|')
       .map(|cell| cell.trim().to_string())
       .collect(),
@@ -500,6 +518,18 @@ After\n";
       vec!["1".to_string(), "2".to_string()],
     ];
     assert_eq!(replace_matching_tables(markdown, &[grid]), markdown);
+  }
+
+  #[test]
+  fn a_table_with_no_empty_cells_does_not_read_the_pdf_again() {
+    let markdown = "  |A|B| \n  |---|---| \n  |1|2| \n";
+    let mut read = false;
+    let aligned = realign_tagged_tables_with_pdf(markdown.to_string(), None, || {
+      read = true;
+      None::<&[u8]>
+    });
+    assert_eq!(aligned, markdown);
+    assert!(!read);
   }
 
   fn text_item(text: &str, x: f32, width: f32, y: f32, page: u32) -> TextItem {

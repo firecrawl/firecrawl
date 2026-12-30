@@ -210,6 +210,25 @@ mod tests {
   }
 
   #[test]
+  fn pdf_table_alignment_accepts_whitespace_around_rows() {
+    let pdf = include_bytes!("fixtures/empty-cells-statement.pdf");
+    let raw = pdf_inspector::process_pdf_mem(pdf)
+      .expect("pdf parses")
+      .markdown
+      .expect("pdf has a text layer");
+    let padded: String = raw.lines().map(|line| format!("  {line} \t\n")).collect();
+    let markdown = crate::pdf_table_align::realign_tagged_tables(pdf, padded, None);
+    assert!(
+      markdown.contains("|10/01|LOAN PMT|2,675.12||15,777.25|"),
+      "{markdown}"
+    );
+    assert!(
+      markdown.contains("|10/06|MOBILE DEPOSIT||6,146.48|17,352.24|"),
+      "{markdown}"
+    );
+  }
+
+  #[test]
   fn pdf_without_a_table_is_not_rewritten_into_one() {
     let pdf = include_bytes!("fixtures/plain-sentence.pdf");
     let parsed = parse(&DocKind::Pdf, pdf).expect("pdf parses");
