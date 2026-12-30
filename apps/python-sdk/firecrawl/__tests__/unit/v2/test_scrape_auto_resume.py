@@ -1,6 +1,8 @@
 """Auto-resume on processing_continues timeouts (large-PDF phase 3)."""
 
 import asyncio
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -132,6 +134,39 @@ def test_delay_clamps_and_header_fallback():
     huge_payload.json.return_value["details"]["retryAfterSeconds"] = 10**400
     huge_payload.headers = {}
     assert auto_resume_module.processing_continues_delay_s(huge_payload) == 60
+
+
+def _header_only_processing_continues(retry_after):
+    response = _processing_continues_408(0)
+    del response.json.return_value["details"]["retryAfterSeconds"]
+    response.headers = {"Retry-After": retry_after}
+    return response
+
+
+def test_retry_after_http_date_future_is_respected():
+    when = datetime.now(timezone.utc) + timedelta(seconds=90)
+    header = format_datetime(when, usegmt=True)
+    delay = auto_resume_module.processing_continues_delay_s(
+        _header_only_processing_continues(header)
+    )
+    assert delay == pytest.approx(90, abs=2)
+    assert delay != 60
+
+
+def test_retry_after_http_date_in_the_past_clamps_to_minimum():
+    when = datetime.now(timezone.utc) - timedelta(hours=1)
+    header = format_datetime(when, usegmt=True)
+    delay = auto_resume_module.processing_continues_delay_s(
+        _header_only_processing_continues(header)
+    )
+    assert delay == auto_resume_module.RESUME_MIN_DELAY_S
+
+
+def test_retry_after_malformed_header_falls_back_to_default():
+    delay = auto_resume_module.processing_continues_delay_s(
+        _header_only_processing_continues("not-a-valid-retry-after")
+    )
+    assert delay == 60
 
 
 def test_async_scrape_resumes(monkeypatch):
