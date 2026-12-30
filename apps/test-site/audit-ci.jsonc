@@ -1,5 +1,30 @@
 {
     "$schema": "https://github.com/IBM/audit-ci/raw/main/docs/schema.json",
     "low": true,
-    "allowlist": []
+    "allowlist": [
+        // domutils GHSA-42h4-gpjh-8xhf / GHSA-qx47-vpjg-465w / GHSA-f3vc-4w2g-4762 /
+        // GHSA-5pwf-qwq7-cwxj / GHSA-pvqx-4ghw-x6gp: fixed only in domutils >=4.1.0
+        // (a major, ESM-only line). svgo 4.1.0 (latest) still needs css-select@^6,
+        // which needs domutils@^3, and there is no patched 3.x release. Forcing
+        // domutils 4 breaks css-select, which calls adapter.isTag (removed in v4).
+        //
+        // Not reachable here: svgo always passes its own xast adapter to css-select,
+        // so css-select never calls domutils. svgo only runs at `astro build` on
+        // SVGs committed to this repo. test-site is a test fixture and is not deployed
+        // as a product.
+        //
+        // Allowlisted by exact path only, so any new path to domutils still fails.
+        // Owner: firecrawl maintainers. Expires 2027-02-20; remove once astro/svgo
+        // ships with css-select@>=7 (domutils@^4).
+        { "GHSA-42h4-gpjh-8xhf|astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "build-only; svgo uses its own css-select adapter" } },
+        { "GHSA-42h4-gpjh-8xhf|@astrojs/mdx>astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "build-only; svgo uses its own css-select adapter" } },
+        { "GHSA-qx47-vpjg-465w|astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "build-only; svgo uses its own css-select adapter" } },
+        { "GHSA-qx47-vpjg-465w|@astrojs/mdx>astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "build-only; svgo uses its own css-select adapter" } },
+        { "GHSA-f3vc-4w2g-4762|astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "build-only; svgo uses its own css-select adapter" } },
+        { "GHSA-f3vc-4w2g-4762|@astrojs/mdx>astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "build-only; svgo uses its own css-select adapter" } },
+        { "GHSA-5pwf-qwq7-cwxj|astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "build-only; svgo uses its own css-select adapter" } },
+        { "GHSA-5pwf-qwq7-cwxj|@astrojs/mdx>astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "build-only; svgo uses its own css-select adapter" } },
+        { "GHSA-pvqx-4ghw-x6gp|astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "build-only; svgo uses its own css-select adapter" } },
+        { "GHSA-pvqx-4ghw-x6gp|@astrojs/mdx>astro>svgo>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "build-only; svgo uses its own css-select adapter" } }
+    ]
 }
