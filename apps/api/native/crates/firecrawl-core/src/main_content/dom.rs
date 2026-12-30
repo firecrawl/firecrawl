@@ -894,9 +894,7 @@ fn raw_close_pattern_lower(lower: &[u8]) -> Option<(&'static [u8], u16)> {
   match lower {
     b"script" => Some((b"</script", 1 << 0)),
     b"style" => Some((b"</style", 1 << 1)),
-    b"svg" => Some((b"</svg", 1 << 2)),
     b"noscript" => Some((b"</noscript", 1 << 3)),
-    b"template" => Some((b"</template", 1 << 4)),
     b"iframe" => Some((b"</iframe", 1 << 5)),
     b"textarea" => Some((b"</textarea", 1 << 6)),
     b"xmp" => Some((b"</xmp", 1 << 7)),
@@ -1206,23 +1204,19 @@ fn extract_css_hidden_rules(
         }
         let body_end = if d == 0 { j.saturating_sub(1) } else { j };
         let body = &style_buf[body_start..body_end.max(body_start)];
-        let matched = if is_top {
-          css_decl_visibility(body).0
+        let (hide_rule, show_rule) = if is_top {
+          let hides = css_decl_visibility(body).0;
+          (hides, !hides && css_decl_has_shown(body))
         } else {
-          css_decl_has_shown(body)
+          (false, css_decl_has_shown(body))
         };
-        if matched {
-          let (cls_set, id_set) = if is_top {
-            (&mut *css_hidden_classes, &mut *css_hidden_ids)
-          } else {
-            (&mut responsive_shown_classes, &mut responsive_shown_ids)
-          };
+        if hide_rule || show_rule {
           for part in sel.split(',') {
             let p = part.trim();
-            let (target, tok) = if let Some(cls) = p.strip_prefix('.') {
-              (&mut *cls_set, cls)
+            let (is_class, tok) = if let Some(cls) = p.strip_prefix('.') {
+              (true, cls)
             } else if let Some(id_s) = p.strip_prefix('#') {
-              (&mut *id_set, id_s)
+              (false, id_s)
             } else {
               continue;
             };
@@ -1231,7 +1225,24 @@ fn extract_css_hidden_rules(
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
             {
-              target.insert(fnv1a_bytes(tok.as_bytes()));
+              let h = fnv1a_bytes(tok.as_bytes());
+              if hide_rule {
+                if is_class {
+                  css_hidden_classes.insert(h);
+                } else {
+                  css_hidden_ids.insert(h);
+                }
+              } else if is_top {
+                if is_class {
+                  css_hidden_classes.remove(&h);
+                } else {
+                  css_hidden_ids.remove(&h);
+                }
+              } else if is_class {
+                responsive_shown_classes.insert(h);
+              } else {
+                responsive_shown_ids.insert(h);
+              }
             }
           }
         }
@@ -1999,6 +2010,12 @@ pub fn parse_html(html: &str) -> ArenaDom {
   let mut attr_cache: [(&str, u64); 128] = [("", 0); 128];
   let mut class_cache: [ClassCacheEntry<'_>; 128] = [ClassCacheEntry::EMPTY; 128];
 
+  let has_body_style = memmem::find(bytes, b"<body")
+    .or_else(|| memmem::find(bytes, b"<BODY"))
+    .is_some_and(|bi| {
+      memmem::find(&bytes[bi..], b"<style").is_some()
+        || memmem::find(&bytes[bi..], b"<STYLE").is_some()
+    });
   let mut pos = 0usize;
   let mut in_head = false;
   let mut skip_depth = 0u32;
@@ -2123,8 +2140,9 @@ pub fn parse_html(html: &str) -> ArenaDom {
     let tlow = lower_tag_14(&bytes[t_start..t_end], &mut lbuf);
     pos = gt + 1;
 
-    if skip_depth == 0
-      && let Some((cpat, bit)) = raw_close_pattern_lower(tlow)
+    if let Some((cpat, bit)) = (skip_depth == 0)
+      .then(|| raw_close_pattern_lower(tlow))
+      .flatten()
     {
       let is_script_or_style = cpat == b"</script" || cpat == b"</style";
       if !is_script_or_style && is_self_closing {
@@ -2252,7 +2270,8 @@ pub fn parse_html(html: &str) -> ArenaDom {
     b.auto_close_before(tag_id, lt);
 
     let id = b.nodes.len() as u32;
-    let collect_css = !css_hidden_classes.is_empty() || !css_hidden_ids.is_empty();
+    let collect_css =
+      has_body_style || !css_hidden_classes.is_empty() || !css_hidden_ids.is_empty();
     let scan_struct = !matches!(
       tag_id,
       TagId::Html | TagId::Body | TagId::Pre | TagId::Code | TagId::Time | TagId::Math
@@ -2280,8 +2299,7 @@ pub fn parse_html(html: &str) -> ArenaDom {
       let is_react_ssr = tag_id == TagId::Div
         && (pa.id_val.starts_with("S:")
           || pa.id_val.starts_with("B:")
-          || pa.id_val.starts_with("P:")
-          || (!pa.has_class && !pa.has_style && (flags & FLAG_ARIA_HIDDEN) == 0));
+          || pa.id_val.starts_with("P:"));
       if !is_react_ssr {
         flags |= FLAG_HIDDEN_ATTR;
       }
@@ -2438,13 +2456,13 @@ pub(super) fn count_text_stats(txt: &str) -> TextStats {
         continue;
       }
       st.chars += 1;
-      if !in_word {
-        st.words += 1;
-        in_word = true;
-      }
       st.non_ascii += 1;
       if matches!(ch as u32, 0x3040..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF) {
         st.words += 1;
+        in_word = false;
+      } else if !in_word {
+        st.words += 1;
+        in_word = true;
       }
       if matches!(ch, '。' | '！' | '？' | '؛' | '।') {
         st.sent_punct = st.sent_punct.saturating_add(1);
@@ -2644,9 +2662,7 @@ pub fn build_parent_sibling_stats_filtered(
   let mut small_sigs: [(u64, u16); 16] = [(0, 0); 16];
 
   for pid in 0..n {
-    if let Some(mask) = needed_parents
-      && mask[pid] == 0
-    {
+    if needed_parents.is_some_and(|mask| mask.get(pid).copied().unwrap_or(0) == 0) {
       continue;
     }
     let p = &dom.nodes[pid];

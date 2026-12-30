@@ -595,7 +595,9 @@ describe("HTML Transformer", () => {
       expect(result).toContain("https://cdn.example.com/docs/layout.html");
       expect(result).toContain("https://cdn.example.com/docs/arch.png");
       expect(result).toContain("<table>");
+      expect(result).toContain("Latency");
       expect(result).toContain("<pre><code>");
+      expect(result).toContain('const mode = "gbdt";');
       expect(result).not.toContain("Caller excluded notice");
       expect(result).not.toContain("We use cookies");
       expect(result).not.toContain("Example Corp.");

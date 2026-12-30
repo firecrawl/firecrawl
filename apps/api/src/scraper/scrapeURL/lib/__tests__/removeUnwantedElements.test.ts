@@ -834,26 +834,32 @@ describe("htmlTransform cheerio fallback", () => {
     });
 
     it("stays off by default when neither context nor env enables it", async () => {
-      mockTransformHtmlChecked.mockResolvedValueOnce({
-        html: "<main><p>Legacy</p></main>",
-        mainContentMisfired: false,
-        textBeforeChars: 100,
-        textAfterChars: 100,
-        retentionPercent: 100,
-        baselineHtmlLen: 26,
-      });
+      const original = config.ONLY_MAIN_CONTENT_GBDT;
+      config.ONLY_MAIN_CONTENT_GBDT = undefined;
+      try {
+        mockTransformHtmlChecked.mockResolvedValueOnce({
+          html: "<main><p>Legacy</p></main>",
+          mainContentMisfired: false,
+          textBeforeChars: 100,
+          textAfterChars: 100,
+          retentionPercent: 100,
+          baselineHtmlLen: 26,
+        });
 
-      const out = await htmlTransform(
-        "<html><body><main><p>Legacy</p></main></body></html>",
-        "https://example.com",
-        baseOptions,
-      );
+        const out = await htmlTransform(
+          "<html><body><main><p>Legacy</p></main></body></html>",
+          "https://example.com",
+          baseOptions,
+        );
 
-      expect(out).toBe("<main><p>Legacy</p></main>");
-      expect(mockTransformHtml).not.toHaveBeenCalled();
-      expect(mockTransformHtmlChecked).toHaveBeenCalledTimes(1);
-      const passedOpts = mockTransformHtmlChecked.mock.calls[0]?.[0];
-      expect(passedOpts?.useGbdtMainContent).toBeUndefined();
+        expect(out).toBe("<main><p>Legacy</p></main>");
+        expect(mockTransformHtml).not.toHaveBeenCalled();
+        expect(mockTransformHtmlChecked).toHaveBeenCalledTimes(1);
+        const passedOpts = mockTransformHtmlChecked.mock.calls[0]?.[0];
+        expect(passedOpts?.useGbdtMainContent).toBeUndefined();
+      } finally {
+        config.ONLY_MAIN_CONTENT_GBDT = original;
+      }
     });
 
     it("enables useGbdtMainContent via config.ONLY_MAIN_CONTENT_GBDT and respects per-call override", async () => {

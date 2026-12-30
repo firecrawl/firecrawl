@@ -43,10 +43,14 @@ pub fn prune_main_content_html(html: &str) -> String {
 
     // Arena node ids satisfy parent < child, so one reverse pass propagates flags to every ancestor.
     for id in (1..n_nodes).rev() {
-      if node_has_kept.get(id).copied().unwrap_or(false)
-        && let Some(node) = dom.nodes.get(id)
-        && node.parent != dom::NO_NODE
-        && let Some(pslot) = node_has_kept.get_mut(node.parent as usize)
+      if !node_has_kept.get(id).copied().unwrap_or(false) {
+        continue;
+      }
+      if let Some(pslot) = dom
+        .nodes
+        .get(id)
+        .filter(|node| node.parent != dom::NO_NODE)
+        .and_then(|node| node_has_kept.get_mut(node.parent as usize))
       {
         *pslot = true;
       }
@@ -59,8 +63,9 @@ pub fn prune_main_content_html(html: &str) -> String {
         if let Some(nids) = extracted.block_nodes.get(start..end) {
           for &nid in nids {
             let idx = nid as usize;
-            if !node_has_kept.get(idx).copied().unwrap_or(false)
-              && let Some(slot) = node_has_dropped.get_mut(idx)
+            if let Some(slot) = (!node_has_kept.get(idx).copied().unwrap_or(false))
+              .then(|| node_has_dropped.get_mut(idx))
+              .flatten()
             {
               *slot = true;
             }
@@ -70,10 +75,14 @@ pub fn prune_main_content_html(html: &str) -> String {
     }
 
     for id in (1..n_nodes).rev() {
-      if node_has_dropped.get(id).copied().unwrap_or(false)
-        && let Some(node) = dom.nodes.get(id)
-        && node.parent != dom::NO_NODE
-        && let Some(pslot) = node_has_dropped.get_mut(node.parent as usize)
+      if !node_has_dropped.get(id).copied().unwrap_or(false) {
+        continue;
+      }
+      if let Some(pslot) = dom
+        .nodes
+        .get(id)
+        .filter(|node| node.parent != dom::NO_NODE)
+        .and_then(|node| node_has_dropped.get_mut(node.parent as usize))
       {
         *pslot = true;
       }
@@ -91,10 +100,15 @@ pub fn prune_main_content_html(html: &str) -> String {
         };
         let kept = node_has_kept.get(idx).copied().unwrap_or(false);
         let dropped = node_has_dropped.get(idx).copied().unwrap_or(false);
+        let is_chrome_landmark = matches!(
+          node.tag,
+          dom::TagId::Header | dom::TagId::Nav | dom::TagId::Aside | dom::TagId::Footer
+        );
         let protect = matches!(
           node.tag,
           dom::TagId::Root | dom::TagId::Html | dom::TagId::Body
-        ) || (node.flags & dom::FLAG_HAS_DIRECT_IMG) != 0;
+        ) || (node.flags & dom::FLAG_HAS_DIRECT_IMG) != 0
+          || (!is_chrome_landmark && node.sub_img_count > 0);
 
         if !protect && !kept && dropped {
           drop_spans.push((node.span_start as usize, node.span_end as usize));
@@ -128,26 +142,32 @@ pub fn prune_main_content_html(html: &str) -> String {
   drop_spans.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
 
   let html_len = html.len();
-  let mut out = String::with_capacity(html_len);
-  let mut cursor = 0usize;
+  let mut merged: Vec<(usize, usize)> = Vec::with_capacity(drop_spans.len());
+  let mut dropped_bytes = 0usize;
   for (s, e) in drop_spans {
     if s >= e || e > html_len || !html.is_char_boundary(s) || !html.is_char_boundary(e) {
       continue;
     }
-    if e <= cursor {
+    if let Some(last) = merged.last_mut().filter(|last| s <= last.1) {
+      if e > last.1 {
+        dropped_bytes = dropped_bytes.saturating_add(e.saturating_sub(last.1));
+        last.1 = e;
+      }
       continue;
     }
-    let start = s.max(cursor);
-    if start > cursor
-      && let Some(slice) = html.get(cursor..start)
-    {
+    dropped_bytes = dropped_bytes.saturating_add(e.saturating_sub(s));
+    merged.push((s, e));
+  }
+
+  let mut out = String::with_capacity(html_len.saturating_sub(dropped_bytes));
+  let mut cursor = 0usize;
+  for (s, e) in merged {
+    if let Some(slice) = (s > cursor).then(|| html.get(cursor..s)).flatten() {
       out.push_str(slice);
     }
     cursor = e;
   }
-  if cursor < html_len
-    && let Some(tail) = html.get(cursor..)
-  {
+  if let Some(tail) = (cursor < html_len).then(|| html.get(cursor..)).flatten() {
     out.push_str(tail);
   }
   out

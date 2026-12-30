@@ -238,10 +238,13 @@ impl StaticGbdt {
     if extracted.features.is_empty() {
       return Vec::new();
     }
-    if std::ptr::eq(self, &super::model_weights::EMBEDDED_MODEL)
-      && let Some(compact) = EMBEDDED_COMPACT
-        .get_or_init(|| CompactGbdt::compile(self))
-        .as_ref()
+    if let Some(compact) = std::ptr::eq(self, &super::model_weights::EMBEDDED_MODEL)
+      .then(|| {
+        EMBEDDED_COMPACT
+          .get_or_init(|| CompactGbdt::compile(self))
+          .as_ref()
+      })
+      .flatten()
     {
       return compact.score_active(&extracted.features);
     }

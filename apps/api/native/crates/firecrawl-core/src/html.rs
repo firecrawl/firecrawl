@@ -2208,29 +2208,56 @@ fn needs_pre_prune_code_normalization(html: &str) -> bool {
   html.contains("read-only-cursor-text-area")
     || html.contains("enlighter-origin")
     || html.contains("EnlighterJSRAW")
+    || html.contains("FileContents")
+    || html.contains("brush:")
+    || html.contains("code-block-line-gutter")
+    || html.contains("data-line-number")
+    || html.contains("line-numbers-rows")
+}
+
+fn transform_html_gbdt_document(
+  opts: &TransformHtmlOptions,
+) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
+  let mut pre_base_url: Option<String> = None;
+  let pruned = if !opts.exclude_tags.is_empty() || needs_pre_prune_code_normalization(&opts.html) {
+    let pre_doc = parse_html().one(opts.html.as_ref()).document_node;
+    limit_nesting_depth(&pre_doc);
+    let resolved_base = extract_base_href_from_document(&pre_doc, &Url::parse(&opts.url)?)?;
+    let base_url = Url::parse(&resolved_base)?;
+    pre_base_url = Some(resolved_base);
+    for selector in &opts.exclude_tags {
+      while let Ok(matched) = pre_doc.select_first(selector) {
+        matched.as_node().detach();
+      }
+    }
+    normalize_code_blocks(&pre_doc, &base_url);
+    crate::main_content::prune_main_content_html(&pre_doc.to_string())
+  } else {
+    crate::main_content::prune_main_content_html(&opts.html)
+  };
+  let document = parse_html().one(pruned.as_str()).document_node;
+  let opts_without_only_main = TransformHtmlOptions {
+    html: String::new(),
+    url: pre_base_url.unwrap_or_else(|| opts.url.clone()),
+    include_tags: Vec::new(),
+    exclude_tags: Vec::new(),
+    only_main_content: false,
+    preserve_section_headers: opts.preserve_section_headers,
+    strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate,
+    use_gbdt_main_content: false,
+  };
+  let cleaned = transform_document_with(document, &opts_without_only_main, false)?;
+  if opts.strip_permalinks_and_boilerplate {
+    strip_heading_permalinks_and_boilerplate(&cleaned)?;
+  }
+  Ok(cleaned)
 }
 
 pub fn transform_html(
   opts: TransformHtmlOptions,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
   if opts.only_main_content && opts.use_gbdt_main_content && opts.include_tags.is_empty() {
-    let pruned = if needs_pre_prune_code_normalization(&opts.html) {
-      let pre_doc = parse_html().one(opts.html.as_ref()).document_node;
-      let base_url = Url::parse(&extract_base_href_from_document(
-        &pre_doc,
-        &Url::parse(&opts.url)?,
-      )?)?;
-      normalize_code_blocks(&pre_doc, &base_url);
-      crate::main_content::prune_main_content_html(&pre_doc.to_string())
-    } else {
-      crate::main_content::prune_main_content_html(&opts.html)
-    };
-    let document = parse_html().one(pruned.as_str()).document_node;
-    let opts_without_only_main = TransformHtmlOptions {
-      only_main_content: false,
-      ..opts
-    };
-    return Ok(transform_document_with(document, &opts_without_only_main, false)?.to_string());
+    return Ok(transform_html_gbdt_document(&opts)?.to_string());
   }
   let document = parse_html().one(opts.html.as_ref()).document_node;
   Ok(transform_document(document, &opts)?.to_string())
@@ -2243,20 +2270,6 @@ pub fn transform_html_checked(
   opts: TransformHtmlOptions,
   fallback: bool,
 ) -> Result<TransformHtmlChecked, Box<dyn std::error::Error + Send + Sync>> {
-  if opts.only_main_content && opts.use_gbdt_main_content && opts.include_tags.is_empty() {
-    let html = transform_html(opts)?;
-    let baseline_html_len = html.len();
-    return Ok(TransformHtmlChecked {
-      html,
-      main_content_misfired: false,
-      text_before_chars: 0,
-      text_after_chars: 0,
-      retention_percent: 100,
-      baseline_html_len,
-      fallback_html_len: None,
-      fallback_text_chars: None,
-    });
-  }
   let document = parse_html().one(opts.html.as_ref()).document_node;
   let check = opts.only_main_content && opts.include_tags.is_empty();
   let text_before_chars = if check {
@@ -2264,7 +2277,11 @@ pub fn transform_html_checked(
   } else {
     0
   };
-  let cleaned = transform_document(document, &opts)?;
+  let cleaned = if check && opts.use_gbdt_main_content {
+    transform_html_gbdt_document(&opts)?
+  } else {
+    transform_document(document, &opts)?
+  };
   let text_after_chars = if check {
     substantive_text_chars(&cleaned, &[], opts.preserve_section_headers)
   } else {
@@ -2331,25 +2348,33 @@ pub fn transform_document(
   opts: &TransformHtmlOptions,
 ) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
   if opts.only_main_content && opts.use_gbdt_main_content && opts.include_tags.is_empty() {
-    let base_url = Url::parse(&extract_base_href_from_document(
-      &document,
-      &Url::parse(&opts.url)?,
-    )?)?;
+    limit_nesting_depth(&document);
+    let resolved_base = extract_base_href_from_document(&document, &Url::parse(&opts.url)?)?;
+    let base_url = Url::parse(&resolved_base)?;
+    for selector in &opts.exclude_tags {
+      while let Ok(matched) = document.select_first(selector) {
+        matched.as_node().detach();
+      }
+    }
     normalize_code_blocks(&document, &base_url);
     let serialized = document.to_string();
     let pruned = crate::main_content::prune_main_content_html(&serialized);
     let reparsed = parse_html().one(pruned.as_str()).document_node;
     let opts_without_only_main = TransformHtmlOptions {
       html: String::new(),
-      url: opts.url.clone(),
-      include_tags: opts.include_tags.clone(),
-      exclude_tags: opts.exclude_tags.clone(),
+      url: resolved_base,
+      include_tags: Vec::new(),
+      exclude_tags: Vec::new(),
       only_main_content: false,
       preserve_section_headers: opts.preserve_section_headers,
       strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate,
       use_gbdt_main_content: false,
     };
-    return transform_document_with(reparsed, &opts_without_only_main, false);
+    let cleaned = transform_document_with(reparsed, &opts_without_only_main, false)?;
+    if opts.strip_permalinks_and_boilerplate {
+      strip_heading_permalinks_and_boilerplate(&cleaned)?;
+    }
+    return Ok(cleaned);
   }
   transform_document_with(document, opts, true)
 }

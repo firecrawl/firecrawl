@@ -428,7 +428,7 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
   });
   for &idx in prose_indices.iter().take(12) {
     let rb = &raw_blocks[idx];
-    if rb.ctx.in_style_hidden || rb.ctx.in_attr_hidden || rb.ctx.in_nav || rb.ctx.in_footer {
+    if parent_is_hidden(rb.ctx) || rb.ctx.in_nav || rb.ctx.in_footer {
       continue;
     }
     if script_sample.len() >= 1800 {
@@ -454,7 +454,7 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
     if matches!(rb.kind, BlockKind::Heading(1))
       && !rb.ctx.in_nav
       && !rb.ctx.in_footer
-      && !rb.ctx.in_style_hidden
+      && !parent_is_hidden(rb.ctx)
     {
       doc_h1_count += 1;
       if first_h1_pos.is_none() && pos < 0.70 {
@@ -469,9 +469,7 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
       && !rb.ctx.in_footer
       && !rb.ctx.in_aside
       && !rb.ctx.in_dialog
-      && !rb.ctx.in_style_hidden
-      && !rb.ctx.in_attr_hidden
-      && !rb.ctx.in_css_hidden
+      && !parent_is_hidden(rb.ctx)
       && ((rb.chars >= 70 && lr < 0.38)
         || matches!(rb.kind, BlockKind::Table | BlockKind::Code) && rb.chars >= 40 && lr < 0.5);
     if clean_prose {
@@ -732,7 +730,7 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
       0.0
     };
     let mut next3_card = 0.0f32;
-    for &score in &block_card_scores[(i + 1)..=(i + 3).min(n_blocks - 1)] {
+    for &score in block_card_scores.iter().skip(i + 1).take(3) {
       if score > next3_card {
         next3_card = score;
       }
@@ -1903,7 +1901,18 @@ fn emit_table_block(
   out: &mut Vec<RawBlock>,
 ) {
   let mut rows: Vec<Vec<String>> = Vec::new();
-  collect_table_rows(dom, id, &mut scratch.stack, &mut rows);
+  let mut skipped_hidden = false;
+  let mut hid_link_chars = 0u32;
+  let mut hid_link_count = 0u16;
+  collect_table_rows(
+    dom,
+    id,
+    &mut scratch.stack,
+    &mut rows,
+    &mut skipped_hidden,
+    &mut hid_link_chars,
+    &mut hid_link_count,
+  );
   if rows.is_empty() {
     return;
   }
@@ -1933,15 +1942,34 @@ fn emit_table_block(
   }
   let nodes_start = scratch.block_nodes.len() as u32;
   scratch.block_nodes.push(id);
-  let mut rb = make_raw_block_from_node(
-    dom,
-    id,
-    nodes_start,
-    1,
-    BlockKind::Table,
-    BlockText::from_string(md),
-    ctx,
-  );
+  let mut rb = if skipped_hidden {
+    let n = &dom.nodes[id as usize];
+    make_raw_block_from_text(
+      id,
+      nodes_start,
+      1,
+      n.parent,
+      BlockKind::Table,
+      BlockText::from_string(md),
+      n.depth,
+      ctx,
+      n.sub_link_chars.saturating_sub(hid_link_chars),
+      n.sub_link_count.saturating_sub(hid_link_count),
+      n.sub_nodes,
+      n.sub_img_count,
+      n.sub_form_ctrl_count,
+    )
+  } else {
+    make_raw_block_from_node(
+      dom,
+      id,
+      nodes_start,
+      1,
+      BlockKind::Table,
+      BlockText::from_string(md),
+      ctx,
+    )
+  };
   rb.table_rows = rows.len().min(u16::MAX as usize) as u16;
   rb.table_cols = max_cols.min(u16::MAX as usize) as u16;
   out.push(rb);
@@ -1952,9 +1980,15 @@ fn collect_table_rows(
   node_id: u32,
   scratch: &mut Vec<u32>,
   rows: &mut Vec<Vec<String>>,
+  skipped_hidden: &mut bool,
+  hid_link_chars: &mut u32,
+  hid_link_count: &mut u16,
 ) {
   let n = &dom.nodes[node_id as usize];
   if (n.flags & (HIDDEN_SPLIT_MASK | FLAG_KATEX_VISUAL)) != 0 {
+    *skipped_hidden = true;
+    *hid_link_chars = hid_link_chars.saturating_add(n.sub_link_chars);
+    *hid_link_count = hid_link_count.saturating_add(n.sub_link_count);
     return;
   }
   if n.tag == TagId::Tr {
@@ -1962,13 +1996,26 @@ fn collect_table_rows(
     let mut ch = n.first_child;
     while ch != NO_NODE {
       let cn = &dom.nodes[ch as usize];
-      if matches!(cn.tag, TagId::Td | TagId::Th)
-        && (cn.flags & (HIDDEN_SPLIT_MASK | FLAG_KATEX_VISUAL)) == 0
-      {
-        let mut cell_txt = String::new();
-        let mut _hid = Vec::new();
-        collect_visible_and_find_hidden(dom, ch, scratch, &mut cell_txt, &mut _hid);
-        cells.push(cell_txt.trim().to_string());
+      if matches!(cn.tag, TagId::Td | TagId::Th) {
+        if (cn.flags & (HIDDEN_SPLIT_MASK | FLAG_KATEX_VISUAL)) != 0 {
+          *skipped_hidden = true;
+          *hid_link_chars = hid_link_chars.saturating_add(cn.sub_link_chars);
+          *hid_link_count = hid_link_count.saturating_add(cn.sub_link_count);
+        } else {
+          let mut cell_txt = String::new();
+          let mut hid = Vec::new();
+          collect_visible_and_find_hidden(dom, ch, scratch, &mut cell_txt, &mut hid);
+          if !hid.is_empty() {
+            *skipped_hidden = true;
+            for hd in hid {
+              *hid_link_chars =
+                hid_link_chars.saturating_add(dom.nodes[hd as usize].sub_link_chars);
+              *hid_link_count =
+                hid_link_count.saturating_add(dom.nodes[hd as usize].sub_link_count);
+            }
+          }
+          cells.push(cell_txt.trim().to_string());
+        }
       }
       ch = cn.next_sibling;
     }
@@ -1979,7 +2026,15 @@ fn collect_table_rows(
   }
   let mut ch = n.first_child;
   while ch != NO_NODE {
-    collect_table_rows(dom, ch, scratch, rows);
+    collect_table_rows(
+      dom,
+      ch,
+      scratch,
+      rows,
+      skipped_hidden,
+      hid_link_chars,
+      hid_link_count,
+    );
     ch = dom.nodes[ch as usize].next_sibling;
   }
 }
@@ -2027,6 +2082,7 @@ fn flush_inline_run(
     if !scratch.text.is_empty() && !scratch.text.ends_with(' ') {
       scratch.text.push(' ');
     }
+    let hid_before = scratch.hidden_desc.len();
     if parent_is_hidden(ctx) {
       dom.collect_text_with_stack(nid, false, &mut scratch.stack, &mut scratch.text);
     } else {
@@ -2038,8 +2094,14 @@ fn flush_inline_run(
         &mut scratch.hidden_desc,
       );
     }
-    link_chars = link_chars.saturating_add(n.sub_link_chars);
-    link_count = link_count.saturating_add(n.sub_link_count);
+    let mut hid_lc = 0u32;
+    let mut hid_lcnt = 0u16;
+    for &hd in &scratch.hidden_desc[hid_before..] {
+      hid_lc = hid_lc.saturating_add(dom.nodes[hd as usize].sub_link_chars);
+      hid_lcnt = hid_lcnt.saturating_add(dom.nodes[hd as usize].sub_link_count);
+    }
+    link_chars = link_chars.saturating_add(n.sub_link_chars.saturating_sub(hid_lc));
+    link_count = link_count.saturating_add(n.sub_link_count.saturating_sub(hid_lcnt));
     sub_nodes = sub_nodes.saturating_add(n.sub_nodes);
     img_count = img_count.saturating_add(n.sub_img_count);
     form_ctrl = form_ctrl.saturating_add(n.sub_form_ctrl_count);
