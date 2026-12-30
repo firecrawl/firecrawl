@@ -801,6 +801,8 @@ type ListMonitorChecksOptions struct {
 
 // GetMonitorCheckOptions controls monitor check page pagination/filtering.
 type GetMonitorCheckOptions struct {
+	// Pagination bounds auto-pagination of monitor check pages.
+	Pagination   *PaginationConfig
 	Limit        *int
 	Skip         *int
 	Status       string
