@@ -49,10 +49,12 @@ func main() {
 	// Required for -buildmode=c-shared.
 }
 
+const isoCurrencies = "AED|ARS|AUD|BRL|CAD|CHF|CLP|CNY|COP|CZK|DKK|EUR|GBP|HKD|IDR|ILS|INR|JPY|KRW|MXN|MYR|NOK|NZD|PEN|PHP|PLN|SAR|SEK|SGD|THB|TRY|TWD|USD|VND|ZAR"
+
 var (
-	currencyPriceRe      = regexp.MustCompile(`(?:^|[^\p{L}\p{N}.])(?:(?:[A-Z]{1,3})?\p{Sc}\s*[-+\x{2212}]?|(?:USD|EUR|GBP|CAD|AUD|NZD|CHF|JPY|INR|SEK|NOK|DKK|PLN|BRL|MXN|SGD|HKD|CNY|KRW|Rs\.|kr\.)\s+[-+\x{2212}]?)\d+(?:,\d{3})*$`)
+	currencyPriceRe      = regexp.MustCompile(`(?:^|[^\p{L}\p{N}.])(?:(?:[A-Z]{1,3})?\p{Sc}\s*[-+\x{2212}]?|(?:` + isoCurrencies + `|Rs\.|kr\.)\s+[-+\x{2212}]?)\d+(?:,\d{3})*$`)
 	standaloneIntRe      = regexp.MustCompile(`(?:^|[^\p{L}\p{N}.,])\d+(?:,\d{3})*$`)
-	trailingCurrencyRe   = regexp.MustCompile(`^\s*(?:\p{Sc}|(?:USD|EUR|GBP|CAD|AUD|NZD|CHF|SEK|NOK|DKK|PLN|kr|zł)(?:$|[^\p{L}\p{N}]))`)
+	trailingCurrencyRe   = regexp.MustCompile(`^\s*(?:\p{Sc}|(?:` + isoCurrencies + `|kr|zł)(?:$|[^\p{L}\p{N}]))`)
 	standaloneCurrencyRe = regexp.MustCompile(`^(?:[A-Z]{1,3})?\p{Sc}$`)
 	footnoteMetaRe       = regexp.MustCompile(`(?i)footnote|noteref|fnref|cite_ref|reference|citation`)
 	decimalCentsRe       = regexp.MustCompile(`^\.\d{2}$`)
@@ -65,6 +67,7 @@ var (
 	widgetTags     = tagSet("button meter output progress small svg time")
 	trimmedTags    = tagSet("a strong b i em del s strike code")
 	alwaysPadTags  = tagSet("del s strike kbd samp tt")
+	uriSchemeTags  = tagSet("about: blob: data: file: ftp: git: gs: http: https: javascript: mailto: s3: sftp: ssh: tel: urn: ws: wss:")
 )
 
 const mediaSelector = `br,hr,img[src]:not([src=""]),iframe[src]:not([src=""]),a[href]:not([href=""]):not([href="#"])[title]:not([title=""]),a[href]:not([href=""]):not([href="#"])[aria-label]:not([aria-label=""])`
@@ -81,7 +84,7 @@ func layoutSpacingPlugin() md.Plugin {
 	return func(converter *md.Converter) []md.Rule {
 		converter.Before(func(selection *goquery.Selection) {
 			// Drop tags CommonMark ignores so CollectText never reads script or style bodies.
-			selection.Find("script,style,textarea").Remove()
+			selection.Find("script,style,textarea,template").Remove()
 			normalizeSplitPriceSups(selection)
 			for _, node := range selection.Nodes {
 				insertSiblingSpaces(node)
@@ -258,19 +261,18 @@ func needsSpace(prev, next *html.Node) bool {
 		(unicode.IsLetter(last) && (unicode.Is(unicode.Sc, first) || first == '(' || first == '[')) {
 		return true
 	}
-	if unicode.IsDigit(last) && unicode.Is(unicode.Latin, first) {
+	if unicode.IsDigit(last) && isNonCJKLetter(first) {
 		return !strings.Contains(" st nd rd th ", " "+strings.ToLower(nextTrim)+" ")
 	}
-	if unicode.Is(unicode.Latin, last) && unicode.IsDigit(first) {
+	if isNonCJKLetter(last) && unicode.IsDigit(first) {
 		return utf8.RuneCountInString(prevTrim) > 1 && !(utf8.RuneCountInString(nextTrim) == 1 && prevTrim == strings.ToUpper(prevTrim))
 	}
-	if last == ':' && len(prevTrim) >= 2 {
-		r0, _ := utf8.DecodeRuneInString(prevTrim)
+	if last == ':' && len(prevTrim) >= 2 && !uriSchemeTags[strings.ToLower(prevTrim)] {
 		before, _ := utf8.DecodeLastRuneInString(prevTrim[:len(prevTrim)-1])
-		return unicode.IsUpper(r0) && unicode.IsLetter(before) && !strings.ContainsAny(nextTrim, "@:")
+		return unicode.IsLetter(before) && !strings.ContainsAny(nextTrim, "@:")
 	}
 	return (unicode.IsLetter(last) || unicode.IsDigit(last)) && first == '@' &&
-		(isTag(prev, "strong") || isTag(prev, "b") || strings.Count(nextTrim, "@") >= 2)
+		(isTag(prev, "strong") || isTag(prev, "b") || strings.Count(nextTrim, "@") >= 2 || !strings.ContainsRune(nextTrim, '.'))
 }
 
 func shouldEmitSpace(node *html.Node) bool {
@@ -428,6 +430,10 @@ func callsAddSpace(n *html.Node) bool {
 		return !isBlock(n)
 	}
 	return false
+}
+
+func isNonCJKLetter(r rune) bool {
+	return unicode.IsLetter(r) && !unicode.Is(unicode.Han, r) && !unicode.Is(unicode.Hiragana, r) && !unicode.Is(unicode.Katakana, r)
 }
 
 func step(n *html.Node, forward bool) *html.Node {

@@ -166,9 +166,14 @@ func TestLayoutSpacingAndSplitPrices(t *testing.T) {
 			want: "49.95€",
 		},
 		{
-			name: "split price country prefix and ISO code",
-			html: `<p>CA$129<sup>99</sup> or USD 319<sup>34</sup></p>`,
-			want: "CA$129.99 or USD 319.34",
+			name: "split price country prefix and ISO codes",
+			html: `<p>CA$129<sup>99</sup>, USD 319<sup>34</sup>, AED 319<sup>34</sup>, 49<sup>95</sup>JPY</p>`,
+			want: "CA$129.99, USD 319.34, AED 319.34, 49.95JPY",
+		},
+		{
+			name: "lowercase label colon, non-CJK script, and plain @mention",
+			html: `<p><span>license:</span><span>MIT</span>, <span>10</span><span>руб</span>, <span>Author</span><span>@alice</span></p>`,
+			want: "license: MIT, 10 руб, Author @alice",
 		},
 		{
 			name: "split price negative amount",
