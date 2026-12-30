@@ -85,6 +85,29 @@ describe("extractEmails", () => {
     ]);
   });
 
+  it("extracts mailto links whose destinations contain parentheses", () => {
+    expect(
+      extractEmails(
+        "[mail](mailto:Alice%20(Sales)%20%3Calice@example.com%3E)",
+        "text/markdown",
+      ),
+    ).toEqual(["alice@example.com"]);
+
+    expect(
+      extractEmails(
+        '[mail](mailto:bob@example.com?subject=Hello%20(world) "Write")',
+        "text/markdown",
+      ),
+    ).toEqual(["bob@example.com"]);
+
+    expect(
+      extractEmails(
+        "[mail](<mailto:carol@example.com?subject=Hello (team)>)",
+        "text/markdown",
+      ),
+    ).toEqual(["carol@example.com"]);
+  });
+
   it("returns an empty array when no valid emails exist", () => {
     expect(extractEmails("<p>No contact addresses here.</p>")).toEqual([]);
   });
@@ -176,6 +199,31 @@ describe("extractPhoneNumbers", () => {
     ]);
   });
 
+  it("extracts tel markdown links whose destinations contain parentheses", () => {
+    expect(
+      extractPhoneNumbers("[call](tel:+1(415)5550199)", "text/markdown"),
+    ).toEqual(["+14155550199"]);
+
+    expect(
+      extractPhoneNumbers("[call](tel:+44(20)79460958)", "text/markdown"),
+    ).toEqual(["+442079460958"]);
+
+    expect(
+      extractPhoneNumbers("[call](<tel:+44(20)79460958>)", "text/markdown"),
+    ).toEqual(["+442079460958"]);
+
+    expect(
+      extractPhoneNumbers("[call](<tel:+1 (415) 555-0199>)", "text/markdown"),
+    ).toEqual(["+14155550199"]);
+
+    expect(
+      extractPhoneNumbers(
+        "[call](tel:+44(20)79460958 'London')",
+        "text/markdown",
+      ),
+    ).toEqual(["+442079460958"]);
+  });
+
   it("handles pathological repeated punctuation in linear time without backtracking", () => {
     const evil = `<p>+1${"(".repeat(5000)}x +44${" ".repeat(5000)}y</p>`;
     const start = performance.now();
@@ -184,5 +232,13 @@ describe("extractPhoneNumbers", () => {
 
     expect(result).toEqual([]);
     expect(elapsed).toBeLessThan(1000);
+
+    const markdown = `[call](<tel:+1${"(".repeat(8000)}x>) [uk](tel:+44${"()".repeat(4000)})`;
+    const markdownStart = performance.now();
+    const markdownResult = extractPhoneNumbers(markdown, "text/markdown");
+    const markdownElapsed = performance.now() - markdownStart;
+
+    expect(markdownResult).toEqual([]);
+    expect(markdownElapsed).toBeLessThan(1000);
   });
 });
