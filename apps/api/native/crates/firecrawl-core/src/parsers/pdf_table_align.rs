@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ops::{Range, RangeInclusive};
 
 use pdf_inspector::{
   PositionOptions, TextItem, extract_text_with_positions_mem,
@@ -9,6 +10,8 @@ const ROW_SLACK: f32 = 3.0;
 const NEXT_ROW_LIMIT: f32 = 48.0;
 const WORD_GAP: f32 = 0.12;
 const CELL_GAP: f32 = 0.35;
+// Keep explicit selection bounded by the API's PDF parser maxPages limit.
+const MAX_SELECTED_PAGES: u32 = 10_000;
 
 struct PdfRow {
   page: u32,
@@ -43,13 +46,19 @@ pub(super) fn realign_tagged_tables_with_pdf<P: AsRef<[u8]>>(
   replace_matching_tables(&markdown, &grids)
 }
 
+pub(super) fn selected_pages(max_pages: Option<u32>) -> Option<RangeInclusive<u32>> {
+  max_pages
+    .filter(|&limit| limit > 0)
+    .map(|limit| 1..=limit.min(MAX_SELECTED_PAGES))
+}
+
 fn positioned_text(
   pdf: &[u8],
   max_pages: Option<u32>,
 ) -> Result<Vec<TextItem>, pdf_inspector::PdfError> {
-  match max_pages {
-    Some(limit) if limit > 0 => {
-      let pages: HashSet<u32> = (1..=limit).collect();
+  match selected_pages(max_pages) {
+    Some(pages) => {
+      let pages: HashSet<u32> = pages.collect();
       extract_text_with_positions_mem_with_options(pdf, Some(&pages), PositionOptions::new())
     }
     _ => extract_text_with_positions_mem(pdf),
@@ -261,34 +270,58 @@ fn column_for(x: f32, xs: &[f32], slack: f32, last_width: f32) -> Option<usize> 
   })
 }
 
-fn markdown_tables(markdown: &str) -> Vec<Vec<Vec<String>>> {
-  let lines: Vec<&str> = markdown.lines().collect();
-  let mut tables = Vec::new();
-  let mut index = 0;
-  while let Some(line) = lines.get(index) {
-    if split_row(line).is_none() {
-      index = index.saturating_add(1);
+fn table_runs(lines: &[&str]) -> Vec<Range<usize>> {
+  let mut runs: Vec<Range<usize>> = Vec::new();
+  let mut fence = None;
+  for (index, line) in lines.iter().enumerate() {
+    let line = line.trim_start();
+    if let Some(marker) = line
+      .as_bytes()
+      .first()
+      .copied()
+      .filter(|marker| matches!(marker, b'`' | b'~'))
+    {
+      let width = line.bytes().take_while(|&byte| byte == marker).count();
+      match fence {
+        None if width >= 3 => fence = Some((marker, width)),
+        Some((opening, minimum))
+          if marker == opening
+            && width >= minimum
+            && line.get(width..).is_some_and(|tail| tail.trim().is_empty()) =>
+        {
+          fence = None;
+        }
+        _ => {}
+      }
+    }
+    if fence.is_some() || pipe_row_body(line).is_none() {
       continue;
     }
-    let start = index;
-    while lines
-      .get(index)
-      .is_some_and(|line| split_row(line).is_some())
-    {
-      index = index.saturating_add(1);
-    }
-    let parsed: Vec<Vec<String>> = lines
-      .get(start..index)
-      .unwrap_or_default()
-      .iter()
-      .filter_map(|line| split_row(line))
-      .filter(|row| !is_separator(row))
-      .collect();
-    if parsed.len() >= 2 {
-      tables.push(parsed);
+    let end = index.saturating_add(1);
+    if let Some(run) = runs.last_mut().filter(|run| run.end == index) {
+      run.end = end;
+    } else {
+      runs.push(index..end);
     }
   }
-  tables
+  runs
+}
+
+fn parse_table(lines: &[&str]) -> Vec<Vec<String>> {
+  lines
+    .iter()
+    .filter_map(|line| split_row(line))
+    .filter(|row| !is_separator(row))
+    .collect()
+}
+
+fn markdown_tables(markdown: &str) -> Vec<Vec<Vec<String>>> {
+  let lines: Vec<&str> = markdown.lines().collect();
+  table_runs(&lines)
+    .into_iter()
+    .map(|run| parse_table(lines.get(run).unwrap_or_default()))
+    .filter(|table| table.len() >= 2)
+    .collect()
 }
 
 fn replace_matching_tables(markdown: &str, grids: &[Vec<Vec<String>>]) -> String {
@@ -297,33 +330,31 @@ fn replace_matching_tables(markdown: &str, grids: &[Vec<Vec<String>>]) -> String
   let mut used = vec![false; grids.len()];
   let mut out: Vec<String> = Vec::new();
   let mut index = 0;
-  while let Some(line) = lines.get(index) {
-    if split_row(line).is_none() {
-      out.push(line.to_string());
-      index = index.saturating_add(1);
-      continue;
-    }
-    let start = index;
-    while lines
-      .get(index)
-      .is_some_and(|line| split_row(line).is_some())
-    {
-      index = index.saturating_add(1);
-    }
+  for run in table_runs(&lines) {
+    let start = run.start;
+    out.extend(
+      lines
+        .get(index..start)
+        .unwrap_or_default()
+        .iter()
+        .map(|line| line.to_string()),
+    );
+    index = run.end;
     let table_lines = lines.get(start..index).unwrap_or_default();
-    let parsed: Vec<Vec<String>> = table_lines
+    let parsed = parse_table(table_lines);
+    let replacement = grids
       .iter()
-      .filter_map(|line| split_row(line))
-      .filter(|row| !is_separator(row))
-      .collect();
-    let replacement = grids.iter().zip(&mut used).find_map(|(grid, used)| {
-      if *used || !same_values(&parsed, grid) || !placement_differs(&parsed, grid) {
-        None
-      } else {
-        *used = true;
-        Some(render_table(grid))
-      }
-    });
+      .zip(&mut used)
+      .find_map(|(grid, used)| {
+        if *used || !same_values(&parsed, grid) {
+          None
+        } else {
+          *used = true;
+          Some(grid)
+        }
+      })
+      .filter(|grid| placement_differs(&parsed, grid))
+      .map(|grid| render_table(grid, table_lines.get(1).copied()));
     match replacement {
       Some(table) => out.push(table),
       None => {
@@ -333,6 +364,7 @@ fn replace_matching_tables(markdown: &str, grids: &[Vec<Vec<String>>]) -> String
       }
     }
   }
+  out.extend(lines.iter().skip(index).map(|line| line.to_string()));
   let mut rendered = out.join("\n");
   if ends_with_newline {
     rendered.push('\n');
@@ -386,17 +418,33 @@ fn placement_differs(parsed: &[Vec<String>], placed: &[Vec<String>]) -> bool {
   })
 }
 
-fn render_table(grid: &[Vec<String>]) -> String {
+fn render_table(grid: &[Vec<String>], original_separator: Option<&str>) -> String {
   let Some((header, body)) = grid.split_first() else {
     return String::new();
   };
   let mut lines = Vec::with_capacity(grid.len().saturating_add(1));
   lines.push(pipe_row(header));
-  lines.push(separator(header.len()));
+  lines.push(
+    original_separator
+      .filter(|line| compatible_separator(line, header.len()))
+      .map_or_else(|| separator(header.len()), str::to_owned),
+  );
   for row in body {
     lines.push(pipe_row(row));
   }
   lines.join("\n")
+}
+
+fn compatible_separator(line: &str, columns: usize) -> bool {
+  let Some(row) = split_row(line) else {
+    return false;
+  };
+  row.len() == columns
+    && row.iter().all(|cell| {
+      let cell = cell.strip_prefix(':').unwrap_or(cell);
+      let cell = cell.strip_suffix(':').unwrap_or(cell);
+      !cell.is_empty() && cell.bytes().all(|byte| byte == b'-')
+    })
 }
 
 fn pipe_row(row: &[String]) -> String {
@@ -471,7 +519,7 @@ mod tests {
     let markdown = "\
 Intro\n\
 |Date|Description|Withdrawals|Deposits|Balance|\n\
-|---|---|---|---|---|\n\
+| :--- | :---: | ---: | ---: | ---: |\n\
 |10/01|LOAN PMT|2,675.12|15,777.25||\n\
 |10/06|MOBILE DEPOSIT|6,146.48|17,352.24||\n\
 After\n";
@@ -494,6 +542,10 @@ After\n";
     )
     .expect("columns are distinct");
     let rendered = replace_matching_tables(markdown, &[grid]);
+    assert!(
+      rendered.contains("| :--- | :---: | ---: | ---: | ---: |\n"),
+      "{rendered}"
+    );
     assert!(
       rendered.contains("|10/01|LOAN PMT|2,675.12||15,777.25|"),
       "{rendered}"
@@ -518,6 +570,50 @@ After\n";
       vec!["1".to_string(), "2".to_string()],
     ];
     assert_eq!(replace_matching_tables(markdown, &[grid]), markdown);
+  }
+
+  fn three_column_grid(row: [&str; 3]) -> Vec<Vec<String>> {
+    [["A", "B", "C"], row]
+      .into_iter()
+      .map(|row| row.into_iter().map(str::to_owned).collect())
+      .collect()
+  }
+
+  #[test]
+  fn identical_values_use_each_grid_once_in_order() {
+    let first = "|A|B|C|\n|:---|:---:|---:|\n|1|2||\n";
+    let unmatched = "|A|B|C|\n|---|---|---|\n|4|5||\n";
+    let markdown = format!("{first}\n{unmatched}\nBetween tables.\n\n{first}");
+    let expected =
+      format!("{first}\n{unmatched}\nBetween tables.\n\n|A|B|C|\n|:---|:---:|---:|\n|1||2|\n");
+    let grids = [
+      three_column_grid(["1", "2", ""]),
+      three_column_grid(["1", "", "2"]),
+    ];
+    assert_eq!(replace_matching_tables(&markdown, &grids), expected);
+  }
+
+  #[test]
+  fn table_like_code_stays_literal() {
+    let table = "|A|B|C|\n|---|---|---|\n|1|2||";
+    let code_and_prose = format!("```text\n{table}\n```\n\nBetween blocks.\n\n");
+    let markdown = format!("{code_and_prose}{table}\n");
+    assert_eq!(markdown_tables(&markdown).len(), 1);
+    let expected = format!("{code_and_prose}|A|B|C|\n|---|---|---|\n|1||2|\n");
+    let grid = three_column_grid(["1", "", "2"]);
+    assert_eq!(replace_matching_tables(&markdown, &[grid]), expected);
+  }
+
+  #[test]
+  fn a_missing_or_incompatible_separator_uses_the_default() {
+    let grid = three_column_grid(["1", "", "2"]);
+    for separator in ["", "|:---|---:|\n", "|::---|---|---:|\n"] {
+      let markdown = format!("|A|B|C|\n{separator}|1|2||\n");
+      assert_eq!(
+        replace_matching_tables(&markdown, std::slice::from_ref(&grid)),
+        "|A|B|C|\n|---|---|---|\n|1||2|\n"
+      );
+    }
   }
 
   #[test]

@@ -245,7 +245,9 @@ mod tests {
       .markdown
       .unwrap_or_default();
     let capped = crate::pdf_table_align::realign_tagged_tables(pdf, raw.clone(), Some(1));
+    let both = crate::pdf_table_align::realign_tagged_tables(pdf, raw.clone(), Some(2));
     let all = crate::pdf_table_align::realign_tagged_tables(pdf, raw, None);
+    assert_eq!(both, all);
     assert!(
       capped.contains("|10/01|LOAN PMT|2,675.12||15,777.25|"),
       "{capped}"
