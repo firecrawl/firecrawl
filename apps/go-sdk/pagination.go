@@ -1,6 +1,7 @@
 package firecrawl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -11,18 +12,23 @@ import (
 // maxResults, maxWaitTime).
 //
 // The zero value keeps the historical behaviour: follow every next cursor
-// until the API stops returning one. A repeated or cyclic cursor always stops
+// until the API stops returning one. Negative bounds are normalised to zero
+// (unbounded) rather than silently switching a safeguard off by accident. A repeated or cyclic cursor always stops
 // pagination with PaginationRepeatedCursorError, even when no bound is set,
 // so a misbehaving cursor can never spin forever.
 type PaginationConfig struct {
-	// MaxPages caps how many page requests are made after the first page
-	// (0 = unlimited). The returned job keeps the cursor where it stopped.
+	// MaxPages caps how many *additional* page requests are made after the
+	// first page (0 = unlimited). The returned job keeps the cursor where it
+	// stopped.
 	MaxPages int
-	// MaxResults caps how many documents are collected (0 = unlimited). The
-	// page that crosses the limit is still appended in full, so the final
-	// document count can exceed MaxResults by at most one page.
+	// MaxResults caps how many documents are collected (0 = unlimited):
+	// pagination stops after a page brings the total to at least MaxResults,
+	// and the page that crosses the line is still appended in full. A result
+	// set that starts out larger than MaxResults is returned unchanged.
 	MaxResults int
 	// MaxWaitTime caps the wall-clock time spent paginating (0 = unlimited).
+	// Each next-page request inherits the remaining budget as a context
+	// deadline, so a slow cursor cannot outlive the configured limit.
 	MaxWaitTime time.Duration
 }
 
@@ -67,6 +73,17 @@ func newPaginationTracker(cfg *PaginationConfig) *paginationTracker {
 	if cfg != nil {
 		t.cfg = *cfg
 	}
+	// Normalise: a malformed negative limit means "no bound", never a bound
+	// that quietly never triggers.
+	if t.cfg.MaxPages < 0 {
+		t.cfg.MaxPages = 0
+	}
+	if t.cfg.MaxResults < 0 {
+		t.cfg.MaxResults = 0
+	}
+	if t.cfg.MaxWaitTime < 0 {
+		t.cfg.MaxWaitTime = 0
+	}
 	if t.cfg.MaxWaitTime > 0 {
 		t.deadline = time.Now().Add(t.cfg.MaxWaitTime)
 	}
@@ -93,6 +110,16 @@ func (t *paginationTracker) begin(cursor string) (bool, error) {
 	t.visited[cursor] = struct{}{}
 	t.pages++
 	return true, nil
+}
+
+// withDeadline derives a context that expires when the pagination budget does,
+// so an in-flight page request is bounded too - not just the decision to start
+// one. The cancel func is always non-nil.
+func (t *paginationTracker) withDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	if t.deadline.IsZero() {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(ctx, t.deadline)
 }
 
 // addDocuments records a page's document count and reports whether the result
