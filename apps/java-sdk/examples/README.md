@@ -18,8 +18,13 @@ explicitly, and prints something you can read in a terminal.
 export FIRECRAWL_API_KEY=fc-your-api-key
 ```
 
-The key is also picked up from the `firecrawl.apiKey` system property, which is
-handy for IDE run configurations.
+The key is also picked up from the `firecrawl.apiKey` system property. With the
+Gradle task above, pass it as a project property - Gradle's own `-D` does not
+reach the forked JVM:
+
+```bash
+./gradlew runExample -Pexample=ScrapeExample -Pfirecrawl.apiKey=fc-your-api-key
+```
 
 ## Run
 
@@ -72,7 +77,7 @@ stack trace:
 
 | Exit | Meaning |
 | --- | --- |
-| `1` | any other `FirecrawlException` |
+| `1` | any other `FirecrawlException` (including a failed or cancelled job) |
 | `2` | `AuthenticationException` — key missing or rejected |
 | `3` | `RateLimitException` — slow down or lower `maxConcurrency` |
 | `4` | `JobTimeoutException` — the job is still running, poll again |
