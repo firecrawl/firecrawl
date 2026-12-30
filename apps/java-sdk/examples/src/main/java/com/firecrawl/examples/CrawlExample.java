@@ -1,6 +1,8 @@
 package com.firecrawl.examples;
 
 import com.firecrawl.client.FirecrawlClient;
+import com.firecrawl.errors.FirecrawlException;
+import com.firecrawl.errors.JobTimeoutException;
 import com.firecrawl.models.CrawlJob;
 import com.firecrawl.models.CrawlOptions;
 import com.firecrawl.models.CrawlResponse;
@@ -35,8 +37,7 @@ public final class CrawlExample {
 
             String jobId = started.getId();
             if (jobId == null) {
-                System.err.println("Crawl was rejected (no job id returned).");
-                return;
+                throw new FirecrawlException("crawl was rejected: no job id in the start response");
             }
             System.out.println("job: " + jobId);
 
@@ -52,12 +53,17 @@ public final class CrawlExample {
             }
 
             if (job == null || !job.isDone()) {
-                System.out.println("Still running - poll again with getCrawlStatus(\"" + jobId + "\")");
-                return;
+                throw new JobTimeoutException(jobId, MAX_POLLS * POLL_SECONDS, "crawl");
             }
-            if ("failed".equals(job.getStatus())) {
-                System.err.println("Crawl failed: " + client.getCrawlErrors(jobId));
-                return;
+            if (!"completed".equals(job.getStatus())) {
+                // failed / cancelled are terminal but not successful.
+                throw new FirecrawlException("crawl " + jobId + " ended with status "
+                        + job.getStatus() + ": " + client.getCrawlErrors(jobId));
+            }
+            if (job.getNext() != null && !job.getNext().isEmpty()) {
+                System.out.println("note: getCrawlStatus returns the first page only; the");
+                System.out.println("      blocking client.crawl(...) helper follows the cursor");
+                System.out.println("      and returns every document.");
             }
 
             System.out.println("pages: " + (job.getData() == null ? 0 : job.getData().size()));
@@ -78,7 +84,9 @@ public final class CrawlExample {
         try {
             Thread.sleep(POLL_SECONDS * 1000L);
         } catch (InterruptedException e) {
+            // Restore the flag and stop polling instead of hammering the API.
             Thread.currentThread().interrupt();
+            throw new FirecrawlException("interrupted while polling the crawl job");
         }
     }
 }
