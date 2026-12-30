@@ -921,22 +921,33 @@ class NuQ<JobData = JsonValue, JobReturnValue = JsonValue> {
 
   public async getBackloggedJobIDsOfOwner(
     ownerId: string,
+    afterId: string | null,
+    limit: number,
     _logger: Logger = logger,
   ): Promise<Array<string>> {
     const start = Date.now();
+    let count = 0;
     try {
-      return (
-        await nuqPool.query<IdRow>(
-          `SELECT id FROM ${this.queueName}_backlog WHERE owner_id = $1;`,
-          [ownerId],
-        )
+      const rows = (
+        afterId === null
+          ? await nuqPool.query<IdRow>(
+              `SELECT id FROM ${this.queueName}_backlog WHERE owner_id = $1 ORDER BY id LIMIT $2;`,
+              [ownerId, limit],
+            )
+          : await nuqPool.query<IdRow>(
+              `SELECT id FROM ${this.queueName}_backlog WHERE owner_id = $1 AND id > $2::uuid ORDER BY id LIMIT $3;`,
+              [ownerId, afterId, limit],
+            )
       ).rows.map(row => row.id);
+      count = rows.length;
+      return rows;
     } finally {
       _logger.info("nuqGetBackloggedJobIDsOfOwner metrics", {
         module: "nuq/metrics",
         method: "nuqGetBackloggedJobIDsOfOwner",
         duration: Date.now() - start,
         ownerId,
+        scrapeIds: count,
       });
     }
   }

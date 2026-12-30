@@ -83,6 +83,47 @@ describeIf("NuQ Postgres queue", () => {
     ).resolves.toBeNull();
   });
 
+  test("getBackloggedJobIDsOfOwner pages an owner's backlog by id", async () => {
+    const ownerId = randomUUID();
+    const ownerIds = Array.from({ length: 5 }, () => randomUUID());
+    const otherOwnerJobId = randomUUID();
+    ids.push(...ownerIds, otherOwnerJobId);
+
+    await cleanupPool.query(
+      `INSERT INTO nuq.queue_scrape_backlog (id, owner_id, times_out_at)
+       SELECT unnest($1::uuid[]), $2::uuid, now() + interval '1 minute'`,
+      [ownerIds, ownerId],
+    );
+    await cleanupPool.query(
+      `INSERT INTO nuq.queue_scrape_backlog (id, owner_id, times_out_at)
+       VALUES ($1, $2, now() + interval '1 minute')`,
+      [otherOwnerJobId, randomUUID()],
+    );
+
+    const pages: Array<Array<string>> = [];
+    let afterId: string | null = null;
+    while (true) {
+      const page = await scrapeQueue.getBackloggedJobIDsOfOwner(
+        ownerId,
+        afterId,
+        2,
+      );
+      pages.push(page);
+      const lastId = page.at(-1);
+      if (page.length < 2 || lastId === undefined) {
+        break;
+      }
+      afterId = lastId;
+    }
+
+    const sorted = [...ownerIds].sort();
+    expect(pages).toEqual([
+      sorted.slice(0, 2),
+      sorted.slice(2, 4),
+      [sorted[4]],
+    ]);
+  });
+
   test("getGroupJobs filters and paginates terminal jobs with payloads", async () => {
     const groupId = randomUUID();
     const completedIds = [randomUUID(), randomUUID()];
