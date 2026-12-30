@@ -28,6 +28,13 @@ function processingContinues408(retryAfterSeconds = 10) {
   };
 }
 
+function headerOnly408(retryAfter: string) {
+  const err = processingContinues408(0);
+  delete (err.response.data.details as { retryAfterSeconds?: number }).retryAfterSeconds;
+  err.response.headers["retry-after"] = retryAfter;
+  return err;
+}
+
 describe("v2.scrape auto-resume", () => {
   test("resumes after processing_continues and returns the finished document", async () => {
     const post = vi
@@ -141,5 +148,39 @@ describe("v2.scrape auto-resume", () => {
     expect(processingContinuesDelayMs(headerOnly)).toBe(90_000);
     expect(processingContinuesDelayMs(new Error("net"))).toBeUndefined();
     expect(processingContinuesDelayMs(undefined)).toBeUndefined();
+  });
+
+  test("future HTTP-date retry-after is respected instead of the 60s default", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-21T07:28:00.000Z"));
+    try {
+      // Wed, 21 Oct 2026 07:30:00 GMT is 120s after the frozen clock.
+      const delay = processingContinuesDelayMs(
+        headerOnly408("Wed, 21 Oct 2026 07:30:00 GMT"),
+      );
+      expect(delay).toBe(120_000);
+      expect(delay).not.toBe(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("past HTTP-date retry-after is clamped to the minimum delay", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-21T07:28:00.000Z"));
+    try {
+      const delay = processingContinuesDelayMs(
+        headerOnly408("Wed, 21 Oct 2026 07:27:00 GMT"),
+      );
+      expect(delay).toBe(5_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("empty, whitespace, or malformed retry-after falls back to 60s", () => {
+    for (const raw of ["", "   ", "\t\n", "not-a-date", "Wed, 99 Foo 2026 00:00:00 GMT"]) {
+      expect(processingContinuesDelayMs(headerOnly408(raw))).toBe(60_000);
+    }
   });
 });
