@@ -9,6 +9,7 @@ import type {
   TransformHtmlOptions,
 } from "@mendable/firecrawl-rs";
 import { transformHtml, transformHtmlChecked } from "@mendable/firecrawl-rs";
+import { config } from "../../../config";
 import { logger } from "../../../lib/logger";
 
 const excludeNonMainTags = [
@@ -673,9 +674,14 @@ const forceIncludeMainTags = [
   ".swoogo-agenda",
 ];
 
+export interface HtmlTransformContext {
+  useGbdtMainContent?: boolean;
+}
+
 interface TransformHtmlFlags {
   preserveSectionHeaders: boolean;
   stripPermalinksAndBoilerplate: boolean;
+  useGbdtMainContent?: boolean;
 }
 
 const transformHtmlCheerio = (
@@ -1016,9 +1022,16 @@ const transformHtmlSingle = async (
     preserveSectionHeaders: flags.preserveSectionHeaders,
     stripPermalinksAndBoilerplate: flags.stripPermalinksAndBoilerplate,
   };
+  if (flags.useGbdtMainContent) {
+    opts.useGbdtMainContent = true;
+  }
 
   try {
-    if (!opts.onlyMainContent || misfireMode === "off") {
+    if (
+      !opts.onlyMainContent ||
+      misfireMode === "off" ||
+      flags.useGbdtMainContent === true
+    ) {
       return await transformHtml(opts);
     }
     const result = await transformHtmlChecked(opts, misfireMode === "enforce");
@@ -1141,6 +1154,7 @@ export const htmlTransform = async (
   html: string,
   url: string,
   scrapeOptions: ScrapeOptions,
+  context?: HtmlTransformContext,
 ) => {
   const preparedHtml =
     scrapeOptions.includeFrames === "auto" ? filterAutoFramesHtml(html) : html;
@@ -1150,6 +1164,26 @@ export const htmlTransform = async (
       preserveSectionHeaders: false,
       stripPermalinksAndBoilerplate: false,
     });
+  }
+
+  const hasIncludeTags = (scrapeOptions.includeTags ?? []).some(
+    x => x.trim().length !== 0,
+  );
+  const useGbdtMainContent =
+    context?.useGbdtMainContent ?? config.ONLY_MAIN_CONTENT_GBDT === true;
+  if (useGbdtMainContent && !hasIncludeTags) {
+    return transformHtmlSingle(
+      preparedHtml,
+      url,
+      scrapeOptions,
+      {
+        preserveSectionHeaders: false,
+        stripPermalinksAndBoilerplate: false,
+        useGbdtMainContent: true,
+      },
+      false,
+      "off",
+    );
   }
 
   const sectionHeadersMode = getOnlyMainContentSectionHeadersMode();
