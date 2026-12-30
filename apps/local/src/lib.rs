@@ -13,6 +13,8 @@ pub use firecrawl_core::crawler;
 #[cfg(not(vendored_native))]
 pub use firecrawl_core::html;
 #[cfg(not(vendored_native))]
+pub use firecrawl_core::main_content;
+#[cfg(not(vendored_native))]
 pub use firecrawl_core::parsers::document;
 
 // Declared through a macro so `cargo fmt` does not try to load the gitignored
@@ -26,6 +28,8 @@ macro_rules! declare_vendored_native {
     pub mod document;
     #[path = "native/html.rs"]
     pub mod html;
+    #[path = "native/main_content/mod.rs"]
+    pub mod main_content;
     #[path = "native/xml.rs"]
     mod xml;
   };

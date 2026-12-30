@@ -86,7 +86,10 @@ export const rejectPrivateIPLiteralTargets: Dispatcher.DispatcherComposeIntercep
     return dispatch(options, handler);
   };
 
-function createBaseAgent(skipTlsVerification: boolean) {
+function createBaseAgent(
+  skipTlsVerification: boolean,
+  followRedirects: boolean = true,
+) {
   const baseAgent = config.PROXY_SERVER
     ? new ProxyAgent({
         uri: config.PROXY_SERVER.includes("://")
@@ -104,6 +107,10 @@ function createBaseAgent(skipTlsVerification: boolean) {
           rejectUnauthorized: !skipTlsVerification, // Only bypass SSL verification if explicitly requested
         },
       });
+
+  if (!followRedirects) {
+    return baseAgent.compose(rejectPrivateIPLiteralTargets);
+  }
 
   // Add redirect interceptor for handling redirects
   return baseAgent.compose(
@@ -158,6 +165,16 @@ const secureDispatcherNoCookies = makeSecureDispatcherNoCookies(false);
 const secureDispatcherNoCookiesSkipTlsVerification =
   makeSecureDispatcherNoCookies(true);
 
+function makeSecureDispatcherNoRedirects(skipTlsVerification: boolean) {
+  const agent = createBaseAgent(skipTlsVerification, false);
+  attachSecurityCheck(agent);
+  return agent;
+}
+
+const secureDispatcherNoRedirects = makeSecureDispatcherNoRedirects(false);
+const secureDispatcherNoRedirectsSkipTlsVerification =
+  makeSecureDispatcherNoRedirects(true);
+
 export const getSecureDispatcher = (skipTlsVerification: boolean = false) => {
   const dispatcher = skipTlsVerification
     ? secureDispatcherSkipTlsVerification
@@ -173,3 +190,13 @@ export const getSecureDispatcherNoCookies = (
   skipTlsVerification
     ? secureDispatcherNoCookiesSkipTlsVerification
     : secureDispatcherNoCookies;
+
+export const getSecureDispatcherNoRedirects = (
+  skipTlsVerification: boolean = false,
+) => {
+  const dispatcher = skipTlsVerification
+    ? secureDispatcherNoRedirectsSkipTlsVerification
+    : secureDispatcherNoRedirects;
+
+  return dispatcher.compose(cookie({ jar: new CookieJar() }));
+};

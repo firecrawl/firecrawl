@@ -79,6 +79,7 @@ const configSchema = z.object({
   PARSE_UPLOAD_PUBLIC_BASE_URL: z.string().url().optional(),
 
   // ScrapeURL & Retry Limits
+  ONLY_MAIN_CONTENT_GBDT: emptyStringAsUndefined(z.stringbool()),
   ONLY_MAIN_CONTENT_MISFIRE_FALLBACK: z.preprocess(
     value => {
       if (typeof value !== "string") {
@@ -183,6 +184,7 @@ const configSchema = z.object({
 
   // System & Observability
   USE_GO_MARKDOWN_PARSER: z.stringbool().optional(),
+  HTML_TO_MARKDOWN_LAYOUT_SPACING: z.stringbool().optional(),
 
   // OpenTelemetry. Tracing and exception log export stay off unless an OTLP
   // endpoint is set; records are exported over http/protobuf and the SDK honors

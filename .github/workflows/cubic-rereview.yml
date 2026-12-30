@@ -1,0 +1,52 @@
+name: Cubic re-review
+
+# Cubic's approval must cover the latest push. When a push lands after Cubic approved
+# and Cubic has not approved the new head 20 minutes later, ask it for a full review once per head.
+# A head's push time is its first check suite; heads pushed over 3 days ago are skipped.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  pull-requests: write
+  checks: read
+
+concurrency:
+  group: cubic-rereview
+
+jobs:
+  nudge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request a Cubic review on PRs whose head Cubic has not approved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: "false"
+        run: |
+          set -euo pipefail
+          OWNER=${REPO%/*} NAME=${REPO#*/}
+          BASE=$(gh api "repos/$REPO" -q .default_branch)
+          query='query($owner:String!,$name:String!,$base:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,baseRefName:$base,first:50,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{number isDraft headRefOid commits(last:1){nodes{commit{committedDate checkSuites(first:20){nodes{createdAt}}}}} reviews(last:100,author:"cubic-dev-ai[bot]"){nodes{state commit{oid}}} comments(last:100){nodes{author{login} body}}}}}}'
+          cutoff=$(date -u -d '20 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          since=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh api graphql --paginate -f query="$query" -f owner="$OWNER" -f name="$NAME" -f base="$BASE" \
+            | jq -r --arg cutoff "$cutoff" --arg since "$since" '.data.repository.pullRequests.nodes[]
+                | select(.isDraft | not)
+                | .headRefOid as $head
+                | [.reviews.nodes[] | select(.state == "APPROVED" or .state == "DISMISSED")] as $approvals
+                | select($approvals | length > 0)
+                | select([$approvals[] | select(.commit.oid == $head and .state == "APPROVED")] | length == 0)
+                | .commits.nodes[0].commit as $c
+                | ([$c.checkSuites.nodes[].createdAt] | min // $c.committedDate) as $pushed
+                | select($pushed < $cutoff and $pushed > $since)
+                | select([.comments.nodes[] | select(((.author.login // "") | rtrimstr("[bot]")) == "github-actions" and (.body | contains("head " + $head[0:12])))] | length == 0)
+                | "\(.number) \($head[0:12])"' \
+            | while read -r number head; do
+                echo "PR #$number: Cubic has not approved head $head"
+                if [ "$DRY_RUN" != "true" ]; then
+                  gh pr comment "$number" -R "$OWNER/$NAME" --body "@cubic-dev-ai review (head $head)"
+                fi
+              done

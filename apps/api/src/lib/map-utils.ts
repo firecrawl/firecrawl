@@ -8,11 +8,15 @@ import type {
 import { scrapeOptions, MAX_MAP_LIMIT } from "../controllers/v2/types";
 import type { StoredCrawl, StoredCrawlerOptions } from "./crawl-redis";
 import { crawlToCrawler } from "./crawl-redis";
+import type { HostRedirectAlias } from "./validateUrl";
 import {
   checkAndUpdateURLForMap,
+  isSafePublicHttpUrl,
   isSameDomain,
+  isSameRegistrableDomain,
   isSameSubdomain,
   resolveRedirects,
+  rewriteRedirectedHostUrl,
 } from "./validateUrl";
 import { performCosineSimilarityV2 } from "./map-cosine";
 import type { Logger } from "winston";
@@ -182,6 +186,7 @@ interface MapScopeOptions {
   filterByPath?: boolean;
   allowExternalLinks?: boolean;
   enforceExactHostOnSubpath?: boolean;
+  hostRedirectAlias?: HostRedirectAlias;
 }
 
 interface MapScrapeOptionsInput {
@@ -198,14 +203,25 @@ export function applyMapScope(
     filterByPath = true,
     allowExternalLinks = false,
     enforceExactHostOnSubpath = false,
+    hostRedirectAlias,
   }: MapScopeOptions = {},
 ): Array<MapDocument> {
   let scoped: Array<MapDocument> = [];
   for (const x of documents) {
     try {
+      let normalized = checkAndUpdateURLForMap(
+        x.url,
+        ignoreQueryParameters,
+      ).url.trim();
+      if (hostRedirectAlias) {
+        normalized = checkAndUpdateURLForMap(
+          rewriteRedirectedHostUrl(normalized, hostRedirectAlias),
+          ignoreQueryParameters,
+        ).url.trim();
+      }
       scoped.push({
         ...x,
-        url: checkAndUpdateURLForMap(x.url, ignoreQueryParameters).url.trim(),
+        url: normalized,
       });
     } catch {
       // Drop malformed URLs.
@@ -382,13 +398,24 @@ export async function applyMapCollectHook(
       }
       if (scope) {
         try {
+          const ignoreQuery = scope.ignoreQueryParameters ?? true;
           const normalized = checkAndUpdateURLForMap(
             collectedUrl,
-            scope.ignoreQueryParameters ?? true,
+            ignoreQuery,
           ).url.trim();
           const normalizedExisting = documents.get(normalized);
           if (normalizedExisting) {
             return normalizedExisting;
+          }
+          if (scope.hostRedirectAlias) {
+            const rewritten = checkAndUpdateURLForMap(
+              rewriteRedirectedHostUrl(normalized, scope.hostRedirectAlias),
+              ignoreQuery,
+            ).url.trim();
+            const rewrittenExisting = documents.get(rewritten);
+            if (rewrittenExisting) {
+              return rewrittenExisting;
+            }
           }
         } catch {
           // Invalid URL is dropped when applyMapScope runs below.
@@ -519,19 +546,32 @@ export async function getMapResults({
     throw new UnsupportedSiteError();
   }
 
-  // If the resolved URL is on a different domain, replace the hostname
-  if (!isSameDomain(url, resolvedUrl)) {
-    const urlObj = new URL(url);
-    urlObj.hostname = new URL(resolvedUrl).hostname;
+  let hostRedirectAlias: HostRedirectAlias | undefined;
+  if (!isSameRegistrableDomain(url, resolvedUrl)) {
+    const resolvedObj = new URL(resolvedUrl);
+    if (isSafePublicHttpUrl(resolvedObj)) {
+      const urlObj = new URL(url);
+      const originalHost = cleanHostname(urlObj.hostname);
+      urlObj.protocol = resolvedObj.protocol;
+      urlObj.hostname = resolvedObj.hostname;
+      urlObj.port = resolvedObj.port;
 
-    url = urlObj.toString();
+      url = urlObj.toString();
 
-    if (
-      blocklist &&
-      !isSameCanonicalUrl(url, resolvedUrl) &&
-      blocklist.isBlocked(url, mapCtx, { origin: origin ?? null })
-    ) {
-      throw new UnsupportedSiteError();
+      if (
+        blocklist &&
+        !isSameCanonicalUrl(url, resolvedUrl) &&
+        blocklist.isBlocked(url, mapCtx, { origin: origin ?? null })
+      ) {
+        throw new UnsupportedSiteError();
+      }
+
+      if (originalHost !== cleanHostname(urlObj.hostname)) {
+        hostRedirectAlias = {
+          fromHostname: originalHost,
+          toOrigin: urlObj.origin,
+        };
+      }
     }
   }
 
@@ -573,6 +613,10 @@ export async function getMapResults({
   }
 
   let sitemapFound: boolean | undefined;
+  const sitemapUrlTransform = hostRedirectAlias
+    ? (candidateUrl: string) =>
+        rewriteRedirectedHostUrl(candidateUrl, hostRedirectAlias)
+    : undefined;
 
   // If sitemapOnly is true, only get links from sitemap
   if (crawlerOptions.sitemap === "only") {
@@ -590,6 +634,7 @@ export async function getMapResults({
       abort,
       crawlerOptions.useMock,
       ignoreCache ? 0 : undefined,
+      sitemapUrlTransform,
     );
 
     if (!indexOnly) {
@@ -627,6 +672,7 @@ export async function getMapResults({
         abort,
         undefined,
         ignoreCache ? 0 : undefined,
+        sitemapUrlTransform,
       );
       sitemapFound = sitemap > 0;
     } catch {
@@ -657,6 +703,7 @@ export async function getMapResults({
     filterByPath,
     allowExternalLinks,
     enforceExactHostOnSubpath,
+    hostRedirectAlias,
   };
   mapResults = applyMapScope(mapResults, url, scope);
 

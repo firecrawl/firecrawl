@@ -70,6 +70,10 @@ export const coreSearchProviderSpecs: ReadonlyArray<CoreSearchProviderSpec> =
 export interface SearchQuery {
   query: string;
   numResults: number;
+  /** The caller's unbuffered result limit before fetch buffering, when known. */
+  requestedLimit?: number;
+  /** True when query operators such as inurl: or intitle: were stripped and will be enforced on results. */
+  relaxedOperators?: boolean;
   logger?: Logger;
   requestId?: string;
   advanced?: boolean;

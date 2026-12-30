@@ -311,6 +311,8 @@ macro_rules! export_oss_napi {
       pub preserve_section_headers: Option<bool>,
       #[serde(default)]
       pub strip_permalinks_and_boilerplate: Option<bool>,
+      #[serde(default)]
+      pub use_gbdt_main_content: Option<bool>,
     }
 
     #[derive(Debug, Clone, serde::Serialize)]
@@ -539,6 +541,7 @@ macro_rules! export_oss_napi {
         only_main_content: opts.only_main_content,
         preserve_section_headers: opts.preserve_section_headers.unwrap_or(false),
         strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate.unwrap_or(false),
+        use_gbdt_main_content: opts.use_gbdt_main_content.unwrap_or(false),
       })
       .await
     }
@@ -559,6 +562,7 @@ macro_rules! export_oss_napi {
           only_main_content: opts.only_main_content,
           preserve_section_headers: opts.preserve_section_headers.unwrap_or(false),
           strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate.unwrap_or(false),
+          use_gbdt_main_content: opts.use_gbdt_main_content.unwrap_or(false),
         },
         fallback,
       )
