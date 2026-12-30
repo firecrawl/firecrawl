@@ -556,7 +556,7 @@ export class FirecrawlClient {
   /**
    * Cancel a batch scrape job.
    * @param jobId Batch job id.
-   * @returns True if cancelled.
+   * @returns True if cancelled, or false if the batch scrape already completed (409).
    */
   async cancelBatchScrape(jobId: string): Promise<boolean> {
     return cancelBatchScrape(this.http, jobId);
