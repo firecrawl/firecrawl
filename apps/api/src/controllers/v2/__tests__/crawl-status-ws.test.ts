@@ -426,3 +426,42 @@ describe("crawlStatusWSController", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("crawl status WebSocket close reason", () => {
+  const errorId = "0193e1c2-7b3a-7def-8a12-3456789abcde";
+
+  it("fits in 123 bytes and keeps the error ID", async () => {
+    mocks.authenticate.mockResolvedValue({
+      ok: false,
+      refusal: {
+        body: {
+          error: `${"é".repeat(100)} Error ID: ${errorId}`,
+        },
+      },
+    });
+    const ws = new MockWebSocket();
+
+    await crawlStatusWSController(ws, baseReq);
+
+    const reason = ws.closedWith[0].reason;
+    expect(Buffer.byteLength(JSON.stringify(reason))).toBeLessThanOrEqual(123);
+    expect(reason).toMatchObject({
+      error: expect.stringContaining(`... Error ID: ${errorId}`),
+    });
+  });
+
+  it("leaves a short message unchanged", async () => {
+    mocks.authenticate.mockResolvedValue({
+      ok: false,
+      refusal: { body: { error: "Unauthorized" } },
+    });
+    const ws = new MockWebSocket();
+
+    await crawlStatusWSController(ws, baseReq);
+
+    expect(ws.closedWith[0].reason).toEqual({
+      type: "error",
+      error: "Unauthorized",
+    });
+  });
+});
