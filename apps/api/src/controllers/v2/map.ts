@@ -38,6 +38,7 @@ const IGNORED_CRAWL_OPTIONS = [
   "deduplicateSimilarURLs",
   "delay",
   "ignoreRobotsTxt",
+  "maxDiscoveryDepth",
 ] as const;
 
 export function getIgnoredMapCrawlOptions(
@@ -276,6 +277,9 @@ export async function mapController(
     success: true as const,
     id: result.job_id,
     links: result.mapResults,
+    ...(result.sitemapFound !== undefined && {
+      sitemapFound: result.sitemapFound,
+    }),
     ...(warnings.length > 0 && { warning: warnings.join(" ") }),
   });
 

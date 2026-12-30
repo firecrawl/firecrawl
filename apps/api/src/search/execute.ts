@@ -275,6 +275,8 @@ export async function executeSearch(
           num_results: operatorPlan.relaxed
             ? Math.max(num_results_buffer, Math.min(limit * 5, 100))
             : num_results_buffer,
+          requestedLimit: limit,
+          ...(operatorPlan.relaxed && { relaxedOperators: true }),
           tbs: options.tbs,
           filter: options.filter,
           lang: options.lang,

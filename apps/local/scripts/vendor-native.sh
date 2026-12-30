@@ -11,8 +11,9 @@ rm -rf src/native
 mkdir -p src/native
 
 cp "$core_src/xml.rs" "$core_src/html.rs" "$core_src/crawler.rs" "$core_src/parsers/document.rs" src/native/
+cp -r "$core_src/main_content" src/native/
 
-expected=$(sed -nE 's/.*#\[path = "native\/([^"]+)"\].*/\1/p' src/lib.rs | sort)
+expected=$(sed -nE 's/.*#\[path = "native\/([^"\/]+).*"\].*/\1/p' src/lib.rs | sort)
 actual=$(ls -1 src/native | sort)
 if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
   echo "vendor-native: copied files do not match #[path = \"native/...\"] entries in src/lib.rs" >&2
@@ -28,8 +29,11 @@ extract_ver() {
 }
 
 roxmltree_ver=$(extract_ver roxmltree)
-if [ -z "$roxmltree_ver" ]; then
-  echo "vendor-native: failed to read roxmltree version from $workspace_manifest" >&2
+aho_corasick_ver=$(extract_ver aho-corasick)
+memchr_ver=$(extract_ver memchr)
+rustc_hash_ver=$(extract_ver rustc-hash)
+if [ -z "$roxmltree_ver" ] || [ -z "$aho_corasick_ver" ] || [ -z "$memchr_ver" ] || [ -z "$rustc_hash_ver" ]; then
+  echo "vendor-native: failed to read shared dependency versions from $workspace_manifest" >&2
   exit 1
 fi
 
@@ -47,10 +51,17 @@ if [ "$has_start" -eq 1 ] || [ "$has_end" -eq 1 ] || [ "$has_path_deps" -eq 1 ];
     echo "vendor-native: missing or unbalanced shared workspace crate markers in Cargo.toml" >&2
     exit 1
   fi
-  if ! awk -v roxmltree_ver="$roxmltree_ver" '
+  if ! awk \
+    -v roxmltree_ver="$roxmltree_ver" \
+    -v aho_corasick_ver="$aho_corasick_ver" \
+    -v memchr_ver="$memchr_ver" \
+    -v rustc_hash_ver="$rustc_hash_ver" '
     /^# --- shared workspace crate / {
       if (in_block || replaced) { exit 2 }
+      print "aho-corasick = \"" aho_corasick_ver "\""
+      print "memchr = \"" memchr_ver "\""
       print "roxmltree = \"" roxmltree_ver "\""
+      print "rustc-hash = \"" rustc_hash_ver "\""
       in_block = 1
       next
     }

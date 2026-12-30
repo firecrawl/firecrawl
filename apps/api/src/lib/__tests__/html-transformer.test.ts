@@ -557,5 +557,51 @@ describe("HTML Transformer", () => {
       expect(result).toContain("https://example.com/#q1");
       expect(result).toContain("https://example.com/#q2");
     });
+
+    it("prunes chrome while preserving main content, tables, code, and resolved URLs when useGbdtMainContent is enabled", async () => {
+      const options: TransformHtmlOptions = {
+        html: `
+          <html>
+            <head>
+              <base href="https://cdn.example.com/docs/" />
+              <script>window.__INIT__ = "drop";</script>
+            </head>
+            <body>
+              <header><nav><a href="/">Home</a> <a href="/pricing">Pricing</a> <a href="/login">Login</a></nav></header>
+              <aside class="cookie-banner"><p>We use cookies to measure traffic. Accept all cookies.</p></aside>
+              <main>
+                <article>
+                  <h1>Architecture Guide</h1>
+                  <p>Contiguous arena buffers eliminate pointer chasing and keep every scan resident in CPU cache during HTML processing.</p>
+                  <p>See the <a href="layout.html">layout notes</a> and <img data-src="arch.png" alt="Diagram" />.</p>
+                  <table><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody><tr><td>Latency</td><td>1.2 ms</td></tr></tbody></table>
+                  <pre><code>const mode = "gbdt";</code></pre>
+                  <div class="drop-me"><p>Caller excluded notice</p></div>
+                </article>
+              </main>
+              <footer><p>&copy; 2026 Example Corp.</p><a href="/privacy">Privacy</a></footer>
+            </body>
+          </html>
+        `,
+        url: "https://example.com/page",
+        includeTags: [],
+        excludeTags: [".drop-me"],
+        onlyMainContent: true,
+        useGbdtMainContent: true,
+      };
+
+      const result = await transformHtml(options);
+      expect(result).toContain("Architecture Guide");
+      expect(result).toContain("https://cdn.example.com/docs/layout.html");
+      expect(result).toContain("https://cdn.example.com/docs/arch.png");
+      expect(result).toContain("<table>");
+      expect(result).toContain("Latency");
+      expect(result).toContain("<pre><code>");
+      expect(result).toContain('const mode = "gbdt";');
+      expect(result).not.toContain("Caller excluded notice");
+      expect(result).not.toContain("We use cookies");
+      expect(result).not.toContain("Example Corp.");
+      expect(result).not.toContain("__INIT__");
+    });
   });
 });

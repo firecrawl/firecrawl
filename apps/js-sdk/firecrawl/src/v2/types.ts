@@ -1421,6 +1421,8 @@ export interface MapData {
   agent_hints?: string[];
   id?: string;
   links: SearchResultWeb[];
+  /** Whether a sitemap with at least one URL was read. Absent when sitemaps were not checked. */
+  sitemapFound?: boolean;
 }
 
 export interface MapOptions {

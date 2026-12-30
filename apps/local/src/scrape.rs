@@ -727,6 +727,7 @@ fn process_html(
         only_main_content: only_main,
         preserve_section_headers: false,
         strip_permalinks_and_boilerplate: false,
+        use_gbdt_main_content: false,
       },
     )
   };

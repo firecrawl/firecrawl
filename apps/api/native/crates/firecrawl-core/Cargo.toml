@@ -33,9 +33,11 @@ telemetry = [
 ]
 
 [dependencies]
+aho-corasick.workspace = true
 anydoc.workspace = true
 firecrawl-kinded-macro = { workspace = true, optional = true }
 kuchikiki.workspace = true
+memchr.workspace = true
 napi = { workspace = true, optional = true }
 napi-derive = { workspace = true, optional = true }
 opentelemetry = { workspace = true, optional = true }
@@ -47,6 +49,7 @@ rayon = { workspace = true, optional = true }
 regex.workspace = true
 reqwest = { workspace = true, optional = true }
 roxmltree.workspace = true
+rustc-hash.workspace = true
 rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
