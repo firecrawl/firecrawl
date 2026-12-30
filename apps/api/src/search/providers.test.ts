@@ -4,7 +4,16 @@ const mocks = vi.hoisted(() => ({
   searxngSearchLegacy: vi.fn(),
   searxngSearchV2: vi.fn(),
   ddgSearch: vi.fn(),
+  fetch: vi.fn(),
 }));
+
+vi.mock("undici", async importOriginal => {
+  const actual = await importOriginal();
+  if (typeof actual === "object" && actual !== null) {
+    return { ...actual, fetch: mocks.fetch };
+  }
+  return { fetch: mocks.fetch };
+});
 
 vi.mock("./searxng", () => ({
   searxng_search: mocks.searxngSearchLegacy,
@@ -27,6 +36,7 @@ const originalSearxngEndpoint = config.SEARXNG_ENDPOINT;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.fetch.mockReset();
   config.SEARXNG_ENDPOINT = undefined;
 });
 
@@ -138,5 +148,91 @@ describe("coreSearchProviders", () => {
     });
 
     expect(result).toBeNull();
+  });
+
+  it("matches includeDomains and excludeDomains against unwrapped redirect destinations", async () => {
+    mocks.searxngSearchV2.mockResolvedValue({
+      web: [
+        {
+          url: "https://www.google.com/url?q=https%3A%2F%2Ffirecrawl.dev%2Fpricing",
+          title: "Pricing",
+          description: "",
+        },
+        {
+          url: "https://www.google.com/url?q=https%3A%2F%2Fblog.firecrawl.dev%2Fpost",
+          title: "Blog",
+          description: "",
+        },
+        {
+          url: "https://www.google.com/url?q=https%3A%2F%2Fexample.com%2Fother",
+          title: "Other",
+          description: "",
+        },
+      ],
+    });
+
+    const result = await byName("searxng").search({
+      query: "firecrawl",
+      numResults: 5,
+      logger,
+      includeDomains: ["firecrawl.dev"],
+      excludeDomains: ["blog.firecrawl.dev"],
+    });
+
+    expect(result).toEqual({
+      web: [
+        {
+          url: "https://firecrawl.dev/pricing",
+          title: "Pricing",
+          description: "",
+        },
+      ],
+    });
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("resolves opaque Google redirect wrappers before DuckDuckGo domain filtering", async () => {
+    mocks.ddgSearch.mockResolvedValue({
+      web: [
+        {
+          url: "https://www.google.com/goto?url=CAESkeep&gsessionid=a",
+          title: "Keep",
+          description: "",
+        },
+        {
+          url: "https://www.google.com/goto?url=CAESdrop&gsessionid=b",
+          title: "Drop",
+          description: "",
+        },
+      ],
+    });
+    mocks.fetch.mockImplementation(async (url: unknown) => ({
+      status: 302,
+      headers: new Headers({
+        location: String(url).includes("CAESkeep")
+          ? "https://firecrawl.dev/story"
+          : "https://example.com/story",
+      }),
+      body: null,
+    }));
+
+    const result = await byName("duckduckgo").search({
+      query: "story",
+      numResults: 5,
+      logger,
+      timeout: 3000,
+      includeDomains: ["firecrawl.dev"],
+    });
+
+    expect(result).toEqual({
+      web: [
+        {
+          url: "https://firecrawl.dev/story",
+          title: "Keep",
+          description: "",
+        },
+      ],
+    });
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
   });
 });
