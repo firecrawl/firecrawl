@@ -25,8 +25,10 @@ final class ExampleSupport {
         } catch (FirecrawlException e) {
             System.err.println("No API key found.");
             System.err.println("  export FIRECRAWL_API_KEY=fc-your-api-key");
-            System.err.println("  (or pass -Dfirecrawl.apiKey=fc-... to the JVM)");
-            throw e;
+            System.err.println("  (or run with -Pfirecrawl.apiKey=fc-...)");
+            // Missing credentials are an authentication failure, so run()
+            // reports them with exit code 2 and not the generic 1.
+            throw new AuthenticationException("FIRECRAWL_API_KEY is not set");
         }
     }
 
