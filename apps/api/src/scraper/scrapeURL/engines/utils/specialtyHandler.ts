@@ -519,6 +519,7 @@ export async function specialtyScrapeCheck(
     "video/",
     "audio/",
     "application/zip",
+    "application/x-zip",
     "application/x-tar",
     "application/x-rar",
     "application/x-7z",
