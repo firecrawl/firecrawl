@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
+use crate::html_guard;
+
 static URL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
   Regex::new(r#"url\(['"]?([^'")]+)['"]?\)"#).expect("URL_REGEX is a valid static regex pattern")
 });
@@ -657,8 +659,9 @@ const MAIN_CONTENT_ROOTS: [&str; 1] = ["[data-cprole=\"mainContentContainer\"]"]
 static MAIN_CONTENT_ROOT_SELECTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile(&MAIN_CONTENT_ROOTS.join(", ")).ok());
 
-// Headers inside main or article are section headers, not site-wide banners.
 const HEADER_NON_MAIN_SELECTORS: [&str; 3] = ["header", ".header", "#header"];
+const FOOTER_NON_MAIN_SELECTORS: [&str; 4] = ["footer", ".footer", ".bottom", "#footer"];
+const SIDEBAR_NON_MAIN_SELECTORS: [&str; 5] = ["aside", ".sidebar", ".side", ".aside", "#sidebar"];
 
 static HEADER_CONTENT_ANCESTORS: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile("main, article").ok());
@@ -780,7 +783,7 @@ static EXCLUDE_ALWAYS_CHROME_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::
 
 static EXTRA_NON_MAIN_SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
   Selectors::compile(concat!(
-    "[id*=\"sidebar\" i], .popover, .s-popover, .tooltip, ",
+    ".popover, .s-popover, .tooltip, ",
     "[class*=\"billboard\" i], .crayons-bb, ",
     ".social-share, .share-buttons, .article-share, .post-share, ",
     ".pagination, .pager, .newsletter, .subscribe-box, .signup-prompt, ",
@@ -880,16 +883,6 @@ const BOILERPLATE_MAIN_SELECTOR: &str = concat!(
 
 const BOILERPLATE_OUTSIDE_CONTENT_SELECTOR: &str = "[role=\"banner\"], [role=\"contentinfo\"]";
 
-fn has_class_token(el: &kuchikiki::ElementData, targets: &[&str]) -> bool {
-  el.attributes.borrow().get("class").is_some_and(|cls| {
-    cls.split_whitespace().any(|tok| {
-      targets
-        .iter()
-        .any(|target| tok.eq_ignore_ascii_case(target))
-    })
-  })
-}
-
 fn has_permalink_label(el: &kuchikiki::ElementData) -> bool {
   let attrs = el.attributes.borrow();
   for key in ["aria-label", "title"] {
@@ -946,7 +939,7 @@ fn extract_visible_text(root: &NodeRef, skip_sr_only: bool) -> String {
       if el.name.local.as_ref().eq_ignore_ascii_case("svg") {
         continue;
       }
-      if skip_sr_only && has_class_token(el, &SR_ONLY_CLASSES) {
+      if skip_sr_only && html_guard::has_class_token_ci(el, &SR_ONLY_CLASSES) {
         continue;
       }
       let children: Vec<NodeRef> = node.children().collect();
@@ -956,14 +949,6 @@ fn extract_visible_text(root: &NodeRef, skip_sr_only: bool) -> String {
     }
   }
   out
-}
-
-fn normalize_whitespace_lower(text: &str) -> String {
-  text
-    .split_whitespace()
-    .collect::<Vec<_>>()
-    .join(" ")
-    .to_ascii_lowercase()
 }
 
 fn matches_self_or_descendant(
@@ -1004,7 +989,7 @@ fn strip_heading_permalinks_and_boilerplate(
       .map(|s| s.trim().to_string())
       .unwrap_or_default();
     let is_fragment = href.starts_with('#');
-    let has_perm_class = has_class_token(&anchor, &PERMALINK_CLASSES);
+    let has_perm_class = html_guard::has_class_token_ci(&anchor, &PERMALINK_CLASSES);
     if !is_fragment && !(has_perm_class && href.contains('#')) {
       continue;
     }
@@ -1059,9 +1044,9 @@ fn strip_heading_permalinks_and_boilerplate(
     {
       continue;
     }
-    let by_class = has_class_token(&link, &SKIP_LINK_CLASSES);
+    let by_class = html_guard::has_class_token_ci(&link, &SKIP_LINK_CLASSES);
     let by_text = !by_class && {
-      let normalized = normalize_whitespace_lower(&extract_visible_text(link.as_node(), false));
+      let normalized = html_guard::normalize_ws_lower(&extract_visible_text(link.as_node(), false));
       SKIP_LINK_TEXTS.contains(&normalized.as_str())
     };
     if by_class || by_text {
@@ -1178,28 +1163,6 @@ fn collapsed_char_count(s: &str) -> usize {
   count
 }
 
-fn has_hidden_inline_style(style: &str) -> bool {
-  for decl in style.split(';') {
-    let Some((prop, val)) = decl.split_once(':') else {
-      continue;
-    };
-    let prop = prop.trim();
-    let val = val.trim();
-    let val = val
-      .len()
-      .checked_sub(10)
-      .filter(|&i| val.is_char_boundary(i) && val[i..].eq_ignore_ascii_case("!important"))
-      .map(|i| val[..i].trim())
-      .unwrap_or(val);
-    if (prop.eq_ignore_ascii_case("display") && val.eq_ignore_ascii_case("none"))
-      || (prop.eq_ignore_ascii_case("visibility") && val.eq_ignore_ascii_case("hidden"))
-    {
-      return true;
-    }
-  }
-  false
-}
-
 fn is_non_main_iframe_src(src: &str) -> bool {
   src.contains("google.com/recaptcha/")
     || src.contains("recaptcha.net/recaptcha/")
@@ -1255,7 +1218,9 @@ fn classify_element_skip(
       || attrs
         .get("aria-hidden")
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
-      || attrs.get("style").is_some_and(has_hidden_inline_style);
+      || attrs
+        .get("style")
+        .is_some_and(html_guard::has_hidden_inline_style);
     let chrome_attr = attrs.get("role").is_some_and(|r| {
       let r = r.trim();
       r.eq_ignore_ascii_case("navigation")
@@ -1592,7 +1557,10 @@ fn normalize_code_blocks(document: &NodeRef, url: &Url) -> Vec<NodeRef> {
     for origin in origins {
       let mut attrs = origin.attributes.borrow_mut();
       attrs.remove("hidden");
-      if attrs.get("style").is_some_and(has_hidden_inline_style) {
+      if attrs
+        .get("style")
+        .is_some_and(html_guard::has_hidden_inline_style)
+      {
         attrs.remove("style");
       }
       let lang = attrs
@@ -1809,58 +1777,6 @@ fn is_collapsible_or_tabpanel(node: &NodeRef) -> bool {
   })
 }
 
-fn is_sidebar_layout_class(class_str: &str) -> bool {
-  const UTILITY_PREFIXES: &[&str] = &[
-    "bg-", "text-", "border-", "ring-", "fill-", "stroke-", "shadow-", "from-", "to-", "via-",
-    "has-", "with-",
-  ];
-  class_str
-    .split_whitespace()
-    .map(str::to_ascii_lowercase)
-    .any(|lower| {
-      lower.contains("sidebar")
-        && !lower.contains(':')
-        && !UTILITY_PREFIXES.iter().any(|p| lower.starts_with(p))
-        && !lower.contains("-with-sidebar")
-        && !lower.contains("has-sidebar")
-    })
-}
-
-fn is_boilerplate_section_heading(text: &str) -> bool {
-  const HEADINGS: &[&str] = &[
-    "related posts",
-    "related articles",
-    "related guides",
-    "related courses",
-    "related tools",
-    "related questions",
-    "related topics",
-    "related reading",
-    "recommended posts",
-    "recommended articles",
-    "recommended reading",
-    "you might also like",
-    "you may also like",
-    "you might also like this video",
-    "popular posts",
-    "recent posts",
-    "featured tool",
-    "did this page help you",
-    "was this page helpful",
-    "leave a reply",
-    "leave a comment",
-    "top comments (0)",
-    "explore related questions",
-    "subscribe to our newsletter",
-    "sign up for our newsletter",
-    "share this article",
-    "share this post",
-    "recently added to this guide",
-  ];
-  let clean = normalize_whitespace_lower(text);
-  HEADINGS.contains(&clean.trim_end_matches([':', '?', '!']))
-}
-
 fn is_protected_el(el: &NodeDataRef<ElementData>, page_only: bool) -> bool {
   has_ancestor_matching(el, &MAIN_CONTENT_ROOT_SELECTORS)
     || matches_self_or_descendant(el, &FORCE_INCLUDE_SELECTORS)
@@ -1932,15 +1848,29 @@ fn external_h1(body: &NodeRef, target: &NodeRef, min_len: usize) -> (bool, Optio
   (target_has_h1, outside)
 }
 
-fn replace_body_contents(body_node: &NodeRef, heading: Option<NodeRef>, content: NodeRef) {
+fn replace_body_contents(
+  body_node: &NodeRef,
+  heading: Option<NodeRef>,
+  content: NodeRef,
+  trailing: Vec<NodeRef>,
+) {
   // Appending an ancestor of body under body makes the tree cyclic and later traversals never end.
   if body_node.inclusive_ancestors().any(|a| a == content) {
     return;
   }
+  let heading = heading.filter(|h| !body_node.inclusive_ancestors().any(|a| a == *h));
+  let trailing: Vec<NodeRef> = trailing
+    .into_iter()
+    .filter(|n| !body_node.inclusive_ancestors().any(|a| a == *n))
+    .collect();
+
   if let Some(ref h) = heading {
     h.detach();
   }
   content.detach();
+  for extra in &trailing {
+    extra.detach();
+  }
   while let Some(child) = body_node.first_child() {
     child.detach();
   }
@@ -1948,6 +1878,9 @@ fn replace_body_contents(body_node: &NodeRef, heading: Option<NodeRef>, content:
     body_node.append(h);
   }
   body_node.append(content);
+  for extra in trailing {
+    body_node.append(extra);
+  }
 }
 
 fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
@@ -1964,12 +1897,14 @@ fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
     return;
   }
 
-  let body_len = non_ws_len(body_node);
+  let dom = html_guard::DomSummary::analyze(document);
+  let body_len = dom.get(body_node).map_or(0, |s| s.text_chars);
   if body_len == 0 {
     return;
   }
 
   let mut scoped_to_main = false;
+  let mut root_len = body_len;
   let main_candidate = ["main", "[role=\"main\" i]"]
     .iter()
     .flat_map(|sel| {
@@ -1979,22 +1914,38 @@ fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
         .flatten()
         .filter(move |m| *sel != "main" || !has_ancestor_tag(m.as_node(), "main"))
         .map(|m| {
-          let len = non_ws_len(m.as_node());
+          let len = dom.get(m.as_node()).map_or(0, |s| s.text_chars);
           (m.as_node().clone(), len)
         })
     })
     .filter(|(_, len)| *len >= 150 && (*len * 100 >= body_len * 25 || *len >= 1000))
     .max_by_key(|(_, len)| *len);
 
-  if let Some((main_node, _)) = main_candidate {
+  if let Some((main_node, main_len)) = main_candidate {
     if main_node != *body_node && !has_outside_force_include(body_node, &main_node) {
       let (has_h1, outside_h1) = external_h1(body_node, &main_node, 2);
-      replace_body_contents(body_node, if has_h1 { None } else { outside_h1 }, main_node);
+      let leading = if has_h1 {
+        None
+      } else {
+        html_guard::external_kept_header(body_node, &main_node, &dom).or(outside_h1)
+      };
+      let trailing =
+        html_guard::external_metadata_asides(body_node, &main_node, leading.as_ref(), &dom);
+      let leading_len = leading
+        .as_ref()
+        .and_then(|n| dom.get(n))
+        .map_or(0, |s| s.text_chars);
+      let trailing_len: usize = trailing
+        .iter()
+        .filter_map(|n| dom.get(n))
+        .map(|s| s.text_chars)
+        .sum();
+      replace_body_contents(body_node, leading, main_node, trailing);
+      root_len = main_len + leading_len + trailing_len;
       scoped_to_main = true;
     }
   }
 
-  let root_len = non_ws_len(body_node);
   if root_len == 0 {
     return;
   }
@@ -2003,13 +1954,13 @@ fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
     .iter()
     .find(|p| p.inclusive_ancestors().any(|a| a == *body_node))
   {
-    let pre_len = non_ws_len(pre_node);
+    let pre_len = dom.get(pre_node).map_or(0, |s| s.text_chars);
     if pre_len >= 300
       && pre_len * 100 >= root_len * 30
       && !has_outside_force_include(body_node, pre_node)
     {
       let (_, h1_node) = external_h1(body_node, pre_node, 1);
-      replace_body_contents(body_node, h1_node, pre_node.clone());
+      replace_body_contents(body_node, h1_node, pre_node.clone(), Vec::new());
       return;
     }
   }
@@ -2022,13 +1973,28 @@ fn scope_to_main_content(document: &NodeRef, viewer_pres: &[NodeRef]) {
     .collect();
   if top_articles.len() == 1 {
     let art_node = top_articles[0].as_node().clone();
-    let art_len = non_ws_len(&art_node);
+    if scoped_to_main && html_guard::has_preserved_sibling_content(body_node, &art_node) {
+      return;
+    }
+    let art_len = dom.get(&art_node).map_or(0, |s| s.text_chars);
     let min_pct = if scoped_to_main { 25 } else { 35 };
     let dominant = art_len >= 300
       && (art_len * 100 >= root_len * min_pct || (scoped_to_main && art_len >= 1000));
     if dominant && !has_outside_force_include(body_node, &art_node) {
       let (has_h1, outside_h1) = external_h1(body_node, &art_node, 2);
-      replace_body_contents(body_node, if has_h1 { None } else { outside_h1 }, art_node);
+      let leading = if has_h1 {
+        None
+      } else if !scoped_to_main {
+        html_guard::external_kept_header(body_node, &art_node, &dom).or(outside_h1)
+      } else {
+        outside_h1
+      };
+      let trailing = if !scoped_to_main {
+        html_guard::external_metadata_asides(body_node, &art_node, leading.as_ref(), &dom)
+      } else {
+        Vec::new()
+      };
+      replace_body_contents(body_node, leading, art_node, trailing);
     }
   }
 }
@@ -2080,7 +2046,7 @@ fn clean_relative_time_and_boilerplate_sections(document: &NodeRef, prune_sectio
       })
       .unwrap_or_default();
     let trimmed = lead_text.trim();
-    if trimmed.is_empty() || trimmed.len() > 80 || !is_boilerplate_section_heading(trimmed) {
+    if trimmed.is_empty() || trimmed.len() > 80 || !html_guard::is_boilerplate_heading(trimmed) {
       continue;
     }
     if has_ancestor_matching(&el, &MAIN_CONTENT_ROOT_SELECTORS)
@@ -2096,7 +2062,11 @@ fn clean_relative_time_and_boilerplate_sections(document: &NodeRef, prune_sectio
   }
 }
 
-fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
+fn strip_chrome_and_hidden_dom(
+  document: &NodeRef,
+  class_rules: bool,
+  summary: &html_guard::DomSummary,
+) {
   detach_compiled(document, &EXCLUDE_ALWAYS_CHROME_SELECTORS, |el| {
     has_ancestor_tag(el.as_node(), "pre") || is_protected_el(el, false)
   });
@@ -2119,7 +2089,10 @@ fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
   detach_where(document, "[hidden], [style]", |el| {
     let is_hidden = {
       let attrs = el.attributes.borrow();
-      attrs.get("hidden").is_some() || attrs.get("style").is_some_and(has_hidden_inline_style)
+      attrs.get("hidden").is_some()
+        || attrs
+          .get("style")
+          .is_some_and(html_guard::has_hidden_inline_style)
     };
     !is_hidden
       || has_ancestor_matching(el, &CODE_ANCESTORS)
@@ -2160,6 +2133,7 @@ fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
       || is_heading_only_button
       || btn_len > 150
       || wraps_described_image(node)
+      || html_guard::should_keep_button(btn, summary)
   });
 
   let body_total_len = body_non_ws_len(document);
@@ -2174,31 +2148,27 @@ fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
     return;
   }
 
-  let body_len = body_non_ws_len(document);
-  let over_size_guard = |node: &NodeRef| body_len >= 400 && non_ws_len(node) * 100 >= body_len * 40;
-
-  for (selectors, page_only) in [
-    (&EXTRA_NON_MAIN_SELECTORS, false),
-    (&CARD_LIST_CHROME_SELECTORS, true),
+  for (selectors, page_only, fallback_percent) in [
+    (&EXTRA_NON_MAIN_SELECTORS, false, 40usize),
+    (&CARD_LIST_CHROME_SELECTORS, true, 45usize),
   ] {
     detach_compiled(document, selectors, |el| {
       has_ancestor_tag(el.as_node(), "pre")
         || is_protected_el(el, page_only)
-        || over_size_guard(el.as_node())
+        || html_guard::exceeds_container_share_cap(el, summary, Some(fallback_percent))
     });
   }
 
-  detach_where(document, "[class*=\"sidebar\" i]", |el| {
-    let is_sidebar = el
-      .attributes
-      .borrow()
-      .get("class")
-      .is_some_and(is_sidebar_layout_class);
-    !is_sidebar
-      || has_ancestor_matching(el, &CODE_ANCESTORS)
-      || is_protected_el(el, false)
-      || over_size_guard(el.as_node())
-  });
+  detach_where(
+    document,
+    "[class*=\"sidebar\" i], [id*=\"sidebar\" i]",
+    |el| {
+      !html_guard::has_removable_sidebar_attr(el)
+        || has_ancestor_matching(el, &CODE_ANCESTORS)
+        || is_protected_el(el, true)
+        || html_guard::should_keep_sidebar(el, summary, true)
+    },
+  );
 }
 
 /// Transform and clean HTML content based on provided options.
@@ -2352,7 +2322,8 @@ fn transform_document_with(
   let viewer_pres = normalize_code_blocks(&document, &url);
 
   if opts.only_main_content {
-    strip_chrome_and_hidden_dom(&document, class_rules);
+    let summary = html_guard::DomSummary::analyze(&document);
+    strip_chrome_and_hidden_dom(&document, class_rules, &summary);
 
     let extra_excludes: &[&str] = if class_rules {
       &[]
@@ -2366,22 +2337,51 @@ fn transform_document_with(
       {
         continue;
       }
-      let is_header_selector =
-        opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
+      let is_header_selector = HEADER_NON_MAIN_SELECTORS.contains(x);
+      let is_footer_selector = FOOTER_NON_MAIN_SELECTORS.contains(x);
+      let is_sidebar_selector = SIDEBAR_NON_MAIN_SELECTORS.contains(x);
+      let is_class_or_id_selector = x.starts_with('.') || x.starts_with('#');
+      let is_share_capped_boilerplate = matches!(*x, ".cookie" | "#cookie" | ".advert");
       let matches: Vec<_> = document
         .select(x)
         .map_err(|_| "Failed to select tags")?
         .collect();
       for tag in matches {
-        if tag.as_node().ancestors().elements().any(|a| {
-          MAIN_CONTENT_ROOT_SELECTORS
-            .as_ref()
-            .is_some_and(|s| s.matches(&a))
-            || (is_header_selector
-              && HEADER_CONTENT_ANCESTORS
-                .as_ref()
-                .is_some_and(|s| s.matches(&a)))
-        }) {
+        if tag.as_node().parent().is_none() {
+          continue;
+        }
+        if has_ancestor_matching(&tag, &MAIN_CONTENT_ROOT_SELECTORS) {
+          continue;
+        }
+        if is_header_selector && html_guard::should_keep_header(&tag, &summary) {
+          continue;
+        }
+        if is_footer_selector
+          && html_guard::should_keep_footer(&tag, &summary, is_class_or_id_selector)
+        {
+          continue;
+        }
+        if is_sidebar_selector {
+          let is_layout_modifier = is_class_or_id_selector
+            && tag
+              .attributes
+              .borrow()
+              .get("class")
+              .is_some_and(html_guard::is_sidebar_layout_modifier);
+          let treat_as_class_or_id =
+            is_class_or_id_selector || html_guard::has_sidebar_class_or_id(&tag);
+          if is_layout_modifier
+            || has_ancestor_matching(&tag, &CODE_ANCESTORS)
+            || is_protected_el(&tag, true)
+            || html_guard::should_keep_sidebar(&tag, &summary, treat_as_class_or_id)
+          {
+            continue;
+          }
+        }
+        if is_share_capped_boilerplate
+          && (summary.get(tag.as_node()).is_some_and(|s| s.has_main)
+            || html_guard::exceeds_container_share_cap(&tag, &summary, None))
+        {
           continue;
         }
         if !FORCE_INCLUDE_MAIN_TAGS.iter().any(|x| {
@@ -3270,25 +3270,34 @@ mod tests {
       </html>
     "#;
 
-    let preserved = transform_with_section_headers(html, true, true);
-    assert!(preserved.contains("Main Page Title"));
-    assert!(preserved.contains("Section Header"));
-    assert!(preserved.contains("Article Title"));
-    assert!(preserved.contains("Main body"));
-    assert!(preserved.contains("Article body"));
-    assert!(!preserved.contains("Site Banner"));
-    assert!(!preserved.contains("Topbar class header"));
-    assert!(!preserved.contains("In-main nav"));
-    assert!(!preserved.contains("Home / Docs"));
-    assert!(!preserved.contains("In-main ad"));
-    assert!(!preserved.contains("Share links"));
-
-    let legacy = transform_with_section_headers(html, true, false);
-    assert!(!legacy.contains("Main Page Title"));
-    assert!(!legacy.contains("Section Header"));
-    assert!(!legacy.contains("Article Title"));
-    assert!(legacy.contains("Main body"));
-    assert!(legacy.contains("Article body"));
+    for preserve in [true, false] {
+      let cleaned = transform_with_section_headers(html, true, preserve);
+      for expected in [
+        "Main Page Title",
+        "Section Header",
+        "Article Title",
+        "Main body",
+        "Article body",
+      ] {
+        assert!(
+          cleaned.contains(expected),
+          "expected {expected:?} in {cleaned:?}"
+        );
+      }
+      for absent in [
+        "Site Banner",
+        "Topbar class header",
+        "In-main nav",
+        "Home / Docs",
+        "In-main ad",
+        "Share links",
+      ] {
+        assert!(
+          !cleaned.contains(absent),
+          "unexpected {absent:?} in {cleaned:?}"
+        );
+      }
+    }
   }
 
   #[test]
@@ -4056,5 +4065,329 @@ mod tests {
       .expect("jsonLd array");
     assert_eq!(json_ld.len(), 1);
     assert_eq!(json_ld[0]["@type"], "WebPage");
+  }
+
+  #[test]
+  fn guarded_headers_preserve_entity_titles_and_metadata_pills_while_dropping_nav_headers() {
+    let prose = "Detailed model card documentation covering architecture, evaluation metrics, and usage notes. ".repeat(5);
+    let above_main = format!(
+      r#"<html><body>
+        <header class="site-topbar"><nav><a href="/">Home</a><a href="/docs">Docs</a></nav></header>
+        <header class="entity-header">
+          <h1>acme/demo-model</h1>
+          <button><span>License:</span><span>cc-by-4.0</span></button>
+          <button>Copy</button>
+        </header>
+        <main>
+          <header class="GlobalNav" aria-label="Global navigation menu">
+            <nav><a href="/explore">Explore</a><a href="/pricing">Pricing</a></nav>
+          </header>
+          <article><p>{prose}</p></article>
+        </main>
+      </body></html>"#
+    );
+    let out_above = transform(&above_main, true);
+    assert!(out_above.contains("acme/demo-model"));
+    assert!(out_above.contains("cc-by-4.0"));
+    assert!(out_above.contains("Detailed model card documentation"));
+    assert!(!out_above.contains("site-topbar"));
+    assert!(!out_above.contains("GlobalNav"));
+    assert!(!out_above.contains("Explore"));
+    assert!(!out_above.contains(">Copy<"));
+
+    let inside_main = format!(
+      r#"<html><body>
+        <header><h1>Site Banner</h1></header>
+        <main>
+          <div class="header">
+            <h1><span>acme-core</span> <small><button>v0.6.0</button></small></h1>
+            <button><span>pkg:cargo/acme-core@0.6.0</span></button>
+            <button><code>cargo add acme-core</code></button>
+          </div>
+          <article><p>{prose}</p></article>
+        </main>
+      </body></html>"#
+    );
+    let out_inside = transform(&inside_main, true);
+    assert!(out_inside.contains("acme-core"));
+    assert!(out_inside.contains("v0.6.0"));
+    assert!(out_inside.contains("pkg:cargo/acme-core@0.6.0"));
+    assert!(out_inside.contains("cargo add acme-core"));
+    assert!(out_inside.contains("Detailed model card documentation"));
+    assert!(!out_inside.contains("Site Banner"));
+  }
+
+  #[test]
+  fn layout_modifier_classes_exempt_wrappers_from_sidebar_stripping() {
+    let html = r#"<html><body>
+      <div class="page with-sidebar"><p>Wrapper with-sidebar</p></div>
+      <div class="shell sidebar_level_2"><p>Wrapper sidebar_level</p></div>
+      <div class="sidebar layout--sidebar"><p>Modifier overrides exact sidebar</p></div>
+      <div class="docs-sidebar"><p>Removable sidebar links</p></div>
+    </body></html>"#;
+    let out = transform(html, true);
+    for expected in [
+      "Wrapper with-sidebar",
+      "Wrapper sidebar_level",
+      "Modifier overrides exact sidebar",
+    ] {
+      assert!(out.contains(expected), "expected {expected:?} in {out:?}");
+    }
+    assert!(!out.contains("Removable sidebar links"));
+  }
+
+  #[test]
+  fn container_text_share_caps_preserve_dominant_containers_and_strip_small_ones() {
+    let filler =
+      "Primary document paragraph explaining configuration and behavior in detail. ".repeat(10);
+    let large =
+      "Substantive body text mistakenly placed inside a noisy container wrapper. ".repeat(12);
+    let small = "Small chrome block content.";
+
+    let sidebar_big = format!(
+      r#"<html><body><div class="content"><p>{filler}</p></div><div class="sidebar"><p>{large}</p></div></body></html>"#
+    );
+    let sidebar_small = format!(
+      r#"<html><body><div class="content"><p>{filler}</p></div><div class="sidebar"><p>{small}</p></div></body></html>"#
+    );
+    assert!(transform(&sidebar_big, true).contains("Substantive body text"));
+    assert!(!transform(&sidebar_small, true).contains(small));
+
+    let footer_big = format!(
+      r#"<html><body><div class="content"><p>{filler}</p></div><div class="footer"><p>{large}</p></div></body></html>"#
+    );
+    let footer_small = format!(
+      r#"<html><body><div class="content"><p>{filler}</p></div><div class="footer"><p>{small}</p></div></body></html>"#
+    );
+    assert!(transform(&footer_big, true).contains("Substantive body text"));
+    assert!(!transform(&footer_small, true).contains(small));
+
+    let related_big = format!(
+      r#"<html><body><div class="content"><p>{filler}</p></div><div class="related-posts"><p>{large}</p></div></body></html>"#
+    );
+    let related_small = format!(
+      r#"<html><body><div class="content"><p>{filler}</p></div><div class="related-posts"><p>{small}</p></div></body></html>"#
+    );
+    assert!(transform(&related_big, true).contains("Substantive body text"));
+    assert!(!transform(&related_small, true).contains(small));
+
+    let cookie_big = format!(
+      r#"<html><body><div class="content"><p>{}</p></div><div class="cookie"><p>{large}</p></div></body></html>"#,
+      "Short intro paragraph explaining the page topic briefly. ".repeat(3),
+    );
+    let cookie_small = format!(
+      r#"<html><body><div class="content"><p>{filler}</p></div><div class="cookie"><p>{small}</p></div></body></html>"#
+    );
+    assert!(transform(&cookie_big, true).contains("Substantive body text"));
+    assert!(!transform(&cookie_small, true).contains(small));
+  }
+
+  #[test]
+  fn preserves_structured_entity_metadata_sidebars_alongside_main_readme_article() {
+    let readme = "Comprehensive library documentation explaining installation, API guarantees, and runtime behavior. ".repeat(15);
+    let repo_page = format!(
+      r#"<html><body>
+        <main>
+          <div class="header"><h1>acme/demo-repo</h1></div>
+          <article class="markdown-body"><p>{readme}</p></article>
+          <div class="Layout-sidebar">
+            <h2>About</h2>
+            <p>High-throughput HTML extraction toolkit</p>
+            <h2>License</h2>
+            <a href="/license">Apache-2.0 license</a>
+            <h2>Releases</h2>
+            <a href="/releases/v2.4.0">v2.4.0</a>
+            <relative-time datetime="2026-06-01">Jun 1, 2026</relative-time>
+            <h2>Languages</h2>
+            <span role="progressbar" aria-valuenow="92">Rust 92.0%</span>
+          </div>
+          <aside class="package-meta">
+            <h2>Metadata</h2>
+            <dl><dt>MSRV</dt><dd>1.85</dd><dt>Downloads</dt><dd>4,200,000</dd></dl>
+            <code>cargo add demo-repo</code>
+          </aside>
+          <aside class="link-heavy-meta">
+            <h2>Dependencies</h2>
+            <a href="/dep/serde">serde</a>
+            <a href="/dep/tokio">tokio</a>
+            <a href="/dep/regex">regex</a>
+            <span> (3 total)</span>
+          </aside>
+        </main>
+      </body></html>"#
+    );
+    let out = transform(&repo_page, true);
+    for expected in [
+      "acme/demo-repo",
+      "Comprehensive library documentation",
+      "High-throughput HTML extraction toolkit",
+      "Apache-2.0 license",
+      "v2.4.0",
+      "Jun 1, 2026",
+      "Rust 92.0%",
+      "1.85",
+      "4,200,000",
+      "cargo add demo-repo",
+      "serde",
+      "tokio",
+      "(3 total)",
+    ] {
+      assert!(out.contains(expected), "expected {expected:?} in {out:?}");
+    }
+
+    let sibling_aside_page = format!(
+      r#"<html><body>
+        <main><h1>pkg-alpha</h1><article><p>{readme}</p></article></main>
+        <aside class="pkg-sidebar">
+          <h2>Version</h2>
+          <p>3.1.0</p>
+          <h2>Published</h2>
+          <time datetime="2026-05-10">May 10, 2026</time>
+        </aside>
+      </body></html>"#
+    );
+    let out_sibling = transform(&sibling_aside_page, true);
+    assert!(out_sibling.contains("pkg-alpha"));
+    assert!(out_sibling.contains("3.1.0"));
+    assert!(out_sibling.contains("May 10, 2026"));
+  }
+
+  #[test]
+  fn strips_boilerplate_sidebars_in_main_cookies_and_ui_action_buttons() {
+    let body = "Substantive article text covering distributed indexing, query planning, and storage durability. ".repeat(12);
+    let html = format!(
+      r##"<html><body>
+        <header><nav><a href="/">Brand</a><a href="/pricing">Pricing</a></nav></header>
+        <aside class="rail"><a href="/a">Link A</a><a href="/b">Link B</a></aside>
+        <main>
+          <h1>Core Engineering Article</h1>
+          <h2>Section <button>Copy</button></h2>
+          <p>{body}</p>
+          <aside id="cookies" class="cookies">
+            <p>We use cookies for analytics and preferences.</p>
+            <button>Accept essential cookies</button>
+          </aside>
+          <aside>
+            <h3>Related Articles</h3>
+            <ul><li><a href="/r1">First related story</a></li></ul>
+          </aside>
+          <aside>
+            <h3>Table of Contents</h3>
+            <ul><li><a href="#intro">Intro</a></li></ul>
+          </aside>
+          <aside class="newsletter">
+            <h3>Weekly Updates</h3>
+            <p>Join our mailing list for releases.</p>
+          </aside>
+          <aside class="promo-box">
+            <h3>Sponsored Offer</h3>
+            <p>Try our partner service today.</p>
+          </aside>
+        </main>
+        <footer><p>Copyright 2026 Example Corp</p></footer>
+      </body></html>"##
+    );
+    let out = transform(&html, true);
+    assert!(out.contains("Core Engineering Article"));
+    assert!(out.contains("Substantive article text"));
+    for absent in [
+      "Pricing",
+      "Link A",
+      "Copy</button>",
+      "We use cookies for analytics",
+      "Accept essential cookies",
+      "First related story",
+      "Table of Contents",
+      "Join our mailing list",
+      "Try our partner service",
+      "Copyright 2026 Example Corp",
+    ] {
+      assert!(!out.contains(absent), "unexpected {absent:?} in {out:?}");
+    }
+  }
+
+  #[test]
+  fn html_guard_regressions_for_pre_h1_code_headers_cookie_main_sponsors_and_article_scoping() {
+    let prose =
+      "Detailed technical documentation covering configuration, architecture, and runtime guarantees. "
+        .repeat(6);
+
+    let pre_h1_code_header = format!(
+      r#"<html><body>
+        <header class="site-header"><a href="/">Brand</a><code>Ctrl+K</code></header>
+        <main><h1>Documentation Guide</h1><p>{prose}</p></main>
+      </body></html>"#
+    );
+    let out_pre_h1 = transform(&pre_h1_code_header, true);
+    assert!(out_pre_h1.contains("Documentation Guide"));
+    assert!(!out_pre_h1.contains("Ctrl+K"));
+    assert!(!out_pre_h1.contains("Brand"));
+
+    let cookie_wraps_main = r#"<html><body>
+      <div class="cookie"><main><h1>Cookie Policy</h1><p>Short policy summary.</p></main></div>
+    </body></html>"#;
+    let out_cookie_main = transform(cookie_wraps_main, true);
+    assert!(out_cookie_main.contains("Cookie Policy"));
+    assert!(out_cookie_main.contains("Short policy summary."));
+
+    let trial_sponsor = format!(
+      r#"<html><body>
+        <main>
+          <h1>Clinical Study</h1>
+          <p>{prose}</p>
+          <aside class="trial-sponsor">
+            <dl><dt>Sponsor</dt><dd>Acme Clinical Research</dd></dl>
+          </aside>
+        </main>
+      </body></html>"#
+    );
+    let out_sponsor = transform(&trial_sponsor, true);
+    assert!(out_sponsor.contains("Acme Clinical Research"));
+
+    let article_without_main = format!(
+      r#"<html><body>
+        <header class="site-topbar"><nav><a href="/">Home</a><a href="/about">About</a></nav></header>
+        <header class="entity-header">
+          <h1>acme/package</h1>
+          <button><span>License:</span><span>MIT</span></button>
+        </header>
+        <article><p>{prose}</p></article>
+        <aside class="pkg-meta">
+          <dl><dt>Version</dt><dd>4.2.0</dd></dl>
+        </aside>
+      </body></html>"#
+    );
+    let out_article = transform(&article_without_main, true);
+    for expected in [
+      "acme/package",
+      "License:",
+      "MIT",
+      "4.2.0",
+      "Detailed technical documentation",
+    ] {
+      assert!(
+        out_article.contains(expected),
+        "expected {expected:?} in {out_article:?}"
+      );
+    }
+    assert!(!out_article.contains("About"));
+
+    let link_heavy_time_aside = format!(
+      r#"<html><body>
+        <main>
+          <h1>Engineering Report</h1>
+          <p>{prose}</p>
+          <aside class="feed-rail">
+            <time datetime="2026-06-01">Jun 1</time>
+            <a href="/s1">First linked story headline with many characters to dominate link ratio</a>
+            <a href="/s2">Second linked story headline with many characters to dominate link ratio</a>
+            <a href="/s3">Third linked story headline with many characters to dominate link ratio</a>
+          </aside>
+        </main>
+      </body></html>"#
+    );
+    let out_link_heavy = transform(&link_heavy_time_aside, true);
+    assert!(out_link_heavy.contains("Engineering Report"));
+    assert!(!out_link_heavy.contains("First linked story headline"));
   }
 }
