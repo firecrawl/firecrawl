@@ -90,6 +90,42 @@ const WIKI_PROJECTS = {
   "wikivoyage.org": "wikivoyage",
 } satisfies Record<string, string>;
 
+// simple, a 2–3 letter code, or a hyphenated code (zh-yue, be-tarask, zh-classical).
+const WIKIMEDIA_LANG_SUBDOMAIN = String.raw`(?:simple|[a-z]{2,3}(?:-[a-z]+)*)`;
+
+function wikimediaProjectId(lang: string, projectSuffix: string): string {
+  // be-tarask.wikipedia.org still serves the historical be_x_oldwiki database.
+  // Other dbnames are the language code with "-" replaced by "_" (zh-yue -> zh_yue).
+  const prefix = lang === "be-tarask" ? "be_x_old" : lang.replaceAll("-", "_");
+  return `${prefix}${projectSuffix}`;
+}
+
+function matchWikimediaHost(hostname: string): {
+  lang: string;
+  projectSuffix: string;
+  domain: string;
+} | null {
+  for (const [domain, projectSuffix] of Object.entries(WIKI_PROJECTS)) {
+    const escapedDomain = domain.replaceAll(".", String.raw`\.`);
+    const match = hostname.match(
+      new RegExp(`^(${WIKIMEDIA_LANG_SUBDOMAIN})(?:\\.m)?\\.${escapedDomain}$`),
+    );
+    if (!match) {
+      continue;
+    }
+
+    const lang = match[1];
+    // www.wikipedia.org is the portal, not a language edition.
+    if (lang === "www") {
+      return null;
+    }
+
+    return { lang, projectSuffix, domain };
+  }
+
+  return null;
+}
+
 const RATE_LIMIT_HEADER = /^(retry-after|(x-)?ratelimit(-[a-z0-9-]+)?)$/;
 
 /**
@@ -230,8 +266,10 @@ function clearCachedToken(logger: Meta["logger"]): void {
   }
 }
 
-// Maps Wikimedia project hostnames to project identifiers used by the Enterprise API.
-// e.g. "en.wikipedia.org" -> { lang: "en", project: "wikipedia" }
+// Maps a Wikimedia article URL to its language code and Enterprise API project
+// id (the MediaWiki dbname). Mobile hosts such as en.m.wikipedia.org map to the
+// same project as the desktop host. The API host keeps hyphens (zh-yue); the
+// dbname does not (zh_yuewiki).
 export function parseWikimediaUrl(url: string): {
   articleName: string;
   lang: string;
@@ -244,29 +282,21 @@ export function parseWikimediaUrl(url: string): {
     return null;
   }
 
-  const hostname = parsed.hostname;
-
-  for (const [domain, projectSuffix] of Object.entries(WIKI_PROJECTS)) {
-    const regex = new RegExp(
-      `^([a-z]{2,3})\\.${domain.replace(".", String.raw`\.`)}$`,
-    );
-    const match = hostname.match(regex);
-    if (match) {
-      const lang = match[1];
-      const pathMatch = parsed.pathname.match(/^\/wiki\/(.+)$/);
-      if (!pathMatch) {
-        return null;
-      }
-
-      return {
-        articleName: decodeURIComponent(pathMatch[1]).replaceAll(" ", "_"),
-        lang,
-        projectIdentifier: `${lang}${projectSuffix}`,
-      };
-    }
+  const host = matchWikimediaHost(parsed.hostname);
+  if (!host) {
+    return null;
   }
 
-  return null;
+  const pathMatch = parsed.pathname.match(/^\/wiki\/(.+)$/);
+  if (!pathMatch) {
+    return null;
+  }
+
+  return {
+    articleName: decodeURIComponent(pathMatch[1]).replaceAll(" ", "_"),
+    lang: host.lang,
+    projectIdentifier: wikimediaProjectId(host.lang, host.projectSuffix),
+  };
 }
 
 /**
@@ -341,7 +371,11 @@ export async function scrapeURLWithWikipedia(
 
   const { articleName: rawArticleName, lang, projectIdentifier } = wikiInfo;
 
-  const domain = new URL(urlToScrape).hostname.split(".").slice(1).join(".");
+  // Drop the mobile ".m." label so redirect resolution uses the canonical API
+  // host (en.m.wikipedia.org -> en.wikipedia.org, zh-yue.m -> zh-yue).
+  const domain =
+    matchWikimediaHost(new URL(urlToScrape).hostname)?.domain ??
+    new URL(urlToScrape).hostname.split(".").slice(1).join(".");
   const articleName = await resolveRedirect(
     rawArticleName,
     lang,
