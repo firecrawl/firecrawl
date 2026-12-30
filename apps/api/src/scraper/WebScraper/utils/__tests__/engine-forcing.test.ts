@@ -64,11 +64,14 @@ describe("Engine Forcing", () => {
       expect(getEngineForUrl("https://www.subdomain.com")).toBe(
         "fire-engine;chrome-cdp",
       );
+      expect(getEngineForUrl("https://a.b.subdomain.com")).toBe(
+        "fire-engine;chrome-cdp",
+      );
     });
 
-    // Skipped: a "*." pattern also matches the base domain, which ENGINE_FORCING.md says it must not.
-    it.skip("should not match wildcard pattern for base domain", () => {
+    it("should not match wildcard pattern for base domain", () => {
       expect(getEngineForUrl("https://subdomain.com")).toBeUndefined();
+      expect(getEngineForUrl("https://notsubdomain.com")).toBeUndefined();
     });
 
     it("should return array of engines when configured", () => {
