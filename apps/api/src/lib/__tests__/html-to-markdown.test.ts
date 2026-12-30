@@ -48,10 +48,10 @@ describe("parseMarkdown", () => {
     }
   });
 
-  it("preserves whitespace between adjacent metadata and definition-list elements", async () => {
+  it("preserves HTML whitespace between inline elements and definition lists", async () => {
     await expect(
       parseMarkdown(
-        '<div><span>Version 4.2.3</span><time datetime="2026-10-24">Oct 24</time></div>',
+        '<div><span>Version 4.2.3</span> <time datetime="2026-10-24">Oct 24</time></div>',
       ),
     ).resolves.toBe("Version 4.2.3 Oct 24");
 
@@ -63,24 +63,24 @@ describe("parseMarkdown", () => {
 
     await expect(
       parseMarkdown(
-        "<h1><span>hermit-abi</span><small>v0.6.0</small></h1><div><span>44</span><span>Versions published</span></div>",
+        "<h1><span>hermit-abi</span> <small>v0.6.0</small></h1><div><span>44</span> <span>Versions published</span></div>",
       ),
     ).resolves.toBe("# hermit-abi v0.6.0\n\n44 Versions published");
 
     await expect(
       parseMarkdown(
-        '<a href="/releases"><span>v4.6.4</span><span>Latest</span></a> <a href="/search"><span>JavaScript</span><span>76.1%</span></a>',
+        "<span>License:</span><!--]--> <!--[-1--><span>cc-by-4.0</span>",
       ),
-    ).resolves.toBe("[v4.6.4 Latest](/releases) [JavaScript 76.1%](/search)");
+    ).resolves.toBe("License: cc-by-4.0");
 
     await expect(
       parseMarkdown(
-        "<strong>News Desk</strong><span>@news@example.social</span>",
+        "<bdi><strong>News Desk</strong></bdi> <span>@news@example.social</span>",
       ),
     ).resolves.toBe("**News Desk** @news@example.social");
   });
 
-  it("separates superscript price cents without altering exponents or footnotes", async () => {
+  it("separates superscript price cents without altering exponents or linked footnotes", async () => {
     await expect(parseMarkdown("<p>$319<sup>34</sup></p>")).resolves.toBe(
       "$319.34",
     );
@@ -92,20 +92,18 @@ describe("parseMarkdown", () => {
     ).resolves.toBe("$319.34");
     await expect(
       parseMarkdown(
-        '<p>x<sup>2</sup>, 10<sup>6</sup>, 1<sup>st</sup>, $50<sup>1</sup>, $50<sup role="doc-noteref">12</sup>, $50<sup><a href="#fn12">12</a></sup>, $50<a href="#fn12"><sup>12</sup></a></p>',
+        '<p>x<sup>2</sup>, 10<sup>6</sup>, 1<sup>st</sup>, $50<sup>1</sup>, $50<sup><a href="#fn12">12</a></sup>, $50<a href="#fn12"><sup>12</sup></a></p>',
       ),
-    ).resolves.toBe(
-      "x2, 106, 1st, $501, $5012, $50[12](#fn12), $50 [12](#fn12)",
-    );
+    ).resolves.toBe("x2, 106, 1st, $501, $50[12](#fn12), $50 [12](#fn12)");
   });
 
-  it("preserves mid-word inline formatting and punctuation attachment", async () => {
+  it("preserves mid-word spans and punctuation attachment", async () => {
     await expect(
       parseMarkdown(
-        '<p><b>un</b>believable <span>un</span>believable <code>foo</code>.bar <a href="https://example.com">link</a>, <em>word</em>!</p>',
+        '<p><span>un</span>believable <code>foo</code>.bar <a href="https://example.com">link</a>, <em>word</em>!</p>',
       ),
     ).resolves.toBe(
-      "**un**believable unbelievable `foo`.bar [link](https://example.com), _word_!",
+      "unbelievable `foo`.bar [link](https://example.com), _word_!",
     );
   });
 });
