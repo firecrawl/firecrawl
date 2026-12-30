@@ -602,7 +602,10 @@ func (c *Client) GetMonitorCheck(ctx context.Context, monitorID, checkID string,
 		cfg = opts.Pagination
 	}
 	tracker := newPaginationTracker(cfg)
-	tracker.addDocuments(len(detail.Pages))
+	if tracker.addDocuments(len(detail.Pages)) {
+		// The first response alone already satisfies MaxResults.
+		return detail, nil
+	}
 	for autoPaginate {
 		more, err := tracker.begin(detail.Next)
 		if err != nil {
@@ -611,7 +614,9 @@ func (c *Client) GetMonitorCheck(ctx context.Context, monitorID, checkID string,
 		if !more {
 			return detail, nil
 		}
-		raw, err := c.http.getAbsolute(ctx, detail.Next)
+		pageCtx, cancel := tracker.withDeadline(ctx)
+		raw, err := c.http.getAbsolute(pageCtx, detail.Next)
+		cancel()
 		if err != nil {
 			return nil, err
 		}
@@ -1248,7 +1253,9 @@ func (c *Client) paginateCrawl(ctx context.Context, job *CrawlJob, cfg *Paginati
 			job.Next = current.Next
 			return job, nil
 		}
-		raw, err := c.http.getAbsolute(ctx, current.Next)
+		pageCtx, cancel := tracker.withDeadline(ctx)
+		raw, err := c.http.getAbsolute(pageCtx, current.Next)
+		cancel()
 		if err != nil {
 			return nil, err
 		}
@@ -1283,7 +1290,9 @@ func (c *Client) paginateBatchScrape(ctx context.Context, job *BatchScrapeJob, c
 			job.Next = current.Next
 			return job, nil
 		}
-		raw, err := c.http.getAbsolute(ctx, current.Next)
+		pageCtx, cancel := tracker.withDeadline(ctx)
+		raw, err := c.http.getAbsolute(pageCtx, current.Next)
+		cancel()
 		if err != nil {
 			return nil, err
 		}
