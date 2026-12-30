@@ -311,9 +311,14 @@ func TestLayoutSpacingAndSplitPrices(t *testing.T) {
 			want: "[**Title** (new)](/post)",
 		},
 		{
-			name: "negative: obfuscated email, times, namespaces, brands, short versions, CJK dates",
-			html: `<p><span>alice</span><span>@example.com</span>, <span>12:</span><span>30</span>, <span>std::</span><span>vector</span>, <span>mailto:</span><span>a@b.com</span>, <span>Git</span><span>Hub</span>, <span>v</span><span>2</span>, <span>1</span><span>st</span>, <span>HTTP</span><span>2</span>, <span>2026</span><span>年</span><span>12</span><span>月</span></p>`,
-			want: "alice@example.com, 12:30, std::vector, mailto:a@b.com, GitHub, v2, 1st, HTTP2, 2026年12月",
+			name: "negative: obfuscated email, times, namespaces, URI schemes, brands, short versions, CJK dates",
+			html: `<p><span>alice</span><span>@example.com</span>, <span>12:</span><span>30</span>, <span>std::</span><span>vector</span>, <span>mailto:</span><span>a@b.com</span>, <span>ssh:</span><span>git@host</span>, <span>git:</span><span>repo</span>, <span>urn:</span><span>isbn:123</span>, <span>Git</span><span>Hub</span>, <span>v</span><span>2</span>, <span>1</span><span>st</span>, <span>HTTP</span><span>2</span>, <span>2026</span><span>年</span><span>12</span><span>月</span></p>`,
+			want: "alice@example.com, 12:30, std::vector, mailto:a@b.com, ssh:git@host, git:repo, urn:isbn:123, GitHub, v2, 1st, HTTP2, 2026年12月",
+		},
+		{
+			name: "negative: anchor-wrapped fragment footnote and code-embedded currency sup untouched",
+			html: `<p>$50<a href="#fn12"><sup>12</sup></a> and <a href="/buy">$319<sup>34</sup></a> and <code>$19<sup>99</sup></code></p>`,
+			want: "$50 [12](#fn12) and [$319.34](/buy) and `$1999`",
 		},
 		{
 			name: "negative: drop-cap, span-adjacent, and comment-separated intraword bold",
@@ -382,11 +387,12 @@ func TestConverterConcurrency(t *testing.T) {
 	}
 }
 
-func TestLargeSiblingSpanListLinearity(t *testing.T) {
+func TestLargeSiblingSpanList(t *testing.T) {
 	converter := NewConverter()
+	const count = 2000
 	var b strings.Builder
 	b.WriteString("<div>")
-	for i := 0; i < 2000; i++ {
+	for i := 0; i < count; i++ {
 		b.WriteString("<span>Item</span><span>42</span> ")
 	}
 	b.WriteString("</div>")
@@ -395,7 +401,8 @@ func TestLargeSiblingSpanListLinearity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConvertHTMLToMarkdown failed: %v", err)
 	}
-	if !strings.HasPrefix(out, "Item 42 Item 42") {
-		t.Fatalf("unexpected prefix: %q", out[:min(len(out), 40)])
+	want := strings.TrimSpace(strings.Repeat("Item 42 ", count))
+	if out != want {
+		t.Fatalf("output mismatch for %d sibling pairs: got len=%d, want len=%d", count, len(out), len(want))
 	}
 }

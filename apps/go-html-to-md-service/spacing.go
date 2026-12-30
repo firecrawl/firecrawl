@@ -58,8 +58,9 @@ var isoCurrencyCodes = map[string]struct{}{
 }
 
 var uriSchemePrefixes = map[string]struct{}{
-	"data:": {}, "file:": {}, "ftp:": {}, "http:": {}, "https:": {},
-	"mailto:": {}, "tel:": {},
+	"about:": {}, "blob:": {}, "data:": {}, "file:": {}, "ftp:": {}, "git:": {},
+	"gs:": {}, "http:": {}, "https:": {}, "javascript:": {}, "mailto:": {},
+	"s3:": {}, "sftp:": {}, "ssh:": {}, "tel:": {}, "urn:": {}, "ws:": {}, "wss:": {},
 }
 
 var englishOrdinalSuffixes = map[string]struct{}{
@@ -215,7 +216,7 @@ func matchSplitPriceSup(sup *html.Node) (string, bool) {
 	if len(trimmed) != 2 || !isASCIIDigit(trimmed[0]) || !isASCIIDigit(trimmed[1]) {
 		return "", false
 	}
-	if isFootnoteSup(sup) || hasDescendantTag(sup, "a") {
+	if isFootnoteSup(sup) || hasDescendantTag(sup, "a") || hasFootnoteAnchorAncestor(sup, trimmed) {
 		return "", false
 	}
 
@@ -468,7 +469,7 @@ func shouldInsertSpaceBetween(parent, prev *html.Node, prevSum nodeTextSummary, 
 	if isDigitLetterBoundary(prev, prevSum, next, nextSum) {
 		return true
 	}
-	if last == ':' && isLabelColonElement(prev) {
+	if last == ':' && isLabelColonBoundary(prev, next) {
 		return true
 	}
 	if (unicode.IsLetter(last) || unicode.IsDigit(last)) &&
@@ -515,7 +516,7 @@ func isDigitLetterBoundary(prev *html.Node, prevSum nodeTextSummary, next *html.
 	return false
 }
 
-func isLabelColonElement(prev *html.Node) bool {
+func isLabelColonBoundary(prev, next *html.Node) bool {
 	txt := strings.TrimSpace(collectTrailingCollapsedText(prev, 16))
 	if len(txt) < 2 || !strings.HasSuffix(txt, ":") {
 		return false
@@ -525,7 +526,14 @@ func isLabelColonElement(prev *html.Node) bool {
 		return false
 	}
 	beforeColon, _ := utf8.DecodeLastRuneInString(txt[:len(txt)-1])
-	return unicode.IsLetter(beforeColon)
+	if !unicode.IsLetter(beforeColon) {
+		return false
+	}
+	nextTxt := strings.TrimSpace(collectCollapsedText(next, 64))
+	if strings.ContainsAny(nextTxt, "@:") {
+		return false
+	}
+	return true
 }
 
 func isHandleMentionBoundary(prev *html.Node, prevSum nodeTextSummary, next *html.Node) bool {
@@ -1367,6 +1375,21 @@ func hasDescendantTag(n *html.Node, tag string) bool {
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if isElementTag(c, tag) || hasDescendantTag(c, tag) {
 			return true
+		}
+	}
+	return false
+}
+
+func hasFootnoteAnchorAncestor(sup *html.Node, supDigits string) bool {
+	for p := sup.Parent; p != nil; p = p.Parent {
+		if isElementTag(p, "a") {
+			href := strings.TrimSpace(nodeAttr(p, "href"))
+			if strings.HasPrefix(href, "#") || isFootnoteSup(p) {
+				return true
+			}
+			if strings.TrimSpace(collectCollapsedText(p, 16)) == supDigits {
+				return true
+			}
 		}
 	}
 	return false

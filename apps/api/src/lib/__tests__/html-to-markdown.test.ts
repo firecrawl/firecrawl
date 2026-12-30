@@ -92,9 +92,11 @@ describe("parseMarkdown", () => {
     ).resolves.toBe("$319.34");
     await expect(
       parseMarkdown(
-        "<p>x<sup>2</sup>, 10<sup>6</sup>, text<sup>1</sup>, 1<sup>st</sup></p>",
+        '<p>x<sup>2</sup>, 10<sup>6</sup>, 1<sup>st</sup>, $50<sup>1</sup>, $50<sup role="doc-noteref">12</sup>, $50<sup><a href="#fn12">12</a></sup>, $50<a href="#fn12"><sup>12</sup></a></p>',
       ),
-    ).resolves.toBe("x2, 106, text1, 1st");
+    ).resolves.toBe(
+      "x2, 106, 1st, $501, $5012, $50[12](#fn12), $50 [12](#fn12)",
+    );
   });
 
   it("preserves mid-word inline formatting and punctuation attachment", async () => {
