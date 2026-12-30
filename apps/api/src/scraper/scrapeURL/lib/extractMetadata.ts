@@ -26,6 +26,7 @@ const RESERVED_STRUCTURED_METADATA_KEYS = new Set([
   "alternates",
   "headings",
   "jsonLd",
+  "scrapeId",
 ]);
 
 const rawAlternateSchema = z.object({
@@ -546,8 +547,8 @@ export async function extractMetadata(
     publishedTime,
     articleTag,
     articleSection,
-    scrapeId: meta.id,
     ...customMetadata,
+    scrapeId: meta.id,
   };
 
   if (canonicalUrl !== undefined) {
