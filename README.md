@@ -616,3 +616,13 @@ This project is primarily licensed under the GNU Affero General Public License v
     ↑ Back to Top ↑
   </a>
 </p>
+
+## JavaScript Example: Extract Grant Amount and Deadline
+
+To run the JavaScript example, use the following command:
+
+```bash
+node apps/api/native/crates/firecrawl-core/examples/extract_grant_info.js
+```
+
+This script will scrape a public grant page and output the extracted grant information in structured JSON format.
