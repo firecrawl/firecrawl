@@ -1,9 +1,19 @@
 export function normalizeUrl(url: string) {
   url = url.replace(/^https?:\/\//, "").replace(/^www\./, "");
-  if (url.endsWith("/")) {
-    url = url.slice(0, -1);
+  const suffixIndex = url.search(/[?#]/);
+  if (suffixIndex === -1) {
+    if (url.endsWith("/")) {
+      url = url.slice(0, -1);
+    }
+    return url;
   }
-  return url;
+
+  let pathPart = url.slice(0, suffixIndex);
+  const suffix = url.slice(suffixIndex);
+  if (pathPart.endsWith("/")) {
+    pathPart = pathPart.slice(0, -1);
+  }
+  return pathPart + suffix;
 }
 
 export function normalizeUrlOnlyHostname(url: string) {

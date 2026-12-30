@@ -93,6 +93,36 @@ describe("normalizeUrl", () => {
     expect(normalizeUrl(url)).toBe(expected);
   });
 
+  it("should keep a slash that is part of a query value", () => {
+    const url = "https://example.com/search?q=hello/";
+    const expected = "example.com/search?q=hello/";
+    expect(normalizeUrl(url)).toBe(expected);
+  });
+
+  it("should keep a slash that is part of a hash fragment", () => {
+    const url = "https://example.com/path#/";
+    const expected = "example.com/path#/";
+    expect(normalizeUrl(url)).toBe(expected);
+  });
+
+  it("should strip a trailing path slash before a query string", () => {
+    const url = "https://example.com/path/?a=1";
+    const expected = "example.com/path?a=1";
+    expect(normalizeUrl(url)).toBe(expected);
+  });
+
+  it("should strip a trailing root slash before a query string", () => {
+    const url = "https://www.example.com/?a=1";
+    const expected = "example.com?a=1";
+    expect(normalizeUrl(url)).toBe(expected);
+  });
+
+  it("should strip a trailing path slash before a hash and keep a slash in the hash", () => {
+    const url = "https://example.com/path/#/";
+    const expected = "example.com/path#/";
+    expect(normalizeUrl(url)).toBe(expected);
+  });
+
   it("should handle invalid URLs gracefully", () => {
     const url = "not a valid url";
     const expected = "not a valid url";
