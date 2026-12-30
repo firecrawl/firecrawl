@@ -1,5 +1,7 @@
 # Contributing to Firecrawl
 
+**English** | [繁體中文](./CONTRIBUTING.zh-TW.md)
+
 Thanks for helping make Firecrawl better. Keep each change focused, prove the behavior you changed, and make the pull request easy to review.
 
 ## Choose the right workflow
