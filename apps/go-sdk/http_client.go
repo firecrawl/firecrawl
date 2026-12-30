@@ -197,6 +197,7 @@ func (h *httpClient) postMultipart(
 			lastErr = err
 			continue
 		}
+		respBody = stripUTF8BOM(respBody)
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return json.RawMessage(respBody), nil
@@ -290,6 +291,7 @@ func (h *httpClient) doJSON(ctx context.Context, method, url string, body interf
 			lastErr = err
 			continue
 		}
+		respBody = stripUTF8BOM(respBody)
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return json.RawMessage(respBody), nil
@@ -335,6 +337,15 @@ func (h *httpClient) sleepBackoff(ctx context.Context, attempt int) error {
 	case <-time.After(delay):
 		return nil
 	}
+}
+
+// utf8BOM is the UTF-8 byte order mark. encoding/json rejects a leading BOM
+// ("invalid character '\ufeff' looking for beginning of value").
+var utf8BOM = []byte("\xef\xbb\xbf")
+
+// stripUTF8BOM removes one leading UTF-8 BOM so response bodies can be decoded as JSON.
+func stripUTF8BOM(body []byte) []byte {
+	return bytes.TrimPrefix(body, utf8BOM)
 }
 
 // extractError parses an API error response to get the message, error code, and any required action.
