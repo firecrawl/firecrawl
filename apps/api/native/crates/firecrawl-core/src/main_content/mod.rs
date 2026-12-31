@@ -55,6 +55,11 @@ fn is_protected(kind: BlockKind) -> bool {
   )
 }
 
+#[inline]
+fn is_structured_entity(bf: &[f32; features::FEATURE_STRIDE]) -> bool {
+  (bf[122] >= 0.35 && bf[3] < 0.75) || bf[123] >= 0.5 || bf[125] > 0.5
+}
+
 fn prune_link_group(
   indices: &[usize],
   extracted: &ExtractedBlocks,
@@ -136,7 +141,7 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
     if matches!(block.kind, BlockKind::Table) {
       let clean_data_table = bf[94] >= ln3
         && bf[95] >= ln3
-        && bf[3] < 0.55
+        && bf[3] < 0.72
         && bf[28] < 0.5
         && bf[29] < 0.5
         && bf[31] < 0.5
@@ -146,25 +151,37 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
         && bf[105] < 0.5
         && bf[107] < 0.5;
       if clean_data_table {
-        eff_thr = (threshold - 0.14).max(0.36);
+        eff_thr = (threshold - 0.14).max(0.32);
       }
     } else if !is_protected(block.kind) {
-      if bf[29] > 0.5 {
+      let is_structured_entity = is_structured_entity(bf);
+      let is_frag_toc = bf[124] > 0.5;
+      if bf[28] > 0.5 && bf[3] >= 0.70 && !is_frag_toc && !is_structured_entity {
+        eff_thr = eff_thr.max((threshold + 0.28).min(0.92));
+      }
+      if bf[29] > 0.5 && !is_structured_entity && !is_frag_toc {
+        eff_thr = eff_thr.max((threshold + 0.26).min(0.90));
+      }
+      if bf[32] > 0.5 && bf[26] < 0.5 && bf[27] < 0.5 && !is_structured_entity {
         eff_thr = eff_thr.max((threshold + 0.20).min(0.88));
       }
-      if bf[32] > 0.5 && bf[26] < 0.5 && bf[27] < 0.5 {
-        eff_thr = eff_thr.max((threshold + 0.20).min(0.88));
-      }
-      if bf[30] > 0.5 && (bf[55] >= 0.40 || bf[3] >= 0.50) {
+      if bf[30] > 0.5 && (bf[55] >= 0.40 || bf[3] >= 0.50) && !is_structured_entity && !is_frag_toc
+      {
         eff_thr = eff_thr.max((threshold + 0.18).min(0.86));
       }
-      if bf[121] > 0.5 {
+      if bf[103] > 0.5 && bf[89] >= 0.25 && !is_structured_entity {
+        eff_thr = eff_thr.max((threshold + 0.24).min(0.90));
+      }
+      if bf[126] > 0.5 && bf[3] >= 0.65 && !is_structured_entity && !is_frag_toc {
+        eff_thr = eff_thr.max((threshold + 0.18).min(0.88));
+      }
+      if bf[121] > 0.5 && !is_structured_entity && !is_frag_toc {
         let is_chrome_outside = (bf[107] > 0.5 && bf[108] < 0.35 && bf[55] >= 0.35)
           || bf[115] >= 0.85
-          || (bf[111] > 0.5 && bf[89] >= 0.25)
+          || (bf[111] > 0.5 && bf[89] >= 0.30)
           || (bf[3] >= 0.90 && bf[55] >= 0.85 && bf[89] >= 0.25);
         if is_chrome_outside {
-          eff_thr = eff_thr.max((threshold + 0.20).min(0.86));
+          eff_thr = eff_thr.max((threshold + 0.22).min(0.88));
         }
       }
     }
@@ -210,7 +227,8 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
       && bf[105] < 0.5
       && bf[107] < 0.5
       && bf[111] < 0.5
-      && bf[114] < 0.5;
+      && bf[114] < 0.5
+      && bf[126] < 0.5;
     if !clean {
       continue;
     }
@@ -272,33 +290,45 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
     let Some(&sc) = scores.get(i) else {
       continue;
     };
+    if is_structured_entity(bf) || bf[124] > 0.5 {
+      continue;
+    }
     let lr = bf[3];
     let is_unlinked_hdg = matches!(block.kind, BlockKind::Heading(_)) && lr < 0.70;
     let ch = block.chars as usize;
 
-    let drop_card_grid =
-      is_article_prose_page && i > peak_i && bf[111] > 0.5 && lr >= 0.80 && sc < 0.88;
+    let drop_recirc =
+      is_article_prose_page && extracted.doc_prose_ratio >= 0.30 && bf[103] > 0.5 && sc < 0.85;
+    let drop_card_grid = is_article_prose_page
+      && extracted.doc_prose_ratio >= 0.35
+      && i > peak_i
+      && bf[111] > 0.5
+      && lr >= 0.80
+      && sc < 0.85;
     let drop_iso_widget =
-      is_article_prose_page && i > peak_i && bf[114] > 0.5 && lr >= 0.85 && sc < 0.88;
+      is_article_prose_page && i > peak_i && bf[114] > 0.5 && lr >= 0.85 && sc < 0.85;
     let drop_out_main_link =
-      !is_unlinked_hdg && bf[45] > 0.5 && lr >= 0.80 && ch < 240 && sc < 0.88;
+      !is_unlinked_hdg && bf[45] > 0.5 && lr >= 0.80 && ch < 240 && sc < 0.86;
     let drop_out_core_menu =
-      !is_unlinked_hdg && (bf[121] > 0.5 || bf[45] > 0.5) && lr >= 0.92 && sc < 0.86;
+      !is_unlinked_hdg && (bf[121] > 0.5 || bf[45] > 0.5) && lr >= 0.92 && sc < 0.85;
     let drop_out_main_tail =
-      !is_unlinked_hdg && has_rich_doc_main && bf[45] > 0.5 && bf[49] >= 0.70 && sc < 0.85;
+      !is_unlinked_hdg && has_rich_doc_main && bf[45] > 0.5 && bf[49] >= 0.70 && sc < 0.84;
     let drop_nav_footer_link = (bf[28] > 0.5 || bf[31] > 0.5) && lr >= 0.60 && sc < 0.85;
+    let drop_sticky_nav = !is_unlinked_hdg && bf[126] > 0.5 && lr >= 0.80 && ch < 180 && sc < 0.80;
     let drop_sidebar_link = !is_unlinked_hdg
       && bf[107] > 0.5
       && lr >= 0.78
       && sc < 0.84
       && (bf[45] > 0.5 || (is_article_prose_page && i > peak_i));
 
-    if (drop_card_grid
+    if (drop_recirc
+      || drop_card_grid
       || drop_iso_widget
       || drop_out_main_link
       || drop_out_core_menu
       || drop_out_main_tail
       || drop_nav_footer_link
+      || drop_sticky_nav
       || drop_sidebar_link)
       && kept_chars.saturating_sub(ch) >= 120
     {
@@ -322,11 +352,11 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
       if is_protected(block.kind) {
         continue;
       }
-      if matches!(block.kind, BlockKind::Heading(_))
-        && features
-          .get(block.feat_idx as usize)
-          .is_some_and(|bf| bf[3] < 0.70)
-      {
+      if features.get(block.feat_idx as usize).is_some_and(|bf| {
+        is_structured_entity(bf)
+          || bf[124] > 0.5
+          || (matches!(block.kind, BlockKind::Heading(_)) && bf[3] < 0.70)
+      }) {
         continue;
       }
       by_parent.entry(block.parent_id).or_default().push(i);
@@ -381,7 +411,7 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
         break;
       }
       let ch = block.chars as usize;
-      if bf[119] > 0.5 && kept_chars.saturating_sub(ch) >= 140 {
+      if (bf[119] > 0.5 || bf[120] > 0.5) && kept_chars.saturating_sub(ch) >= 140 {
         if let Some(slot) = keep.get_mut(i) {
           *slot = false;
         }
@@ -404,7 +434,12 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
       continue;
     };
     let ch = block.chars as usize;
-    if !is_protected(block.kind) && ch <= 55 && bf[9] == 0.0 && sc < (threshold + 0.14).min(0.92) {
+    if !is_protected(block.kind)
+      && !is_structured_entity(bf)
+      && ch <= 55
+      && bf[9] == 0.0
+      && sc < (threshold + 0.14).min(0.92)
+    {
       let win_start = i.saturating_add(1);
       let win_end = i.saturating_add(4).min(n);
       let dropped_after = keep
@@ -997,5 +1032,155 @@ mod tests {
     assert!(!pruned.contains("var x = 1"));
     assert!(pruned.contains(r#"<a href="/a">A</a>"#));
     assert!(pruned.contains(r#"<a href="/b">B</a>"#));
+  }
+
+  #[test]
+  fn structural_features_f122_to_f127_separate_content_from_chrome() {
+    let html = r##"<!doctype html><html><body>
+      <header class="sticky top-0 z-50"><a href="/home">Home</a><button>Sign in</button></header>
+      <main>
+        <nav aria-label="TOC"><ul><li><a href="#pricing">Jump to Pricing</a></li></ul></nav>
+        <h1>Cloud Platform</h1>
+        <div class="pricing-card">
+          <p>Pro Plan: $49/mo per seat</p>
+          <dl><dt>Storage</dt><dd>256 GB NVMe</dd></dl>
+          <button aria-expanded="false">What is included in Pro?</button>
+          <button data-license="MIT">License: MIT</button>
+        </div>
+        <pre><code>fn main() { println!("hello"); }</code></pre>
+        <table><thead><tr><th>Tier</th><th>Price</th></tr></thead><tbody><tr><td>Pro</td><td>$49</td></tr></tbody></table>
+      </main>
+    </body></html>"##;
+
+    let parsed = super::dom::parse_html(html);
+    let extracted = super::features::extract_blocks(&parsed);
+    let find_feat = |needle: &str| -> [f32; super::features::FEATURE_STRIDE] {
+      let found = extracted.blocks.iter().find_map(|b| {
+        if b.hard_hidden {
+          return None;
+        }
+        let start = b.nodes_start as usize;
+        let end = start.saturating_add(b.nodes_len as usize);
+        let mut text = String::new();
+        let mut stack = Vec::new();
+        if let Some(nids) = extracted.block_nodes.get(start..end) {
+          for &nid in nids {
+            parsed.collect_text_with_stack(nid, false, &mut stack, &mut text);
+          }
+        }
+        text
+          .contains(needle)
+          .then(|| extracted.features.get(b.feat_idx as usize).copied())
+          .flatten()
+      });
+      assert!(
+        found.is_some(),
+        "missing visible block containing {needle:?}"
+      );
+      found.unwrap_or([0.0; super::features::FEATURE_STRIDE])
+    };
+
+    let f_price = find_feat("Pro Plan: $49/mo");
+    assert!(
+      f_price[122] >= 0.85,
+      "expected price/kv score >= 0.85, got {}",
+      f_price[122]
+    );
+    assert_eq!(f_price[125], 0.0);
+    assert_eq!(f_price[126], 0.0);
+    assert_eq!(f_price[127], 0.0);
+
+    let f_dd = find_feat("256 GB NVMe");
+    assert_eq!(f_dd[123], 1.0);
+    assert!(f_dd[122] >= 0.35);
+
+    let f_toc = find_feat("Jump to Pricing");
+    assert_eq!(f_toc[124], 1.0);
+
+    let f_home = find_feat("Home");
+    assert_eq!(f_home[124], 0.0);
+    assert_eq!(f_home[126], 1.0);
+
+    let f_faq = find_feat("What is included in Pro?");
+    assert_eq!(f_faq[125], 1.0);
+
+    let f_lic = find_feat("License: MIT");
+    assert_eq!(f_lic[125], 1.0);
+
+    let f_signin = find_feat("Sign in");
+    assert_eq!(f_signin[125], -1.0);
+
+    let f_code = find_feat("println!");
+    assert_eq!(f_code[127], 1.0);
+
+    let f_tbl = find_feat("Tier");
+    assert_eq!(f_tbl[127], 1.0);
+
+    let edge_html = r##"<!doctype html><html><body>
+      <header class="absolute inset-0 z-[-1]"><a href="#main">Skip</a><a href="/pricing">Pricing</a><button>SUBMIT</button></header>
+      <main><h1>Docs</h1><p>Body paragraph with sufficient detail for extraction scoring.</p></main>
+    </body></html>"##;
+    let edge_dom = super::dom::parse_html(edge_html);
+    let edge_ex = super::features::extract_blocks(&edge_dom);
+    let find_edge = |needle: &str| -> [f32; super::features::FEATURE_STRIDE] {
+      let found = edge_ex.blocks.iter().find_map(|b| {
+        if b.hard_hidden {
+          return None;
+        }
+        let s = b.nodes_start as usize;
+        let e = s.saturating_add(b.nodes_len as usize);
+        let mut text = String::new();
+        let mut stack = Vec::new();
+        if let Some(nids) = edge_ex.block_nodes.get(s..e) {
+          for &nid in nids {
+            edge_dom.collect_text_with_stack(nid, false, &mut stack, &mut text);
+          }
+        }
+        text
+          .contains(needle)
+          .then(|| edge_ex.features.get(b.feat_idx as usize).copied())
+          .flatten()
+      });
+      assert!(found.is_some(), "missing edge block containing {needle:?}");
+      found.unwrap_or([0.0; super::features::FEATURE_STRIDE])
+    };
+    let f_mixed_nav = find_edge("Pricing");
+    assert_eq!(f_mixed_nav[124], 0.0);
+    assert_eq!(f_mixed_nav[126], 0.0);
+    let f_submit = find_edge("SUBMIT");
+    assert_eq!(f_submit[122], 0.0);
+    assert_eq!(f_submit[125], -1.0);
+  }
+
+  #[test]
+  fn prunes_sticky_chrome_while_preserving_structured_sidebar_and_pricing() {
+    let html = r#"<!doctype html><html><body>
+      <header class="sticky top-0 z-50"><a href="/">Brand</a><a href="/docs">Docs</a><button>Sign in</button></header>
+      <main>
+        <h1>Storage SDK</h1>
+        <p>Fast zero-copy object client with streaming checksums and retry policies for cloud storage workloads.</p>
+        <section class="pricing">
+          <h2>Pro Plan</h2>
+          <p>Pro Plan: $49/mo per seat</p>
+          <ul><li>Throughput: 10 Gbps burst</li><li>Retention: 365 days</li></ul>
+        </section>
+      </main>
+      <aside class="package-sidebar">
+        <dl>
+          <dt>Version</dt><dd>2.4.1</dd>
+          <dt>License</dt><dd>Apache-2.0</dd>
+          <dt>Size</dt><dd>128 KB</dd>
+        </dl>
+      </aside>
+      <footer class="site-footer"><p>&copy; 2026 Example Inc. All rights reserved.</p></footer>
+    </body></html>"#;
+
+    let pruned = prune_main_content_html(html);
+    assert!(pruned.contains("Storage SDK"));
+    assert!(pruned.contains("$49/mo"));
+    assert!(pruned.contains("2.4.1"));
+    assert!(pruned.contains("Apache-2.0"));
+    assert!(!pruned.contains("All rights reserved"));
+    assert!(!pruned.contains("Sign in"));
   }
 }

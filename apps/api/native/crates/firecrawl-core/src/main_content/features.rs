@@ -6,11 +6,13 @@ use super::dom::{
   FLAG_ARIA_POPUP_EXP, FLAG_ARIA_SEARCH_STATUS, FLAG_ARIA_TABLIST, FLAG_ATTR_CAROUSEL_RECIRC,
   FLAG_ATTR_FOOTER_HARD, FLAG_ATTR_MODAL_COOKIE, FLAG_ATTR_READ_NEG, FLAG_ATTR_READ_POS,
   FLAG_ATTR_SIDEBAR_RELATED, FLAG_CLOSED_DIALOG, FLAG_COLLAPSED_TAB, FLAG_CSS_CLASS_HIDDEN,
-  FLAG_DATA_NOSNIPPET, FLAG_FRAGMENT_HREF, FLAG_HAS_CHECKBOX, FLAG_HAS_FORM_INPUT, FLAG_HAS_HREF,
-  FLAG_HAS_LINKED_HEADING, FLAG_HAS_TIME, FLAG_HIDDEN_ATTR, FLAG_ITEMPROP_BODY, FLAG_KATEX_VISUAL,
-  FLAG_REL_BOOKMARK, FLAG_REL_NOFOLLOW, FLAG_ROLE_PRESENTATION, FLAG_STYLE_FIXED,
-  FLAG_STYLE_HIDDEN, FLAG_STYLE_OPACITY_ZERO, NO_NODE, SiblingStats, TagId, append_collapsed_ws,
-  build_parent_sibling_stats_filtered, count_text_stats, has_heading_ancestor,
+  FLAG_DATA_NOSNIPPET, FLAG_FRAGMENT_HREF, FLAG_HAS_BADGE_CLASS, FLAG_HAS_CHECKBOX,
+  FLAG_HAS_FORM_INPUT, FLAG_HAS_HREF, FLAG_HAS_LINKED_HEADING, FLAG_HAS_TIME, FLAG_HIDDEN_ATTR,
+  FLAG_IS_BUTTON_ACCORDION_BADGE, FLAG_ITEMPROP_BODY, FLAG_KATEX_VISUAL, FLAG_REL_BOOKMARK,
+  FLAG_REL_NOFOLLOW, FLAG_ROLE_PRESENTATION, FLAG_STYLE_FIXED, FLAG_STYLE_HIDDEN,
+  FLAG_STYLE_OPACITY_ZERO, FLAG_SUB_FRAG_LINK, FLAG_SUB_NON_FRAG_LINK, FLAG_TW_STICKY_FIXED,
+  NO_NODE, SiblingStats, TagId, append_collapsed_ws, build_parent_sibling_stats_filtered,
+  count_text_stats, has_heading_ancestor,
 };
 use std::sync::OnceLock;
 
@@ -158,7 +160,7 @@ fn ln1p_u32(lut: &[f32; LN1P_LUT_LEN], x: u32) -> f32 {
   }
 }
 
-pub const NUM_FEATURES: usize = 122;
+pub const NUM_FEATURES: usize = 128;
 pub const FEATURE_STRIDE: usize = 128;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
@@ -287,6 +289,12 @@ struct AncestorCtx {
   attr_sidebar_chars: u32,
   in_attr_read_pos: bool,
   in_attr_read_neg: bool,
+  in_dl: bool,
+  in_button: bool,
+  in_button_accordion_badge: bool,
+  in_tw_sticky_fixed: bool,
+  sticky_fixed_chars: u32,
+  in_non_frag_link: bool,
 }
 
 const HIDDEN_SPLIT_MASK: u64 = FLAG_STYLE_HIDDEN
@@ -692,35 +700,81 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
       && rb.words < 20
       && !is_tbl
       && !is_code;
-    let short_ui_before_h1 = before_h1 > 0.5
-      && lr >= 0.85
-      && rb.chars < 40
-      && doc_prose_ratio >= 0.25
-      && !is_h1
-      && !is_tbl
-      && !is_code;
+
+    let (kv_price_score, has_kv_colon) =
+      compute_structured_kv_or_price(rb.text.as_str(), rb.chars, node.sub_code_count, is_code);
+    let in_dl_or_spec = if rb.ctx.in_dl
+      || matches!(node.tag, TagId::Dt | TagId::Dd)
+      || (is_tbl && rb.table_cols == 2 && rb.table_rows >= 2 && lr < 0.55)
+    {
+      1.0f32
+    } else if matches!(rb.kind, BlockKind::ListItem)
+      && lr < 0.50
+      && (has_kv_colon || node.sub_code_count > 0 || kv_price_score >= 0.35)
+    {
+      0.5f32
+    } else {
+      0.0f32
+    };
+    let mut run_flags = node.flags;
+    let b_start = rb.nodes_start as usize;
+    let b_end = b_start
+      .saturating_add(rb.nodes_len as usize)
+      .min(scratch.block_nodes.len());
+    for &bnid in &scratch.block_nodes[b_start..b_end] {
+      run_flags |= dom.nodes[bnid as usize].flags;
+    }
+    let has_frag =
+      (run_flags & FLAG_SUB_FRAG_LINK) != 0 || (rb.ctx.in_link && !rb.ctx.in_non_frag_link);
+    let has_non_frag = (run_flags & FLAG_SUB_NON_FRAG_LINK) != 0 || rb.ctx.in_non_frag_link;
+    let is_frag_only = has_frag && !has_non_frag;
+    let is_btn = rb.ctx.in_button || node.tag == TagId::Button;
+    let is_acc_or_badge = rb.ctx.in_button_accordion_badge
+      || matches!(node.tag, TagId::Summary | TagId::Details)
+      || (node.flags & FLAG_IS_BUTTON_ACCORDION_BADGE) != 0
+      || (is_btn
+        && ((node.flags & FLAG_HAS_BADGE_CLASS) != 0 || kv_price_score >= 0.35 || rb.chars >= 40));
+    let is_structured_entity =
+      (kv_price_score >= 0.35 && lr < 0.75) || in_dl_or_spec >= 0.5 || is_acc_or_badge;
+    let outside_core =
+      outside_main || (!doc_has_main_or_article && best_valid && !rb.ctx.in_best_container);
+
     let hard_hidden =
       ((rb.ctx.in_style_hidden || rb.ctx.in_data_nosnippet || rb.ctx.in_closed_dialog)
         && hidden_anc_share < 0.15)
         || (rb.ctx.in_attr_cookie && cookie_share < 0.55)
-        || (rb.ctx.in_attr_recirc && recirc_share < 0.45 && (!is_tbl || linked_list_table))
+        || (rb.ctx.in_attr_recirc
+          && recirc_share < 0.45
+          && doc_prose_ratio >= 0.22
+          && (!is_tbl || linked_list_table))
         || (rb.ctx.in_attr_footer_hard && footer_share < 0.38 && !is_tbl && !is_code)
         || (rb.ctx.in_footer && !is_tbl && !is_code)
-        || (rb.ctx.in_header && before_h1 > 0.5 && !is_h1 && !is_tbl && !is_code)
-        || (rb.ctx.in_nav && !rb.ctx.in_main && !rb.ctx.in_article && !is_tbl)
-        || (rb.ctx.in_aside && parent_lr >= 0.30 && !is_h1 && !is_tbl && !is_code)
-        || (in_lcg > 0.5 && is_lh > 0.5 && doc_prose_ratio >= 0.25)
-        || (in_lcg > 0.5 && outside_main && doc_prose_ratio >= 0.25 && !is_tbl && !is_code)
-        || (iso_sc >= 0.85 && outside_main && !is_h1 && !is_tbl && !is_code)
-        || (rb.ctx.in_attr_sidebar
-          && sidebar_share < 0.30
-          && outside_main
-          && !is_h1
-          && !is_tbl
-          && !is_code)
+        || (rb.ctx.in_nav && !rb.ctx.in_main && !rb.ctx.in_article && !is_tbl && !is_frag_only)
         || (rb.ctx.in_tablist && !is_tbl && !is_code)
         || is_small_ctrl_form
-        || short_ui_before_h1;
+        || (!is_structured_entity
+          && !is_frag_only
+          && ((in_lcg > 0.5 && is_lh > 0.5 && doc_prose_ratio >= 0.22)
+            || (in_lcg > 0.5 && outside_core && doc_prose_ratio >= 0.22 && !is_tbl && !is_code)
+            || (iso_sc >= 0.85
+              && outside_main
+              && doc_prose_ratio >= 0.22
+              && !is_h1
+              && !is_tbl
+              && !is_code)
+            || (rb.ctx.in_attr_sidebar
+              && sidebar_share < 0.30
+              && outside_main
+              && doc_prose_ratio >= 0.22
+              && !is_h1
+              && !is_tbl
+              && !is_code)
+            || (rb.ctx.in_aside
+              && parent_lr >= 0.30
+              && doc_prose_ratio >= 0.22
+              && !is_h1
+              && !is_tbl
+              && !is_code)));
 
     let block_chars = if rb.text.is_ascii() {
       rb.text.len()
@@ -906,8 +960,7 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
       }
       acur = an.parent;
     }
-    let outside_core =
-      outside_main || (!doc_has_main_or_article && best_valid && !rb.ctx.in_best_container);
+
     let dist_np = dist_nearest_prose[i];
     let dist_np_log = if dist_np < (LN1P_LUT_LEN as f32) {
       lut[dist_np as usize]
@@ -1038,6 +1091,23 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
     f[119] = is_trailing_copy;
     f[120] = is_trailing_pager;
     f[121] = f32::from(outside_core);
+    f[122] = kv_price_score;
+    f[123] = in_dl_or_spec;
+    f[124] = f32::from(is_frag_only);
+    f[125] = if is_acc_or_badge {
+      1.0f32
+    } else if is_btn {
+      -1.0f32
+    } else {
+      0.0f32
+    };
+    let sticky_fixed_share = if rb.ctx.in_tw_sticky_fixed {
+      (rb.ctx.sticky_fixed_chars as f32) / root_f
+    } else {
+      0.0
+    };
+    f[126] = f32::from(rb.ctx.in_tw_sticky_fixed && sticky_fixed_share < 0.35);
+    f[127] = f32::from(is_code || is_tbl);
 
     let feat_idx = feat_out.len() as u32;
     feat_out.push(f);
@@ -1625,12 +1695,29 @@ fn update_ctx(dom: &ArenaDom, id: u32, mut ctx: AncestorCtx, best_container: u32
   if (n.flags & FLAG_ATTR_READ_NEG) != 0 {
     ctx.in_attr_read_neg = true;
   }
-  if n.tag == TagId::A
-    && (n.flags & FLAG_HAS_HREF) != 0
-    && !((n.flags & FLAG_FRAGMENT_HREF) != 0
-      && (n.sub_heading_count > 0 || has_heading_ancestor(dom, id)))
+  if n.tag == TagId::Dl {
+    ctx.in_dl = true;
+  }
+  if n.tag == TagId::Button {
+    ctx.in_button = true;
+  }
+  if matches!(n.tag, TagId::Details | TagId::Summary)
+    || (n.flags & FLAG_IS_BUTTON_ACCORDION_BADGE) != 0
+    || ((n.tag == TagId::Button || ctx.in_button) && (n.flags & FLAG_HAS_BADGE_CLASS) != 0)
   {
-    ctx.in_link = true;
+    ctx.in_button_accordion_badge = true;
+  }
+  if (n.flags & (FLAG_STYLE_FIXED | FLAG_TW_STICKY_FIXED)) != 0 {
+    track(&mut ctx.in_tw_sticky_fixed, &mut ctx.sticky_fixed_chars);
+  }
+  if n.tag == TagId::A && (n.flags & FLAG_HAS_HREF) != 0 {
+    let is_frag = (n.flags & FLAG_FRAGMENT_HREF) != 0;
+    if !is_frag {
+      ctx.in_non_frag_link = true;
+    }
+    if !(is_frag && (n.sub_heading_count > 0 || has_heading_ancestor(dom, id))) {
+      ctx.in_link = true;
+    }
   }
   if (n.flags & (FLAG_REL_BOOKMARK | FLAG_REL_NOFOLLOW)) != 0 {
     ctx.in_rel_bookmark = true;
@@ -1758,7 +1845,11 @@ fn collect_raw_blocks(
     _ => {}
   }
 
-  if id != 0 && n.tag.is_block() && !n.has_block_child {
+  if n.tag == TagId::Button && !n.has_block_child {
+    emit_node_block_splitting_hidden(dom, id, BlockKind::DirectInline, ctx, scratch, out);
+    return;
+  }
+  if id != 0 && n.tag.is_block() && !n.has_block_child && n.sub_form_ctrl_count == 0 {
     emit_node_block_splitting_hidden(dom, id, BlockKind::TextBlock, ctx, scratch, out);
     return;
   }
@@ -1769,6 +1860,7 @@ fn collect_raw_blocks(
     let cn = &dom.nodes[ch as usize];
     if cn.tag.is_block()
       || cn.has_block_child
+      || (cn.tag == TagId::Button && cn.sub_chars > 0)
       || ((cn.flags & HIDDEN_SPLIT_MASK) != 0 && !parent_is_hidden(ctx))
     {
       if scratch.inline_runs.len() > run_base {
@@ -2329,4 +2421,202 @@ fn make_raw_block_from_text(
     table_cols: 0,
     has_time: false,
   }
+}
+
+#[inline]
+fn contains_whole_ascii_token(hay: &[u8], needle: &[u8]) -> bool {
+  if needle.is_empty() || hay.len() < needle.len() {
+    return false;
+  }
+  let mut i = 0usize;
+  while i + needle.len() <= hay.len() {
+    if &hay[i..i + needle.len()] == needle {
+      let left_ok = i == 0 || !hay[i - 1].is_ascii_alphanumeric();
+      let right_ok =
+        i + needle.len() == hay.len() || !hay[i + needle.len()].is_ascii_alphanumeric();
+      if left_ok && right_ok {
+        return true;
+      }
+    }
+    i += 1;
+  }
+  false
+}
+
+#[inline]
+fn starts_with_measurement_unit(rem: &[u8]) -> bool {
+  const UNITS: &[&[u8]] = &[
+    b"GB", b"MB", b"TB", b"KB", b"GiB", b"MiB", b"ms", b"Hz", b"GHz", b"MHz", b"px", b"mm", b"cm",
+    b"kg", b"lb", b"lbs", b"oz", b"mAh", b"Wh", b"kW", b"Mbps", b"Gbps", b"req/s", b"ops/s",
+  ];
+  for unit in UNITS {
+    if rem.len() >= unit.len()
+      && &rem[..unit.len()] == *unit
+      && (rem.len() == unit.len() || !rem[unit.len()].is_ascii_alphanumeric())
+    {
+      return true;
+    }
+  }
+  false
+}
+
+#[inline]
+fn compute_structured_kv_or_price(
+  text: &str,
+  chars: u32,
+  sub_code_count: u16,
+  is_code_block: bool,
+) -> (f32, bool) {
+  let scan_len = text.floor_char_boundary(text.len().min(320));
+  let head = &text[..scan_len];
+  let slice = head.as_bytes();
+
+  let mut has_price = false;
+  let mut has_semver_or_code = sub_code_count > 0 && !is_code_block;
+  let mut has_kv_colon = false;
+  let mut has_unit_or_metric = false;
+
+  let mut i = 0usize;
+  let mut colon_seen = false;
+  let mut words_before_colon = 0u8;
+  let mut in_word = false;
+
+  while i < scan_len {
+    let b = slice[i];
+    if b.is_ascii_alphanumeric() {
+      if !in_word && !colon_seen {
+        words_before_colon = words_before_colon.saturating_add(1);
+        in_word = true;
+      }
+    } else {
+      in_word = false;
+    }
+
+    let next_digit_after = |idx: usize| -> bool {
+      idx < scan_len
+        && (slice[idx].is_ascii_digit()
+          || (slice[idx] == b' ' && idx + 1 < scan_len && slice[idx + 1].is_ascii_digit()))
+    };
+    if (b == b'$' && (next_digit_after(i + 1) || (i > 0 && slice[i - 1].is_ascii_digit())))
+      || (b == 0xC2
+        && i + 1 < scan_len
+        && (slice[i + 1] == 0xA3 || slice[i + 1] == 0xA5)
+        && next_digit_after(i + 2))
+      || (b == 0xE2
+        && i + 2 < scan_len
+        && slice[i + 1] == 0x82
+        && (slice[i + 2] == 0xAC || slice[i + 2] == 0xB9)
+        && next_digit_after(i + 3))
+    {
+      has_price = true;
+    }
+
+    if !colon_seen
+      && chars <= 84
+      && b == b':'
+      && (2..=28).contains(&i)
+      && (1..=3).contains(&words_before_colon)
+      && i + 2 < scan_len
+      && slice[i + 1] == b' '
+    {
+      let label_is_year = i == 4 && slice[0..4].iter().all(u8::is_ascii_digit);
+      let rest = &slice[i + 2..];
+      if !label_is_year && rest.len() <= 44 && rest.iter().any(u8::is_ascii_alphanumeric) {
+        has_kv_colon = true;
+        colon_seen = true;
+      }
+    }
+
+    if b.is_ascii_digit() {
+      let d_start = i;
+      let mut j = i;
+      let mut dots = 0u8;
+      let mut hyphens = 0u8;
+      while j < scan_len
+        && (slice[j].is_ascii_digit() || slice[j] == b'.' || slice[j] == b'-' || slice[j] == b',')
+      {
+        if slice[j] == b'.' {
+          dots = dots.saturating_add(1);
+        } else if slice[j] == b'-' {
+          hyphens = hyphens.saturating_add(1);
+        }
+        j += 1;
+      }
+      if (dots >= 2 && j > d_start + 3 && slice[j - 1].is_ascii_digit())
+        || (dots == 1
+          && d_start > 0
+          && (slice[d_start - 1] == b'v' || slice[d_start - 1] == b'V')
+          && (d_start == 1 || !slice[d_start - 2].is_ascii_alphanumeric()))
+      {
+        has_semver_or_code = true;
+      }
+      if hyphens == 2
+        && j - d_start == 10
+        && slice[d_start + 4] == b'-'
+        && slice[d_start + 7] == b'-'
+      {
+        has_unit_or_metric = true;
+      }
+
+      let mut u = j;
+      if u < scan_len && slice[u] == b' ' {
+        u += 1;
+      }
+      if u < scan_len {
+        let rem = &slice[u..];
+        if rem.starts_with(b"%") {
+          has_unit_or_metric = true;
+        } else if rem.starts_with(b"/mo")
+          || rem.starts_with(b"/yr")
+          || rem.starts_with(b"/user")
+          || rem.starts_with(b"/seat")
+          || rem.starts_with(b"USD")
+          || rem.starts_with(b"EUR")
+          || rem.starts_with(b"GBP")
+        {
+          has_price = true;
+        } else if rem.starts_with(b"/5")
+          || rem.starts_with(b"/10")
+          || starts_with_measurement_unit(rem)
+        {
+          has_unit_or_metric = true;
+        }
+      }
+      i = j;
+      continue;
+    }
+
+    i += 1;
+  }
+
+  if !has_semver_or_code
+    && chars <= 160
+    && (head.contains("Apache-2")
+      || contains_whole_ascii_token(slice, b"MIT")
+      || head.contains("BSD-")
+      || head.contains("GPL-")
+      || head.contains("CC-BY")
+      || head.contains("MPL-2")
+      || head.contains("LGPL"))
+  {
+    has_semver_or_code = true;
+  }
+
+  let mut score = 0.0f32;
+  if has_price {
+    score += 0.50;
+  }
+  if has_semver_or_code {
+    score += 0.40;
+  }
+  if has_kv_colon {
+    score += 0.40;
+  }
+  if has_unit_or_metric {
+    score += 0.35;
+  }
+  if chars > 400 {
+    score *= 0.5;
+  }
+  (score.min(1.0), has_kv_colon)
 }
