@@ -8,12 +8,22 @@ overrides:
   # fixed release. The published firecrawl dependency only uses zod for types.
   "zod@<4.6.6": "4.6.7"
   "@isaacs/brace-expansion@<=5.0.0": ">=5.0.1"
-  # Fixed in 11.0.10. Bounded <12.0.0.
-  "minimatch@<11.0.10": ">=11.0.10 <12.0.0"
-  # GHSA-3g3m-2fjr-6pw4: every 9.x to 14.0.1 is affected; fixed in 14.0.2.
-  # GHSA-qxr8-q827-836c: 13.0.5 to 14.0.5 is affected; fixed in 14.0.6.
-  # Bounded <15.0.0.
-  "glob@>=9.0.0 <14.0.6": ">=14.0.6 <15.0.0"
+  # GHSA-p9q2-3w37-w9wr: affected >=11.0.0 <11.0.25; fixed in 11.0.25.
+  # GHSA-2mvf-44v5-7m6v / GHSA-49wm-jrhm-7jr8 / GHSA-69rp-mmxg-f33g /
+  # GHSA-x3pc-7mcg-p4r2: also patched on 11.0.28.
+  # Also covers the earlier 11.x pin for GHSA-3924-r96c-gp9w.
+  # Exact 11.0.28 is the latest 11.x past this package's 3-day
+  # minimumReleaseAge (11.0.29+ is too new). Exact pin cannot resolve to 12.x.
+  "minimatch@<11.0.25": "11.0.28"
+  # GHSA-69rp-mmxg-f33g: affected >=1.0.1 <=1.1.10; fixed in 1.1.11.
+  # Exact 1.1.13 is the latest 1.x past this package's 3-day
+  # minimumReleaseAge (1.1.14 is too new). Exact pin cannot resolve to 2.x.
+  "@isaacs/nonrecursive-glob-match@>=1.0.1 <1.1.11": "1.1.13"
+  # GHSA-c2rc-mfgr-7g6v: 14.0.0 to <14.0.9; fixed in 14.0.9.
+  # GHSA-hp5p-9wvv-f553: 14.0.6 to <14.0.8; fixed in 14.0.8.
+  # Exact 14.0.9 cannot resolve to 15.x.
+  # GHSA-ph72-6qx5-m2gq / GHSA-w4g8-mp59-hhc3 are patched only on 15.x.
+  "glob@>=9.0.0 <14.0.9": "14.0.9"
   "rollup@<4.59.0": ">=4.59.0"
   "picomatch@<4.0.4": ">=4.0.4"
   # GHSA-q2hr-2g5m-vwhr / GHSA-qhr7-859c-m2p7 / GHSA-6j4f-fj2g-mc7p:
