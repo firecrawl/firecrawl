@@ -104,9 +104,17 @@ describe("URL Utils", () => {
       expect(hasReachableHost("https://foo.lan/")).toBe(true);
     });
 
+    it("accepts Unicode IDN TLDs", () => {
+      expect(hasReachableHost("https://example.中国/")).toBe(true);
+      expect(hasReachableHost("https://example.한국/")).toBe(true);
+      expect(hasReachableHost("https://пример.рф/")).toBe(true);
+    });
+
     it("rejects hosts with no TLD at all", () => {
       expect(hasReachableHost("https://example/")).toBe(false);
       expect(hasReachableHost("https://foo.c/")).toBe(false);
+      expect(hasReachableHost("https://example/index.html")).toBe(false);
+      expect(hasReachableHost("https://foo.c/image.png")).toBe(false);
     });
   });
 });

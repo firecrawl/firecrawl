@@ -56,17 +56,28 @@ const AUTHORITY_ROOT_DOT =
  * suffix instead would reject .local / .lan / .internal hosts that self-hosted
  * deployments legitimately use, and any TLD delegated after the pinned tldts
  * release; the public suffix list deliberately contains no private-network TLDs,
- * so there is no maintained list to check them against. The cost of keeping the
- * pattern is that a typo'd TLD such as example.invalidtld still passes, exactly as
- * it did before.
+ * so there is no maintained list to check them against. ICANN suffixes come from
+ * tldts directly so IDN TLDs (e.g. .中国, .한국) are accepted even though they
+ * are not ASCII. The fallback pattern is matched against the hostname only, not
+ * the whole URL, so a dotted file extension in the path cannot stand in for a
+ * missing TLD. The cost of keeping the pattern is that a typo'd TLD such as
+ * example.invalidtld still passes, exactly as it did before.
  *
  * @param url - A full URL string; tldts extracts the host itself.
  */
 export function hasReachableHost(url: string): boolean {
-  if (parseTld(url).isIp === true) {
+  const parsed = parseTld(url);
+  if (parsed.isIp === true || parsed.isIcann === true) {
     return true;
   }
-  return LOOKS_LIKE_TLD.test(url.replace(AUTHORITY_ROOT_DOT, "$1"));
+
+  let host: string;
+  try {
+    host = new URL(url).hostname.replace(/\.$/, "");
+  } catch {
+    host = url.replace(AUTHORITY_ROOT_DOT, "$1");
+  }
+  return LOOKS_LIKE_TLD.test(host);
 }
 
 /**
