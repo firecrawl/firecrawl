@@ -5,6 +5,7 @@ This module provides the main client class that orchestrates all v2 functionalit
 """
 
 import os
+from copy import copy
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Callable, Union, Literal, BinaryIO
 from .types import (
@@ -462,7 +463,22 @@ class FirecrawlClient:
 
     def scrape_url(self, url: str, params: Optional[Dict[str, Any]] = None, **kwargs):
         """Deprecated v1 alias for scrape(); also takes v1 params and returns v1-readable results."""
-        return call_v1(self.scrape, url, params=params, **kwargs)
+
+        def scrape_with_legacy_timeout(url, **options):
+            timeout = ScrapeOptions(timeout=options.get("timeout", 30_000)).timeout
+            if timeout == 0:
+                # v1 omitted the API timeout when callers passed zero.
+                del options["timeout"]
+            if timeout is None or self.http_client.timeout is not None:
+                return self.scrape(url, **options)
+
+            # Keep the derived HTTP timeout local to this scrape.
+            client = copy(self)
+            client.http_client = copy(self.http_client)
+            client.http_client.timeout = timeout / 1000.0 + 5
+            return client.scrape(url, **options)
+
+        return call_v1(scrape_with_legacy_timeout, url, params=params, **kwargs)
 
     def crawl_url(self, url: str, params: Optional[Dict[str, Any]] = None, idempotency_key: Optional[str] = None, **kwargs):
         """Deprecated v1 alias for crawl(); also takes v1 params and returns v1-readable results. v2 crawls take no idempotency_key, so it is ignored."""
