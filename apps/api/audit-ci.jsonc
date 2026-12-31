@@ -1,4 +1,23 @@
 {
   "$schema": "https://github.com/IBM/audit-ci/raw/main/docs/schema.json",
   "low": true,
+  "allowlist": [
+    // domutils GHSA-67qx-9g9r-35qr (getFeed() nested-item media blowup): fixed
+    // only in domutils >=4.1.0, an ESM-only major. cheerio 1.2.0 (latest),
+    // cheerio-select 2.1.0 (latest) and htmlparser2 10 all need domutils@^3,
+    // and there is no patched 3.x release. Forcing domutils 4 breaks
+    // cheerio-select, which calls DomUtils.isTag (removed in v4).
+    //
+    // Not reachable here: the bug is only in getFeed() / htmlparser2's
+    // parseFeed(). Nothing in apps/api/src or its installed dependency tree
+    // calls either; cheerio only uses domutils for DOM traversal/selectors.
+    //
+    // Allowlisted by exact path only, so any new path to domutils still fails.
+    // Owner: firecrawl maintainers. Expires 2027-02-20; remove once cheerio
+    // ships with domutils@^4.1.0.
+    { "GHSA-67qx-9g9r-35qr|cheerio>domutils": { "active": true, "expiry": "2027-02-20", "notes": "getFeed()/parseFeed() never called" } },
+    { "GHSA-67qx-9g9r-35qr|cheerio>htmlparser2>domutils": { "active": true, "expiry": "2027-02-20", "notes": "getFeed()/parseFeed() never called" } },
+    { "GHSA-67qx-9g9r-35qr|cheerio>cheerio-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "getFeed()/parseFeed() never called" } },
+    { "GHSA-67qx-9g9r-35qr|cheerio>cheerio-select>css-select>domutils": { "active": true, "expiry": "2027-02-20", "notes": "getFeed()/parseFeed() never called" } }
+  ]
 }
