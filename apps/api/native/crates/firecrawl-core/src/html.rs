@@ -2188,6 +2188,9 @@ enum HiddenDomGuard {
   PostGbdt,
 }
 
+static HIDDEN_MODAL_OVERLAY_SELECTORS: LazyLock<Option<Selectors>> =
+  LazyLock::new(|| Selectors::compile(".modal, .modal-container, .popup, #modal, .overlay").ok());
+
 fn is_hidden_chrome_el(el: &NodeDataRef<ElementData>) -> bool {
   let tag = el.name.local.as_ref();
   if matches!(tag, "nav" | "aside" | "footer" | "header") {
@@ -2210,6 +2213,9 @@ fn is_hidden_chrome_el(el: &NodeDataRef<ElementData>) -> bool {
       .as_ref()
       .is_some_and(|s| s.matches(el))
     || ALWAYS_NON_MAIN_CLASS_SELECTOR_LIST
+      .as_ref()
+      .is_some_and(|s| s.matches(el))
+    || HIDDEN_MODAL_OVERLAY_SELECTORS
       .as_ref()
       .is_some_and(|s| s.matches(el))
 }
@@ -2317,11 +2323,14 @@ fn strip_post_gbdt_hidden_dom(document: &NodeRef) {
           }
         }
         if !drop_now {
+          let counts_in_body = !frame.in_chrome || frame.has_protected_self_or_desc;
           if let Some(parent) = stack.last_mut() {
             parent.has_protected_self_or_desc |= frame.has_protected_self_or_desc;
             parent.has_math_or_code_self_or_desc |= frame.has_math_or_code_self_or_desc;
-            parent.non_ws_chars = parent.non_ws_chars.saturating_add(frame.non_ws_chars);
-          } else {
+            if counts_in_body {
+              parent.non_ws_chars = parent.non_ws_chars.saturating_add(frame.non_ws_chars);
+            }
+          } else if counts_in_body {
             effective_body_len = effective_body_len.saturating_add(frame.non_ws_chars);
           }
         }
@@ -2562,9 +2571,121 @@ fn has_visible_body_content(document: &NodeRef) -> bool {
   })
 }
 
+struct HiddenPreflightFrame {
+  is_hidden: bool,
+  in_chrome: bool,
+  has_protected_self_or_desc: bool,
+  non_ws_chars: usize,
+}
+
+fn has_recoverable_hidden_content(document: &NodeRef) -> bool {
+  let Ok(body) = document.select_first("body") else {
+    return false;
+  };
+  let mut hard_skip_depth = 0usize;
+  let mut stack: Vec<HiddenPreflightFrame> = Vec::new();
+
+  for edge in body.as_node().traverse() {
+    match edge {
+      NodeEdge::Start(node) => {
+        if let Some(el_ref) = node.clone().into_element_ref() {
+          if hard_skip_depth > 0 {
+            hard_skip_depth = hard_skip_depth.saturating_add(1);
+            continue;
+          }
+          let tag = el_ref.name.local.as_ref();
+          let is_non_main_frame = {
+            let attrs = el_ref.attributes.borrow();
+            attrs.get("data-original-tag") == Some("iframe")
+              && attrs.get("src").is_some_and(is_non_main_iframe_src)
+          };
+          if matches!(
+            tag,
+            "head"
+              | "meta"
+              | "noscript"
+              | "style"
+              | "script"
+              | "template"
+              | "svg"
+              | "title"
+              | "canvas"
+              | "select"
+              | "input"
+              | "textarea"
+          ) || is_non_main_frame
+          {
+            hard_skip_depth = 1;
+            continue;
+          }
+
+          let parent_in_chrome = stack.last().is_some_and(|p| p.in_chrome);
+          let is_hidden = {
+            let attrs = el_ref.attributes.borrow();
+            attrs.get("hidden").is_some()
+              || attrs.get("style").is_some_and(has_hidden_inline_style)
+              || attrs
+                .get("aria-hidden")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+          };
+          let has_protected_self = MAIN_CONTENT_ROOT_SELECTORS
+            .as_ref()
+            .is_some_and(|s| s.matches(&el_ref))
+            || FORCE_INCLUDE_SELECTORS
+              .as_ref()
+              .is_some_and(|s| s.matches(&el_ref))
+            || PROTECTED_PAGE_SELECTORS
+              .as_ref()
+              .is_some_and(|s| s.matches(&el_ref));
+          stack.push(HiddenPreflightFrame {
+            is_hidden,
+            in_chrome: parent_in_chrome || is_hidden_chrome_el(&el_ref),
+            has_protected_self_or_desc: has_protected_self,
+            non_ws_chars: 0,
+          });
+        } else if hard_skip_depth == 0 {
+          if let Some(text) = node.as_text() {
+            if let Some(top) = stack.last_mut() {
+              let count = text.borrow().chars().filter(|c| !c.is_whitespace()).count();
+              top.non_ws_chars = top.non_ws_chars.saturating_add(count);
+            }
+          }
+        }
+      }
+      NodeEdge::End(node) => {
+        if node.as_element().is_none() {
+          continue;
+        }
+        if hard_skip_depth > 0 {
+          hard_skip_depth = hard_skip_depth.saturating_sub(1);
+          continue;
+        }
+        let Some(frame) = stack.pop() else {
+          continue;
+        };
+        if frame.is_hidden
+          && ((frame.has_protected_self_or_desc && frame.non_ws_chars > 0)
+            || (!frame.in_chrome && frame.non_ws_chars >= POST_GBDT_HIDDEN_GUARD_MIN_CHARS))
+        {
+          return true;
+        }
+        if let Some(parent) = stack.last_mut() {
+          parent.has_protected_self_or_desc |= frame.has_protected_self_or_desc;
+          if !frame.in_chrome || frame.has_protected_self_or_desc {
+            parent.non_ws_chars = parent.non_ws_chars.saturating_add(frame.non_ws_chars);
+          }
+        }
+      }
+    }
+  }
+  false
+}
+
 fn has_recoverable_unpruned_content(document: &NodeRef, preserve_section_headers: bool) -> bool {
   let summary = scan_visible_content(document, &[], preserve_section_headers);
-  summary.substantive_chars > 0 || summary.has_link_or_img
+  summary.substantive_chars > 0
+    || summary.has_link_or_img
+    || has_recoverable_hidden_content(document)
 }
 
 fn finalize_gbdt_document(
@@ -4927,6 +5048,11 @@ mod tests {
       format!(r#"<nav style="display: none"><p>{big_chrome}</p></nav>"#),
       format!(r#"<div class="cookie" style="display: none"><p>{big_chrome}</p></div>"#),
       format!(r#"<div aria-label="Cookie consent" hidden><p>{big_chrome}</p></div>"#),
+      format!(r#"<div class="modal" style="display: none"><p>{big_chrome}</p></div>"#),
+      format!(r#"<div class="modal-container" hidden><p>{big_chrome}</p></div>"#),
+      format!(r#"<div class="popup" aria-hidden="true"><p>{big_chrome}</p></div>"#),
+      format!(r#"<div id="modal" style="display: none"><p>{big_chrome}</p></div>"#),
+      format!(r#"<div class="overlay" aria-hidden="true"><p>{big_chrome}</p></div>"#),
     ] {
       let short_with_big_chrome = format!(
         r#"<html><body><main><p>Short visible status line.</p></main>{chrome_snippet}</body></html>"#
@@ -4979,6 +5105,35 @@ mod tests {
     assert!(!inflated_out.contains("Cookie preference text"));
     assert!(!inflated_out.contains("Select dropdown option text"));
     assert!(!inflated_out.contains("Embedded player fallback instructions"));
+
+    let visible_nav_heavy_html = format!(
+      r#"<html><body>
+        <header><nav><p>{}</p></nav></header>
+        <div id="app" aria-hidden="true">
+          <h1>Cluster Operations</h1>
+          <p>{}</p>
+        </div>
+        <footer><p>{}</p></footer>
+      </body></html>"#,
+      "Site navigation menu section listing every product area and documentation category across the portal. ".repeat(12),
+      "Cluster operators drain shards sequentially before upgrading storage nodes so replication quorums stay healthy. ".repeat(4),
+      "Footer legal terms, regional offices, compliance notices, and support contacts for every territory. ".repeat(10),
+    );
+    let visible_nav_out = transform_html(TransformHtmlOptions {
+      html: visible_nav_heavy_html,
+      url: "https://example.com/ops".to_string(),
+      include_tags: Vec::new(),
+      exclude_tags: Vec::new(),
+      only_main_content: true,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+      use_gbdt_main_content: true,
+    })
+    .expect("transform_html with large visible nav and aria-hidden app should succeed");
+    assert!(
+      visible_nav_out.contains("Cluster operators drain shards sequentially"),
+      "got: {visible_nav_out}"
+    );
   }
 
   #[test]
@@ -5182,5 +5337,41 @@ mod tests {
     );
     assert!(!img_out.contains("Nav Home"));
     assert!(!img_out.contains("Footer Note"));
+
+    let hidden_app_collapse = format!(
+      r#"<html>
+        <head><script>window.__LEAK__ = 1;</script></head>
+        <body>
+          <div id="app" aria-hidden="true">
+            <div class="related-posts">
+              <p>{}</p>
+              <a href="spec.html">Read specification</a>
+            </div>
+          </div>
+          <div data-original-tag="iframe" src="https://www.youtube.com/embed/demo">
+            <p>Embedded player fallback instructions explaining video controls, playback shortcuts, and caption toggles across browsers. {}</p>
+          </div>
+        </body>
+      </html>"#,
+      "Distributed ledger verification checks merkle proofs for every committed block before serving snapshots to clients. ".repeat(3),
+      "Additional embedded frame description text to ensure the related-posts wrapper stays below the recirculation share ceiling. ".repeat(5),
+    );
+    let hidden_app_out = transform_html(TransformHtmlOptions {
+      html: hidden_app_collapse,
+      url: "https://example.com/ledger/".to_string(),
+      include_tags: Vec::new(),
+      exclude_tags: Vec::new(),
+      only_main_content: true,
+      preserve_section_headers: false,
+      strip_permalinks_and_boilerplate: false,
+      use_gbdt_main_content: true,
+    })
+    .expect("collapsed aria-hidden app wrapper should recover via fallback");
+    assert!(
+      hidden_app_out.contains("Distributed ledger verification checks merkle proofs"),
+      "got: {hidden_app_out}"
+    );
+    assert!(hidden_app_out.contains(r#"href="https://example.com/ledger/spec.html""#));
+    assert!(!hidden_app_out.contains("__LEAK__"));
   }
 }
