@@ -2017,6 +2017,31 @@ describe("Attribute formats", () => {
   );
 
   concurrentIf(TEST_PRODUCTION || HAS_PROXY)(
+    "returns an application/json body verbatim in rawHtml",
+    async () => {
+      const response = await scrape(
+        {
+          url: "https://httpbin.org/response-headers?Content-Type=application%2Fjson&x=%3Cp%3Ehi%3C%5C%2Fp%3E&y=%3Cb%3Ebold%3C%2Fb%3E&z=a%26amp%3Bb",
+          formats: ["rawHtml"],
+          maxAge: 0,
+        },
+        identity,
+      );
+
+      expect(response.metadata.contentType).toContain("application/json");
+      expect(response.rawHtml).toContain(String.raw`"x": "<p>hi<\\/p>"`);
+      expect(response.rawHtml).toContain('"y": "<b>bold</b>"');
+      expect(response.rawHtml).toContain('"z": "a&amp;b"');
+      expect(JSON.parse(response.rawHtml!)).toMatchObject({
+        x: String.raw`<p>hi<\/p>`,
+        y: "<b>bold</b>",
+        z: "a&amp;b",
+      });
+    },
+    scrapeTimeout,
+  );
+
+  concurrentIf(TEST_PRODUCTION || HAS_PROXY)(
     "should extract structured data with declarative parse rules",
     async () => {
       const response = await scrape(
