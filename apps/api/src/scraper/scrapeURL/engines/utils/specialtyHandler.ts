@@ -340,6 +340,44 @@ function sniffHandoffFileKind(
   );
 }
 
+/** Leading bytes checked for NULs, which text never contains. */
+export const BINARY_SNIFF_BYTES = 8192;
+
+/**
+ * Whether a download declared as an application type is really a binary file.
+ * UTF-16 and UTF-32 text legitimately contains NUL bytes, and a captured gzip
+ * file is decompressed later, so neither counts as binary here.
+ */
+function isBinaryDownload(
+  contentType: string,
+  feRes: SpecialtyHandoffResponse | undefined,
+): boolean {
+  if (
+    !feRes ||
+    !/^\s*(application|binary)\//i.test(contentType) ||
+    /charset\s*=\s*"?utf-?(16|32)/i.test(contentType)
+  ) {
+    return false;
+  }
+  if (feRes.file?.content !== undefined) {
+    const head = Buffer.from(
+      feRes.file.content.slice(0, Math.ceil(BINARY_SNIFF_BYTES / 3) * 4),
+      "base64",
+    );
+    const isGzip = head[0] === 0x1f && head[1] === 0x8b;
+    if (!isGzip && hasNulByte(head.toString("latin1"))) {
+      return true;
+    }
+  }
+  return hasNulByte(feRes.content.slice(0, BINARY_SNIFF_BYTES));
+}
+
+function hasNulByte(head: string): boolean {
+  const hasUtf16Bom =
+    head.startsWith("\u00ff\u00fe") || head.startsWith("\u00fe\u00ff");
+  return !hasUtf16Bom && head.includes("\0");
+}
+
 /**
  * Hands a sniffed file to the engine that parses it. `contentType` is the
  * header as served (undefined without one); the document engine only uses it
@@ -511,6 +549,10 @@ export async function specialtyScrapeCheck(
       maxFileBytes,
       downloadGcsFile,
     );
+  }
+
+  if (isBinaryDownload(contentType, feRes)) {
+    throw new UnsupportedFileError(contentType);
   }
 
   // Reject unsupported binary content types (unsupported images, video, audio, archives, etc.)

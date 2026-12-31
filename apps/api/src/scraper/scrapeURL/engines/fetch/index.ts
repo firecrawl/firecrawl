@@ -4,7 +4,10 @@ import type { EngineScrapeResult } from "..";
 import type { Meta } from "../..";
 import { SSLError, UnsupportedFileError } from "../../error";
 import { TLS_CERT_ERROR_CODES } from "../utils/safeFetch";
-import { specialtyScrapeCheck } from "../utils/specialtyHandler";
+import {
+  BINARY_SNIFF_BYTES,
+  specialtyScrapeCheck,
+} from "../utils/specialtyHandler";
 import { fileSizeLimitReason } from "../utils/downloadFile";
 import { PDF_DOWNLOAD_MAX_FILE_SIZE } from "../pdf/types";
 import { hasFormatOfType } from "../../../../lib/format-utils";
@@ -306,6 +309,7 @@ export async function scrapeURLWithFetch(
 
   let response: FetchResponseData;
   let rawBuffer: Buffer | undefined;
+  let checkedFileType = rawBase64Only;
 
   if (meta.fetchPrefetch !== undefined && meta.fetchPrefetch !== null) {
     rawBuffer = meta.fetchPrefetch.bodyBuffer;
@@ -394,9 +398,29 @@ export async function scrapeURLWithFetch(
         }
       }
 
-      const buf = wantsRawBase64
-        ? await readResponseBufferBounded(x, PDF_DOWNLOAD_MAX_FILE_SIZE)
-        : Buffer.from(await x.arrayBuffer());
+      const buf = await readResponseBuffer(
+        x,
+        wantsRawBase64 ? PDF_DOWNLOAD_MAX_FILE_SIZE : Infinity,
+        async head => {
+          if (checkedFileType) {
+            return;
+          }
+          checkedFileType = true;
+          const responseHeaders = Object.fromEntries(x.headers);
+          await specialtyScrapeCheck(
+            meta.logger.child({
+              method: "scrapeURLWithFetch/specialtyScrapeCheck",
+            }),
+            responseHeaders,
+            {
+              url: x.url,
+              content: head.toString("latin1"),
+              pageStatusCode: x.status,
+              responseHeaders,
+            },
+          );
+        },
+      );
       rawBuffer = buf;
       const contentType = x.headers.get("content-type") ?? undefined;
       const { text, charset, charsetSource, decodeError } = decodeHtmlBuffer(
@@ -461,7 +485,7 @@ export async function scrapeURLWithFetch(
     );
   }
 
-  if (!rawBase64Only) {
+  if (!checkedFileType) {
     await specialtyScrapeCheck(
       meta.logger.child({ method: "scrapeURLWithFetch/specialtyScrapeCheck" }),
       Object.fromEntries(response.headers),
@@ -500,36 +524,51 @@ export function fetchMaxReasonableTime(meta: Meta): number {
   return 15_000;
 }
 
-async function readResponseBufferBounded(
+/**
+ * Reads a response body up to `maxBytes`. `checkHead` gets the leading bytes
+ * before the rest is downloaded, and throws to refuse the response.
+ */
+async function readResponseBuffer(
   response: Awaited<ReturnType<typeof undiciFetch>>,
   maxBytes: number,
+  checkHead: (head: Buffer) => Promise<void>,
 ): Promise<Buffer> {
   if (!response.body) {
     const buf = Buffer.from(await response.arrayBuffer());
     if (buf.length > maxBytes) {
       throw new UnsupportedFileError(fileSizeLimitReason(maxBytes));
     }
+    await checkHead(buf.subarray(0, BINARY_SNIFF_BYTES));
     return buf;
   }
 
   const reader = response.body.getReader();
   const chunks: Array<Uint8Array> = [];
   let totalBytes = 0;
+  let headChecked = false;
   try {
     for (;;) {
       const step: { done: boolean; value?: unknown } = await reader.read();
-      if (step.done) {
-        break;
-      }
-      if (step.value instanceof Uint8Array) {
+      if (!step.done && step.value instanceof Uint8Array) {
         totalBytes += step.value.byteLength;
         if (totalBytes > maxBytes) {
-          await reader.cancel().catch(() => {});
           throw new UnsupportedFileError(fileSizeLimitReason(maxBytes));
         }
         chunks.push(step.value);
       }
+      if (!headChecked && (step.done || totalBytes >= BINARY_SNIFF_BYTES)) {
+        headChecked = true;
+        await checkHead(
+          Buffer.concat(chunks, Math.min(totalBytes, BINARY_SNIFF_BYTES)),
+        );
+      }
+      if (step.done) {
+        break;
+      }
     }
+  } catch (error: unknown) {
+    await reader.cancel().catch(() => {});
+    throw error;
   } finally {
     reader.releaseLock();
   }
