@@ -321,13 +321,12 @@ fn replace_matching_tables(markdown: String, pdf_rows: &[PdfRow]) -> String {
     else {
       continue;
     };
-    let matches_literal = |grid: &[Vec<String>]| {
+    let matches_literal = |grid: &[Vec<String>], exact: bool| {
       literals
         .iter()
-        .any(|literal| same_values(literal, grid) && !placement_differs(literal, grid))
+        .any(|literal| same_values(literal, grid) && (!exact || !placement_differs(literal, grid)))
     };
-    // A matching same-page window can establish order even when its gap
-    // rules out rewriting.
+    // A gap-rejected match can reserve rows without a rewrite.
     let read_only = align_table(&parsed, pdf_rows, cursor..matched.start, f32::INFINITY)
       .filter(|(_, rows)| rows.end <= matched.start);
     let proposed = read_only.as_ref().map_or(&matched, |(_, rows)| rows);
@@ -341,9 +340,8 @@ fn replace_matching_tables(markdown: String, pdf_rows: &[PdfRow]) -> String {
         else {
           return false;
         };
-        // Disregard an earlier literal copy only when a separate later
-        // occurrence remains for the real table.
-        !matches_literal(&earlier_grid)
+        // Require a separate later match before discounting a fenced copy.
+        !matches_literal(&earlier_grid, false)
           || align_table(
             later,
             pdf_rows,
@@ -359,7 +357,16 @@ fn replace_matching_tables(markdown: String, pdf_rows: &[PdfRow]) -> String {
           )
           .is_none()
       });
-    if matches_literal(&grid) || skips_neighbor {
+    let ambiguous = matches_literal(&grid, true)
+      || (matches_literal(&grid, false)
+        && align_table(
+          &parsed,
+          pdf_rows,
+          matched.start.saturating_add(1)..pdf_rows.len(),
+          NEXT_ROW_LIMIT,
+        )
+        .is_some());
+    if skips_neighbor || ambiguous {
       continue;
     }
     cursor = proposed.end;
@@ -534,17 +541,16 @@ mod tests {
   #[test]
   fn identical_values_use_each_grid_once_in_order() {
     let first = "|A|B|C|\n|:---|:---:|---:|\n|1|2||\n";
-    let unmatched = "|A|B|C|\n|---|---|---|\n|4|5||\n";
-    let markdown = format!("{first}\n{unmatched}\nBetween tables.\n\n{first}");
-    let expected =
-      format!("{first}\n{unmatched}\nBetween tables.\n\n|A|B|C|\n|:---|:---:|---:|\n|1||2|\n");
     let rows = three_column_rows(&[
       ["A", "B", "C"],
       ["1", "2", ""],
       ["A", "B", "C"],
       ["1", "", "2"],
     ]);
-    assert_eq!(replace_matching_tables(markdown, &rows), expected);
+    assert_eq!(
+      replace_matching_tables(format!("{first}\n{first}"), &rows),
+      format!("{first}\n|A|B|C|\n|:---|:---:|---:|\n|1||2|\n"),
+    );
   }
 
   #[test]

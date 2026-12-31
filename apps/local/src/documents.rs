@@ -279,16 +279,21 @@ mod tests {
   #[test]
   fn pdf_table_association_preserves_fenced_neighbors() {
     let pdf = include_bytes!("fixtures/fenced-pdf-table-neighbor.pdf");
-    let fence = "```text\n|D|E|F|\n|---|---|---|\n|3||4|\n```\n\n";
     let a = "|A|B|C|\n|---|---|---|\n|1|2||\n";
     let repaired_a = "|A|B|C|\n|---|---|---|\n|1||2|\n";
     let b = "|D|E|F|\n|---|---|---|\n|3|4||\n";
-    let input = format!("{fence}{a}\n{b}");
-    let expected = format!("{fence}{repaired_a}\n{b}");
-    assert_eq!(
-      crate::pdf_table_align::realign_tagged_tables(pdf, input, None),
-      expected
-    );
+    for fenced_row in ["|3||4|", "|3|4||"] {
+      let fence = format!("```text\n|D|E|F|\n|---|---|---|\n{fenced_row}\n```\n\n");
+      assert_eq!(
+        crate::pdf_table_align::realign_tagged_tables(pdf, format!("{fence}{a}\n{b}"), None),
+        format!("{fence}{repaired_a}\n{b}"),
+      );
+      let ambiguous = format!("{fence}{b}");
+      assert_eq!(
+        crate::pdf_table_align::realign_tagged_tables(pdf, ambiguous.clone(), None),
+        ambiguous,
+      );
+    }
   }
 
   #[test]
