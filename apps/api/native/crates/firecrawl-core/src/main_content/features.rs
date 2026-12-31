@@ -751,7 +751,7 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
         || (rb.ctx.in_attr_footer_hard && footer_share < 0.38 && !is_tbl && !is_code)
         || (rb.ctx.in_footer && !is_tbl && !is_code)
         || (rb.ctx.in_nav && !rb.ctx.in_main && !rb.ctx.in_article && !is_tbl && !is_frag_only)
-        || (rb.ctx.in_tablist && !rb.ctx.in_main && !is_tbl && !is_code)
+        || (rb.ctx.in_tablist && !rb.ctx.in_main && !rb.ctx.in_article && !is_tbl && !is_code)
         || is_small_ctrl_form
         || (!is_structured_entity
           && !is_frag_only

@@ -162,12 +162,15 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
       let clean_dl_spec = bf[123] >= 0.99
         && bf[3] < 0.35
         && bf[28] < 0.5
+        && bf[30] < 0.5
         && bf[31] < 0.5
         && bf[32] < 0.5
         && bf[38] < 0.5
         && bf[39] < 0.5
         && bf[40] < 0.5
         && bf[41] < 0.5
+        && bf[42] < 0.5
+        && bf[43] < 0.5
         && bf[101] < 0.5
         && bf[103] < 0.5
         && bf[105] < 0.5
@@ -1289,6 +1292,7 @@ mod tests {
   fn in_main_tablist_and_linked_card_headings_stay_visible_while_outside_tablist_stays_hidden() {
     let html = r#"<!doctype html><html><body>
       <header><div role="tablist"><button role="tab">Global Tab A</button><button role="tab">Global Tab B</button></div></header>
+      <article><div role="tablist"><button role="tab">Article Tab</button></div></article>
       <main>
         <h1>Plans and Directory</h1>
         <p>Compare our cloud database plans and partner directory entries for production engineering teams across global regions with predictable billing and dedicated support tiers.</p>
@@ -1320,6 +1324,7 @@ mod tests {
     };
 
     assert_eq!(is_visible("Monthly Billing"), Some(true));
+    assert_eq!(is_visible("Article Tab"), Some(true));
     assert_eq!(is_visible("Global Tab A"), Some(false));
     assert_eq!(is_visible("Alpha Cloud Directory"), Some(true));
   }
@@ -1377,7 +1382,11 @@ mod tests {
 
     let mut f_hidden_dl = [0.0f32; FEATURE_STRIDE];
     f_hidden_dl[123] = 1.0;
-    f_hidden_dl[38] = 1.0;
+    f_hidden_dl[30] = 1.0;
+
+    let mut f_nosnippet_dl = [0.0f32; FEATURE_STRIDE];
+    f_nosnippet_dl[123] = 1.0;
+    f_nosnippet_dl[42] = 1.0;
 
     let extracted = ExtractedBlocks {
       blocks: vec![
@@ -1389,6 +1398,7 @@ mod tests {
         make_block(BlockKind::ListItem, 55, 5),
         make_block(BlockKind::TextBlock, 12, 8),
         make_block(BlockKind::TextBlock, 12, 9),
+        make_block(BlockKind::TextBlock, 12, 10),
         make_block(BlockKind::Heading(2), 20, 7),
         make_block(BlockKind::Heading(3), 30, 6),
         make_block(BlockKind::Heading(2), 24, 7),
@@ -1405,19 +1415,20 @@ mod tests {
         f_plain_hdg,
         f_clean_dl,
         f_hidden_dl,
+        f_nosnippet_dl,
       ],
       block_nodes: Vec::new(),
       doc_prose_ratio: 0.60,
     };
     let scores = vec![
-      0.96, 0.55, 0.55, 0.89, 0.89, 0.88, 0.18, 0.18, 0.55, 0.60, 0.90, 0.55,
+      0.96, 0.55, 0.55, 0.89, 0.89, 0.88, 0.18, 0.18, 0.18, 0.55, 0.60, 0.90, 0.55,
     ];
     let keep = super::compute_keep_mask(&extracted, &scores, 0.44);
 
     assert_eq!(
       keep,
       vec![
-        true, false, true, false, false, false, true, false, true, true, true, false
+        true, false, true, false, false, false, true, false, false, true, true, true, false
       ]
     );
   }
