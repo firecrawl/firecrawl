@@ -235,20 +235,33 @@ fn eval_tree_one(tree: &[TreeNode], features: &[f32; FEATURE_STRIDE]) -> f32 {
 
 impl StaticGbdt {
   pub fn score_blocks(&self, extracted: &ExtractedBlocks) -> Vec<f32> {
+    let n_blocks = extracted.blocks.len();
+    let mut probs = vec![0.0f32; n_blocks];
     if extracted.features.is_empty() {
-      return Vec::new();
+      return probs;
     }
-    if let Some(compact) = std::ptr::eq(self, &super::model_weights::EMBEDDED_MODEL)
-      .then(|| {
-        EMBEDDED_COMPACT
-          .get_or_init(|| CompactGbdt::compile(self))
-          .as_ref()
-      })
-      .flatten()
+    let active_probs = if let Some(compact) =
+      std::ptr::eq(self, &super::model_weights::EMBEDDED_MODEL)
+        .then(|| {
+          EMBEDDED_COMPACT
+            .get_or_init(|| CompactGbdt::compile(self))
+            .as_ref()
+        })
+        .flatten()
     {
-      return compact.score_active(&extracted.features);
+      compact.score_active(&extracted.features)
+    } else {
+      self.score_active_generic(&extracted.features)
+    };
+    for (prob, block) in probs.iter_mut().zip(extracted.blocks.iter()) {
+      if block.feat_idx == u32::MAX {
+        continue;
+      }
+      if let Some(&p) = active_probs.get(block.feat_idx as usize) {
+        *prob = p;
+      }
     }
-    self.score_active_generic(&extracted.features)
+    probs
   }
 
   fn score_active_generic(&self, features: &[[f32; FEATURE_STRIDE]]) -> Vec<f32> {

@@ -120,6 +120,51 @@ describe("otel-tracer", () => {
     });
   });
 
+  it("redacts scrape exception details for handled and thrown failures only", async () => {
+    const privateDetail =
+      "https://user:sample@example.invalid/private?query=sample#fragment";
+    await withSpan(
+      "scrape.pipeline",
+      async () => {
+        await withSpan("scrape.handled", async span => {
+          recordSpanException(span, new Error(privateDetail));
+        });
+        await expect(
+          withSpan("scrape.thrown", async () => {
+            throw new Error(privateDetail);
+          }),
+        ).rejects.toThrow(privateDetail);
+      },
+      { redactExceptionDetails: true },
+    );
+    await withSpan("other.handled", async span => {
+      recordSpanException(span, new Error("diagnostic detail"));
+    });
+
+    const spans = await exportedSpans();
+    for (const name of ["scrape.handled", "scrape.thrown"]) {
+      const span = spans.find(candidate => candidate.name === name)!;
+      expect(span.status).toEqual({ code: SpanStatusCode.ERROR });
+      expect(span.events).toHaveLength(1);
+      expect(span.events[0].attributes).toEqual({
+        "exception.type": "Error",
+        "exception.message": "[redacted]",
+      });
+      expect(
+        JSON.stringify({
+          attributes: span.attributes,
+          events: span.events,
+          status: span.status,
+        }),
+      ).not.toContain(privateDetail);
+    }
+    const other = spans.find(span => span.name === "other.handled")!;
+    expect(other.status.message).toBe("diagnostic detail");
+    expect(other.events[0].attributes?.["exception.message"]).toBe(
+      "diagnostic detail",
+    );
+  });
+
   it("parents nested and library spans under the active span", async () => {
     await withSpan("test.parent", async () => {
       await withSpan("test.child", async () => {});
@@ -215,6 +260,37 @@ describe("otel-tracer", () => {
     )!;
     expect(worker.spanContext().traceId).toBe(traceId);
     expect(worker.parentSpanContext?.spanId).toBe(apiSpanId);
+  });
+
+  it("redacts worker exceptions when a scrape trace crosses the queue boundary", async () => {
+    let serialized: SerializedTraceContext = {};
+    await withSpan(
+      "api.scrape.request",
+      async () => {
+        serialized = serializeTraceContext();
+      },
+      { redactExceptionDetails: true },
+    );
+
+    await expect(
+      withTraceContextAsync(serialized, () =>
+        withSpan(
+          "worker.scrape.process",
+          async () => {
+            throw new Error("https://example.invalid/private?query=sample");
+          },
+          { redactExceptionDetails: true },
+        ),
+      ),
+    ).rejects.toThrow();
+
+    const worker = (await exportedSpans()).find(
+      span => span.name === "worker.scrape.process",
+    )!;
+    expect(worker.status).toEqual({ code: SpanStatusCode.ERROR });
+    expect(worker.events[0].attributes?.["exception.message"]).toBe(
+      "[redacted]",
+    );
   });
 
   it("keeps a continued zero-data-retention trace unrecorded", async () => {
