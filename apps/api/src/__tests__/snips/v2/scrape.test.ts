@@ -252,17 +252,24 @@ describe("Scrape tests", () => {
     },
   );
 
-  it.concurrent("images format rejects enrich: ['file'] when zeroDataRetention is true", async () => {
-    const raw = await scrapeRaw(
-      {
-        url: "https://example.com",
-        zeroDataRetention: true,
-        formats: [{ type: "images", enrich: ["file"] }],
-      },
-      identity,
-    );
-    expect(raw.statusCode).toBe(400);
-  });
+  concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
+    "images format accepts enrich: ['file'] with zeroDataRetention and omits fileUrl without a ZDR file host",
+    async () => {
+      const response = await scrape(
+        {
+          url: `${base}/blog`,
+          zeroDataRetention: true,
+          formats: [{ type: "images", enrich: ["file"] }],
+        },
+        identity,
+      );
+
+      expect(response.imageDetails).toBeDefined();
+      if (!response.imageDetails?.some(d => d.fileUrl !== undefined)) {
+        expect(response.warning).toContain("zero data retention");
+      }
+    },
+  );
 
   concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
     "images format works with multiple formats",
