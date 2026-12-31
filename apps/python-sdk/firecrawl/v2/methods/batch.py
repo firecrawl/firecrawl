@@ -415,7 +415,10 @@ def validate_batch_urls(urls: List[str]) -> List[str]:
     for url in urls:
         if not url or not isinstance(url, str):
             raise ValueError(f"Invalid URL: {url}")
-        
+
+        # Ignore surrounding whitespace, the same way the async batch path does
+        url = url.strip()
+
         # Basic URL validation
         if not (url.startswith("http://") or url.startswith("https://")):
             raise ValueError(f"URL must start with http:// or https://: {url}")
