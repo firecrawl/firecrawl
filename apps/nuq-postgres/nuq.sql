@@ -143,7 +143,7 @@ SELECT cron.schedule('nuq_queue_scrape_backlog_reaper', '* * * * *', $$
 $$);
 
 -- Per-index REINDEX CONCURRENTLY, spread across the global low-traffic window
--- (02:20-06:20 UTC). REINDEX INDEX takes a ShareUpdateExclusiveLock only on
+-- (02:20-10:40 UTC). REINDEX INDEX takes a ShareUpdateExclusiveLock only on
 -- the target index, not the whole table.
 --
 -- Note: REINDEX CONCURRENTLY cannot run inside a transaction block, and pg_cron
