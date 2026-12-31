@@ -984,7 +984,7 @@ fn has_ancestor_matching(
     .is_some_and(|s| el.as_node().ancestors().elements().any(|a| s.matches(&a)))
 }
 
-fn strip_heading_permalinks(
+fn strip_heading_permalinks_and_boilerplate(
   document: &NodeRef,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
   let heading_anchors: Vec<_> = document
@@ -1047,12 +1047,6 @@ fn strip_heading_permalinks(
     }
   }
 
-  Ok(())
-}
-
-fn strip_skip_links_and_boilerplate(
-  document: &NodeRef,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
   let fragment_links: Vec<_> = document
     .select("a[href^=\"#\"]")
     .map_err(|_| "Failed to select fragment links")?
@@ -1107,13 +1101,6 @@ fn strip_skip_links_and_boilerplate(
   Ok(())
 }
 
-fn strip_heading_permalinks_and_boilerplate(
-  document: &NodeRef,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-  strip_heading_permalinks(document)?;
-  strip_skip_links_and_boilerplate(document)
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TransformHtmlOptions {
   pub html: String,
@@ -1127,8 +1114,6 @@ pub struct TransformHtmlOptions {
   pub preserve_section_headers: bool,
   #[serde(default)]
   pub strip_permalinks_and_boilerplate: bool,
-  #[serde(default)]
-  pub use_gbdt_main_content: bool,
 }
 
 struct ImageSource {
@@ -1309,39 +1294,25 @@ fn classify_element_skip(
 
 struct ChromeFrame {
   chars: usize,
-  has_link_or_img: bool,
   has_force_include: bool,
 }
 
-struct VisibleContentSummary {
-  substantive_chars: usize,
-  has_link_or_img: bool,
-}
-
-fn has_non_empty_img_source(el_ref: &NodeDataRef<ElementData>) -> bool {
-  let attrs = el_ref.attributes.borrow();
-  ["src", "data-src", "srcset", "data-srcset"]
-    .iter()
-    .any(|attr| attrs.get(*attr).is_some_and(|v| !v.trim().is_empty()))
-}
-
-fn scan_visible_content(
+/// Counts visible, non-link body text outside semantic page furniture, hidden
+/// elements, and caller exclusions in a single O(N) non-mutating tree walk.
+fn substantive_text_chars(
   document: &NodeRef,
   exclude_tags: &[String],
   preserve_section_headers: bool,
-) -> VisibleContentSummary {
+) -> usize {
   const FLAG_CHROME: u8 = 1 << 0;
   const FLAG_INTERACTIVE: u8 = 1 << 1;
-  const FLAG_ANCHOR: u8 = 1 << 2;
-  const FLAG_CONTENT_ANCESTOR: u8 = 1 << 3;
-  const FLAG_MAIN_ROOT: u8 = 1 << 4;
+  const FLAG_CONTENT_ANCESTOR: u8 = 1 << 2;
+  const FLAG_MAIN_ROOT: u8 = 1 << 3;
 
   let caller_excluded = compile_exclude_selectors(exclude_tags);
   let mut total = 0usize;
-  let mut has_link_or_img = false;
   let mut hard_skip_depth = 0usize;
   let mut interactive_depth = 0usize;
-  let mut anchor_depth = 0usize;
   let mut content_ancestor_depth = 0usize;
   let mut main_content_root_depth = 0usize;
   let mut chrome_stack: Vec<ChromeFrame> = Vec::new();
@@ -1372,7 +1343,6 @@ fn scan_visible_content(
             flags |= FLAG_CHROME;
             chrome_stack.push(ChromeFrame {
               chars: 0,
-              has_link_or_img: false,
               has_force_include: false,
             });
           }
@@ -1387,23 +1357,12 @@ fn scan_visible_content(
           }
 
           let tag = el_ref.name.local.as_ref();
-          if tag == "img" && has_non_empty_img_source(&el_ref) {
-            if let Some(frame) = chrome_stack.last_mut() {
-              frame.has_link_or_img = true;
-            } else {
-              has_link_or_img = true;
-            }
-          }
           if matches!(
             tag,
             "a" | "button" | "select" | "option" | "textarea" | "input"
           ) {
             flags |= FLAG_INTERACTIVE;
             interactive_depth += 1;
-          }
-          if tag == "a" {
-            flags |= FLAG_ANCHOR;
-            anchor_depth += 1;
           }
           if matches!(tag, "main" | "article") {
             flags |= FLAG_CONTENT_ANCESTOR;
@@ -1417,21 +1376,13 @@ fn scan_visible_content(
             main_content_root_depth += 1;
           }
           element_flags.push(flags);
-        } else if hard_skip_depth == 0 {
+        } else if hard_skip_depth == 0 && interactive_depth == 0 {
           if let Some(text) = node.as_text() {
-            if interactive_depth == 0 {
-              let count = collapsed_char_count(&text.borrow());
-              if let Some(frame) = chrome_stack.last_mut() {
-                frame.chars += count;
-              } else {
-                total += count;
-              }
-            } else if anchor_depth > 0 && text.borrow().chars().any(|c| !c.is_whitespace()) {
-              if let Some(frame) = chrome_stack.last_mut() {
-                frame.has_link_or_img = true;
-              } else {
-                has_link_or_img = true;
-              }
+            let count = collapsed_char_count(&text.borrow());
+            if let Some(frame) = chrome_stack.last_mut() {
+              frame.chars += count;
+            } else {
+              total += count;
             }
           }
         }
@@ -1448,9 +1399,6 @@ fn scan_visible_content(
         if flags & FLAG_INTERACTIVE != 0 {
           interactive_depth -= 1;
         }
-        if flags & FLAG_ANCHOR != 0 {
-          anchor_depth -= 1;
-        }
         if flags & FLAG_CONTENT_ANCESTOR != 0 {
           content_ancestor_depth -= 1;
         }
@@ -1463,10 +1411,8 @@ fn scan_visible_content(
               if let Some(parent) = chrome_stack.last_mut() {
                 parent.has_force_include = true;
                 parent.chars += frame.chars;
-                parent.has_link_or_img |= frame.has_link_or_img;
               } else {
                 total += frame.chars;
-                has_link_or_img |= frame.has_link_or_img;
               }
             }
           }
@@ -1475,20 +1421,7 @@ fn scan_visible_content(
     }
   }
 
-  VisibleContentSummary {
-    substantive_chars: total,
-    has_link_or_img,
-  }
-}
-
-/// Counts visible, non-link body text outside semantic page furniture, hidden
-/// elements, and caller exclusions in a single O(N) non-mutating tree walk.
-fn substantive_text_chars(
-  document: &NodeRef,
-  exclude_tags: &[String],
-  preserve_section_headers: bool,
-) -> usize {
-  scan_visible_content(document, exclude_tags, preserve_section_headers).substantive_chars
+  total
 }
 
 fn select_all(node: &NodeRef, selector: &str) -> Vec<NodeDataRef<ElementData>> {
@@ -1856,29 +1789,24 @@ fn has_math_or_diagram_ancestor(node: &NodeRef) -> bool {
   })
 }
 
-fn is_collapsible_or_tabpanel_el(el: &NodeDataRef<ElementData>) -> bool {
-  let tag = el.name.local.as_ref();
-  tag.eq_ignore_ascii_case("details")
-    || tag.ends_with("-tabs")
-    || tag.contains("expandable")
-    || el.attributes.borrow().get("tab-id").is_some()
-    || el
-      .attributes
-      .borrow()
-      .get("role")
-      .is_some_and(|r| r.eq_ignore_ascii_case("tabpanel"))
-    || has_class_matching(
-      el,
-      &["tabs"],
-      &["-tabs", "tabs-", "tab-content", "tabpanel", "collapsible"],
-    )
-}
-
 fn is_collapsible_or_tabpanel(node: &NodeRef) -> bool {
-  node
-    .inclusive_ancestors()
-    .elements()
-    .any(|el| is_collapsible_or_tabpanel_el(&el))
+  node.inclusive_ancestors().elements().any(|el| {
+    let tag = el.name.local.as_ref();
+    tag.eq_ignore_ascii_case("details")
+      || tag.ends_with("-tabs")
+      || tag.contains("expandable")
+      || el.attributes.borrow().get("tab-id").is_some()
+      || el
+        .attributes
+        .borrow()
+        .get("role")
+        .is_some_and(|r| r.eq_ignore_ascii_case("tabpanel"))
+      || has_class_matching(
+        &el,
+        &["tabs"],
+        &["-tabs", "tabs-", "tab-content", "tabpanel", "collapsible"],
+      )
+  })
 }
 
 fn is_sidebar_layout_class(class_str: &str) -> bool {
@@ -2168,191 +2096,11 @@ fn clean_relative_time_and_boilerplate_sections(document: &NodeRef, prune_sectio
   }
 }
 
-fn is_heading_only_button(node: &NodeRef, btn_len: usize) -> bool {
-  btn_len > 0
-    && HEADING_ANCESTORS.as_ref().is_some_and(|s| {
-      node
-        .ancestors()
-        .elements()
-        .find(|a| s.matches(a))
-        .is_some_and(|h| non_ws_len(h.as_node()) == btn_len)
-    })
-}
+fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
+  detach_compiled(document, &EXCLUDE_ALWAYS_CHROME_SELECTORS, |el| {
+    has_ancestor_tag(el.as_node(), "pre") || is_protected_el(el, false)
+  });
 
-const POST_GBDT_HIDDEN_GUARD_MIN_CHARS: usize = 200;
-const POST_GBDT_HIDDEN_GUARD_MIN_PERCENT: usize = 50;
-
-#[derive(Copy, Clone, Eq, PartialEq)]
-enum HiddenDomGuard {
-  Legacy,
-  PostGbdt,
-}
-
-static HIDDEN_MODAL_OVERLAY_SELECTORS: LazyLock<Option<Selectors>> =
-  LazyLock::new(|| Selectors::compile(".modal, .modal-container, .popup, #modal, .overlay").ok());
-
-fn is_hidden_chrome_el(el: &NodeDataRef<ElementData>) -> bool {
-  let tag = el.name.local.as_ref();
-  if matches!(tag, "nav" | "aside" | "footer" | "header") {
-    return true;
-  }
-  let has_chrome_attr = {
-    let attrs = el.attributes.borrow();
-    attrs.get("role").is_some_and(|r| {
-      let r = r.trim();
-      r.eq_ignore_ascii_case("dialog")
-        || r.eq_ignore_ascii_case("navigation")
-        || r.eq_ignore_ascii_case("banner")
-        || r.eq_ignore_ascii_case("contentinfo")
-    }) || attrs
-      .get("aria-label")
-      .is_some_and(|v| v.trim().eq_ignore_ascii_case("cookie consent"))
-  };
-  has_chrome_attr
-    || EXCLUDE_ALWAYS_CHROME_SELECTORS
-      .as_ref()
-      .is_some_and(|s| s.matches(el))
-    || ALWAYS_NON_MAIN_CLASS_SELECTOR_LIST
-      .as_ref()
-      .is_some_and(|s| s.matches(el))
-    || HIDDEN_MODAL_OVERLAY_SELECTORS
-      .as_ref()
-      .is_some_and(|s| s.matches(el))
-}
-
-struct HiddenScanFrame {
-  node: NodeRef,
-  is_hidden: bool,
-  in_main_root_ancestor: bool,
-  child_in_main_root: bool,
-  in_code_or_math_ancestor: bool,
-  child_in_code_or_math: bool,
-  in_collapsible_or_tab: bool,
-  in_chrome: bool,
-  has_protected_self_or_desc: bool,
-  has_math_or_code_self_or_desc: bool,
-  non_ws_chars: usize,
-}
-
-fn strip_post_gbdt_hidden_dom(document: &NodeRef) {
-  let Ok(body) = document.select_first("body") else {
-    return;
-  };
-  let mut stack: Vec<HiddenScanFrame> = Vec::new();
-  let mut to_detach: Vec<NodeRef> = Vec::new();
-  let mut hidden_candidates: Vec<(NodeRef, usize)> = Vec::new();
-  let mut effective_body_len = 0usize;
-
-  for edge in body.as_node().traverse() {
-    match edge {
-      NodeEdge::Start(node) => {
-        if let Some(el_ref) = node.clone().into_element_ref() {
-          let (parent_in_main_root, parent_in_code_or_math, parent_in_tab, parent_in_chrome) =
-            match stack.last() {
-              Some(p) => (
-                p.child_in_main_root,
-                p.child_in_code_or_math,
-                p.in_collapsible_or_tab,
-                p.in_chrome,
-              ),
-              None => (false, false, false, false),
-            };
-          let is_hidden = {
-            let attrs = el_ref.attributes.borrow();
-            attrs.get("hidden").is_some()
-              || attrs.get("style").is_some_and(has_hidden_inline_style)
-              || attrs
-                .get("aria-hidden")
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
-          };
-          let matches_main_root = MAIN_CONTENT_ROOT_SELECTORS
-            .as_ref()
-            .is_some_and(|s| s.matches(&el_ref));
-          let matches_code_or_math_tag = el_ref.name.local.as_ref().eq_ignore_ascii_case("math")
-            || CODE_ANCESTORS.as_ref().is_some_and(|s| s.matches(&el_ref));
-          let has_protected_self = FORCE_INCLUDE_SELECTORS
-            .as_ref()
-            .is_some_and(|s| s.matches(&el_ref))
-            || PROTECTED_PAGE_SELECTORS
-              .as_ref()
-              .is_some_and(|s| s.matches(&el_ref));
-          let has_math_or_code_self = MATH_OR_CODE_SELECTORS
-            .as_ref()
-            .is_some_and(|s| s.matches(&el_ref));
-          stack.push(HiddenScanFrame {
-            node,
-            is_hidden,
-            in_main_root_ancestor: parent_in_main_root,
-            child_in_main_root: parent_in_main_root || matches_main_root,
-            in_code_or_math_ancestor: parent_in_code_or_math,
-            child_in_code_or_math: parent_in_code_or_math || matches_code_or_math_tag,
-            in_collapsible_or_tab: parent_in_tab || is_collapsible_or_tabpanel_el(&el_ref),
-            in_chrome: parent_in_chrome || is_hidden_chrome_el(&el_ref),
-            has_protected_self_or_desc: has_protected_self,
-            has_math_or_code_self_or_desc: has_math_or_code_self,
-            non_ws_chars: 0,
-          });
-        } else if let Some(text) = node.as_text() {
-          let count = text.borrow().chars().filter(|c| !c.is_whitespace()).count();
-          if let Some(top) = stack.last_mut() {
-            top.non_ws_chars = top.non_ws_chars.saturating_add(count);
-          } else {
-            effective_body_len = effective_body_len.saturating_add(count);
-          }
-        }
-      }
-      NodeEdge::End(node) => {
-        if node.as_element().is_none() {
-          continue;
-        }
-        let Some(frame) = stack.pop() else {
-          continue;
-        };
-        let protected = frame.in_main_root_ancestor
-          || frame.in_code_or_math_ancestor
-          || frame.in_collapsible_or_tab
-          || frame.has_protected_self_or_desc
-          || frame.has_math_or_code_self_or_desc;
-        let mut drop_now = false;
-        if frame.is_hidden && !protected {
-          if frame.in_chrome {
-            to_detach.push(frame.node);
-            drop_now = true;
-          } else {
-            hidden_candidates.push((frame.node, frame.non_ws_chars));
-          }
-        }
-        if !drop_now {
-          let counts_in_body = !frame.in_chrome || frame.has_protected_self_or_desc;
-          if let Some(parent) = stack.last_mut() {
-            parent.has_protected_self_or_desc |= frame.has_protected_self_or_desc;
-            parent.has_math_or_code_self_or_desc |= frame.has_math_or_code_self_or_desc;
-            if counts_in_body {
-              parent.non_ws_chars = parent.non_ws_chars.saturating_add(frame.non_ws_chars);
-            }
-          } else if counts_in_body {
-            effective_body_len = effective_body_len.saturating_add(frame.non_ws_chars);
-          }
-        }
-      }
-    }
-  }
-
-  for node in to_detach {
-    node.detach();
-  }
-  for (node, node_len) in hidden_candidates {
-    let keep = effective_body_len >= POST_GBDT_HIDDEN_GUARD_MIN_CHARS
-      && node_len >= POST_GBDT_HIDDEN_GUARD_MIN_CHARS
-      && node_len.saturating_mul(100)
-        >= effective_body_len.saturating_mul(POST_GBDT_HIDDEN_GUARD_MIN_PERCENT);
-    if !keep {
-      node.detach();
-    }
-  }
-}
-
-fn strip_hidden_dom_svg_and_inputs(document: &NodeRef, guard: HiddenDomGuard) {
   detach_where(document, "svg", |svg| {
     let node = svg.as_node();
     has_ancestor_tag(node, "pre")
@@ -2367,15 +2115,6 @@ fn strip_hidden_dom_svg_and_inputs(document: &NodeRef, guard: HiddenDomGuard) {
           .is_none_or(|v| !v.eq_ignore_ascii_case("true"))
         && node.select("text").is_ok_and(|mut it| it.next().is_some()))
   });
-
-  detach_where(document, "select, input, textarea", |el| {
-    has_ancestor_tag(el.as_node(), "pre") || has_ancestor_matching(el, &MAIN_CONTENT_ROOT_SELECTORS)
-  });
-
-  if guard == HiddenDomGuard::PostGbdt {
-    strip_post_gbdt_hidden_dom(document);
-    return;
-  }
 
   detach_where(document, "[hidden], [style]", |el| {
     let is_hidden = {
@@ -2398,46 +2137,27 @@ fn strip_hidden_dom_svg_and_inputs(document: &NodeRef, guard: HiddenDomGuard) {
       || is_protected_el(el, false)
       || matches_self_or_descendant(el, &MATH_OR_CODE_SELECTORS)
   });
-}
 
-fn empty_frame_children(
-  document: &NodeRef,
-  include_raw_iframes: bool,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-  let raw = include_raw_iframes.then_some("iframe");
-  for selector in EMPTY_NON_MAIN_FRAMES.iter().copied().chain(raw) {
-    let frames: Vec<_> = document
-      .select(selector)
-      .map_err(|_| "Failed to select frames")?
-      .collect();
-    for frame in frames {
-      while let Some(child) = frame.as_node().first_child() {
-        child.detach();
-      }
-    }
-  }
-  Ok(())
-}
-
-fn strip_chrome_and_hidden_dom(
-  document: &NodeRef,
-  class_rules: bool,
-  hidden_guard: HiddenDomGuard,
-) {
-  detach_compiled(document, &EXCLUDE_ALWAYS_CHROME_SELECTORS, |el| {
-    has_ancestor_tag(el.as_node(), "pre") || is_protected_el(el, false)
+  detach_where(document, "select, input, textarea", |el| {
+    has_ancestor_tag(el.as_node(), "pre") || has_ancestor_matching(el, &MAIN_CONTENT_ROOT_SELECTORS)
   });
-
-  strip_hidden_dom_svg_and_inputs(document, hidden_guard);
 
   detach_where(document, "button", |btn| {
     let node = btn.as_node();
     let btn_len = non_ws_len(node);
+    let is_heading_only_button = btn_len > 0
+      && HEADING_ANCESTORS.as_ref().is_some_and(|s| {
+        node
+          .ancestors()
+          .elements()
+          .find(|a| s.matches(a))
+          .is_some_and(|h| non_ws_len(h.as_node()) == btn_len)
+      });
     has_ancestor_tag(node, "pre")
       || has_ancestor_matching(btn, &MAIN_CONTENT_ROOT_SELECTORS)
       || matches_self_or_descendant(btn, &FORCE_INCLUDE_SELECTORS)
       || matches_self_or_descendant(btn, &HEADING_ANCESTORS)
-      || is_heading_only_button(node, btn_len)
+      || is_heading_only_button
       || btn_len > 150
       || wraps_described_image(node)
   });
@@ -2481,307 +2201,10 @@ fn strip_chrome_and_hidden_dom(
   });
 }
 
-#[derive(Copy, Clone)]
-enum MainContentPass {
-  None,
-  Legacy {
-    class_rules: bool,
-    hidden_guard: HiddenDomGuard,
-  },
-  PostGbdt,
-}
-
-fn strip_post_gbdt_hygiene(
-  document: &NodeRef,
-  strip_boilerplate: bool,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-  empty_frame_children(document, true)?;
-  strip_hidden_dom_svg_and_inputs(document, HiddenDomGuard::PostGbdt);
-
-  detach_where(document, "button", |btn| {
-    let node = btn.as_node();
-    let btn_len = non_ws_len(node);
-    let has_meta_or_accordion = {
-      let attrs = btn.attributes.borrow();
-      attrs.get("aria-expanded").is_some()
-        || attrs.get("aria-controls").is_some()
-        || attrs.get("aria-selected").is_some()
-        || attrs.get("aria-pressed").is_some()
-        || attrs.get("itemprop").is_some()
-        || attrs.get("data-license").is_some()
-        || attrs.get("data-meta").is_some()
-        || attrs.get("data-tag").is_some()
-        || attrs.get("data-value").is_some()
-        || attrs
-          .get("role")
-          .is_some_and(|r| r.eq_ignore_ascii_case("tab"))
-    };
-    has_ancestor_tag(node, "pre")
-      || has_ancestor_matching(btn, &MAIN_CONTENT_ROOT_SELECTORS)
-      || matches_self_or_descendant(btn, &FORCE_INCLUDE_SELECTORS)
-      || matches_self_or_descendant(btn, &HEADING_ANCESTORS)
-      || is_heading_only_button(node, btn_len)
-      || wraps_described_image(node)
-      || (btn_len > 0 && has_ancestor_matching(btn, &PROTECTED_CONTENT_SELECTORS))
-      || (btn_len > 0 && has_meta_or_accordion)
-      || btn_len > 40
-  });
-
-  strip_heading_permalinks(document)?;
-  if strip_boilerplate {
-    strip_skip_links_and_boilerplate(document)?;
-  }
-
-  detach_where(document, "a", |anchor| {
-    let node = anchor.as_node();
-    has_ancestor_tag(node, "pre")
-      || has_ancestor_matching(anchor, &MAIN_CONTENT_ROOT_SELECTORS)
-      || matches_self_or_descendant(anchor, &FORCE_INCLUDE_SELECTORS)
-      || non_ws_len(node) > 0
-      || node
-        .select("img, picture, video, audio, svg, canvas, math")
-        .is_ok_and(|mut it| it.next().is_some())
-  });
-
-  clean_relative_time_and_boilerplate_sections(document, false);
-  Ok(())
-}
-
 /// Transform and clean HTML content based on provided options.
-fn needs_pre_prune_code_normalization(html: &str) -> bool {
-  html.contains("read-only-cursor-text-area")
-    || html.contains("enlighter-origin")
-    || html.contains("EnlighterJSRAW")
-    || html.contains("FileContents")
-    || html.contains("brush:")
-    || html.contains("code-block-line-gutter")
-    || html.contains("data-line-number")
-    || html.contains("line-numbers-rows")
-}
-
-fn has_visible_body_content(document: &NodeRef) -> bool {
-  let Ok(body) = document.select_first("body") else {
-    return false;
-  };
-  let body_node = body.as_node();
-  if has_non_ws_text(body_node) {
-    return true;
-  }
-  body_node.select("img").is_ok_and(|mut imgs| {
-    imgs.any(|img| {
-      img
-        .attributes
-        .borrow()
-        .get("src")
-        .is_some_and(|src| !src.trim().is_empty())
-    })
-  })
-}
-
-struct HiddenPreflightFrame {
-  is_hidden: bool,
-  in_chrome: bool,
-  has_protected_self_or_desc: bool,
-  non_ws_chars: usize,
-}
-
-fn has_recoverable_hidden_content(document: &NodeRef) -> bool {
-  let Ok(body) = document.select_first("body") else {
-    return false;
-  };
-  let mut hard_skip_depth = 0usize;
-  let mut stack: Vec<HiddenPreflightFrame> = Vec::new();
-
-  for edge in body.as_node().traverse() {
-    match edge {
-      NodeEdge::Start(node) => {
-        if let Some(el_ref) = node.clone().into_element_ref() {
-          if hard_skip_depth > 0 {
-            hard_skip_depth = hard_skip_depth.saturating_add(1);
-            continue;
-          }
-          let tag = el_ref.name.local.as_ref();
-          let is_non_main_frame = {
-            let attrs = el_ref.attributes.borrow();
-            attrs.get("data-original-tag") == Some("iframe")
-              && attrs.get("src").is_some_and(is_non_main_iframe_src)
-          };
-          if matches!(
-            tag,
-            "head"
-              | "meta"
-              | "noscript"
-              | "style"
-              | "script"
-              | "template"
-              | "svg"
-              | "title"
-              | "canvas"
-              | "select"
-              | "input"
-              | "textarea"
-          ) || is_non_main_frame
-          {
-            hard_skip_depth = 1;
-            continue;
-          }
-
-          let parent_in_chrome = stack.last().is_some_and(|p| p.in_chrome);
-          let is_hidden = {
-            let attrs = el_ref.attributes.borrow();
-            attrs.get("hidden").is_some()
-              || attrs.get("style").is_some_and(has_hidden_inline_style)
-              || attrs
-                .get("aria-hidden")
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
-          };
-          let has_protected_self = MAIN_CONTENT_ROOT_SELECTORS
-            .as_ref()
-            .is_some_and(|s| s.matches(&el_ref))
-            || FORCE_INCLUDE_SELECTORS
-              .as_ref()
-              .is_some_and(|s| s.matches(&el_ref))
-            || PROTECTED_PAGE_SELECTORS
-              .as_ref()
-              .is_some_and(|s| s.matches(&el_ref));
-          stack.push(HiddenPreflightFrame {
-            is_hidden,
-            in_chrome: parent_in_chrome || is_hidden_chrome_el(&el_ref),
-            has_protected_self_or_desc: has_protected_self,
-            non_ws_chars: 0,
-          });
-        } else if hard_skip_depth == 0 {
-          if let Some(text) = node.as_text() {
-            if let Some(top) = stack.last_mut() {
-              let count = text.borrow().chars().filter(|c| !c.is_whitespace()).count();
-              top.non_ws_chars = top.non_ws_chars.saturating_add(count);
-            }
-          }
-        }
-      }
-      NodeEdge::End(node) => {
-        if node.as_element().is_none() {
-          continue;
-        }
-        if hard_skip_depth > 0 {
-          hard_skip_depth = hard_skip_depth.saturating_sub(1);
-          continue;
-        }
-        let Some(frame) = stack.pop() else {
-          continue;
-        };
-        if frame.is_hidden
-          && ((frame.has_protected_self_or_desc && frame.non_ws_chars > 0)
-            || (!frame.in_chrome && frame.non_ws_chars >= POST_GBDT_HIDDEN_GUARD_MIN_CHARS))
-        {
-          return true;
-        }
-        if let Some(parent) = stack.last_mut() {
-          parent.has_protected_self_or_desc |= frame.has_protected_self_or_desc;
-          if !frame.in_chrome || frame.has_protected_self_or_desc {
-            parent.non_ws_chars = parent.non_ws_chars.saturating_add(frame.non_ws_chars);
-          }
-        }
-      }
-    }
-  }
-  false
-}
-
-fn has_recoverable_unpruned_content(document: &NodeRef, preserve_section_headers: bool) -> bool {
-  let summary = scan_visible_content(document, &[], preserve_section_headers);
-  summary.substantive_chars > 0
-    || summary.has_link_or_img
-    || has_recoverable_hidden_content(document)
-}
-
-fn finalize_gbdt_document(
-  pruned_html: &str,
-  unpruned_html: &str,
-  opts_without_only_main: &TransformHtmlOptions,
-  preserve_section_headers: bool,
-) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
-  let document = parse_html().one(pruned_html).document_node;
-  let cleaned =
-    transform_document_with(document, opts_without_only_main, MainContentPass::PostGbdt)?;
-  if has_visible_body_content(&cleaned) {
-    return Ok(cleaned);
-  }
-  let unpruned = parse_html().one(unpruned_html).document_node;
-  if !has_recoverable_unpruned_content(&unpruned, preserve_section_headers) {
-    return Ok(cleaned);
-  }
-  let legacy_opts = TransformHtmlOptions {
-    only_main_content: true,
-    ..opts_without_only_main.clone()
-  };
-  let legacy_fallback = transform_document_with(
-    unpruned,
-    &legacy_opts,
-    MainContentPass::Legacy {
-      class_rules: false,
-      hidden_guard: HiddenDomGuard::PostGbdt,
-    },
-  )?;
-  if has_visible_body_content(&legacy_fallback) {
-    return Ok(legacy_fallback);
-  }
-  let sanitized = parse_html().one(unpruned_html).document_node;
-  transform_document_with(sanitized, opts_without_only_main, MainContentPass::None)
-}
-
-fn transform_html_gbdt_document(
-  opts: &TransformHtmlOptions,
-) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
-  let mut pre_base_url: Option<String> = None;
-  let mut pre_html: Option<String> = None;
-  let pruned = if !opts.exclude_tags.is_empty() || needs_pre_prune_code_normalization(&opts.html) {
-    let doc = parse_html().one(opts.html.as_ref()).document_node;
-    limit_nesting_depth(&doc);
-    let resolved_base = extract_base_href_from_document(&doc, &Url::parse(&opts.url)?)?;
-    let base_url = Url::parse(&resolved_base)?;
-    while let Ok(base_el) = doc.select_first("base") {
-      base_el.as_node().detach();
-    }
-    pre_base_url = Some(resolved_base);
-    for selector in &opts.exclude_tags {
-      while let Ok(matched) = doc.select_first(selector) {
-        matched.as_node().detach();
-      }
-    }
-    normalize_code_blocks(&doc, &base_url);
-    let serialized = doc.to_string();
-    let out = crate::main_content::prune_main_content_html(&serialized);
-    pre_html = Some(serialized);
-    out
-  } else {
-    crate::main_content::prune_main_content_html(&opts.html)
-  };
-  let opts_without_only_main = TransformHtmlOptions {
-    html: String::new(),
-    url: pre_base_url.unwrap_or_else(|| opts.url.clone()),
-    include_tags: Vec::new(),
-    exclude_tags: Vec::new(),
-    only_main_content: false,
-    preserve_section_headers: opts.preserve_section_headers,
-    strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate,
-    use_gbdt_main_content: false,
-  };
-  let unpruned_html = pre_html.as_deref().unwrap_or(opts.html.as_str());
-  finalize_gbdt_document(
-    pruned.as_str(),
-    unpruned_html,
-    &opts_without_only_main,
-    opts.preserve_section_headers,
-  )
-}
-
 pub fn transform_html(
   opts: TransformHtmlOptions,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-  if opts.only_main_content && opts.use_gbdt_main_content && opts.include_tags.is_empty() {
-    return Ok(transform_html_gbdt_document(&opts)?.to_string());
-  }
   let document = parse_html().one(opts.html.as_ref()).document_node;
   Ok(transform_document(document, &opts)?.to_string())
 }
@@ -2800,11 +2223,7 @@ pub fn transform_html_checked(
   } else {
     0
   };
-  let cleaned = if check && opts.use_gbdt_main_content {
-    transform_html_gbdt_document(&opts)?
-  } else {
-    transform_document(document, &opts)?
-  };
+  let cleaned = transform_document(document, &opts)?;
   let text_after_chars = if check {
     substantive_text_chars(&cleaned, &[], opts.preserve_section_headers)
   } else {
@@ -2836,14 +2255,7 @@ pub fn transform_html_checked(
   }
 
   let again = parse_html().one(opts.html.as_ref()).document_node;
-  let redone = transform_document_with(
-    again,
-    &opts,
-    MainContentPass::Legacy {
-      class_rules: false,
-      hidden_guard: HiddenDomGuard::Legacy,
-    },
-  )?;
+  let redone = transform_document_with(again, &opts, false)?;
   let fallback_text_chars = substantive_text_chars(&redone, &[], opts.preserve_section_headers);
   if fallback_text_chars <= text_after_chars {
     return Ok(TransformHtmlChecked {
@@ -2877,52 +2289,13 @@ pub fn transform_document(
   document: NodeRef,
   opts: &TransformHtmlOptions,
 ) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
-  if opts.only_main_content && opts.use_gbdt_main_content && opts.include_tags.is_empty() {
-    limit_nesting_depth(&document);
-    let resolved_base = extract_base_href_from_document(&document, &Url::parse(&opts.url)?)?;
-    let base_url = Url::parse(&resolved_base)?;
-    while let Ok(base_el) = document.select_first("base") {
-      base_el.as_node().detach();
-    }
-    for selector in &opts.exclude_tags {
-      while let Ok(matched) = document.select_first(selector) {
-        matched.as_node().detach();
-      }
-    }
-    normalize_code_blocks(&document, &base_url);
-    let serialized = document.to_string();
-    let pruned = crate::main_content::prune_main_content_html(&serialized);
-    let opts_without_only_main = TransformHtmlOptions {
-      html: String::new(),
-      url: resolved_base,
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: false,
-      preserve_section_headers: opts.preserve_section_headers,
-      strip_permalinks_and_boilerplate: opts.strip_permalinks_and_boilerplate,
-      use_gbdt_main_content: false,
-    };
-    return finalize_gbdt_document(
-      pruned.as_str(),
-      &serialized,
-      &opts_without_only_main,
-      opts.preserve_section_headers,
-    );
-  }
-  transform_document_with(
-    document,
-    opts,
-    MainContentPass::Legacy {
-      class_rules: true,
-      hidden_guard: HiddenDomGuard::Legacy,
-    },
-  )
+  transform_document_with(document, opts, true)
 }
 
 fn transform_document_with(
   mut document: NodeRef,
   opts: &TransformHtmlOptions,
-  main_content_pass: MainContentPass,
+  class_rules: bool,
 ) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
   limit_nesting_depth(&document);
 
@@ -2978,75 +2351,71 @@ fn transform_document_with(
 
   let viewer_pres = normalize_code_blocks(&document, &url);
 
-  match main_content_pass {
-    MainContentPass::PostGbdt => {
-      strip_post_gbdt_hygiene(&document, opts.strip_permalinks_and_boilerplate)?;
-    }
-    MainContentPass::Legacy {
-      class_rules,
-      hidden_guard,
-    } if opts.only_main_content => {
-      if hidden_guard == HiddenDomGuard::PostGbdt {
-        empty_frame_children(&document, true)?;
-      }
-      strip_chrome_and_hidden_dom(&document, class_rules, hidden_guard);
+  if opts.only_main_content {
+    strip_chrome_and_hidden_dom(&document, class_rules);
 
-      let extra_excludes: &[&str] = if class_rules {
-        &[]
-      } else {
-        &MISFIRE_FALLBACK_EXCLUDES
-      };
-      for x in EXCLUDE_NON_MAIN_TAGS.iter().chain(extra_excludes.iter()) {
-        if !class_rules
-          && (x.starts_with('.') || x.starts_with('#'))
-          && !ALWAYS_NON_MAIN_CLASS_SELECTORS.contains(x)
-        {
+    let extra_excludes: &[&str] = if class_rules {
+      &[]
+    } else {
+      &MISFIRE_FALLBACK_EXCLUDES
+    };
+    for x in EXCLUDE_NON_MAIN_TAGS.iter().chain(extra_excludes.iter()) {
+      if !class_rules
+        && (x.starts_with('.') || x.starts_with('#'))
+        && !ALWAYS_NON_MAIN_CLASS_SELECTORS.contains(x)
+      {
+        continue;
+      }
+      let is_header_selector =
+        opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
+      let matches: Vec<_> = document
+        .select(x)
+        .map_err(|_| "Failed to select tags")?
+        .collect();
+      for tag in matches {
+        if tag.as_node().ancestors().elements().any(|a| {
+          MAIN_CONTENT_ROOT_SELECTORS
+            .as_ref()
+            .is_some_and(|s| s.matches(&a))
+            || (is_header_selector
+              && HEADER_CONTENT_ANCESTORS
+                .as_ref()
+                .is_some_and(|s| s.matches(&a)))
+        }) {
           continue;
         }
-        let is_header_selector =
-          opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
-        let matches: Vec<_> = document
-          .select(x)
-          .map_err(|_| "Failed to select tags")?
-          .collect();
-        for tag in matches {
-          if tag.as_node().ancestors().elements().any(|a| {
-            MAIN_CONTENT_ROOT_SELECTORS
-              .as_ref()
-              .is_some_and(|s| s.matches(&a))
-              || (is_header_selector
-                && HEADER_CONTENT_ANCESTORS
-                  .as_ref()
-                  .is_some_and(|s| s.matches(&a)))
-          }) {
-            continue;
-          }
-          if !FORCE_INCLUDE_MAIN_TAGS.iter().any(|x| {
-            tag
-              .as_node()
-              .select(x)
-              .is_ok_and(|mut x| x.next().is_some())
-          }) {
-            tag.as_node().detach();
-          }
+        if !FORCE_INCLUDE_MAIN_TAGS.iter().any(|x| {
+          tag
+            .as_node()
+            .select(x)
+            .is_ok_and(|mut x| x.next().is_some())
+        }) {
+          tag.as_node().detach();
         }
       }
-
-      if hidden_guard == HiddenDomGuard::Legacy {
-        empty_frame_children(&document, false)?;
-      }
-
-      if opts.strip_permalinks_and_boilerplate {
-        strip_heading_permalinks_and_boilerplate(&document)?;
-      }
-
-      if class_rules && opts.include_tags.is_empty() {
-        scope_to_main_content(&document, &viewer_pres);
-      }
-
-      clean_relative_time_and_boilerplate_sections(&document, class_rules);
     }
-    MainContentPass::None | MainContentPass::Legacy { .. } => {}
+
+    for x in EMPTY_NON_MAIN_FRAMES.iter() {
+      let frames: Vec<_> = document
+        .select(x)
+        .map_err(|_| "Failed to select frames")?
+        .collect();
+      for frame in frames {
+        while let Some(child) = frame.as_node().first_child() {
+          child.detach();
+        }
+      }
+    }
+
+    if opts.strip_permalinks_and_boilerplate {
+      strip_heading_permalinks_and_boilerplate(&document)?;
+    }
+
+    if class_rules && opts.include_tags.is_empty() {
+      scope_to_main_content(&document, &viewer_pres);
+    }
+
+    clean_relative_time_and_boilerplate_sections(&document, class_rules);
   }
 
   // Resolve images, including lazy-loaded ones. Many sites ship a tiny
@@ -3729,7 +3098,6 @@ mod tests {
       only_main_content,
       preserve_section_headers,
       strip_permalinks_and_boilerplate,
-      use_gbdt_main_content: false,
     })
     .expect("transform_html should succeed")
   }
@@ -4099,7 +3467,6 @@ mod tests {
         only_main_content: true,
         preserve_section_headers: false,
         strip_permalinks_and_boilerplate: false,
-        use_gbdt_main_content: false,
       },
       fallback,
     )
@@ -4237,7 +3604,6 @@ mod tests {
         only_main_content: true,
         preserve_section_headers: false,
         strip_permalinks_and_boilerplate: false,
-        use_gbdt_main_content: false,
       },
       true,
     )
@@ -4263,7 +3629,6 @@ mod tests {
         only_main_content: true,
         preserve_section_headers: false,
         strip_permalinks_and_boilerplate: false,
-        use_gbdt_main_content: false,
       },
       true,
     )
@@ -4331,7 +3696,6 @@ mod tests {
       only_main_content: false,
       preserve_section_headers: false,
       strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: false,
     })
     .expect("transform_html should succeed");
     assert!(included.contains("Visible body content."));
@@ -4692,718 +4056,5 @@ mod tests {
       .expect("jsonLd array");
     assert_eq!(json_ld.len(), 1);
     assert_eq!(json_ld[0]["@type"], "WebPage");
-  }
-
-  #[test]
-  fn gbdt_main_content_resolves_base_href_applies_excludes_and_respects_include_tags() {
-    let html = r#"<html>
-      <head>
-        <base href="https://cdn.example.com/docs/">
-        <script>window.__DATA__ = 1;</script>
-      </head>
-      <body>
-        <header class="site-header"><nav><a href="/">Home</a> <a href="/pricing">Pricing</a> <a href="/login">Login</a></nav></header>
-        <aside class="cookie-banner"><p>We use cookies to improve your browsing experience. Accept all cookies.</p></aside>
-        <main>
-          <article>
-            <h1>Storage Engine Design</h1>
-            <p>Our arena allocator lays out every parsed node in a flat buffer so sequential scans stay resident in CPU cache across millions of HTML documents.</p>
-            <p>Detailed buffer invariants and alignment rules are documented in the <a href="guide/layout.html">layout guide</a> for contributors working on the parser.</p>
-            <figure><img data-src="img/diagram.png" alt="diagram"></figure>
-            <div class="callout-remove"><p>Custom excluded callout paragraph that caller asked to strip explicitly.</p></div>
-          </article>
-        </main>
-        <footer class="site-footer"><p>&copy; 2026 Example Corp.</p><a href="/privacy">Privacy</a></footer>
-      </body>
-    </html>"#;
-
-    let gbdt_out = transform_html(TransformHtmlOptions {
-      html: html.to_string(),
-      url: "https://example.com/article".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: vec![".callout-remove".to_string()],
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("transform_html with use_gbdt_main_content should succeed");
-
-    assert!(gbdt_out.contains("Storage Engine Design"));
-    assert!(gbdt_out.contains(r#"href="https://cdn.example.com/docs/guide/layout.html""#));
-    assert!(gbdt_out.contains(r#"src="https://cdn.example.com/docs/img/diagram.png""#));
-    assert!(!gbdt_out.contains("Custom excluded callout"));
-    assert!(!gbdt_out.contains("We use cookies"));
-    assert!(!gbdt_out.contains("Example Corp."));
-    assert!(!gbdt_out.contains("__DATA__"));
-
-    let checked = transform_html_checked(
-      TransformHtmlOptions {
-        html: html.to_string(),
-        url: "https://example.com/article".to_string(),
-        include_tags: Vec::new(),
-        exclude_tags: vec![".callout-remove".to_string()],
-        only_main_content: true,
-        preserve_section_headers: false,
-        strip_permalinks_and_boilerplate: false,
-        use_gbdt_main_content: true,
-      },
-      true,
-    )
-    .expect("transform_html_checked with use_gbdt_main_content should succeed");
-    assert!(!checked.main_content_misfired);
-    assert_eq!(checked.retention_percent, 100);
-    assert_eq!(checked.baseline_html_len, checked.html.len());
-    assert_eq!(checked.html, gbdt_out);
-
-    let included_gbdt = transform_html(TransformHtmlOptions {
-      html: html.to_string(),
-      url: "https://example.com/article".to_string(),
-      include_tags: vec![".callout-remove".to_string()],
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("explicit include_tags should skip GBDT pruning");
-    let included_legacy = transform_html(TransformHtmlOptions {
-      html: html.to_string(),
-      url: "https://example.com/article".to_string(),
-      include_tags: vec![".callout-remove".to_string()],
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: false,
-    })
-    .expect("explicit include_tags legacy should succeed");
-    assert!(included_gbdt.contains("Custom excluded callout"));
-    assert!(!included_gbdt.contains("Storage Engine Design"));
-    assert_eq!(included_gbdt, included_legacy);
-
-    let doc_opts = TransformHtmlOptions {
-      html: String::new(),
-      url: "https://example.com/article".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: vec![".callout-remove".to_string()],
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    };
-    let doc_out = transform_document(parse_html().one(html).document_node, &doc_opts)
-      .expect("transform_document with use_gbdt_main_content should succeed")
-      .to_string();
-    assert!(doc_out.contains("Storage Engine Design"));
-    assert!(doc_out.contains(r#"href="https://cdn.example.com/docs/guide/layout.html""#));
-    assert!(!doc_out.contains("We use cookies"));
-    assert!(!doc_out.contains("Custom excluded callout"));
-
-    let default_off = transform_html(TransformHtmlOptions {
-      html: html.to_string(),
-      url: "https://example.com/article".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: false,
-    })
-    .expect("default OFF transform_html should succeed");
-    assert_eq!(
-      default_off,
-      transform_with_url(html, "https://example.com/article", true, false, false)
-    );
-
-    let code = "fn item() { println!(\"hello\"); }\n".repeat(15);
-    let viewer_html = format!(
-      r#"<html><body><nav><a href="/">Repo</a> <a href="/issues">Issues</a></nav><div><span>Raw</span><span>Blame</span><textarea id="read-only-cursor-text-area">{code}</textarea></div></body></html>"#
-    );
-    let viewer_out = transform_html(TransformHtmlOptions {
-      html: viewer_html,
-      url: "https://github.com/org/repo/blob/main/src/main.rs".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("GBDT transform should preserve normalized blob viewer code");
-    assert!(viewer_out.contains("language-rust"));
-    assert!(viewer_out.contains("println!"));
-
-    let rel_base_html = r#"<html><head><base href="docs/"></head><body>
-      <div class="drop-me"><p>Drop</p></div>
-      <main><article><h1>Relative Base Guide</h1><p>Resolving a relative base href once keeps every link pointed at the intended section without duplicating path segments, as documented in the <a href="guide.html">architecture guide</a>.</p></article></main>
-    </body></html>"#;
-    let rel_base_out = transform_html(TransformHtmlOptions {
-      html: rel_base_html.to_string(),
-      url: "https://example.com/site/page.html".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: vec![".drop-me".to_string()],
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("relative base href with exclude_tags should resolve once");
-    assert!(rel_base_out.contains(r#"href="https://example.com/site/docs/guide.html""#));
-    assert!(!rel_base_out.contains("/docs/docs/"));
-  }
-
-  #[test]
-  fn gbdt_post_hygiene_strips_empty_svg_anchors_hidden_dom_and_permalinks_while_keeping_license_buttons()
-   {
-    let html = r##"<html><body>
-      <main>
-        <article>
-          <h1>Model Card <a href="#model-card">#</a></h1>
-          <h2>Specifications <a href="#specs">¶</a><a href="#sec">§</a></h2>
-          <button>License: apache-2.0</button>
-          <p>This open weights model supports long context summarization and structured extraction across technical documentation.</p>
-          <p>Updated <relative-time datetime="2026-01-01"><span part="root">on Jan 1, 2026</span>on Jan 1, 2026</relative-time>.</p>
-          <a href="/icon-only"><svg viewBox="0 0 16 16"><path d="M0 0h16v16H0z"/></svg></a>
-          <a href="/keep-img"><img src="https://example.com/chart.png" alt="Chart"></a>
-          <div hidden><p>Hidden attribute notice with enough prose to pass block scoring if the hidden attribute guard were missing.</p></div>
-          <div style="display: none"><p>Display none notice with enough prose to pass block scoring if inline hidden style stripping were missing.</p></div>
-          <div style="visibility: hidden"><p>Visibility hidden notice with enough prose to pass block scoring if visibility stripping were missing.</p></div>
-          <div aria-hidden="true"><p>Aria hidden notice with enough prose to pass block scoring if aria hidden stripping were missing from hygiene.</p></div>
-          <div style="display: none"><article><p>Hidden nested article preview that must be removed even when wrapping an article landmark.</p></article></div>
-          <div role="tabpanel" aria-hidden="true"><p>Tab panel content stays visible when a tabbed documentation section carries enough substantive documentation text for readers.</p></div>
-          <pre><code><span aria-hidden="true">const</span> x = 1;</code></pre>
-          <select><option>Choose version</option></select>
-          <input type="text" value="search">
-          <textarea>Draft comment</textarea>
-          <iframe src="https://example.com/embed">Fallback iframe text</iframe>
-        </article>
-      </main>
-    </body></html>"##;
-
-    let out = transform_html(TransformHtmlOptions {
-      html: html.to_string(),
-      url: "https://example.com/models/demo".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("transform_html with use_gbdt_main_content should succeed");
-
-    assert!(out.contains("Model Card"));
-    assert!(out.contains("License: apache-2.0"));
-    assert!(out.contains("Tab panel content stays visible"));
-    assert!(out.contains("const</span> x = 1;"));
-    assert!(out.contains(r#"href="https://example.com/keep-img""#));
-    assert!(out.contains(r#"src="https://example.com/chart.png""#));
-    assert_eq!(out.matches("on Jan 1, 2026").count(), 1);
-
-    assert!(!out.contains("/icon-only"));
-    assert!(!out.contains("<svg"));
-    assert!(!out.contains("Hidden attribute notice"));
-    assert!(!out.contains("Display none notice"));
-    assert!(!out.contains("Visibility hidden notice"));
-    assert!(!out.contains("Aria hidden notice"));
-    assert!(!out.contains("Hidden nested article preview"));
-    assert!(!out.contains("Choose version"));
-    assert!(!out.contains("Draft comment"));
-    assert!(!out.contains("Fallback iframe text"));
-    assert!(!out.contains("#model-card"));
-    assert!(!out.contains("#specs"));
-    assert!(!out.contains("#sec"));
-
-    let non_main_buttons = r##"<html><body>
-      <a href="#content" class="skip-link">Skip to content</a>
-      <div class="content">
-        <h1>Release Notes</h1>
-        <p>This release lowers tail latency across ingestion workers and keeps every parser allocation bounded during concurrent scrapes. <button>Follow</button> <button aria-expanded="false">Expand details</button></p>
-      </div>
-    </body></html>"##;
-    let btn_out = transform_html(TransformHtmlOptions {
-      html: non_main_buttons.to_string(),
-      url: "https://example.com/releases".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: true,
-      use_gbdt_main_content: true,
-    })
-    .expect("transform_html on non-main button page should succeed");
-
-    assert!(btn_out.contains("Expand details"));
-    assert!(!btn_out.contains("<button>Follow</button>"));
-    assert!(!btn_out.contains("Skip to content"));
-  }
-
-  #[test]
-  fn gbdt_post_hygiene_preserves_large_hidden_main_wrapper_while_stripping_hidden_chrome() {
-    let mut sections = String::new();
-    for idx in 1..=56 {
-      sections.push_str(&format!(
-        "<h2>Section {idx}: Distributed Storage Internals</h2>\
-         <p>Node {idx} persists write-ahead log segments to local NVMe volumes before acknowledging replication quorums across availability zones. \
-         Compaction merges immutable sorted runs while keeping tail read latency bounded under steady ingestion load.</p>\
-         <p>Operators inspect segment checksums and manifest snapshots during rolling upgrades to verify byte-level durability for section {idx}.</p>"
-      ));
-    }
-    let long_cookie = "We store cookies to measure traffic and personalize consent preferences across partner networks. ".repeat(4);
-    let long_menu = "<li><a href=\"/nav\">Navigation item</a></li>".repeat(12);
-    let spa_html = format!(
-      r#"<html><body>
-        <div role="dialog"><p>Accept site cookies</p><button>Accept</button></div>
-        <div id="app" aria-hidden="true">
-          <h1>Storage Engine Architecture</h1>
-          {sections}
-          <span aria-hidden="true">decorative-icon</span>
-          <div style="display: none"><p>Small hidden tooltip notice.</p></div>
-          <div id="onetrust-consent-sdk" hidden><p>{long_cookie}</p></div>
-          <div role="menu" style="display: none"><ul>{long_menu}</ul></div>
-        </div>
-      </body></html>"#
-    );
-    assert!(spa_html.len() > 20_000);
-
-    let out = transform_html(TransformHtmlOptions {
-      html: spa_html,
-      url: "https://example.com/docs/storage".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("transform_html on aria-hidden SPA wrapper should succeed");
-
-    assert!(out.contains("Storage Engine Architecture"), "got: {out}");
-    assert!(out.contains("Section 1: Distributed Storage Internals"));
-    assert!(out.contains("Section 56: Distributed Storage Internals"));
-    assert!(!out.contains("decorative-icon"));
-    assert!(!out.contains("Small hidden tooltip notice."));
-    assert!(!out.contains("onetrust-consent-sdk"));
-    assert!(!out.contains("Navigation item"));
-
-    let display_none_wrapper = format!(
-      r#"<html><body>
-        <p>Brief header note.</p>
-        <div class="tab-shell" style="display: none">
-          <h1>Release Highlights</h1>
-          <p>{}</p>
-        </div>
-      </body></html>"#,
-      "The release reduces memory overhead across worker processes and improves query planner stability. ".repeat(5)
-    );
-    let dn_out = transform_html(TransformHtmlOptions {
-      html: display_none_wrapper,
-      url: "https://example.com/releases".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("transform_html on display:none main wrapper should succeed");
-    assert!(dn_out.contains("Release Highlights"), "got: {dn_out}");
-    assert!(dn_out.contains("improves query planner stability"));
-
-    let protected_main_html = r#"<html><body>
-      <div role="dialog"><p>Sign up for weekly updates and newsletter alerts across every channel.</p></div>
-      <div id="root" aria-hidden="true">
-        <main><h1>Status</h1><p>All regions operational with normal latency.</p></main>
-      </div>
-    </body></html>"#;
-    let main_out = transform_html(TransformHtmlOptions {
-      html: protected_main_html.to_string(),
-      url: "https://example.com/status".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("transform_html on aria-hidden wrapper containing main should succeed");
-    assert!(
-      main_out.contains("All regions operational"),
-      "got: {main_out}"
-    );
-
-    let normal_hidden_html = format!(
-      r#"<html><body>
-        <main><article>
-          <h1>Database Tuning</h1>
-          <p>{}</p>
-          <div hidden><p>{}</p></div>
-          <div style="display: none"><p>{}</p></div>
-          <div aria-hidden="true"><p>{}</p></div>
-        </article></main>
-      </body></html>"#,
-      "Connection pooling avoids process creation spikes and keeps cache hit ratios predictable under bursty workloads. ".repeat(8),
-      "Hidden menu announcement text that is long enough to exceed two hundred characters on its own but remains a small minority of the page. ".repeat(2),
-      "Hidden cookie policy details that exceed two hundred characters on their own while remaining well under half of the main article body text. ".repeat(2),
-      "Aria hidden screen overlay message exceeding two hundred characters while remaining well below half of the visible article body content. ".repeat(2),
-    );
-    let normal_out = transform_html(TransformHtmlOptions {
-      html: normal_hidden_html,
-      url: "https://example.com/tuning".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("transform_html with normal hidden chrome should succeed");
-    assert!(normal_out.contains("Connection pooling avoids process creation spikes"));
-    assert!(!normal_out.contains("Hidden menu announcement"));
-    assert!(!normal_out.contains("Hidden cookie policy details"));
-    assert!(!normal_out.contains("Aria hidden screen overlay"));
-
-    let big_chrome = "Hidden boilerplate notice exceeding two hundred characters and fifty percent of the body text to prove chrome is never rescued by body share. ".repeat(3);
-    for chrome_snippet in [
-      format!(r#"<div id="onetrust-consent-sdk" hidden><p>{big_chrome}</p></div>"#),
-      format!(
-        r#"<div id="onetrust-consent-sdk"><div style="display: none"><p>{big_chrome}</p></div></div>"#
-      ),
-      format!(r#"<div role="dialog" style="display: none"><p>{big_chrome}</p></div>"#),
-      format!(r#"<footer style="display: none"><p>{big_chrome}</p></footer>"#),
-      format!(r#"<nav style="display: none"><p>{big_chrome}</p></nav>"#),
-      format!(r#"<div class="cookie" style="display: none"><p>{big_chrome}</p></div>"#),
-      format!(r#"<div aria-label="Cookie consent" hidden><p>{big_chrome}</p></div>"#),
-      format!(r#"<div class="modal" style="display: none"><p>{big_chrome}</p></div>"#),
-      format!(r#"<div class="modal-container" hidden><p>{big_chrome}</p></div>"#),
-      format!(r#"<div class="popup" aria-hidden="true"><p>{big_chrome}</p></div>"#),
-      format!(r#"<div id="modal" style="display: none"><p>{big_chrome}</p></div>"#),
-      format!(r#"<div class="overlay" aria-hidden="true"><p>{big_chrome}</p></div>"#),
-    ] {
-      let short_with_big_chrome = format!(
-        r#"<html><body><main><p>Short visible status line.</p></main>{chrome_snippet}</body></html>"#
-      );
-      let chrome_stripped = transform_html(TransformHtmlOptions {
-        html: short_with_big_chrome,
-        url: "https://example.com/status".to_string(),
-        include_tags: Vec::new(),
-        exclude_tags: Vec::new(),
-        only_main_content: true,
-        preserve_section_headers: false,
-        strip_permalinks_and_boilerplate: false,
-        use_gbdt_main_content: true,
-      })
-      .expect("transform_html with large hidden chrome should succeed");
-      assert!(chrome_stripped.contains("Short visible status line."));
-      assert!(
-        !chrome_stripped.contains("Hidden boilerplate notice"),
-        "chrome leaked for snippet {chrome_snippet}: {chrome_stripped}"
-      );
-    }
-
-    let inflated_siblings_html = format!(
-      r#"<html><body>
-        <div id="onetrust-consent-sdk" aria-hidden="true"><p>{}</p></div>
-        <select><option>{}</option></select>
-        <div data-original-tag="iframe" src="https://www.youtube.com/embed/demo"><p>{}</p></div>
-        <div id="app" aria-hidden="true">
-          <h1>Service Overview</h1>
-          <p>{}</p>
-        </div>
-      </body></html>"#,
-      "Cookie preference text that must not inflate the remaining body text denominator. ".repeat(12),
-      "Select dropdown option text that must not inflate the remaining body text denominator. ".repeat(12),
-      "Embedded player fallback instructions that must not inflate the remaining body text denominator. ".repeat(12),
-      "Primary service documentation describing deployment topology, failover thresholds, and monitoring invariants. ".repeat(5),
-    );
-    let inflated_out = transform_html(TransformHtmlOptions {
-      html: inflated_siblings_html,
-      url: "https://example.com/service".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("transform_html with inflated hidden chrome siblings should succeed");
-    assert!(inflated_out.contains("Primary service documentation"));
-    assert!(!inflated_out.contains("Cookie preference text"));
-    assert!(!inflated_out.contains("Select dropdown option text"));
-    assert!(!inflated_out.contains("Embedded player fallback instructions"));
-
-    let visible_nav_heavy_html = format!(
-      r#"<html><body>
-        <header><nav><p>{}</p></nav></header>
-        <div id="app" aria-hidden="true">
-          <h1>Cluster Operations</h1>
-          <p>{}</p>
-        </div>
-        <footer><p>{}</p></footer>
-      </body></html>"#,
-      "Site navigation menu section listing every product area and documentation category across the portal. ".repeat(12),
-      "Cluster operators drain shards sequentially before upgrading storage nodes so replication quorums stay healthy. ".repeat(4),
-      "Footer legal terms, regional offices, compliance notices, and support contacts for every territory. ".repeat(10),
-    );
-    let visible_nav_out = transform_html(TransformHtmlOptions {
-      html: visible_nav_heavy_html,
-      url: "https://example.com/ops".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("transform_html with large visible nav and aria-hidden app should succeed");
-    assert!(
-      visible_nav_out.contains("Cluster operators drain shards sequentially"),
-      "got: {visible_nav_out}"
-    );
-  }
-
-  #[test]
-  fn gbdt_empty_output_fallback_recovers_substantive_page_and_keeps_chrome_stripped() {
-    let collapse_html = r#"<html>
-      <head>
-        <base href="https://cdn.example.com/catalog/">
-        <script>window.__LEAK__ = "secret";</script>
-        <style>.card { display: block; }</style>
-      </head>
-      <body>
-        <header><nav><a href="/home">Site Nav</a></nav></header>
-        <div id="onetrust-consent-sdk"><p>Cookie Banner</p></div>
-        <noscript>Enable JavaScript</noscript>
-        <div class="drop-me"><p>Caller excluded banner</p></div>
-        <div class="related-posts">
-          <div class="card"><span>SKU-101</span> <a href="item-101.html">Widget Alpha</a></div>
-          <img data-src="img/widget.png" alt="Widget">
-        </div>
-        <div data-original-tag="iframe" src="https://www.youtube.com/embed/demo">
-          <p>Your browser does not support embedded interactive charts. Please upgrade your browser to view the full interactive catalog dashboard and comparison matrices.</p>
-          <p>Embedded frame fallback documentation explaining chart controls, keyboard shortcuts, and export workflows across desktop and mobile browsers.</p>
-        </div>
-        <footer><p>Site Footer 2026</p></footer>
-      </body>
-    </html>"#;
-
-    let opts = TransformHtmlOptions {
-      html: collapse_html.to_string(),
-      url: "https://example.com/shop".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: vec![".drop-me".to_string()],
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    };
-
-    let recovered =
-      transform_html(opts.clone()).expect("transform_html empty-output fallback should succeed");
-    assert!(recovered.contains("SKU-101"), "got: {recovered}");
-    assert!(recovered.contains(r#"href="https://cdn.example.com/catalog/item-101.html""#));
-    assert!(recovered.contains(r#"src="https://cdn.example.com/catalog/img/widget.png""#));
-    assert!(!recovered.contains("__LEAK__"));
-    assert!(!recovered.contains(".card { display: block; }"));
-    assert!(!recovered.contains("Enable JavaScript"));
-    assert!(!recovered.contains("Caller excluded banner"));
-    assert!(!recovered.contains("Site Nav"));
-    assert!(!recovered.contains("Cookie Banner"));
-    assert!(!recovered.contains("Site Footer 2026"));
-    assert!(!recovered.contains("Your browser does not support embedded interactive charts"));
-
-    let doc_opts = TransformHtmlOptions {
-      html: String::new(),
-      ..opts
-    };
-    let recovered_doc =
-      transform_document(parse_html().one(collapse_html).document_node, &doc_opts)
-        .expect("transform_document empty-output fallback should succeed")
-        .to_string();
-    assert!(recovered_doc.contains("SKU-101"), "got: {recovered_doc}");
-    assert!(recovered_doc.contains(r#"href="https://cdn.example.com/catalog/item-101.html""#));
-    assert!(!recovered_doc.contains("__LEAK__"));
-    assert!(!recovered_doc.contains("Caller excluded banner"));
-
-    let no_exclude_rel_base = collapse_html
-      .replace(
-        r#"<base href="https://cdn.example.com/catalog/">"#,
-        r#"<base href="docs/">"#,
-      )
-      .replace(
-        r#"<div class="drop-me"><p>Caller excluded banner</p></div>"#,
-        "",
-      );
-    let recovered_no_exclude = transform_html(TransformHtmlOptions {
-      html: no_exclude_rel_base,
-      url: "https://example.com/site/page.html".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("transform_html empty-output fallback without exclude_tags should succeed");
-    assert!(recovered_no_exclude.contains("SKU-101"));
-    assert!(recovered_no_exclude.contains(r#"href="https://example.com/site/docs/item-101.html""#));
-    assert!(!recovered_no_exclude.contains("/docs/docs/"));
-    assert!(!recovered_no_exclude.contains("__LEAK__"));
-
-    let mut nav_links = String::new();
-    for idx in 1..=50 {
-      nav_links.push_str(&format!(
-        "<li><a href=\"/cat/{idx}\">Category {idx}</a></li>"
-      ));
-    }
-    let short_with_nav = format!(
-      r#"<html><body>
-        <header><nav><ul>{nav_links}</ul></nav></header>
-        <main><p>Short verified statement totaling fifty seven characters.</p></main>
-        <footer><p>Copyright 2026 Example Inc.</p></footer>
-      </body></html>"#
-    );
-    let short_out = transform_html(TransformHtmlOptions {
-      html: short_with_nav,
-      url: "https://example.com/short".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("short page with large nav should succeed");
-    assert!(short_out.contains("Short verified statement"));
-    assert!(!short_out.contains("Category 1"));
-    assert!(!short_out.contains("Copyright 2026"));
-
-    let chrome_only = r#"<html><body>
-      <header><nav><a href="/">Home</a><a href="/pricing">Pricing</a></nav></header>
-      <div data-original-tag="iframe" src="https://www.youtube.com/embed/demo">
-        <p>Embedded player fallback instructions explaining video controls, playback shortcuts, and caption toggles for desktop browsers.</p>
-      </div>
-      <footer><p>Copyright 2026 Example Inc.</p></footer>
-    </body></html>"#;
-    let chrome_out = transform_html(TransformHtmlOptions {
-      html: chrome_only.to_string(),
-      url: "https://example.com/chrome".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("chrome-only page should succeed");
-    assert!(!chrome_out.contains("Copyright 2026"));
-
-    let hidden_only = r#"<html><body>
-      <div style="display: none"><p>Small hidden dialog text</p></div>
-    </body></html>"#;
-    let hidden_out = transform_html(TransformHtmlOptions {
-      html: hidden_only.to_string(),
-      url: "https://example.com/hidden".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("hidden-only page should succeed");
-    assert!(!hidden_out.contains("Small hidden dialog text"));
-
-    let link_only_collapse = r#"<html><body>
-      <header><nav><a href="/home">Nav Home</a></nav></header>
-      <div class="related-posts"><ul><li><a href="guide.html">Architecture Guide</a></li></ul></div>
-      <div data-original-tag="iframe" src="https://www.youtube.com/embed/demo">
-        <p>Embedded player fallback instructions explaining video controls, playback shortcuts, and caption toggles for desktop browsers.</p>
-      </div>
-      <footer><p>Footer Note</p></footer>
-    </body></html>"#;
-    let link_out = transform_html(TransformHtmlOptions {
-      html: link_only_collapse.to_string(),
-      url: "https://example.com/docs/".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("link-only collapsed page should recover");
-    assert!(link_out.contains("Architecture Guide"), "got: {link_out}");
-    assert!(link_out.contains(r#"href="https://example.com/docs/guide.html""#));
-    assert!(!link_out.contains("Nav Home"));
-    assert!(!link_out.contains("Footer Note"));
-
-    let img_only_collapse = r#"<html><body>
-      <header><nav><a href="/home">Nav Home</a></nav></header>
-      <div class="related-posts"><figure><img data-src="img/chart.png" alt="Chart"></figure></div>
-      <div data-original-tag="iframe" src="https://www.youtube.com/embed/demo">
-        <p>Embedded player fallback instructions explaining video controls, playback shortcuts, and caption toggles for desktop browsers.</p>
-      </div>
-      <footer><p>Footer Note</p></footer>
-    </body></html>"#;
-    let img_out = transform_html(TransformHtmlOptions {
-      html: img_only_collapse.to_string(),
-      url: "https://example.com/gallery/".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("image-only collapsed page should recover");
-    assert!(
-      img_out.contains(r#"src="https://example.com/gallery/img/chart.png""#),
-      "got: {img_out}"
-    );
-    assert!(!img_out.contains("Nav Home"));
-    assert!(!img_out.contains("Footer Note"));
-
-    let hidden_app_collapse = format!(
-      r#"<html>
-        <head><script>window.__LEAK__ = 1;</script></head>
-        <body>
-          <header><nav><a href="/home">Nav Home</a></nav></header>
-          <div id="app" aria-hidden="true">
-            <div class="related-posts">
-              <p>{}</p>
-              <a href="spec.html">Read specification</a>
-            </div>
-          </div>
-          <div data-original-tag="iframe" src="https://www.youtube.com/embed/demo">
-            <p>Embedded player fallback instructions explaining video controls, playback shortcuts, and caption toggles across browsers. {}</p>
-          </div>
-          <footer><p>Site Footer 2026</p></footer>
-        </body>
-      </html>"#,
-      "Distributed ledger verification checks merkle proofs for every committed block before serving snapshots to clients. ".repeat(3),
-      "Additional embedded frame description text to ensure the related-posts wrapper stays below the recirculation share ceiling. ".repeat(5),
-    );
-    let hidden_app_out = transform_html(TransformHtmlOptions {
-      html: hidden_app_collapse,
-      url: "https://example.com/ledger/".to_string(),
-      include_tags: Vec::new(),
-      exclude_tags: Vec::new(),
-      only_main_content: true,
-      preserve_section_headers: false,
-      strip_permalinks_and_boilerplate: false,
-      use_gbdt_main_content: true,
-    })
-    .expect("collapsed aria-hidden app wrapper should recover via fallback");
-    assert!(
-      hidden_app_out.contains("Distributed ledger verification checks merkle proofs"),
-      "got: {hidden_app_out}"
-    );
-    assert!(hidden_app_out.contains(r#"href="https://example.com/ledger/spec.html""#));
-    assert!(!hidden_app_out.contains("__LEAK__"));
-    assert!(!hidden_app_out.contains("Nav Home"));
-    assert!(!hidden_app_out.contains("Site Footer 2026"));
-    assert!(!hidden_app_out.contains("Embedded player fallback instructions"));
   }
 }

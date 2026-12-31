@@ -79,7 +79,6 @@ const configSchema = z.object({
   PARSE_UPLOAD_PUBLIC_BASE_URL: z.string().url().optional(),
 
   // ScrapeURL & Retry Limits
-  ONLY_MAIN_CONTENT_GBDT: emptyStringAsUndefined(z.stringbool()),
   ONLY_MAIN_CONTENT_MISFIRE_FALLBACK: z.preprocess(
     value => {
       if (typeof value !== "string") {

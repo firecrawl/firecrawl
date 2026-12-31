@@ -10,13 +10,11 @@ publish = false
 version = "0.1.0"
 
 [workspace.dependencies]
-aho-corasick = "1.1"
 anydoc = "0.2.5"
 firecrawl-core = { path = "crates/firecrawl-core" }
 firecrawl-kinded-macro = { path = "crates/firecrawl-kinded-macro" }
 hegeltest = { version = "0.54.2", features = ["serde_json"] }
 kuchikiki = "0.8.9-speedreader"
-memchr = "2"
 napi = { version = "3.0.0", features = ["serde-json", "tokio_rt"] }
 napi-build = "2"
 napi-derive = "3.0.0"
@@ -31,7 +29,6 @@ rayon = "1.12.0"
 regex = "1.11.2"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
 roxmltree = "0.20.0"
-rustc-hash = "2"
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.143"
