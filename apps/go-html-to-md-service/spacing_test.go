@@ -10,7 +10,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/PuerkitoBio/goquery"
 	"github.com/gorilla/mux"
+	"golang.org/x/net/html"
 )
 
 func TestLayoutSpacingDefaultOffAndEnvToggle(t *testing.T) {
@@ -311,5 +313,93 @@ func TestLargeSiblingSpanList(t *testing.T) {
 	want := strings.TrimSpace(strings.Repeat("Item 42 ", count))
 	if out != want {
 		t.Fatalf("output mismatch for %d sibling pairs: got len=%d, want len=%d", count, len(out), len(want))
+	}
+}
+
+func TestHasContentMedia(t *testing.T) {
+	if hasContent(nil) {
+		t.Fatal("nil node has content")
+	}
+	cases := []struct {
+		name, markup string
+		want         bool
+	}{
+		{"text", "<span>Hello</span>", true},
+		{"empty", "<span> </span>", false},
+		{"image", "<img src='a.png'>", true},
+		{"missing src", "<img>", false},
+		{"empty src", "<img src=''>", false},
+		{"whitespace src", "<img src=' '>", true},
+		{"empty iframe src", "<iframe src=''></iframe>", false},
+		{"whitespace iframe src", "<iframe src=' '></iframe>", true},
+		{"missing iframe src", "<iframe></iframe>", false},
+		{"nested iframe", "<span><iframe src='/video'></iframe></span>", true},
+		{"title", "<a href='/page' title='Go'></a>", true},
+		{"aria", "<a href='/page' aria-label='Go'></a>", true},
+		{"hash", "<a href='#' title='Go'></a>", false},
+		{"empty href", "<a href='' title='Go'></a>", false},
+		{"empty title", "<a href='/page' title=''></a>", false},
+		{"missing href", "<a title='Go'></a>", false},
+		{"missing title and aria", "<a href='/page'></a>", false},
+		{"empty aria label", "<a href='/page' aria-label=''></a>", false},
+		{"whitespace title", "<a href='/page' title=' '></a>", true},
+		{"whitespace aria label", "<a href='/page' aria-label=' '></a>", true},
+		{"whitespace href", "<a href=' ' title='Go'></a>", true},
+		{"empty then valid nested", "<span><img src=''><span><img src='a.png'></span></span>", true},
+		{"decorative svg", "<svg><path></path></svg>", false},
+		{"line break", "<br>", true},
+		{"rule", "<hr>", true},
+		{"multiple", "<span><img src='a.png'><img src='b.png'></span>", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := goquery.NewDocumentFromReader(strings.NewReader(tc.markup))
+			if err != nil {
+				t.Fatal(err)
+			}
+			node := root.Find("body").Children().First().Get(0)
+			if got := hasContent(node); got != tc.want {
+				t.Errorf("hasContent(%s) = %t, want %t", tc.markup, got, tc.want)
+			}
+		})
+	}
+	if hasContent(&html.Node{Type: html.CommentNode, Data: " "}) {
+		t.Fatal("empty comment has content")
+	}
+}
+
+func BenchmarkHasContentMedia(b *testing.B) {
+	for _, tc := range []struct{ name, markup string }{
+		{"nested", "<span>" + strings.Repeat("<img src='a.png'>", 100) + "</span>"},
+		{"absent", "<span>" + strings.Repeat("<img src=''>", 100) + "</span>"},
+		{"direct", "<img src='a.png'>"},
+		{"text", "<span>text</span>"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			root, err := goquery.NewDocumentFromReader(strings.NewReader(tc.markup))
+			if err != nil {
+				b.Fatal(err)
+			}
+			node := root.Find("body").Children().First().Get(0)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_ = hasContent(node)
+			}
+		})
+	}
+}
+
+func BenchmarkLayoutSpacingMediaConversion(b *testing.B) {
+	converter := NewConverter()
+	input := strings.Repeat("<p><span><img src='a.png' alt='A'></span> <span>label</span></p>", 100)
+	want := strings.TrimSpace(strings.Repeat("![A](a.png) label\n\n", 100))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		got, err := converter.ConvertHTMLToMarkdownWithOptions(input, true)
+		if err != nil || got != want {
+			b.Fatalf("unexpected output: %q, err=%v", got[:min(len(got), 100)], err)
+		}
 	}
 }

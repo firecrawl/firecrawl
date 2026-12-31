@@ -87,6 +87,9 @@ var (
 
 const mediaSelector = `br,hr,img[src]:not([src=""]),iframe[src]:not([src=""]),a[href]:not([href=""]):not([href="#"])[title]:not([title=""]),a[href]:not([href=""]):not([href="#"])[aria-label]:not([aria-label=""])`
 
+// Reuse the compiled selector; only the first matching node is needed.
+var mediaMatcher = goquery.Single(mediaSelector)
+
 func tagSet(names string) map[string]bool {
 	set := make(map[string]bool)
 	for _, name := range strings.Fields(names) {
@@ -260,8 +263,8 @@ func hasContent(n *html.Node) bool {
 	if strings.TrimSpace(md.CollectText(n)) != "" {
 		return true
 	}
-	sel := &goquery.Selection{Nodes: []*html.Node{n}}
-	return n.Type == html.ElementNode && (sel.Is(mediaSelector) || sel.Find(mediaSelector).Length() > 0)
+	// MatchAll includes the node itself as well as its descendants.
+	return n.Type == html.ElementNode && len(mediaMatcher.MatchAll(n)) > 0
 }
 
 func sibling(n *html.Node, forward bool) *html.Node {
