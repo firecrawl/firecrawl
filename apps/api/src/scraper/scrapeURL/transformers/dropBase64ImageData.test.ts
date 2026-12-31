@@ -178,6 +178,20 @@ describe("dropBase64ImageData", () => {
     }
   });
 
+  it("keeps only the image inside the link to itself", () => {
+    const image = `<img src="${PNG}">`;
+    const emptied = `<img src="data:image/png;base64,">`;
+    const self = `<a href="${PNG}" data-caption="</a>">${image}</a>`;
+    const text = `<p title="<a href='${PNG}'">x</p>`;
+    expect(
+      dropBase64ImageData(
+        `${image}${self}${image}<a href="${PNG}">download</a>${image}${text}`,
+      ),
+    ).toBe(
+      `${emptied}${self}${emptied}<a href="${PNG}">download</a>${emptied}${text}`,
+    );
+  });
+
   it("handles one very large image and malformed tags", () => {
     const start = performance.now();
     expect(
