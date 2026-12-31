@@ -477,6 +477,24 @@ class TestPrepareScrapeOptions:
             }
         ]
 
+    @pytest.mark.parametrize("field, value", [("x", False), ("width", True)])
+    def test_screenshot_clip_rejects_booleans(self, field, value):
+        from firecrawl.v2.types import ScreenshotClip, ScreenshotFormat
+
+        clip = {"x": 0, "y": 0, "width": 100, "height": 100}
+        clip[field] = value
+        with pytest.raises(ValueError, match=field):
+            ScreenshotClip(**clip)
+        with pytest.raises(ValueError, match=field):
+            ScreenshotFormat(clip=clip)
+        with pytest.raises(ValueError, match=field):
+            ScrapeOptions(actions=[{"type": "screenshot", "clip": clip}])
+
+    def test_screenshot_action_preserves_fractional_clip(self):
+        clip = {"x": 0, "y": 0.5, "width": 1, "height": 100}
+        options = ScrapeOptions(actions=[{"type": "screenshot", "clip": clip}])
+        assert prepare_scrape_options(options)["actions"][0]["clip"] == clip
+
     def test_prepare_screenshot_validation_rejects_invalid_options(self):
         """Test Python SDK enforces API screenshot conflicts, quality, selector, and clip caps."""
         with pytest.raises(ValueError, match="selector"):

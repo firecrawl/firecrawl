@@ -15,6 +15,7 @@ except ImportError:  # Python 3.8
     from typing_extensions import Annotated
 import logging
 from pydantic import (
+    BeforeValidator,
     BaseModel,
     Field,
     field_validator,
@@ -758,13 +759,23 @@ class ChangeTrackingFormat(Format):
     tag: Optional[str] = None
 
 
+def _reject_clip_bool(value: Any) -> Any:
+    # Otherwise Pydantic turns False and True into valid pixel values (0 and 1).
+    if isinstance(value, bool):
+        raise ValueError("screenshot clip values cannot be booleans")
+    return value
+
+
+_ClipNumber = Annotated[Union[int, float], BeforeValidator(_reject_clip_bool)]
+
+
 class ScreenshotClip(BaseModel):
     """Pixel region rectangle from the document origin for screenshot clipping."""
 
-    x: Union[int, float]
-    y: Union[int, float]
-    width: Union[int, float]
-    height: Union[int, float]
+    x: _ClipNumber
+    y: _ClipNumber
+    width: _ClipNumber
+    height: _ClipNumber
 
 
 class ScreenshotFormat(BaseModel):
@@ -775,7 +786,7 @@ class ScreenshotFormat(BaseModel):
     quality: Optional[int] = None
     viewport: Optional[Union[Dict[str, int], Viewport]] = None
     selector: Optional[str] = None
-    clip: Optional[Union[Dict[str, Union[int, float]], ScreenshotClip]] = None
+    clip: Optional[Union[Dict[str, _ClipNumber], ScreenshotClip]] = None
     format: Optional[Literal["png", "jpeg", "webp"]] = None
     settle_animations: Optional[bool] = None
 
@@ -2848,7 +2859,7 @@ class ScreenshotAction(BaseModel):
     quality: Optional[int] = None
     viewport: Optional[Union[Dict[str, int], Viewport]] = None
     selector: Optional[str] = None
-    clip: Optional[Union[Dict[str, Union[int, float]], ScreenshotClip]] = None
+    clip: Optional[Union[Dict[str, _ClipNumber], ScreenshotClip]] = None
     format: Optional[Literal["png", "jpeg", "webp"]] = None
     settle_animations: Optional[bool] = None
 
