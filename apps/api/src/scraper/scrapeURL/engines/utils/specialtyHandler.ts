@@ -373,9 +373,11 @@ function isBinaryDownload(
 }
 
 function hasNulByte(head: string): boolean {
-  const hasUtf16Bom =
-    head.startsWith("\u00ff\u00fe") || head.startsWith("\u00fe\u00ff");
-  return !hasUtf16Bom && head.includes("\0");
+  const hasWideTextBom =
+    head.startsWith("\u00ff\u00fe") ||
+    head.startsWith("\u00fe\u00ff") ||
+    head.startsWith("\0\0\u00fe\u00ff");
+  return !hasWideTextBom && head.includes("\0");
 }
 
 /**
@@ -522,7 +524,8 @@ export async function specialtyScrapeCheck(
 
   if (
     mediaType.startsWith("image/") ||
-    mediaType === "application/octet-stream"
+    mediaType === "application/octet-stream" ||
+    mediaType === "binary/octet-stream"
   ) {
     const imageType = await sniffImageHandoff(feRes, imageOcrEnabled);
     if (imageType !== null) {

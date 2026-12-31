@@ -299,6 +299,10 @@ describe("specialtyScrapeCheck: the bytes decide when the header does not", () =
         Buffer.from("a,b\n1,2\n", "utf16le"),
       ]),
     ],
+    [
+      "UTF-32BE text",
+      Buffer.from([0x00, 0x00, 0xfe, 0xff, 0x00, 0x00, 0x00, 0x61]),
+    ],
     ["gzip", gzipSync("<urlset></urlset>")],
   ])("keeps %s served as application/octet-stream", async (_name, bytes) => {
     await expect(
@@ -308,6 +312,30 @@ describe("specialtyScrapeCheck: the bytes decide when the header does not", () =
         download(bytes),
       ),
     ).resolves.toBeUndefined();
+  });
+
+  it("keeps UTF-16 text without a byte order mark when the charset says so", async () => {
+    await expect(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": "application/octet-stream; charset=utf-16le" },
+        download(Buffer.from("a,b\n1,2\n", "utf16le")),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("sends an image served as binary/octet-stream to OCR", async () => {
+    const handoff = await expectHandoff(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": "binary/octet-stream" },
+        download(PNG),
+        undefined,
+        undefined,
+        ocrGate(),
+      ),
+    );
+    expect(handoff.featureFlags).toEqual(["image"]);
   });
 
   it("sniffs a body fire-engine returned inline as text", async () => {
