@@ -6,11 +6,11 @@ use super::dom::{
   FLAG_ARIA_POPUP_EXP, FLAG_ARIA_SEARCH_STATUS, FLAG_ARIA_TABLIST, FLAG_ATTR_CAROUSEL_RECIRC,
   FLAG_ATTR_FOOTER_HARD, FLAG_ATTR_MODAL_COOKIE, FLAG_ATTR_READ_NEG, FLAG_ATTR_READ_POS,
   FLAG_ATTR_SIDEBAR_RELATED, FLAG_CLOSED_DIALOG, FLAG_COLLAPSED_TAB, FLAG_CSS_CLASS_HIDDEN,
-  FLAG_DATA_NOSNIPPET, FLAG_HAS_CHECKBOX, FLAG_HAS_FORM_INPUT, FLAG_HAS_HREF,
+  FLAG_DATA_NOSNIPPET, FLAG_FRAGMENT_HREF, FLAG_HAS_CHECKBOX, FLAG_HAS_FORM_INPUT, FLAG_HAS_HREF,
   FLAG_HAS_LINKED_HEADING, FLAG_HAS_TIME, FLAG_HIDDEN_ATTR, FLAG_ITEMPROP_BODY, FLAG_KATEX_VISUAL,
   FLAG_REL_BOOKMARK, FLAG_REL_NOFOLLOW, FLAG_ROLE_PRESENTATION, FLAG_STYLE_FIXED,
   FLAG_STYLE_HIDDEN, FLAG_STYLE_OPACITY_ZERO, NO_NODE, SiblingStats, TagId, append_collapsed_ws,
-  build_parent_sibling_stats_filtered, count_text_stats,
+  build_parent_sibling_stats_filtered, count_text_stats, has_heading_ancestor,
 };
 use std::sync::OnceLock;
 
@@ -161,7 +161,7 @@ fn ln1p_u32(lut: &[f32; LN1P_LUT_LEN], x: u32) -> f32 {
 pub const NUM_FEATURES: usize = 122;
 pub const FEATURE_STRIDE: usize = 128;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BlockKind {
+pub enum BlockKind {
   Heading(u8),
   Paragraph,
   ListItem,
@@ -227,6 +227,12 @@ impl std::ops::Deref for BlockText {
 
 #[derive(Debug, Clone, Copy)]
 pub struct CandidateBlock {
+  pub parent_id: u32,
+  pub section_id: u32,
+  pub kind: BlockKind,
+  pub chars: u32,
+  pub feat_idx: u32,
+  pub hard_hidden: bool,
   pub nodes_start: u32,
   pub nodes_len: u32,
 }
@@ -236,6 +242,7 @@ pub struct ExtractedBlocks {
   pub blocks: Vec<CandidateBlock>,
   pub features: Vec<[f32; FEATURE_STRIDE]>,
   pub block_nodes: Vec<u32>,
+  pub doc_prose_ratio: f32,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -345,6 +352,7 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
       blocks: Vec::new(),
       features: Vec::new(),
       block_nodes: Vec::new(),
+      doc_prose_ratio: 0.0,
     };
   }
   let root_chars = dom.nodes[0].sub_chars.max(1);
@@ -387,6 +395,7 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
       blocks: Vec::new(),
       features: Vec::new(),
       block_nodes: Vec::new(),
+      doc_prose_ratio: 0.0,
     };
   }
 
@@ -676,6 +685,63 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
     let is_tbl = matches!(rb.kind, BlockKind::Table);
     let is_h1 = matches!(rb.kind, BlockKind::Heading(1));
     let is_code = matches!(rb.kind, BlockKind::Code);
+    let linked_list_table = is_tbl && rb.table_cols <= 2 && lr >= 0.45;
+    let is_small_ctrl_form = rb.ctx.in_form
+      && form_share < 0.12
+      && (has_checkbox_or_input || rb.form_ctrl_count > 0)
+      && rb.words < 20
+      && !is_tbl
+      && !is_code;
+    let short_ui_before_h1 = before_h1 > 0.5
+      && lr >= 0.85
+      && rb.chars < 40
+      && doc_prose_ratio >= 0.25
+      && !is_h1
+      && !is_tbl
+      && !is_code;
+    let hard_hidden =
+      ((rb.ctx.in_style_hidden || rb.ctx.in_data_nosnippet || rb.ctx.in_closed_dialog)
+        && hidden_anc_share < 0.15)
+        || (rb.ctx.in_attr_cookie && cookie_share < 0.55)
+        || (rb.ctx.in_attr_recirc && recirc_share < 0.45 && (!is_tbl || linked_list_table))
+        || (rb.ctx.in_attr_footer_hard && footer_share < 0.38 && !is_tbl && !is_code)
+        || (rb.ctx.in_footer && !is_tbl && !is_code)
+        || (rb.ctx.in_header && before_h1 > 0.5 && !is_h1 && !is_tbl && !is_code)
+        || (rb.ctx.in_nav && !rb.ctx.in_main && !rb.ctx.in_article && !is_tbl)
+        || (rb.ctx.in_aside && parent_lr >= 0.30 && !is_h1 && !is_tbl && !is_code)
+        || (in_lcg > 0.5 && is_lh > 0.5 && doc_prose_ratio >= 0.25)
+        || (in_lcg > 0.5 && outside_main && doc_prose_ratio >= 0.25 && !is_tbl && !is_code)
+        || (iso_sc >= 0.85 && outside_main && !is_h1 && !is_tbl && !is_code)
+        || (rb.ctx.in_attr_sidebar
+          && sidebar_share < 0.30
+          && outside_main
+          && !is_h1
+          && !is_tbl
+          && !is_code)
+        || (rb.ctx.in_tablist && !is_tbl && !is_code)
+        || is_small_ctrl_form
+        || short_ui_before_h1;
+
+    let block_chars = if rb.text.is_ascii() {
+      rb.text.len()
+    } else {
+      rb.text.chars().count()
+    }
+    .min(u32::MAX as usize) as u32;
+
+    if hard_hidden {
+      out.push(CandidateBlock {
+        parent_id: rb.parent_id,
+        section_id: rb.parent_id,
+        kind: rb.kind,
+        chars: block_chars,
+        feat_idx: u32::MAX,
+        hard_hidden: true,
+        nodes_start: rb.nodes_start,
+        nodes_len: rb.nodes_len,
+      });
+      continue;
+    }
 
     let gp_id = parent.parent;
     let gp = if gp_id != NO_NODE {
@@ -736,6 +802,7 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
       }
     }
 
+    let mut section_id = rb.parent_id;
     let mut sec_lr = parent_lr;
     let mut sec_avg_nl = nl_chars as f32;
     let mut sec_doc_share = (parent.sub_chars as f32) / root_f;
@@ -746,6 +813,7 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
       }
       let (cnt, nl_s, lr_s) = anc_agg[cur as usize];
       if (3..=60).contains(&cnt) {
+        section_id = cur;
         sec_lr = lr_s / (cnt as f32);
         sec_avg_nl = nl_s / (cnt as f32);
         sec_doc_share = (dom.nodes[cur as usize].sub_chars as f32) / root_f;
@@ -971,8 +1039,15 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
     f[120] = is_trailing_pager;
     f[121] = f32::from(outside_core);
 
+    let feat_idx = feat_out.len() as u32;
     feat_out.push(f);
     out.push(CandidateBlock {
+      parent_id: rb.parent_id,
+      section_id,
+      kind: rb.kind,
+      chars: block_chars,
+      feat_idx,
+      hard_hidden: false,
       nodes_start: rb.nodes_start,
       nodes_len: rb.nodes_len,
     });
@@ -982,6 +1057,7 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
     blocks: out,
     features: feat_out,
     block_nodes: scratch.block_nodes,
+    doc_prose_ratio,
   }
 }
 
@@ -1549,7 +1625,11 @@ fn update_ctx(dom: &ArenaDom, id: u32, mut ctx: AncestorCtx, best_container: u32
   if (n.flags & FLAG_ATTR_READ_NEG) != 0 {
     ctx.in_attr_read_neg = true;
   }
-  if n.tag == TagId::A && (n.flags & FLAG_HAS_HREF) != 0 {
+  if n.tag == TagId::A
+    && (n.flags & FLAG_HAS_HREF) != 0
+    && !((n.flags & FLAG_FRAGMENT_HREF) != 0
+      && (n.sub_heading_count > 0 || has_heading_ancestor(dom, id)))
+  {
     ctx.in_link = true;
   }
   if (n.flags & (FLAG_REL_BOOKMARK | FLAG_REL_NOFOLLOW)) != 0 {
@@ -1564,18 +1644,42 @@ fn update_ctx(dom: &ArenaDom, id: u32, mut ctx: AncestorCtx, best_container: u32
   ctx
 }
 
-fn is_layout_table(n: &super::dom::Node, root_chars: u32) -> bool {
+fn table_has_header(dom: &ArenaDom, table_id: u32) -> bool {
+  let mut stack = Vec::with_capacity(16);
+  let mut ch = dom.nodes[table_id as usize].first_child;
+  while ch != NO_NODE {
+    stack.push(ch);
+    ch = dom.nodes[ch as usize].next_sibling;
+  }
+  while let Some(id) = stack.pop() {
+    let n = &dom.nodes[id as usize];
+    match n.tag {
+      TagId::Thead | TagId::Th => return true,
+      TagId::Table | TagId::Td | TagId::Text => continue,
+      _ => {
+        let mut child = n.first_child;
+        while child != NO_NODE {
+          stack.push(child);
+          child = dom.nodes[child as usize].next_sibling;
+        }
+      }
+    }
+  }
+  false
+}
+
+fn is_layout_table(dom: &ArenaDom, id: u32, n: &super::dom::Node, root_chars: u32) -> bool {
   if (n.flags & FLAG_ROLE_PRESENTATION) != 0 {
     return true;
+  }
+  if table_has_header(dom, id) {
+    return false;
   }
   if n.sub_table_count > 1 {
     return true;
   }
-  if n.sub_p_count >= 5 {
-    return true;
-  }
   let share = (n.sub_chars as f32) / (root_chars.max(1) as f32);
-  share > 0.55 && (n.sub_p_count >= 2 || n.sub_heading_count >= 2)
+  share > 0.65 && n.sub_heading_count >= 2 && n.sub_p_count >= 5
 }
 
 fn collect_raw_blocks(
@@ -1600,7 +1704,7 @@ fn collect_raw_blocks(
       return;
     }
     TagId::Table => {
-      if !is_layout_table(n, root_chars) {
+      if !is_layout_table(dom, id, n, root_chars) {
         emit_table_block(dom, id, ctx, scratch, out);
         return;
       }
@@ -2066,7 +2170,9 @@ fn flush_inline_run(
   for ri in run_base..run_end {
     let nid = scratch.inline_runs[ri];
     let n = &dom.nodes[nid as usize];
-    let is_link = n.tag == TagId::A && (n.flags & FLAG_HAS_HREF) != 0;
+    let is_heading_fragment = (n.flags & FLAG_FRAGMENT_HREF) != 0
+      && (n.sub_heading_count > 0 || has_heading_ancestor(dom, nid));
+    let is_link = n.tag == TagId::A && (n.flags & FLAG_HAS_HREF) != 0 && !is_heading_fragment;
     if !is_link && n.sub_chars > 0 {
       all_in_link = false;
     }
