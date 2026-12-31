@@ -267,6 +267,7 @@ struct AncestorCtx {
   in_opacity_zero: bool,
   in_attr_hidden: bool,
   in_aria_hidden: bool,
+  aria_hidden_chars: u32,
   in_css_hidden: bool,
   in_data_nosnippet: bool,
   in_closed_dialog: bool,
@@ -750,12 +751,11 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
         || (rb.ctx.in_attr_footer_hard && footer_share < 0.38 && !is_tbl && !is_code)
         || (rb.ctx.in_footer && !is_tbl && !is_code)
         || (rb.ctx.in_nav && !rb.ctx.in_main && !rb.ctx.in_article && !is_tbl && !is_frag_only)
-        || (rb.ctx.in_tablist && !is_tbl && !is_code)
+        || (rb.ctx.in_tablist && !rb.ctx.in_main && !is_tbl && !is_code)
         || is_small_ctrl_form
         || (!is_structured_entity
           && !is_frag_only
-          && ((in_lcg > 0.5 && is_lh > 0.5 && doc_prose_ratio >= 0.22)
-            || (in_lcg > 0.5 && outside_core && doc_prose_ratio >= 0.22 && !is_tbl && !is_code)
+          && ((in_lcg > 0.5 && outside_core && doc_prose_ratio >= 0.22 && !is_tbl && !is_code)
             || (iso_sc >= 0.85
               && outside_main
               && doc_prose_ratio >= 0.22
@@ -1007,10 +1007,17 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
     f[35] = f32::from(rb.ctx.in_search_status);
     f[36] = f32::from(rb.ctx.in_fixed);
     f[37] = f32::from(rb.ctx.in_address);
-    f[38] = f32::from(rb.ctx.in_style_hidden);
-    f[39] = f32::from(rb.ctx.in_attr_hidden);
-    f[40] = f32::from(rb.ctx.in_aria_hidden);
-    f[41] = f32::from(rb.ctx.in_css_hidden);
+    let aria_hidden_share = if rb.ctx.in_aria_hidden {
+      (rb.ctx.aria_hidden_chars as f32) / root_f
+    } else {
+      0.0
+    };
+    let non_aria_hidden_active = rb.ctx.hidden_anc_chars > 0 && hidden_anc_share < 0.35;
+    let aria_hidden_active = rb.ctx.in_aria_hidden && aria_hidden_share < 0.35;
+    f[38] = f32::from(rb.ctx.in_style_hidden && non_aria_hidden_active);
+    f[39] = f32::from(rb.ctx.in_attr_hidden && non_aria_hidden_active);
+    f[40] = f32::from(aria_hidden_active);
+    f[41] = f32::from(rb.ctx.in_css_hidden && non_aria_hidden_active);
     f[42] = f32::from(rb.ctx.in_data_nosnippet);
     f[43] = f32::from(rb.ctx.in_closed_dialog);
     f[44] = f32::from(doc_has_main_or_article);
@@ -1057,7 +1064,12 @@ pub fn extract_blocks(dom: &ArenaDom) -> ExtractedBlocks {
     f[85] = sec_lr;
     f[86] = sec_avg_nl.ln_1p();
     f[87] = next3_card;
-    f[88] = hidden_anc_share;
+    f[88] = match (non_aria_hidden_active, aria_hidden_active) {
+      (true, true) => hidden_anc_share.min(aria_hidden_share),
+      (true, false) => hidden_anc_share,
+      (false, true) => aria_hidden_share,
+      (false, false) => 0.0,
+    };
     f[89] = doc_prose_ratio;
     f[90] = doc_long_p_count_log;
     f[91] = sec_doc_share;
@@ -1184,9 +1196,14 @@ fn find_best_container(dom: &ArenaDom, root_chars: u32) -> u32 {
         | FLAG_ARIA_COMPLEMENTARY
         | FLAG_ARIA_BANNER
         | FLAG_ARIA_DIALOG
-        | FLAG_ARIA_MODAL
-        | HIDDEN_SPLIT_MASK))
+        | FLAG_ARIA_MODAL))
       != 0;
+    if !self_pen
+      && (node.flags & HIDDEN_SPLIT_MASK) != 0
+      && (node.sub_chars as f64) * inv_root < 0.35
+    {
+      self_pen = true;
+    }
     if !self_pen
       && (node.flags & (FLAG_ATTR_MODAL_COOKIE | FLAG_ATTR_CAROUSEL_RECIRC | FLAG_ATTR_FOOTER_HARD))
         != 0
@@ -1637,37 +1654,53 @@ fn update_ctx(dom: &ArenaDom, id: u32, mut ctx: AncestorCtx, best_container: u32
   if n.tag == TagId::Address {
     ctx.in_address = true;
   }
-  let was_hidden = parent_is_hidden(ctx);
+  let mut self_non_aria_hidden = false;
   if (n.flags & FLAG_STYLE_HIDDEN) != 0 {
     ctx.in_style_hidden = true;
+    self_non_aria_hidden = true;
   }
   if (n.flags & FLAG_STYLE_OPACITY_ZERO) != 0 {
     ctx.in_opacity_zero = true;
     // Framer Motion SSR emits opacity:0 before JS hydration.
     if n.sub_h1_count == 0 && n.sub_table_count == 0 && n.sub_chars < 220 {
       ctx.in_style_hidden = true;
+      self_non_aria_hidden = true;
     }
   }
   if (n.flags & FLAG_HIDDEN_ATTR) != 0 {
     ctx.in_attr_hidden = true;
+    self_non_aria_hidden = true;
   }
   if (n.flags & FLAG_ARIA_HIDDEN) != 0 {
     ctx.in_aria_hidden = true;
+    ctx.aria_hidden_chars = if ctx.aria_hidden_chars == 0 {
+      n.sub_chars
+    } else {
+      ctx.aria_hidden_chars.min(n.sub_chars)
+    };
   }
   if (n.flags & FLAG_CSS_CLASS_HIDDEN) != 0 {
     ctx.in_css_hidden = true;
+    self_non_aria_hidden = true;
   }
   if (n.flags & FLAG_DATA_NOSNIPPET) != 0 {
     ctx.in_data_nosnippet = true;
+    self_non_aria_hidden = true;
   }
   if (n.flags & FLAG_CLOSED_DIALOG) != 0 {
     ctx.in_closed_dialog = true;
+    self_non_aria_hidden = true;
   }
   if (n.flags & FLAG_COLLAPSED_TAB) != 0 {
     ctx.in_collapsed_tab = true;
+    self_non_aria_hidden = true;
   }
-  if !was_hidden && parent_is_hidden(ctx) {
-    ctx.hidden_anc_chars = n.sub_chars;
+  if self_non_aria_hidden {
+    ctx.hidden_anc_chars = if ctx.hidden_anc_chars == 0 {
+      n.sub_chars
+    } else {
+      ctx.hidden_anc_chars.min(n.sub_chars)
+    };
   }
   let track = |present: &mut bool, chars: &mut u32| {
     *present = true;
@@ -1861,7 +1894,7 @@ fn collect_raw_blocks(
     if cn.tag.is_block()
       || cn.has_block_child
       || (cn.tag == TagId::Button && cn.sub_chars > 0)
-      || ((cn.flags & HIDDEN_SPLIT_MASK) != 0 && !parent_is_hidden(ctx))
+      || ((cn.flags & HIDDEN_SPLIT_MASK) != 0 && !parent_is_small_hidden(ctx, root_chars))
     {
       if scratch.inline_runs.len() > run_base {
         flush_inline_run(dom, id, run_base, ctx, scratch, out);
@@ -1888,6 +1921,15 @@ fn parent_is_hidden(ctx: AncestorCtx) -> bool {
     || ctx.in_closed_dialog
     || ctx.in_data_nosnippet
     || ctx.in_collapsed_tab
+}
+
+#[inline]
+fn parent_is_small_hidden(ctx: AncestorCtx, root_chars: u32) -> bool {
+  let limit = (root_chars as u64).saturating_mul(35);
+  let small_non_aria =
+    ctx.hidden_anc_chars > 0 && (ctx.hidden_anc_chars as u64).saturating_mul(100) < limit;
+  let small_aria = ctx.in_aria_hidden && (ctx.aria_hidden_chars as u64).saturating_mul(100) < limit;
+  small_non_aria || small_aria
 }
 
 #[inline]

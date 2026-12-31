@@ -60,6 +60,11 @@ fn is_structured_entity(bf: &[f32; features::FEATURE_STRIDE]) -> bool {
   (bf[122] >= 0.35 && bf[3] < 0.75) || bf[123] >= 0.5 || bf[125] > 0.5
 }
 
+#[inline]
+fn is_frag_toc(bf: &[f32; features::FEATURE_STRIDE]) -> bool {
+  bf[124] > 0.5 && bf[3] >= 0.40
+}
+
 fn prune_link_group(
   indices: &[usize],
   extracted: &ExtractedBlocks,
@@ -154,8 +159,25 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
         eff_thr = (threshold - 0.14).max(0.32);
       }
     } else if !is_protected(block.kind) {
+      let clean_dl_spec = bf[123] >= 0.99
+        && bf[3] < 0.35
+        && bf[28] < 0.5
+        && bf[31] < 0.5
+        && bf[32] < 0.5
+        && bf[38] < 0.5
+        && bf[39] < 0.5
+        && bf[40] < 0.5
+        && bf[41] < 0.5
+        && bf[101] < 0.5
+        && bf[103] < 0.5
+        && bf[105] < 0.5
+        && bf[117] < 0.5
+        && bf[118] < 0.5;
+      if clean_dl_spec {
+        eff_thr = (threshold - 0.32).max(0.10);
+      }
       let is_structured_entity = is_structured_entity(bf);
-      let is_frag_toc = bf[124] > 0.5;
+      let is_frag_toc = is_frag_toc(bf);
       if bf[28] > 0.5 && bf[3] >= 0.70 && !is_frag_toc && !is_structured_entity {
         eff_thr = eff_thr.max((threshold + 0.28).min(0.92));
       }
@@ -290,15 +312,18 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
     let Some(&sc) = scores.get(i) else {
       continue;
     };
-    if is_structured_entity(bf) || bf[124] > 0.5 {
+    if is_structured_entity(bf) || is_frag_toc(bf) {
       continue;
     }
     let lr = bf[3];
     let is_unlinked_hdg = matches!(block.kind, BlockKind::Heading(_)) && lr < 0.70;
     let ch = block.chars as usize;
 
-    let drop_recirc =
-      is_article_prose_page && extracted.doc_prose_ratio >= 0.30 && bf[103] > 0.5 && sc < 0.85;
+    let drop_recirc = is_article_prose_page
+      && extracted.doc_prose_ratio >= 0.25
+      && bf[103] > 0.5
+      && lr >= 0.40
+      && sc < 0.92;
     let drop_card_grid = is_article_prose_page
       && extracted.doc_prose_ratio >= 0.35
       && i > peak_i
@@ -313,12 +338,12 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
       !is_unlinked_hdg && (bf[121] > 0.5 || bf[45] > 0.5) && lr >= 0.92 && sc < 0.85;
     let drop_out_main_tail =
       !is_unlinked_hdg && has_rich_doc_main && bf[45] > 0.5 && bf[49] >= 0.70 && sc < 0.84;
-    let drop_nav_footer_link = (bf[28] > 0.5 || bf[31] > 0.5) && lr >= 0.60 && sc < 0.85;
+    let drop_nav_footer_link = (bf[28] > 0.5 || bf[31] > 0.5) && lr >= 0.60 && sc < 0.92;
     let drop_sticky_nav = !is_unlinked_hdg && bf[126] > 0.5 && lr >= 0.80 && ch < 180 && sc < 0.80;
     let drop_sidebar_link = !is_unlinked_hdg
       && bf[107] > 0.5
       && lr >= 0.78
-      && sc < 0.84
+      && sc < 0.90
       && (bf[45] > 0.5 || (is_article_prose_page && i > peak_i));
 
     if (drop_recirc
@@ -354,7 +379,7 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
       }
       if features.get(block.feat_idx as usize).is_some_and(|bf| {
         is_structured_entity(bf)
-          || bf[124] > 0.5
+          || is_frag_toc(bf)
           || (matches!(block.kind, BlockKind::Heading(_)) && bf[3] < 0.70)
       }) {
         continue;
@@ -475,12 +500,21 @@ fn compute_keep_mask(extracted: &ExtractedBlocks, scores: &[f32], threshold: f32
       BlockKind::Heading(lvl) => {
         let l = usize::from(lvl).min(6);
         let has_body = has_body_for_level.get(l).copied().unwrap_or(false);
-        if l >= 2 && !has_body {
+        let keep_strong_heading = features
+          .get(block.feat_idx as usize)
+          .is_some_and(is_structured_entity)
+          || scores.get(i).copied().unwrap_or(0.0) >= 0.85;
+        if l >= 2 && !has_body && !keep_strong_heading {
           if let Some(slot) = keep.get_mut(i) {
             *slot = false;
           }
-        } else if let Some(slots) = has_body_for_level.get_mut(l..) {
-          slots.fill(false);
+        } else {
+          if let Some(parents) = has_body_for_level.get_mut(..l) {
+            parents.fill(true);
+          }
+          if let Some(slots) = has_body_for_level.get_mut(l..) {
+            slots.fill(false);
+          }
         }
       }
       _ => {
@@ -1182,5 +1216,209 @@ mod tests {
     assert!(pruned.contains("Apache-2.0"));
     assert!(!pruned.contains("All rights reserved"));
     assert!(!pruned.contains("Sign in"));
+  }
+
+  #[test]
+  fn nested_hidden_chrome_inside_large_aria_hidden_wrapper_stays_hidden() {
+    let body_p = "<p>Distributed storage nodes commit write-ahead log segments to NVMe storage and replicate snapshots across availability zones with bounded read tail latency.</p>".repeat(8);
+    let html = format!(
+      r#"<!doctype html><html><body>
+        <div id="app" aria-hidden="true">
+          <h1>Storage Guide</h1>
+          {body_p}
+          <div style="display: none"><p>Nested tooltip notice</p></div>
+          <span aria-hidden="true">Nested icon label</span>
+        </div>
+      </body></html>"#
+    );
+
+    let parsed = super::dom::parse_html(&html);
+    let extracted = super::features::extract_blocks(&parsed);
+    let find_block = |needle: &str| {
+      extracted.blocks.iter().find_map(|b| {
+        let s = b.nodes_start as usize;
+        let e = s.saturating_add(b.nodes_len as usize);
+        let mut text = String::new();
+        let mut stack = Vec::new();
+        if let Some(nids) = extracted.block_nodes.get(s..e) {
+          for &nid in nids {
+            parsed.collect_text_with_stack(nid, false, &mut stack, &mut text);
+          }
+        }
+        text.contains(needle).then(|| {
+          (
+            b.hard_hidden,
+            extracted.features.get(b.feat_idx as usize).copied(),
+          )
+        })
+      })
+    };
+
+    let (h1_hh, h1_f) = find_block("Storage Guide").unwrap_or((true, None));
+    assert!(!h1_hh);
+    let h1_f = h1_f.unwrap_or([1.0; super::features::FEATURE_STRIDE]);
+    assert_eq!(
+      h1_f[40], 0.0,
+      "large >=35% aria-hidden wrapper must clear f[40]"
+    );
+    assert_eq!(
+      h1_f[88], 0.0,
+      "large >=35% aria-hidden wrapper must clear f[88]"
+    );
+
+    let (tip_hh, _) = find_block("Nested tooltip notice").unwrap_or((false, None));
+    assert!(
+      tip_hh,
+      "nested small display:none inside large aria-hidden wrapper must be hard_hidden"
+    );
+
+    let (icon_hh, icon_f) = find_block("Nested icon label").unwrap_or((true, None));
+    assert!(!icon_hh);
+    let icon_f = icon_f.unwrap_or([0.0; super::features::FEATURE_STRIDE]);
+    assert_eq!(
+      icon_f[40], 1.0,
+      "nested small aria-hidden element must keep f[40]=1.0"
+    );
+    assert!(
+      icon_f[88] > 0.0 && icon_f[88] < 0.35,
+      "nested small aria-hidden must keep positive f[88]"
+    );
+  }
+
+  #[test]
+  fn in_main_tablist_and_linked_card_headings_stay_visible_while_outside_tablist_stays_hidden() {
+    let html = r#"<!doctype html><html><body>
+      <header><div role="tablist"><button role="tab">Global Tab A</button><button role="tab">Global Tab B</button></div></header>
+      <main>
+        <h1>Plans and Directory</h1>
+        <p>Compare our cloud database plans and partner directory entries for production engineering teams across global regions with predictable billing and dedicated support tiers.</p>
+        <div role="tablist"><button role="tab">Monthly Billing</button><button role="tab">Annual Billing</button></div>
+        <div class="cards">
+          <div class="card"><h3><a href="/dir/alpha">Alpha Cloud Directory</a></h3></div>
+          <div class="card"><h3><a href="/dir/beta">Beta Storage Directory</a></h3></div>
+          <div class="card"><h3><a href="/dir/gamma">Gamma Compute Directory</a></h3></div>
+          <div class="card"><h3><a href="/dir/delta">Delta Analytics Directory</a></h3></div>
+        </div>
+      </main>
+    </body></html>"#;
+
+    let parsed = super::dom::parse_html(html);
+    let extracted = super::features::extract_blocks(&parsed);
+    let is_visible = |needle: &str| -> Option<bool> {
+      extracted.blocks.iter().find_map(|b| {
+        let s = b.nodes_start as usize;
+        let e = s.saturating_add(b.nodes_len as usize);
+        let mut text = String::new();
+        let mut stack = Vec::new();
+        if let Some(nids) = extracted.block_nodes.get(s..e) {
+          for &nid in nids {
+            parsed.collect_text_with_stack(nid, false, &mut stack, &mut text);
+          }
+        }
+        text.contains(needle).then_some(!b.hard_hidden)
+      })
+    };
+
+    assert_eq!(is_visible("Monthly Billing"), Some(true));
+    assert_eq!(is_visible("Global Tab A"), Some(false));
+    assert_eq!(is_visible("Alpha Cloud Directory"), Some(true));
+  }
+
+  #[test]
+  fn guard_refinements_handle_orphan_headings_frag_toc_and_high_score_chrome() {
+    use super::features::{BlockKind, CandidateBlock, ExtractedBlocks, FEATURE_STRIDE};
+
+    let make_block = |kind: BlockKind, chars: u32, feat_idx: u32| CandidateBlock {
+      parent_id: 1,
+      section_id: 1,
+      kind,
+      chars,
+      feat_idx,
+      hard_hidden: false,
+      nodes_start: 0,
+      nodes_len: 0,
+    };
+
+    let mut f_body = [0.0f32; FEATURE_STRIDE];
+    f_body[26] = 1.0;
+    f_body[89] = 0.60;
+
+    let mut f_aside_frag_prose = [0.0f32; FEATURE_STRIDE];
+    f_aside_frag_prose[29] = 1.0;
+    f_aside_frag_prose[124] = 1.0;
+    f_aside_frag_prose[3] = 0.05;
+
+    let mut f_real_toc = [0.0f32; FEATURE_STRIDE];
+    f_real_toc[29] = 1.0;
+    f_real_toc[124] = 1.0;
+    f_real_toc[3] = 0.90;
+
+    let mut f_recirc_link = [0.0f32; FEATURE_STRIDE];
+    f_recirc_link[103] = 1.0;
+    f_recirc_link[3] = 0.85;
+    f_recirc_link[89] = 0.60;
+
+    let mut f_nav_link = [0.0f32; FEATURE_STRIDE];
+    f_nav_link[28] = 1.0;
+    f_nav_link[3] = 0.85;
+
+    let mut f_sidebar_link = [0.0f32; FEATURE_STRIDE];
+    f_sidebar_link[107] = 1.0;
+    f_sidebar_link[45] = 1.0;
+    f_sidebar_link[3] = 0.85;
+
+    let mut f_struct_hdg = [0.0f32; FEATURE_STRIDE];
+    f_struct_hdg[122] = 0.60;
+
+    let f_plain_hdg = [0.0f32; FEATURE_STRIDE];
+
+    let mut f_clean_dl = [0.0f32; FEATURE_STRIDE];
+    f_clean_dl[123] = 1.0;
+
+    let mut f_hidden_dl = [0.0f32; FEATURE_STRIDE];
+    f_hidden_dl[123] = 1.0;
+    f_hidden_dl[38] = 1.0;
+
+    let extracted = ExtractedBlocks {
+      blocks: vec![
+        make_block(BlockKind::Paragraph, 240, 0),
+        make_block(BlockKind::Paragraph, 90, 1),
+        make_block(BlockKind::ListItem, 40, 2),
+        make_block(BlockKind::ListItem, 60, 3),
+        make_block(BlockKind::ListItem, 50, 4),
+        make_block(BlockKind::ListItem, 55, 5),
+        make_block(BlockKind::TextBlock, 12, 8),
+        make_block(BlockKind::TextBlock, 12, 9),
+        make_block(BlockKind::Heading(2), 20, 7),
+        make_block(BlockKind::Heading(3), 30, 6),
+        make_block(BlockKind::Heading(2), 24, 7),
+        make_block(BlockKind::Heading(2), 24, 7),
+      ],
+      features: vec![
+        f_body,
+        f_aside_frag_prose,
+        f_real_toc,
+        f_recirc_link,
+        f_nav_link,
+        f_sidebar_link,
+        f_struct_hdg,
+        f_plain_hdg,
+        f_clean_dl,
+        f_hidden_dl,
+      ],
+      block_nodes: Vec::new(),
+      doc_prose_ratio: 0.60,
+    };
+    let scores = vec![
+      0.96, 0.55, 0.55, 0.89, 0.89, 0.88, 0.18, 0.18, 0.55, 0.60, 0.90, 0.55,
+    ];
+    let keep = super::compute_keep_mask(&extracted, &scores, 0.44);
+
+    assert_eq!(
+      keep,
+      vec![
+        true, false, true, false, false, false, true, false, true, true, true, false
+      ]
+    );
   }
 }
