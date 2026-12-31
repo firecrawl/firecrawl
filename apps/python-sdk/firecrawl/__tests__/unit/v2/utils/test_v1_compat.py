@@ -115,6 +115,17 @@ def test_status_alias_results_read_like_v1(client):
         result["missing"]
 
 
+def test_scrape_url_preserves_exact_metadata_keys(client):
+    doc = Document(metadata=DocumentMetadata(status_code=200, twitterCard="summary", twitter_card="other"))
+    with patch.object(client._v2_client, "scrape", return_value=doc):
+        metadata = client.scrape_url("https://example.com")["metadata"]
+
+    assert metadata["twitterCard"] == "summary"
+    assert metadata.get("twitter_card") == "other"
+    assert metadata["statusCode"] == 200
+    assert metadata.get("missing", "fallback") == "fallback"
+
+
 def test_scrape_options_accepts_camel_case():
     options = ScrapeOptions(formats=["html"], waitFor=1000, onlyMainContent=True, checkPromptInjection=True)
     assert isinstance(options, V2ScrapeOptions)
