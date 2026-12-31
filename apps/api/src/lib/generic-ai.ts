@@ -88,8 +88,12 @@ export const coreLlmProviders: ReadonlyArray<LlmProvider> = Object.freeze([
         throw usOnlyUnavailable(options?.feature);
       }
       const client = getOpenAIClient();
+      const isSparkMaaS =
+        config.OPENAI_BASE_URL?.replace(/\/$/, "") ===
+          "https://maas-api.cn-huabei-1.xf-yun.com/v2" &&
+        (modelName === "spark-x2.6" || modelName === "spark-x2.6-4b");
       return withVendorCheck(
-        modelName.startsWith("o3-mini")
+        modelName.startsWith("o3-mini") || isSparkMaaS
           ? client.chat(modelName)
           : client(modelName),
         "openai",
