@@ -1407,8 +1407,11 @@ fn classify_layout_and_badge_classes(val_str: &str) -> u64 {
         has_high_z = true;
       }
       _ => {
-        if let Some(inner) = bare.strip_prefix("z-[").and_then(|s| s.strip_suffix(']'))
-          && inner.parse::<i32>().is_ok_and(|z| z >= 30)
+        if bare
+          .strip_prefix("z-[")
+          .and_then(|s| s.strip_suffix(']'))
+          .and_then(|inner| inner.parse::<i32>().ok())
+          .is_some_and(|z| z >= 30)
         {
           has_high_z = true;
         }
