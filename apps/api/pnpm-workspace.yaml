@@ -119,6 +119,11 @@ overrides:
   # GHSA-4X64-245J-54H4 / GHSA-2XP8-P559-R942 / GHSA-9J36-46C5-8QFF: css-what
   # vulnerable >=3.0.0 <8.1.0; fixed in 8.1.0. Exact pin; cannot resolve to 9.x.
   "css-what@>=3.0.0 <8.1.0": "8.1.0"
+  # GHSA-wp8c-jm64-5g84: parse5 >=7.0.0 <8.1.1 is affected; fixed in 8.1.1
+  # (no 7.x fix exists). Selector matches the 8.x line only. Exact 8.1.1
+  # pin cannot resolve to 9.x. cheerio@1.2.0 still requires parse5@^7 and
+  # is deferred until an upstream cheerio release.
+  "parse5@>=8.0.0 <8.1.1": "8.1.1"
 allowBuilds:
   "@mendable/firecrawl-rs": true
   bigint-buffer: true
