@@ -18,6 +18,7 @@ from firecrawl.v2.types import (
 from firecrawl.v2.methods.crawl import get_crawl_status, get_crawl_status_page, _fetch_all_pages
 from firecrawl.v2.methods.batch import get_batch_scrape_status, get_batch_scrape_status_page, _fetch_all_batch_pages
 from firecrawl.v2.methods.monitor import _fetch_all_monitor_check_pages
+from firecrawl.v2.methods.aio.monitor import _fetch_all_monitor_check_pages as _fetch_all_monitor_check_pages_async
 from firecrawl.v2.methods.aio.crawl import (
     get_crawl_status as get_crawl_status_async,
     get_crawl_status_page as get_crawl_status_page_async,
@@ -1064,6 +1065,15 @@ class TestRepeatedCursorPagination:
         client.get.side_effect = sync_client.get.side_effect
         documents = await _fetch_all_pages_async(client, url, [])
         assert len(documents) == 1
+        assert sync_client.calls == [url]
+
+    @pytest.mark.asyncio
+    async def test_async_monitor_self_repeating_cursor_empty_page_stops(self):
+        url = "https://api.firecrawl.dev/v2/monitor/job/checks?skip=1"
+        sync_client = self._client({url: {"success": True, "data": {"pages": []}, "next": url}})
+        client = AsyncMock()
+        client.get.side_effect = sync_client.get.side_effect
+        assert await _fetch_all_monitor_check_pages_async(client, url, []) == []
         assert sync_client.calls == [url]
 
         
