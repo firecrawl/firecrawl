@@ -1,6 +1,8 @@
 # Firecrawl Go SDK
 
-Go SDK for [Firecrawl](https://firecrawl.dev), the context API for AI agents. Search, scrape, parse, crawl, map, and interact with the web, and run Agent and Monitor jobs on the v2 API.
+[Firecrawl](https://firecrawl.dev) is the knowledge infrastructure to make your agents smarter. It connects your agents to the web, and to Alexandria, our library of everything else. On the web, your agent can search, read any page and act on it. In Alexandria, it calls data providers for company filings, court records, research papers and more, and gets the answer from the source. It's one account and one key, and it works in the tools you already use.
+
+This is the Go SDK. Use it to search, scrape, parse, crawl, map and interact with the web, run Agent and Monitor jobs, and call Firecrawl Alexandria, our library of everything else (see [Alexandria tools](#alexandria-tools) below). Alexandria is available on Firecrawl Cloud.
 
 ## Requirements
 
@@ -107,6 +109,8 @@ if err != nil {
 }
 fmt.Println(doc.Video)
 ```
+
+To cap the rendition height, pass a `VideoFormat` in `FormatOptions` instead, for example `FormatOptions: []interface{}{firecrawl.VideoFormat{MaxResolution: firecrawl.VideoMaxResolution480p}}`. Omit `MaxResolution` for best quality.
 
 ### Product Extraction
 
@@ -290,7 +294,7 @@ results, err := client.Search(ctx, "firecrawl web scraping", &firecrawl.SearchOp
 
 ### Developer Search
 
-Search public repositories, GitHub issues, merged pull requests, READMEs and code documentation. `DeveloperSearch` replaces the deprecated `SearchGitHub`.
+Search public repositories, GitHub issues, merged pull requests, READMEs and code documentation. It replaces the research index GitHub search, which was removed after 2026-11-03.
 
 ```go
 resp, err := client.DeveloperSearch(ctx, "retry an http request with exponential backoff", &firecrawl.DeveloperSearchOptions{

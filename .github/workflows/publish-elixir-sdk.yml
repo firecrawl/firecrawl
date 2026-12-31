@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Elixir
-        uses: erlef/setup-beam@ee09b1e59bb240681c382eb1f0abc6a04af72764 # v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: '1.17'
           otp-version: '27'
@@ -73,7 +73,7 @@ jobs:
       - name: Create regen App token
         id: app_token
         if: steps.app_creds.outputs.available == 'true'
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.ELIXIR_REGEN_APP_CLIENT_ID }}
           private-key: ${{ secrets.ELIXIR_REGEN_APP_PRIVATE_KEY }}
@@ -143,10 +143,72 @@ jobs:
             --head "$BRANCH" \
             --base main
 
+  supersede:
+    name: Supersede unapproved runs
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        continue-on-error: true
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.github/actions/supersede-waiting-runs
+        continue-on-error: true
+        timeout-minutes: 2
+
+  release-summary:
+    name: Release summary
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Read the version
+        id: version
+        continue-on-error: true
+        run: |
+          local=$(grep '@version' apps/elixir-sdk/mix.exs | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          published=$(curl -fsS https://hex.pm/api/packages/firecrawl | jq -r '.releases[0].version // "0.0.0"')
+          newest=$(printf '%s\n%s\n' "$local" "$published" | sort -V | tail -1)
+          echo "version=$local" >> "$GITHUB_OUTPUT"
+          if [ "$local" != "$published" ] && [ "$newest" = "$local" ]; then publishes=true; else publishes=false; fi
+          echo "publishes=$publishes" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/release-summary
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          gated-job: publish
+          version: firecrawl ${{ steps.version.outputs.version }} (hex.pm)
+          publishes: ${{ steps.version.outputs.publishes }}
+          published-step: Publish to hex.pm
+          paths: apps/elixir-sdk
+
   publish:
+    needs: release-summary
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     environment: release
+    concurrency:
+      group: ${{ github.workflow }}-release-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -157,7 +219,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Elixir
-        uses: erlef/setup-beam@ee09b1e59bb240681c382eb1f0abc6a04af72764 # v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: '1.17'
           otp-version: '27'

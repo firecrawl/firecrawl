@@ -1,5 +1,12 @@
-import * as undici from "undici";
-import { getSecureDispatcher } from "../scraper/scrapeURL/engines/utils/safeFetch";
+import { fetch as undiciFetch } from "undici";
+import { config } from "../config";
+import {
+  getSecureDispatcherNoRedirects,
+  InsecureConnectionError,
+} from "../scraper/scrapeURL/engines/utils/safeFetch";
+import { loadMock } from "../scraper/scrapeURL/lib/mock";
+import { isPrivateTargetUrl } from "./privateTarget";
+import { parseHostname } from "./url-utils";
 
 export const protocolIncluded = (url: string) => {
   // if :// not in the start of the url assume http (maybe https?)
@@ -7,16 +14,20 @@ export const protocolIncluded = (url: string) => {
   return /^([^.:]+:\/\/)/i.test(url);
 };
 
-const getURLobj = (s: string) => {
+const cleanHostname = (hostname: string) => {
+  const lower = hostname.toLowerCase();
+  return lower.startsWith("www.") ? lower.slice(4) : lower;
+};
+
+const getURLobj = (
+  s: string,
+): { error: false; urlObj: URL } | { error: true; urlObj: null } => {
   // URL fails if we dont include the protocol ie google.com
-  let error = false;
-  let urlObj = {};
   try {
-    urlObj = new URL(s);
-  } catch (err) {
-    error = true;
+    return { error: false, urlObj: new URL(s) };
+  } catch {
+    return { error: true, urlObj: null };
   }
-  return { error, urlObj };
 };
 
 export const checkAndUpdateURL = (url: string) => {
@@ -24,33 +35,34 @@ export const checkAndUpdateURL = (url: string) => {
     url = `http://${url}`;
   }
 
-  const { error, urlObj } = getURLobj(url);
-  if (error) {
+  const parsed = getURLobj(url);
+  if (parsed.error) {
     throw new Error("Invalid URL");
   }
 
-  const typedUrlObj = urlObj as URL;
+  const typedUrlObj = parsed.urlObj;
 
   if (typedUrlObj.protocol !== "http:" && typedUrlObj.protocol !== "https:") {
     throw new Error("Invalid URL");
   }
 
-  return { urlObj: typedUrlObj, url: url };
+  return { urlObj: typedUrlObj, url };
 };
 
 export const checkUrl = (url: string) => {
-  const { error, urlObj } = getURLobj(url);
-  if (error) {
+  const parsed = getURLobj(url);
+  if (parsed.error) {
     throw new Error("Invalid URL");
   }
 
-  const typedUrlObj = urlObj as URL;
+  const typedUrlObj = parsed.urlObj;
 
   if (typedUrlObj.protocol !== "http:" && typedUrlObj.protocol !== "https:") {
     throw new Error("Invalid URL");
   }
 
-  if ((url.split(".")[0].match(/:/g) || []).length !== 1) {
+  const afterProtocol = url.slice(typedUrlObj.protocol.length + 2);
+  if (/^[/\\]*[^/\\?#]*:\/\//.test(afterProtocol)) {
     throw new Error("Invalid URL. Invalid protocol."); // for this one: http://http://example.com
   }
 
@@ -66,25 +78,18 @@ export const checkUrl = (url: string) => {
  * @returns
  */
 export function isSameDomain(url: string, baseUrl: string) {
-  const { urlObj: urlObj1, error: error1 } = getURLobj(url);
-  const { urlObj: urlObj2, error: error2 } = getURLobj(baseUrl);
+  const parsed1 = getURLobj(url);
+  const parsed2 = getURLobj(baseUrl);
 
-  if (error1 || error2) {
+  if (parsed1.error || parsed2.error) {
     return false;
   }
 
-  const typedUrlObj1 = urlObj1 as URL;
-  const typedUrlObj2 = urlObj2 as URL;
-
-  const cleanHostname = (hostname: string) => {
-    return hostname.startsWith("www.") ? hostname.slice(4) : hostname;
-  };
-
-  const domain1 = cleanHostname(typedUrlObj1.hostname)
+  const domain1 = cleanHostname(parsed1.urlObj.hostname)
     .split(".")
     .slice(-2)
     .join(".");
-  const domain2 = cleanHostname(typedUrlObj2.hostname)
+  const domain2 = cleanHostname(parsed2.urlObj.hostname)
     .split(".")
     .slice(-2)
     .join(".");
@@ -93,34 +98,27 @@ export function isSameDomain(url: string, baseUrl: string) {
 }
 
 export function isSameSubdomain(url: string, baseUrl: string) {
-  const { urlObj: urlObj1, error: error1 } = getURLobj(url);
-  const { urlObj: urlObj2, error: error2 } = getURLobj(baseUrl);
+  const parsed1 = getURLobj(url);
+  const parsed2 = getURLobj(baseUrl);
 
-  if (error1 || error2) {
+  if (parsed1.error || parsed2.error) {
     return false;
   }
 
-  const typedUrlObj1 = urlObj1 as URL;
-  const typedUrlObj2 = urlObj2 as URL;
-
-  const cleanHostname = (hostname: string) => {
-    return hostname.startsWith("www.") ? hostname.slice(4) : hostname;
-  };
-
-  const domain1 = cleanHostname(typedUrlObj1.hostname)
+  const domain1 = cleanHostname(parsed1.urlObj.hostname)
     .split(".")
     .slice(-2)
     .join(".");
-  const domain2 = cleanHostname(typedUrlObj2.hostname)
+  const domain2 = cleanHostname(parsed2.urlObj.hostname)
     .split(".")
     .slice(-2)
     .join(".");
 
-  const subdomain1 = cleanHostname(typedUrlObj1.hostname)
+  const subdomain1 = cleanHostname(parsed1.urlObj.hostname)
     .split(".")
     .slice(0, -2)
     .join(".");
-  const subdomain2 = cleanHostname(typedUrlObj2.hostname)
+  const subdomain2 = cleanHostname(parsed2.urlObj.hostname)
     .split(".")
     .slice(0, -2)
     .join(".");
@@ -133,59 +131,77 @@ export const checkAndUpdateURLForMap = (
   url: string,
   ignoreQueryParameters: boolean = false,
 ) => {
+  url = url.trim();
   if (!protocolIncluded(url)) {
     url = `http://${url}`;
   }
-  // remove last slash if present
-  if (url.endsWith("/")) {
+
+  const hashIdx = url.indexOf("#");
+  if (hashIdx !== -1) {
+    url = url.slice(0, hashIdx).trim();
+  }
+
+  const queryIdx = url.indexOf("?");
+  if (ignoreQueryParameters) {
+    if (queryIdx !== -1) {
+      url = url.slice(0, queryIdx).trim();
+    }
+    if (url.endsWith("/")) {
+      url = url.slice(0, -1);
+    }
+  } else if (queryIdx !== -1) {
+    let base = url.slice(0, queryIdx).trim();
+    if (base.endsWith("/")) {
+      base = base.slice(0, -1);
+    }
+    url = `${base}${url.slice(queryIdx)}`;
+  } else if (url.endsWith("/")) {
     url = url.slice(0, -1);
   }
 
-  const { error, urlObj } = getURLobj(url);
-  if (error) {
+  const parsed = getURLobj(url);
+  if (parsed.error) {
     throw new Error("Invalid URL");
   }
 
-  const typedUrlObj = urlObj as URL;
+  const typedUrlObj = parsed.urlObj;
 
   if (typedUrlObj.protocol !== "http:" && typedUrlObj.protocol !== "https:") {
     throw new Error("Invalid URL");
   }
 
-  // remove any query params
-  if (ignoreQueryParameters) {
-    url = url.split("?")[0].trim();
-    typedUrlObj.search = "";
-  }
-
-  return { urlObj: typedUrlObj, url: url };
+  return { urlObj: typedUrlObj, url };
 };
 
-export function removeDuplicateUrls(urls: string[]): string[] {
+export function removeDuplicateUrls(urls: Array<string>): Array<string> {
   const urlMap = new Map<string, string>();
 
   for (const url of urls) {
     const parsedUrl = new URL(url);
     const protocol = parsedUrl.protocol;
     const hostname = parsedUrl.hostname.replace(/^www\./, "");
-    const path = parsedUrl.pathname + parsedUrl.search + parsedUrl.hash;
+    const port = parsedUrl.port ? `:${parsedUrl.port}` : "";
+    const path = parsedUrl.pathname + parsedUrl.search;
+    const hashIdx = url.indexOf("#");
+    const cleanUrl = hashIdx === -1 ? url : url.slice(0, hashIdx);
 
-    const key = `${hostname}${path}`;
+    const key = `${hostname}${port}${path}`;
+    const existing = urlMap.get(key);
 
-    if (!urlMap.has(key)) {
-      urlMap.set(key, url);
+    if (existing === undefined) {
+      urlMap.set(key, cleanUrl);
     } else {
-      const existingUrl = new URL(urlMap.get(key)!);
+      const existingUrl = new URL(existing);
       const existingProtocol = existingUrl.protocol;
 
       if (protocol === "https:" && existingProtocol === "http:") {
-        urlMap.set(key, url);
+        urlMap.set(key, cleanUrl);
       } else if (
         protocol === existingProtocol &&
         !parsedUrl.hostname.startsWith("www.") &&
         existingUrl.hostname.startsWith("www.")
       ) {
-        urlMap.set(key, url);
+        urlMap.set(key, cleanUrl);
       }
     }
   }
@@ -193,14 +209,89 @@ export function removeDuplicateUrls(urls: string[]): string[] {
   return [...new Set(Array.from(urlMap.values()))];
 }
 
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECT_HOPS = 10;
+
+export interface HostRedirectAlias {
+  readonly fromHostname: string;
+  readonly toOrigin: string;
+}
+
+export function isSameRegistrableDomain(url: string, baseUrl: string): boolean {
+  const parsed1 = getURLobj(url);
+  const parsed2 = getURLobj(baseUrl);
+  if (parsed1.error || parsed2.error) {
+    return false;
+  }
+  const host1 = cleanHostname(parsed1.urlObj.hostname);
+  const host2 = cleanHostname(parsed2.urlObj.hostname);
+  const domain1 = parseHostname(host1).domain ?? host1;
+  const domain2 = parseHostname(host2).domain ?? host2;
+  return domain1 === domain2;
+}
+
+export function isSafePublicHttpUrl(url: URL): boolean {
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return false;
+  }
+  if (url.username || url.password) {
+    return false;
+  }
+  return config.ALLOW_LOCAL_WEBHOOKS === true || !isPrivateTargetUrl(url);
+}
+
+export function rewriteRedirectedHostUrl(
+  candidateUrl: string,
+  alias: HostRedirectAlias,
+): string {
+  const parsed = getURLobj(candidateUrl);
+  if (parsed.error) {
+    return candidateUrl;
+  }
+  const urlObj = parsed.urlObj;
+  if (urlObj.protocol !== "http:" && urlObj.protocol !== "https:") {
+    return candidateUrl;
+  }
+  if (cleanHostname(urlObj.hostname) !== alias.fromHostname) {
+    return candidateUrl;
+  }
+  const parsedTarget = getURLobj(alias.toOrigin);
+  if (parsedTarget.error) {
+    return candidateUrl;
+  }
+  urlObj.protocol = parsedTarget.urlObj.protocol;
+  urlObj.hostname = parsedTarget.urlObj.hostname;
+  urlObj.port = parsedTarget.urlObj.port;
+  return urlObj.toString();
+}
+
 export async function resolveRedirects(
   url: string,
   abort?: AbortSignal,
+  mock?: string,
 ): Promise<string> {
   const targetUrl = protocolIncluded(url) ? url : `http://${url}`;
 
+  if (mock) {
+    const mocked = (await loadMock(mock))?.requests.find(
+      x => x.options.url === targetUrl && x.options.method === "HEAD",
+    );
+    if (mocked) {
+      const mockedUrl = mocked.result.url ?? targetUrl;
+      const parsedMock = getURLobj(mockedUrl);
+      return !parsedMock.error && isSafePublicHttpUrl(parsedMock.urlObj)
+        ? mockedUrl
+        : targetUrl;
+    }
+  }
+
+  const parsedInitial = getURLobj(targetUrl);
+  if (parsedInitial.error || !isSafePublicHttpUrl(parsedInitial.urlObj)) {
+    return targetUrl;
+  }
+
   const methods = ["HEAD", "GET"] as const;
-  const dispatcher = getSecureDispatcher(false);
+  const dispatcher = getSecureDispatcherNoRedirects(false);
 
   for (const method of methods) {
     const signal = abort
@@ -208,17 +299,64 @@ export async function resolveRedirects(
       : AbortSignal.timeout(2000);
 
     try {
-      const response = await undici.fetch(targetUrl, {
-        method,
-        redirect: "follow",
-        dispatcher,
-        signal,
-      });
+      let currentUrl = targetUrl;
+      const visited = new Set<string>([parsedInitial.urlObj.href]);
 
-      return response.url;
+      for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+        const response = await undiciFetch(currentUrl, {
+          method,
+          redirect: "manual",
+          dispatcher,
+          signal,
+        });
+        void response.body?.cancel().catch(() => {});
+
+        if (REDIRECT_STATUS_CODES.has(response.status)) {
+          if (hop === MAX_REDIRECT_HOPS) {
+            return targetUrl;
+          }
+          const location = response.headers.get("location");
+          if (!location) {
+            return targetUrl;
+          }
+          let nextUrl: URL;
+          try {
+            nextUrl = new URL(location, currentUrl);
+          } catch {
+            return targetUrl;
+          }
+          if (!isSafePublicHttpUrl(nextUrl) || visited.has(nextUrl.href)) {
+            return targetUrl;
+          }
+          visited.add(nextUrl.href);
+          currentUrl = nextUrl.href;
+          continue;
+        }
+
+        if (
+          method === "HEAD" &&
+          (response.status === 405 || response.status === 501)
+        ) {
+          break;
+        }
+
+        const finalUrl =
+          response.url && response.url.length > 0 ? response.url : currentUrl;
+        const parsedFinal = getURLobj(finalUrl);
+        return !parsedFinal.error && isSafePublicHttpUrl(parsedFinal.urlObj)
+          ? finalUrl
+          : targetUrl;
+      }
     } catch (error) {
       if (abort?.aborted) {
         throw error;
+      }
+      if (
+        error instanceof InsecureConnectionError ||
+        (error instanceof Error &&
+          error.cause instanceof InsecureConnectionError)
+      ) {
+        return targetUrl;
       }
     }
   }

@@ -1,19 +1,28 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createLogger } from "winston";
+import type { Meta } from "../../..";
+import { scrapeOptions } from "../../../../../controllers/v2/types";
+import { CostTracking } from "../../../../../lib/cost-tracking";
+import { AbortManager } from "../../../lib/abortManager";
 import { scrapePDFWithParsePDF } from "../pdfParse";
 
 /**
  * Minimal valid PDF: one Helvetica text line per entry of each page's `lines`.
  * ASCII only, so xref offsets can be computed from string lengths. No fixtures
- * checked into the repo.
+ * checked into the repo. The font declares WinAnsiEncoding so an ASCII
+ * apostrophe stays one: the standard encoding reads it as a curly quote.
  */
-function makePdf(pages: string[][]): Buffer {
+function makePdf(pages: Array<Array<string>>): Buffer {
   const kids = pages.map((_, i) => `${4 + i * 2} 0 R`).join(" ");
-  const objects: [number, string][] = [
+  const objects: Array<[number, string]> = [
     [1, "<< /Type /Catalog /Pages 2 0 R >>"],
     [2, `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`],
-    [3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"],
+    [
+      3,
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    ],
   ];
   pages.forEach((lines, i) => {
     const pageId = 4 + i * 2;
@@ -22,18 +31,20 @@ function makePdf(pages: string[][]): Buffer {
       .map((line, j) => `${j === 0 ? "" : "0 -14 Td "}(${line}) Tj`)
       .join(" ");
     const content = `BT /F1 12 Tf 72 720 Td ${ops} ET`;
-    objects.push([
-      pageId,
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>`,
-    ]);
-    objects.push([
-      contentId,
-      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
-    ]);
+    objects.push(
+      [
+        pageId,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>`,
+      ],
+      [
+        contentId,
+        `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+      ],
+    );
   });
 
   let out = "%PDF-1.4\n";
-  const offsets: number[] = [];
+  const offsets: Array<number> = [];
   for (const [id, body] of objects) {
     offsets[id] = out.length;
     out += `${id} 0 obj\n${body}\nendobj\n`;
@@ -69,18 +80,31 @@ function skewBufferPool(size: number) {
 }
 
 function makeMeta() {
-  const logger = {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  };
-  const meta = {
+  const logger = createLogger({ silent: true });
+  const debug = vi.spyOn(logger, "debug").mockReturnValue(logger);
+  const info = vi.spyOn(logger, "info").mockReturnValue(logger);
+  const warn = vi.spyOn(logger, "warn").mockReturnValue(logger);
+  const error = vi.spyOn(logger, "error").mockReturnValue(logger);
+  const meta: Meta = {
     id: "pdf-parse-test",
     url: "https://example.com/file.pdf",
+    ctx: { teamId: "test-team", zeroDataRetention: false },
+    state: {},
+    options: { ...scrapeOptions.parse({}), skipTlsVerification: false },
+    internalOptions: { teamId: "test-team", orgId: null },
     logger,
-  } as any;
-  return { meta, logger };
+    abort: new AbortManager(),
+    featureFlags: new Set(),
+    mock: null,
+    imageOcrEnabled: async () => false,
+    pdfPrefetch: undefined,
+    documentPrefetch: undefined,
+    imagePrefetch: undefined,
+    fetchPrefetch: undefined,
+    costTracking: new CostTracking(),
+    threatDecisions: [],
+  };
+  return { meta, logger: { debug, info, warn, error } };
 }
 
 describe("scrapePDFWithParsePDF", () => {
@@ -136,6 +160,34 @@ describe("scrapePDFWithParsePDF", () => {
       "pdfParse succeeded",
       expect.objectContaining({ numPages: pages.length }),
     );
+  });
+
+  // Regression: the markdown used to be the HTML-escaped copy of the text, so
+  // a caller got "&amp;" for "&" with no HTML-to-markdown pass to undo it.
+  it("returns the text's own characters as markdown and escapes only the html", async () => {
+    const line = `Tom's "quick" notes & drafts: 3 < 4 and 5 > 2`;
+    const filePath = path.join(dir, "characters.pdf");
+    writeFileSync(filePath, makePdf([[line]]));
+
+    const { meta } = makeMeta();
+    const result = await scrapePDFWithParsePDF(meta, filePath);
+
+    expect(result.markdown).toContain(line);
+    expect(result.html).toContain(
+      "Tom&#39;s &quot;quick&quot; notes &amp; drafts: 3 &lt; 4 and 5 &gt; 2",
+    );
+  });
+
+  it("leaves text that already reads as an HTML entity alone", async () => {
+    const line = "Write &amp; to show an ampersand";
+    const filePath = path.join(dir, "literal-entity.pdf");
+    writeFileSync(filePath, makePdf([[line]]));
+
+    const { meta } = makeMeta();
+    const result = await scrapePDFWithParsePDF(meta, filePath);
+
+    expect(result.markdown).toContain(line);
+    expect(result.html).toContain("Write &amp;amp; to show an ampersand");
   });
 
   it("rethrows and logs when the file is not a PDF", async () => {

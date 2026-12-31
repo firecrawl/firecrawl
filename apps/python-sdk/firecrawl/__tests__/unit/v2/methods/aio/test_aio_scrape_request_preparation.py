@@ -68,6 +68,7 @@ class TestAsyncScrapeRequestPreparation:
             max_age=1000,
             store_in_cache=False,
             lockdown=True,
+            web_bot_auth=True,
         )
         payload = await _prepare_scrape_request("https://example.com", opts)
         assert payload["url"] == "https://example.com"
@@ -87,6 +88,7 @@ class TestAsyncScrapeRequestPreparation:
         assert payload["maxAge"] == 1000
         assert payload["storeInCache"] is False
         assert payload["lockdown"] is True
+        assert payload["webBotAuth"] is True
 
     @pytest.mark.asyncio
     async def test_interact_request_and_response_normalization(self):
@@ -198,4 +200,24 @@ class TestAsyncScrapeRequestPreparation:
         assert response.success is True
         assert response.session_duration_ms == 900
         assert response.credits_billed == 2
+
+    @pytest.mark.asyncio
+    async def test_async_client_start_batch_scrape_forwards_web_bot_auth(self):
+        from firecrawl.v2.client_async import AsyncFirecrawlClient
+
+        client = AsyncFirecrawlClient(api_key="fc-test")
+        fake_http = _FakeAsyncClient(
+            post_response=_FakeAsyncResponse(200, {"success": True, "id": "batch-1", "url": "https://api.firecrawl.dev/v2/batch/scrape/batch-1"}),
+            delete_response=_FakeAsyncResponse(200, {"success": True}),
+        )
+        client.async_http_client = fake_http
+
+        await client.start_batch_scrape(["https://example.com"], web_bot_auth=True, formats=["markdown"])
+
+        assert fake_http.last_post is not None
+        endpoint, payload = fake_http.last_post
+        assert endpoint == "/v2/batch/scrape"
+        assert payload["webBotAuth"] is True
+        assert "web_bot_auth" not in payload
+
 

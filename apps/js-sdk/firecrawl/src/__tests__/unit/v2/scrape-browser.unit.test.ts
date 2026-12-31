@@ -130,4 +130,23 @@ describe("JS SDK v2 scrape-browser methods", () => {
       { timeoutMs: 155000 },
     );
   });
+
+  test("interact with a prompt keeps the client timeout, since timeout applies per step", async () => {
+    const post = vi.fn(async () => ({
+      status: 200,
+      data: { success: true, output: "done", exitCode: 0 },
+    }));
+
+    const http = { post } as any;
+    await interact(http, "job-123", {
+      prompt: "Open the pricing page",
+      timeout: 60,
+    });
+
+    expect(post).toHaveBeenCalledWith(
+      "/v2/scrape/job-123/interact",
+      { prompt: "Open the pricing page", language: "node", timeout: 60 },
+      {},
+    );
+  });
 });

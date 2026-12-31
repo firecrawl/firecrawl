@@ -170,7 +170,8 @@ public class FirecrawlClient
     }
 
     /// <summary>
-    /// Gets the status and results of a crawl job.
+    /// Gets the status and results of a crawl job. Once the job has finished,
+    /// every page of results is fetched and returned together.
     /// </summary>
     public async Task<CrawlJob> GetCrawlStatusAsync(
         string jobId,
@@ -178,8 +179,9 @@ public class FirecrawlClient
     {
         ArgumentNullException.ThrowIfNull(jobId);
 
-        return await _http.GetAsync<CrawlJob>(
+        var job = await _http.GetAsync<CrawlJob>(
             $"/v2/crawl/{jobId}", cancellationToken);
+        return job.IsDone ? await PaginateCrawlAsync(job, cancellationToken) : job;
     }
 
     /// <summary>
@@ -271,7 +273,8 @@ public class FirecrawlClient
     }
 
     /// <summary>
-    /// Gets the status and results of a batch scrape job.
+    /// Gets the status and results of a batch scrape job. Once the job has
+    /// finished, every page of results is fetched and returned together.
     /// </summary>
     public async Task<BatchScrapeJob> GetBatchScrapeStatusAsync(
         string jobId,
@@ -279,8 +282,9 @@ public class FirecrawlClient
     {
         ArgumentNullException.ThrowIfNull(jobId);
 
-        return await _http.GetAsync<BatchScrapeJob>(
+        var job = await _http.GetAsync<BatchScrapeJob>(
             $"/v2/batch/scrape/{jobId}", cancellationToken);
+        return job.IsDone ? await PaginateBatchScrapeAsync(job, cancellationToken) : job;
     }
 
     /// <summary>
@@ -555,7 +559,8 @@ public class FirecrawlClient
                 ["authors"] = options?.Authors,
                 ["categories"] = options?.Categories,
                 ["from"] = options?.From,
-                ["to"] = options?.To
+                ["to"] = options?.To,
+                ["sort"] = options?.Sort
             }),
             cancellationToken);
     }
@@ -624,9 +629,30 @@ public class FirecrawlClient
     }
 
     /// <summary>
+    /// Looks up one protein in UniProtKB/Swiss-Prot by accession, entry name,
+    /// gene symbol or protein name.
+    /// </summary>
+    public async Task<ProteinLookupResponse> LookupProteinAsync(
+        string protein,
+        LookupProteinOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(protein);
+
+        return await _http.GetAsync<ProteinLookupResponse>(
+            "/v2/search/research/proteins" + BuildResearchQuery(new Dictionary<string, object?>
+            {
+                ["protein"] = protein,
+                ["origin"] = SdkOrigin,
+                ["organism"] = options?.Organism
+            }),
+            cancellationToken);
+    }
+
+    /// <summary>
     /// Searches GitHub research content.
     /// </summary>
-    [Obsolete("Stops responding after 2026-11-03. Use DeveloperSearchAsync, which does not carry over the score breakdown or the web fallback results.")]
+    [Obsolete("The research index GitHub search endpoint was removed after 2026-11-03. Use DeveloperSearchAsync instead.")]
     public async Task<GitHubSearchResponse> SearchGitHubAsync(
         string query,
         SearchGitHubOptions? options = null,
@@ -795,7 +821,7 @@ public class FirecrawlClient
 
             var job = await GetCrawlStatusAsync(jobId, cancellationToken);
             if (job.IsDone)
-                return await PaginateCrawlAsync(job, cancellationToken);
+                return job;
 
             await Task.Delay(TimeSpan.FromSeconds(pollIntervalSec), cancellationToken);
         }
@@ -817,7 +843,7 @@ public class FirecrawlClient
 
             var job = await GetBatchScrapeStatusAsync(jobId, cancellationToken);
             if (job.IsDone)
-                return await PaginateBatchScrapeAsync(job, cancellationToken);
+                return job;
 
             await Task.Delay(TimeSpan.FromSeconds(pollIntervalSec), cancellationToken);
         }
@@ -859,8 +885,10 @@ public class FirecrawlClient
             var nextPage = await _http.GetAbsoluteAsync<CrawlJob>(
                 current.Next, cancellationToken);
 
-            if (nextPage.Data is { Count: > 0 })
-                job.Data.AddRange(nextPage.Data);
+            if (nextPage.Data is not { Count: > 0 })
+                break;
+
+            job.Data.AddRange(nextPage.Data);
 
             current = nextPage;
         }
@@ -881,8 +909,10 @@ public class FirecrawlClient
             var nextPage = await _http.GetAbsoluteAsync<BatchScrapeJob>(
                 current.Next, cancellationToken);
 
-            if (nextPage.Data is { Count: > 0 })
-                job.Data.AddRange(nextPage.Data);
+            if (nextPage.Data is not { Count: > 0 })
+                break;
+
+            job.Data.AddRange(nextPage.Data);
 
             current = nextPage;
         }
@@ -921,7 +951,7 @@ public class FirecrawlClient
     // INTERNAL UTILITIES
     // ================================================================
 
-    private const string SdkOrigin = "dotnet-sdk@1.15.1";
+    private const string SdkOrigin = "dotnet-sdk@1.17.0";
 
     private static Dictionary<string, object> BuildBody(object? options)
     {

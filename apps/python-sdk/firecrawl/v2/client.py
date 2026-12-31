@@ -12,17 +12,21 @@ from .types import (
     ParseFormat,
     ParseOptions,
     ScrapeOptions,
+    Viewport,
     Document,
     SearchRequest,
     SearchData,
     DeveloperSearchResponse,
     DeveloperSearchType,
     GovSearchCourtType,
+    GovSearchSource,
     GovSearchResponse,
     SourceOption,
     CategoryOption,
     FindToolsData,
     AlexandriaCall,
+    AlexandriaFeedbackRequest,
+    AlexandriaFeedbackResponse,
     AlexandriaScrapeData,
     CrawlRequest,
     CrawlResponse,
@@ -81,8 +85,10 @@ from .methods import agent as agent_module
 from .methods import browser as browser_module
 from .methods import monitor as monitor_module
 from .methods import research as research_module
+from .methods import feedback as feedback_module
 from .methods.research_docs import (
     CLIENT_INSPECT_PAPER_DOC,
+    CLIENT_LOOKUP_PROTEIN_DOC,
     CLIENT_READ_PAPER_DOC,
     CLIENT_RELATED_PAPERS_DOC,
     CLIENT_SEARCH_GITHUB_DOC,
@@ -97,9 +103,10 @@ from .watcher import Watcher
 _SCRAPE_OPTION_KEYS = frozenset({
     "formats", "headers", "include_tags", "exclude_tags",
     "only_main_content", "timeout", "wait_for", "mobile",
+    "viewport", "color_scheme", "dismiss_cookies", "dismiss_popups", "include_frames",
     "parsers", "actions", "location", "skip_tls_verification",
     "remove_base64_images", "fast_mode", "use_mock", "block_ads",
-    "proxy", "max_age", "store_in_cache", "lockdown", "check_prompt_injection",
+    "proxy", "max_age", "store_in_cache", "lockdown", "web_bot_auth", "check_prompt_injection",
     "threat_protection",
     "profile", "audit_metadata",
 })
@@ -178,8 +185,13 @@ class FirecrawlClient:
         exclude_tags: Optional[List[str]] = None,
         only_main_content: Optional[bool] = None,
         timeout: Optional[int] = None,
-        wait_for: Optional[int] = None,
+        wait_for: Optional[Union[int, str]] = None,
         mobile: Optional[bool] = None,
+        viewport: Optional[Union[Dict[str, int], Viewport]] = None,
+        color_scheme: Optional[Literal["light", "dark"]] = None,
+        dismiss_cookies: Optional[bool] = None,
+        dismiss_popups: Optional[bool] = None,
+        include_frames: Optional[Union[Literal["auto"], bool]] = None,
         parsers: Optional[Union[List[str], List[Union[str, PDFParser, ImageParser]]]] = None,
         actions: Optional[List[Union['WaitAction', 'ScreenshotAction', 'ClickAction', 'WriteAction', 'PressAction', 'ScrollAction', 'ScrapeAction', 'ExecuteJavascriptAction', 'PDFAction']]] = None,
         location: Optional['Location'] = None,
@@ -192,6 +204,7 @@ class FirecrawlClient:
         max_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
+        web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
         profile: Optional[Dict[str, Any]] = None,
@@ -210,8 +223,13 @@ class FirecrawlClient:
             exclude_tags: List of tags to exclude
             only_main_content: Whether to only scrape the main content
             timeout: Timeout in milliseconds
-            wait_for: Wait for a specific element to be present
+            wait_for: Delay in milliseconds (0-60000) or a CSS selector string (up to 2048 chars) to wait for before capture
             mobile: Whether to use mobile mode
+            viewport: Top-level browser viewport dimensions (width 240-7680, height 240-4320)
+            color_scheme: Emulate prefers-color-scheme ("light" or "dark") before page load
+            dismiss_cookies: Attempt to dismiss cookie consent banners before actions and capture
+            dismiss_popups: Attempt to dismiss modal/popup overlays before actions and capture
+            include_frames: Control iframe inlining ("auto" for content-bearing frames, True for all accessible frames, False to skip)
             parsers: List of parsers to use
             actions: List of actions to perform
             location: Location to scrape
@@ -224,6 +242,7 @@ class FirecrawlClient:
             max_age: Maximum age of the cache
             store_in_cache: Whether to store the result in the cache
             lockdown: Serve only previously cached results; never make outbound requests. Returns 404 SCRAPE_LOCKDOWN_CACHE_MISS on cache miss.
+            web_bot_auth: Opt in to RFC 9421 Web Bot Auth signing (Ed25519) with the verified FirecrawlAgent/1.0 identity and robots.txt compliance. Default off.
             check_prompt_injection: Scan the page content for prompt injection with any format except rawBase64, before LLM-backed formats run. A detection fails the scrape. Adds 4 credits when the check scans the whole page.
             threat_protection: Enterprise per-request override of the team's threat protection policy
             profile: Browser profile for persistent state (e.g. {"name": "my-profile", "saveChanges": True})
@@ -242,6 +261,11 @@ class FirecrawlClient:
                 timeout=timeout,
                 wait_for=wait_for,
                 mobile=mobile,
+                viewport=viewport,
+                color_scheme=color_scheme,
+                dismiss_cookies=dismiss_cookies,
+                dismiss_popups=dismiss_popups,
+                include_frames=include_frames,
                 parsers=parsers,
                 actions=actions,
                 location=location,
@@ -254,6 +278,7 @@ class FirecrawlClient:
                 max_age=max_age,
                 store_in_cache=store_in_cache,
                 lockdown=lockdown,
+                web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
                 threat_protection=threat_protection,
                 profile=profile,
@@ -262,7 +287,7 @@ class FirecrawlClient:
                 domain_tools=domain_tools,
                 tool_detail=tool_detail,
             ).items() if v is not None}
-        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, check_prompt_injection, threat_protection, profile, audit_metadata, integration, domain_tools, tool_detail]) else None
+        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, web_bot_auth, check_prompt_injection, threat_protection, profile, audit_metadata, integration, domain_tools, tool_detail]) else None
         if alexandria is not None:
             if url is not None or auto_resume is not None or (options and set(options.model_dump(exclude_none=True, exclude_unset=True)) - {"timeout", "integration"}):
                 raise ValueError("alexandria cannot be combined with URL scrape options")
@@ -294,6 +319,20 @@ class FirecrawlClient:
             self.http_client, calls, timeout=timeout, integration=integration, request_id=request_id
         )
 
+    def alexandria_feedback(
+        self, request: Union[AlexandriaFeedbackRequest, Dict[str, Any]]
+    ) -> AlexandriaFeedbackResponse:
+        """
+        Rate Alexandria calls.
+
+        Pass the ``feedback_token`` of each call result in ``tokens`` (session rating,
+        at most 20, newest last) or ``call_ratings`` (per-call ratings, at most 20).
+
+        Returns:
+            AlexandriaFeedbackResponse, including rejected_tokens when some tokens failed verification
+        """
+        return feedback_module.alexandria_feedback(self.http_client, request)
+
     def find_tools(self, **options) -> FindToolsData:
         """Explore providers and contracts without executing discovered tools.
 
@@ -312,12 +351,18 @@ class FirecrawlClient:
                 code=item.error.code,
                 charge_id=item.error.charge_id,
             )
-        return FindToolsData(**item.data)
+        return FindToolsData(**item.data, feedback_token=item.feedback_token)
 
     # Research paper index (/v2/search/research)
     @doc(CLIENT_SEARCH_PAPERS_DOC)
-    def search_papers(self, query: str, **kwargs):
-        return research_module.search_papers(self.http_client, query, **kwargs)
+    def search_papers(
+        self,
+        query: str,
+        *,
+        sort: Optional[Literal["relevance", "date_desc"]] = None,
+        **kwargs,
+    ):
+        return research_module.search_papers(self.http_client, query, sort=sort, **kwargs)
 
     @doc(CLIENT_INSPECT_PAPER_DOC)
     def inspect_paper(self, paper_id: str):
@@ -330,6 +375,10 @@ class FirecrawlClient:
     @doc(CLIENT_RELATED_PAPERS_DOC)
     def related_papers(self, paper_id: str, intent: str, **kwargs):
         return research_module.related_papers(self.http_client, paper_id, intent, **kwargs)
+
+    @doc(CLIENT_LOOKUP_PROTEIN_DOC)
+    def lookup_protein(self, protein: str, **kwargs):
+        return research_module.lookup_protein(self.http_client, protein, **kwargs)
 
     @doc(CLIENT_SEARCH_GITHUB_DOC)
     def search_github(self, query: str, **kwargs):
@@ -496,6 +545,8 @@ class FirecrawlClient:
         query: str,
         *,
         sources: Optional[List[SourceOption]] = None,
+        lane: Optional[Literal["instant", "ultra"]] = None,
+        enrichment: Optional[bool] = None,
         domain_tools: Optional[bool] = None,
         tool_detail: Optional[Literal["compact", "summary", "full"]] = None,
         categories: Optional[List[CategoryOption]] = None,
@@ -518,6 +569,8 @@ class FirecrawlClient:
 
         Args:
             query: Search query string
+            lane: "instant" (default) is the standard rate; "ultra" also calls
+                paid sources, up to 20 credits a search
             tool_detail: "compact" (default) returns provider, capability and description; "summary" adds metadata and a follow-up request; "full" includes contracts.
             limit: Maximum number of results to return (default: 5)
             tbs: Time-based search filter
@@ -539,6 +592,8 @@ class FirecrawlClient:
         request = SearchRequest(
             query=query,
             sources=sources,
+            lane=lane,
+            enrichment=enrichment,
             domain_tools=domain_tools,
             tool_detail=tool_detail,
             categories=categories,
@@ -604,8 +659,9 @@ class FirecrawlClient:
         jurisdiction: Optional[str] = None,
         court: Optional[str] = None,
         court_type: Optional[GovSearchCourtType] = None,
-        cites: Optional[str] = None,
+        cites: Optional[Union[str, List[str]]] = None,
         domain: Optional[str] = None,
+        sources: Optional[List[GovSearchSource]] = None,
     ) -> GovSearchResponse:
         """
         Search the Government Index of US primary law and regulatory material.
@@ -624,13 +680,17 @@ class FirecrawlClient:
                 id, such as "scotus", "ca9" or "nysd"
             court_type: Keep only pages from one type of court, such as
                 "federal-appellate" or "state-supreme"
-            cites: Keep only pages that cite one law or case, as a printed
+            cites: Keep only pages that cite a law or case, as a printed
                 citation such as "42 U.S.C. § 1983" or "5 U.S. 137", or a
-                citation id such as "us:usc:42:1983"
+                citation id such as "us:usc:42:1983"; a list of up to 32
+                keeps pages citing any of them
             domain: Keep only pages from one site, such as "irs.gov"
+            sources: Result groups to return: "web" (the default) and "gov",
+                the same results with the index's labels
 
         Returns:
-            GovSearchResponse with ranked results in data.web
+            GovSearchResponse with ranked results in data.web (None when sources
+            is ["gov"]), and in data.gov when sources includes "gov"
         """
         return gov_module.gov_search(
             self.http_client,
@@ -641,6 +701,7 @@ class FirecrawlClient:
             court_type=court_type,
             cites=cites,
             domain=domain,
+            sources=sources,
         )
     
     def crawl(
@@ -668,8 +729,13 @@ class FirecrawlClient:
         include_tags: Optional[List[str]] = None,
         exclude_tags: Optional[List[str]] = None,
         only_main_content: Optional[bool] = None,
-        wait_for: Optional[int] = None,
+        wait_for: Optional[Union[int, str]] = None,
         mobile: Optional[bool] = None,
+        viewport: Optional[Union[Dict[str, int], Viewport]] = None,
+        color_scheme: Optional[Literal["light", "dark"]] = None,
+        dismiss_cookies: Optional[bool] = None,
+        dismiss_popups: Optional[bool] = None,
+        include_frames: Optional[Union[Literal["auto"], bool]] = None,
         parsers: Optional[Union[List[str], List[Union[str, PDFParser, ImageParser]]]] = None,
         actions: Optional[List[Union['WaitAction', 'ScreenshotAction', 'ClickAction', 'WriteAction', 'PressAction', 'ScrollAction', 'ScrapeAction', 'ExecuteJavascriptAction', 'PDFAction']]] = None,
         location: Optional['Location'] = None,
@@ -682,6 +748,7 @@ class FirecrawlClient:
         max_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
+        web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
         profile: Optional[Dict[str, Any]] = None,
@@ -720,8 +787,13 @@ class FirecrawlClient:
             include_tags: HTML tags to include (convenience kwarg)
             exclude_tags: HTML tags to exclude (convenience kwarg)
             only_main_content: Restrict to main content (convenience kwarg)
-            wait_for: Wait condition in ms (convenience kwarg)
+            wait_for: Delay in milliseconds (0-60000) or CSS selector string to wait for (convenience kwarg)
             mobile: Emulate mobile viewport (convenience kwarg)
+            viewport: Top-level browser viewport dimensions, width 240-7680 and height 240-4320 (convenience kwarg)
+            color_scheme: Emulate prefers-color-scheme ("light" or "dark") (convenience kwarg)
+            dismiss_cookies: Attempt to dismiss cookie consent banners before actions and capture (convenience kwarg)
+            dismiss_popups: Attempt to dismiss modal/popup overlays before actions and capture (convenience kwarg)
+            include_frames: Control iframe inlining ("auto", True, or False) (convenience kwarg)
             parsers: Parser list (convenience kwarg)
             actions: Browser actions (convenience kwarg)
             location: Location settings (convenience kwarg)
@@ -757,11 +829,15 @@ class FirecrawlClient:
             scrape_kwargs = {k: v for k, v in dict(
                 formats=formats, headers=headers, include_tags=include_tags,
                 exclude_tags=exclude_tags, only_main_content=only_main_content,
-                wait_for=wait_for, mobile=mobile, parsers=parsers, actions=actions,
+                wait_for=wait_for, mobile=mobile, viewport=viewport,
+                color_scheme=color_scheme, dismiss_cookies=dismiss_cookies,
+                dismiss_popups=dismiss_popups, include_frames=include_frames,
+                parsers=parsers, actions=actions,
                 location=location, skip_tls_verification=skip_tls_verification,
                 remove_base64_images=remove_base64_images, fast_mode=fast_mode,
                 use_mock=use_mock, block_ads=block_ads, proxy=proxy,
                 max_age=max_age, store_in_cache=store_in_cache, lockdown=lockdown,
+                web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
                 threat_protection=threat_protection, profile=profile,
                 audit_metadata=audit_metadata,
@@ -833,8 +909,13 @@ class FirecrawlClient:
         exclude_tags: Optional[List[str]] = None,
         only_main_content: Optional[bool] = None,
         timeout: Optional[int] = None,
-        wait_for: Optional[int] = None,
+        wait_for: Optional[Union[int, str]] = None,
         mobile: Optional[bool] = None,
+        viewport: Optional[Union[Dict[str, int], Viewport]] = None,
+        color_scheme: Optional[Literal["light", "dark"]] = None,
+        dismiss_cookies: Optional[bool] = None,
+        dismiss_popups: Optional[bool] = None,
+        include_frames: Optional[Union[Literal["auto"], bool]] = None,
         parsers: Optional[Union[List[str], List[Union[str, PDFParser, ImageParser]]]] = None,
         actions: Optional[List[Union['WaitAction', 'ScreenshotAction', 'ClickAction', 'WriteAction', 'PressAction', 'ScrollAction', 'ScrapeAction', 'ExecuteJavascriptAction', 'PDFAction']]] = None,
         location: Optional['Location'] = None,
@@ -847,6 +928,7 @@ class FirecrawlClient:
         max_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
+        web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
         profile: Optional[Dict[str, Any]] = None,
@@ -883,8 +965,13 @@ class FirecrawlClient:
             exclude_tags: HTML tags to exclude (convenience kwarg)
             only_main_content: Restrict to main content (convenience kwarg)
             timeout: Scrape timeout in milliseconds (convenience kwarg)
-            wait_for: Wait condition in ms (convenience kwarg)
+            wait_for: Delay in milliseconds (0-60000) or CSS selector string to wait for (convenience kwarg)
             mobile: Emulate mobile viewport (convenience kwarg)
+            viewport: Top-level browser viewport dimensions, width 240-7680 and height 240-4320 (convenience kwarg)
+            color_scheme: Emulate prefers-color-scheme ("light" or "dark") (convenience kwarg)
+            dismiss_cookies: Attempt to dismiss cookie consent banners before actions and capture (convenience kwarg)
+            dismiss_popups: Attempt to dismiss modal/popup overlays before actions and capture (convenience kwarg)
+            include_frames: Control iframe inlining ("auto", True, or False) (convenience kwarg)
             parsers: Parser list (convenience kwarg)
             actions: Browser actions (convenience kwarg)
             location: Location settings (convenience kwarg)
@@ -917,11 +1004,15 @@ class FirecrawlClient:
                 formats=formats, headers=headers, include_tags=include_tags,
                 exclude_tags=exclude_tags, only_main_content=only_main_content,
                 timeout=timeout, wait_for=wait_for, mobile=mobile,
+                viewport=viewport, color_scheme=color_scheme,
+                dismiss_cookies=dismiss_cookies, dismiss_popups=dismiss_popups,
+                include_frames=include_frames,
                 parsers=parsers, actions=actions,
                 location=location, skip_tls_verification=skip_tls_verification,
                 remove_base64_images=remove_base64_images, fast_mode=fast_mode,
                 use_mock=use_mock, block_ads=block_ads, proxy=proxy,
                 max_age=max_age, store_in_cache=store_in_cache, lockdown=lockdown,
+                web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
                 threat_protection=threat_protection, profile=profile,
                 audit_metadata=audit_metadata,
@@ -1390,8 +1481,13 @@ class FirecrawlClient:
         exclude_tags: Optional[List[str]] = None,
         only_main_content: Optional[bool] = None,
         timeout: Optional[int] = None,
-        wait_for: Optional[int] = None,
+        wait_for: Optional[Union[int, str]] = None,
         mobile: Optional[bool] = None,
+        viewport: Optional[Union[Dict[str, int], Viewport]] = None,
+        color_scheme: Optional[Literal["light", "dark"]] = None,
+        dismiss_cookies: Optional[bool] = None,
+        dismiss_popups: Optional[bool] = None,
+        include_frames: Optional[Union[Literal["auto"], bool]] = None,
         parsers: Optional[Union[List[str], List[Union[str, PDFParser, ImageParser]]]] = None,
         actions: Optional[List[Union['WaitAction', 'ScreenshotAction', 'ClickAction', 'WriteAction', 'PressAction', 'ScrollAction', 'ScrapeAction', 'ExecuteJavascriptAction', 'PDFAction']]] = None,
         location: Optional['Location'] = None,
@@ -1404,6 +1500,7 @@ class FirecrawlClient:
         max_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
+        web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
         audit_metadata: Optional[AuditMetadata] = None,
@@ -1425,8 +1522,13 @@ class FirecrawlClient:
             exclude_tags: HTML tags to exclude
             only_main_content: Restrict scraping to main content
             timeout: Per-request timeout in milliseconds
-            wait_for: Wait condition in milliseconds
+            wait_for: Delay in milliseconds (0-60000) or CSS selector string to wait for before capture
             mobile: Emulate mobile viewport
+            viewport: Top-level browser viewport dimensions (width 240-7680, height 240-4320)
+            color_scheme: Emulate prefers-color-scheme ("light" or "dark") before page load
+            dismiss_cookies: Attempt to dismiss cookie consent banners before actions and capture
+            dismiss_popups: Attempt to dismiss modal/popup overlays before actions and capture
+            include_frames: Control iframe inlining ("auto" for content-bearing frames, True for all accessible frames, False to skip)
             parsers: Parser list (e.g., ["pdf"])
             actions: Browser actions to perform
             location: Location settings
@@ -1463,6 +1565,11 @@ class FirecrawlClient:
                 timeout=timeout,
                 wait_for=wait_for,
                 mobile=mobile,
+                viewport=viewport,
+                color_scheme=color_scheme,
+                dismiss_cookies=dismiss_cookies,
+                dismiss_popups=dismiss_popups,
+                include_frames=include_frames,
                 parsers=parsers,
                 actions=actions,
                 location=location,
@@ -1475,10 +1582,11 @@ class FirecrawlClient:
                 max_age=max_age,
                 store_in_cache=store_in_cache,
                 lockdown=lockdown,
+                web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
                 threat_protection=threat_protection,
             ).items() if v is not None}
-        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, check_prompt_injection, threat_protection]) else None
+        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, web_bot_auth, check_prompt_injection, threat_protection]) else None
 
         return batch_module.start_batch_scrape(
             self.http_client,
@@ -1931,8 +2039,13 @@ class FirecrawlClient:
         exclude_tags: Optional[List[str]] = None,
         only_main_content: Optional[bool] = None,
         timeout: Optional[int] = None,
-        wait_for: Optional[int] = None,
+        wait_for: Optional[Union[int, str]] = None,
         mobile: Optional[bool] = None,
+        viewport: Optional[Union[Dict[str, int], Viewport]] = None,
+        color_scheme: Optional[Literal["light", "dark"]] = None,
+        dismiss_cookies: Optional[bool] = None,
+        dismiss_popups: Optional[bool] = None,
+        include_frames: Optional[Union[Literal["auto"], bool]] = None,
         parsers: Optional[Union[List[str], List[Union[str, PDFParser, ImageParser]]]] = None,
         actions: Optional[List[Union['WaitAction', 'ScreenshotAction', 'ClickAction', 'WriteAction', 'PressAction', 'ScrollAction', 'ScrapeAction', 'ExecuteJavascriptAction', 'PDFAction']]] = None,
         location: Optional['Location'] = None,
@@ -1945,6 +2058,7 @@ class FirecrawlClient:
         max_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
+        web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
         audit_metadata: Optional[AuditMetadata] = None,
@@ -1971,6 +2085,11 @@ class FirecrawlClient:
                 timeout=timeout,
                 wait_for=wait_for,
                 mobile=mobile,
+                viewport=viewport,
+                color_scheme=color_scheme,
+                dismiss_cookies=dismiss_cookies,
+                dismiss_popups=dismiss_popups,
+                include_frames=include_frames,
                 parsers=parsers,
                 actions=actions,
                 location=location,
@@ -1983,10 +2102,11 @@ class FirecrawlClient:
                 max_age=max_age,
                 store_in_cache=store_in_cache,
                 lockdown=lockdown,
+                web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
                 threat_protection=threat_protection,
             ).items() if v is not None}
-        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, check_prompt_injection, threat_protection]) else None
+        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, web_bot_auth, check_prompt_injection, threat_protection]) else None
 
         return batch_module.batch_scrape(
             self.http_client,
