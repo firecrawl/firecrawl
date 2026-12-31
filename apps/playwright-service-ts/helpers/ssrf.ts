@@ -7,17 +7,60 @@ type Resolver = (hostname: string) => Promise<LookupAddress[]>;
 
 const defaultResolver: Resolver = (hostname) => lookup(hostname, { all: true });
 
+// Names that only resolve inside a private network or the local host.
+const INTERNAL_HOST_SUFFIXES = [
+  'localhost',
+  'local',
+  'localdomain',
+  'internal',
+  'intranet',
+  'svc',
+  'home.arpa',
+];
+
+const isInternalHostname = (host: string): boolean =>
+  INTERNAL_HOST_SUFFIXES.some(
+    (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+  );
+
+// Not globally routable, though ipaddr.js labels them unicast: local-use
+// translation (RFC 8215), deprecated site-local, documentation (RFC 9637).
+const NON_GLOBAL_IPV6_PREFIXES = [
+  '64:ff9b:1::/48',
+  'fec0::/10',
+  '3fff::/20',
+].map((cidr) => IPAddr.IPv6.parseCIDR(cidr));
+
+/** Public unicast only; IPv4-mapped IPv6 is judged by its IPv4 address. */
+export const isPublicAddress = (address: string): boolean => {
+  if (!IPAddr.isValid(address)) return false;
+  const ip = IPAddr.process(address);
+  if (ip.range() !== 'unicast') return false;
+  return !(
+    ip instanceof IPAddr.IPv6 &&
+    NON_GLOBAL_IPV6_PREFIXES.some((range) => ip.match(range))
+  );
+};
+
+type HostClass =
+  | { kind: 'public'; addresses: LookupAddress[] }
+  | { kind: 'private' }
+  | { kind: 'unresolved' };
+
 /**
- * Resolves `hostname` once. Returns the addresses if all of them are public
- * unicast, or null if the host is empty, does not resolve, or has any
- * non-unicast address (private, loopback, link-local, IPv4-mapped IPv6, ...).
+ * Resolves `hostname` once. `public` carries the addresses when all of them
+ * are public unicast; `private` covers internal names and any non-public
+ * answer; `unresolved` is a failed or empty lookup.
  */
-export const resolvePublicAddresses = async (
+export const classifyHost = async (
   hostname: string,
   resolve: Resolver = defaultResolver,
-): Promise<LookupAddress[] | null> => {
-  const host = hostname.toLowerCase().replace(/\.$/, '');
-  if (!host) return null;
+): Promise<HostClass> => {
+  const host = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  if (!host || isInternalHostname(host)) return { kind: 'private' };
 
   let addresses: LookupAddress[];
   if (IPAddr.isValid(host)) {
@@ -29,20 +72,24 @@ export const resolvePublicAddresses = async (
     try {
       addresses = await resolve(host);
     } catch {
-      return null;
+      return { kind: 'unresolved' };
     }
   }
-  if (
-    addresses.length === 0 ||
-    addresses.some((a) => IPAddr.parse(a.address).range() !== 'unicast')
-  ) {
-    return null;
+  if (addresses.length === 0) return { kind: 'unresolved' };
+  if (addresses.some((a) => !isPublicAddress(a.address))) {
+    return { kind: 'private' };
   }
-  return addresses;
+  return { kind: 'public', addresses };
 };
 
-export const isInternalHost = async (hostname: string): Promise<boolean> =>
-  (await resolvePublicAddresses(hostname)) === null;
+/** The public addresses of `hostname`, or null when it is not public. */
+export const resolvePublicAddresses = async (
+  hostname: string,
+  resolve: Resolver = defaultResolver,
+): Promise<LookupAddress[] | null> => {
+  const result = await classifyHost(hostname, resolve);
+  return result.kind === 'public' ? result.addresses : null;
+};
 
 /**
  * A `dns.lookup` replacement that answers only with addresses that were
@@ -85,24 +132,53 @@ export const ssrfPrepareRequest =
     allowLocal,
     upstreamProxyUrl,
     resolve,
+    onDenied,
+    requireToken = false,
   }: {
     allowLocal: boolean;
     upstreamProxyUrl?: string;
     resolve?: Resolver;
+    onDenied?: (hostname: string, token: string) => void;
+    requireToken?: boolean;
   }): PrepareRequestFunction =>
-  async ({ hostname }) => {
+  async ({ hostname, username }) => {
     if (allowLocal) return { upstreamProxyUrl };
+    if (requireToken && !username) return { requestAuthentication: true };
 
-    const addresses = await resolvePublicAddresses(hostname, resolve);
-    if (!addresses) {
+    const host = await classifyHost(hostname, resolve);
+    if (host.kind === 'private') {
+      onDenied?.(hostname, username);
       throw new RequestError(
         'Blocked: target resolves to a private/internal address',
         403,
       );
     }
+    if (host.kind === 'unresolved') {
+      throw new RequestError('Target host could not be resolved', 502);
+    }
+    const addresses = host.addresses;
     // With an upstream proxy, proxy-chain uses dnsLookup for the proxy host,
     // and the upstream proxy resolves the target itself. That proxy must
     // enforce its own egress policy; this check is only a pre-check there.
     if (upstreamProxyUrl) return { upstreamProxyUrl };
     return { dnsLookup: pinnedLookup(addresses) };
   };
+
+// Cloud instance metadata services require one of these request headers.
+const METADATA_REQUEST_HEADERS = new Set([
+  'metadata',
+  'metadata-flavor',
+  'x-google-metadata-request',
+  'x-aws-ec2-metadata-token',
+  'x-aws-ec2-metadata-token-ttl-seconds',
+]);
+
+/** Drops cloud instance metadata request headers, matched case-insensitively. */
+export const stripMetadataRequestHeaders = (
+  headers: Record<string, string>,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(headers).filter(
+      ([name]) => !METADATA_REQUEST_HEADERS.has(name.trim().toLowerCase()),
+    ),
+  );
