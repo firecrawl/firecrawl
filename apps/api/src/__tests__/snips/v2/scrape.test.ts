@@ -2023,7 +2023,6 @@ describe("Attribute formats", () => {
         {
           url: "https://httpbin.org/response-headers?Content-Type=application%2Fjson&x=%3Cp%3Ehi%3C%5C%2Fp%3E&y=%3Cb%3Ebold%3C%2Fb%3E&z=a%26amp%3Bb",
           formats: ["rawHtml"],
-          maxAge: 0,
         },
         identity,
       );
