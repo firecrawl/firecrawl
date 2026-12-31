@@ -288,3 +288,14 @@ impl StaticGbdt {
     probs
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::CompactGbdt;
+
+  #[test]
+  fn embedded_model_compiles_into_compact_depth5_trees() {
+    let compiled = CompactGbdt::compile(&super::super::model_weights::EMBEDDED_MODEL);
+    assert!(compiled.is_some());
+  }
+}
