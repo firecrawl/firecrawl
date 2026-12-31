@@ -147,13 +147,22 @@ export class NoEnginesLeftError extends TransportableError {
   ];
 
   public fallbackList: Array<Engine>;
+  readonly #stopsCrawlRetry: boolean;
 
-  constructor(fallbackList: Array<Engine>) {
+  constructor(
+    fallbackList: Array<Engine>,
+    options: { stopsCrawlRetry?: boolean } = {},
+  ) {
     const enginesTriedStr = fallbackList.join(", ");
     const message = `All scraping engines failed to retrieve content from this URL. Engines tried: [${enginesTriedStr}]. This usually happens when: (1) The URL is invalid or the page doesn't exist (404), (2) The website is blocking automated access, (3) The website is down or unreachable, (4) The page requires authentication. Double check the URL is correct and accessible in a browser. ${messages().allEnginesFailedContact()}`;
 
     super("SCRAPE_ALL_ENGINES_FAILED", message);
     this.fallbackList = fallbackList;
+    this.#stopsCrawlRetry = options.stopsCrawlRetry === true;
+  }
+
+  get stopsCrawlRetry(): boolean {
+    return this.#stopsCrawlRetry;
   }
 
   serialize() {
