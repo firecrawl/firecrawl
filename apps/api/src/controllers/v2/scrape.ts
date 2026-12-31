@@ -80,7 +80,6 @@ export async function scrapeController(
       // Set initial span attributes
       setSpanAttributes(span, {
         "scrape.job_id": jobId,
-        "scrape.url": req.body.url,
         "scrape.team_id": req.auth.team_id,
         "scrape.api_key_id": req.acuc?.api_key_id,
         "scrape.middleware_time_ms": controllerStartTime - middlewareStartTime,
@@ -368,8 +367,6 @@ export async function scrapeController(
             error.code === "CONCURRENCY_QUEUE_TIMEOUT");
 
         setSpanAttributes(span, {
-          "scrape.error":
-            error instanceof Error ? error.message : String(error),
           "scrape.error_type": isTransportableError(error)
             ? error.code
             : "unknown",
@@ -550,7 +547,6 @@ export async function scrapeController(
         "scrape.total_wait_time_ms": totalWait,
         "scrape.document.status_code": doc.metadata?.statusCode,
         "scrape.document.content_type": doc.metadata?.contentType,
-        "scrape.document.error": doc.metadata?.error,
       });
 
       const rawFormats = (req.body.formats ?? []) as Array<{
@@ -624,6 +620,7 @@ export async function scrapeController(
       },
       kind: SpanKind.SERVER,
       zeroDataRetention: zeroDataRetentionTrace,
+      redactExceptionDetails: true,
     },
   );
 }
