@@ -195,8 +195,10 @@ impl Client {
         format!("{}{}{}", self.api_url, API_VERSION, path)
     }
 
-    /// Resolves a pagination `next` URL against `api_url`, rewriting absolute and
-    /// protocol-relative URLs onto the `api_url` origin so credentials never leave it.
+    /// Resolves a pagination `next` URL against `api_url`, rewriting absolute,
+    /// protocol-relative, and root-relative URLs onto the `api_url` origin so
+    /// credentials never leave it. A mount prefix on `api_url` (anything other
+    /// than `/`) is preserved, including when `next` is absolute or root-relative.
     pub(crate) fn pin_to_api_origin(&self, next: &str) -> Result<reqwest::Url, FirecrawlError> {
         let mut pinned = reqwest::Url::parse(&format!("{}/", self.api_url))
             .ok()
@@ -213,9 +215,35 @@ impl Client {
                 next, e
             )))
         })?;
-        pinned.set_path(resolved.path());
+        let path = path_with_mount_prefix(pinned.path(), resolved.path());
+        // `set_path` drops any query or fragment; put the resolved query back
+        // and leave the fragment cleared. Scheme, host, and port stay on `pinned`.
+        pinned.set_path(&path);
         pinned.set_query(resolved.query());
+        pinned.set_fragment(None);
         Ok(pinned)
+    }
+}
+
+/// Keeps the mount prefix from `base_path` on `resolved_path`.
+///
+/// The prefix is `base_path` with trailing `/` trimmed, and empty when the base
+/// is `/`. A resolved path that already equals the prefix, or continues it at a
+/// `/` segment boundary, is returned unchanged so `/firecrawl/v2/...` is not
+/// double-prefixed while `/firecrawl-other/v2/...` still receives the prefix.
+fn path_with_mount_prefix(base_path: &str, resolved_path: &str) -> String {
+    let prefix = base_path.trim_end_matches('/');
+    let already_mounted = prefix.is_empty()
+        || resolved_path == prefix
+        || resolved_path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'));
+    if already_mounted {
+        return resolved_path.to_string();
+    }
+    match resolved_path.strip_prefix('/') {
+        Some(rest) => format!("{prefix}/{rest}"),
+        None => format!("{prefix}/{resolved_path}"),
     }
 }
 
@@ -348,5 +376,165 @@ mod tests {
             client.pin_to_api_origin("https://evil.example/v2/crawl/abc"),
             Err(FirecrawlError::Misuse(_))
         ));
+    }
+
+    #[test]
+    fn test_pin_to_api_origin_preserves_mount_prefix() {
+        let client =
+            Client::new_selfhosted("https://gw.example.com/firecrawl", Some("key")).unwrap();
+        let pinned = |next: &str| client.pin_to_api_origin(next).unwrap().to_string();
+        let expected = "https://gw.example.com/firecrawl/v2/crawl/abc?skip=10";
+
+        // Absolute, root-relative, and protocol-relative next URLs drop the mount
+        // during resolution; pinning must put `/firecrawl` back.
+        assert_eq!(
+            pinned("https://internal:3002/v2/crawl/abc?skip=10"),
+            expected
+        );
+        assert_eq!(pinned("/v2/crawl/abc?skip=10"), expected);
+        assert_eq!(pinned("//evil.example/v2/crawl/abc?skip=10"), expected);
+
+        // Scheme, host, port, and userinfo from `next` stay off the pinned URL.
+        // Query is kept and the fragment is cleared.
+        assert_eq!(
+            pinned("http://user:pass@evil.example:444/v2/crawl/abc?skip=10#frag"),
+            expected
+        );
+
+        // Already under the mount: do not double-prefix. Exact prefix matches too.
+        assert_eq!(
+            pinned("https://internal:3002/firecrawl/v2/crawl/abc?skip=10#frag"),
+            expected
+        );
+        assert_eq!(pinned("/firecrawl/v2/crawl/abc?skip=10"), expected);
+        assert_eq!(pinned("/firecrawl"), "https://gw.example.com/firecrawl");
+        assert_eq!(pinned("/firecrawl/"), "https://gw.example.com/firecrawl/");
+        assert_eq!(
+            pinned("v2/crawl/abc?skip=10"),
+            expected,
+            "path-relative next is resolved under the mount"
+        );
+
+        // Sibling segment is not the mount. `/firecrawl-other` must be nested
+        // under `/firecrawl`, not treated as already prefixed.
+        assert_eq!(
+            pinned("/firecrawl-other/v2/crawl/abc?skip=10"),
+            "https://gw.example.com/firecrawl/firecrawl-other/v2/crawl/abc?skip=10"
+        );
+        assert_eq!(
+            pinned("https://internal:3002/firecrawl-other/v2/crawl/abc"),
+            "https://gw.example.com/firecrawl/firecrawl-other/v2/crawl/abc"
+        );
+    }
+
+    #[test]
+    fn test_pin_to_api_origin_preserves_trailing_slash_mount() {
+        let client =
+            Client::new_selfhosted("https://gw.example.com/firecrawl/", Some("key")).unwrap();
+        let pinned = |next: &str| client.pin_to_api_origin(next).unwrap().to_string();
+
+        assert_eq!(
+            pinned("https://internal:3002/v2/crawl/abc?skip=10"),
+            "https://gw.example.com/firecrawl/v2/crawl/abc?skip=10"
+        );
+        assert_eq!(
+            pinned("/v2/crawl/abc?skip=10"),
+            "https://gw.example.com/firecrawl/v2/crawl/abc?skip=10"
+        );
+        assert_eq!(
+            pinned("//evil.example/v2/crawl/abc"),
+            "https://gw.example.com/firecrawl/v2/crawl/abc"
+        );
+        assert_eq!(
+            pinned("/firecrawl/v2/crawl/abc?skip=10"),
+            "https://gw.example.com/firecrawl/v2/crawl/abc?skip=10"
+        );
+        assert_eq!(
+            pinned("/firecrawl-other/v2/crawl/abc"),
+            "https://gw.example.com/firecrawl/firecrawl-other/v2/crawl/abc"
+        );
+    }
+
+    #[test]
+    fn test_pin_to_api_origin_preserves_multi_segment_mount() {
+        let client =
+            Client::new_selfhosted("https://gw.example.com/proxy/firecrawl", Some("key")).unwrap();
+        let pinned = |next: &str| client.pin_to_api_origin(next).unwrap().to_string();
+        let expected = "https://gw.example.com/proxy/firecrawl/v2/crawl/abc?skip=10";
+
+        assert_eq!(
+            pinned("https://internal:3002/v2/crawl/abc?skip=10"),
+            expected
+        );
+        assert_eq!(pinned("/v2/crawl/abc?skip=10"), expected);
+        assert_eq!(pinned("//evil.example/v2/crawl/abc?skip=10"), expected);
+        assert_eq!(
+            pinned("https://evil.example/proxy/firecrawl/v2/crawl/abc?skip=10#frag"),
+            expected
+        );
+        assert_eq!(pinned("/proxy/firecrawl/v2/crawl/abc?skip=10"), expected);
+
+        // `/proxy/firecrawl-other` shares a string prefix but not a path segment.
+        assert_eq!(
+            pinned("/proxy/firecrawl-other/v2/crawl/abc"),
+            "https://gw.example.com/proxy/firecrawl/proxy/firecrawl-other/v2/crawl/abc"
+        );
+        assert_eq!(
+            pinned("http://localhost:3002/proxy/firecrawl"),
+            "https://gw.example.com/proxy/firecrawl"
+        );
+    }
+
+    #[test]
+    fn test_pin_to_api_origin_root_api_url_has_no_mount_prefix() {
+        let client = Client::new_selfhosted("https://gw.example.com", Some("key")).unwrap();
+        let pinned = |next: &str| client.pin_to_api_origin(next).unwrap().to_string();
+
+        assert_eq!(
+            pinned("https://internal:3002/v2/crawl/abc?skip=10"),
+            "https://gw.example.com/v2/crawl/abc?skip=10"
+        );
+        assert_eq!(
+            pinned("/v2/crawl/abc?skip=10"),
+            "https://gw.example.com/v2/crawl/abc?skip=10"
+        );
+        assert_eq!(
+            pinned("//evil.example/v2/crawl/abc?skip=10#frag"),
+            "https://gw.example.com/v2/crawl/abc?skip=10"
+        );
+        assert_eq!(
+            pinned("/firecrawl-other/v2/crawl/abc"),
+            "https://gw.example.com/firecrawl-other/v2/crawl/abc"
+        );
+        assert_eq!(pinned("https://evil.example"), "https://gw.example.com/");
+
+        let slashed = Client::new_selfhosted("https://gw.example.com/", Some("key")).unwrap();
+        assert_eq!(
+            slashed
+                .pin_to_api_origin("/v2/crawl/abc?skip=10")
+                .unwrap()
+                .as_str(),
+            "https://gw.example.com/v2/crawl/abc?skip=10"
+        );
+    }
+
+    #[test]
+    fn test_pin_to_api_origin_mount_keeps_base_port() {
+        let client =
+            Client::new_selfhosted("http://localhost:3002/firecrawl/", None::<&str>).unwrap();
+        assert_eq!(
+            client
+                .pin_to_api_origin("https://evil.example:444/v2/batch/scrape/x?skip=5#frag")
+                .unwrap()
+                .as_str(),
+            "http://localhost:3002/firecrawl/v2/batch/scrape/x?skip=5"
+        );
+        assert_eq!(
+            client
+                .pin_to_api_origin("/firecrawl-other/v2/batch/scrape/x")
+                .unwrap()
+                .as_str(),
+            "http://localhost:3002/firecrawl/firecrawl-other/v2/batch/scrape/x"
+        );
     }
 }
