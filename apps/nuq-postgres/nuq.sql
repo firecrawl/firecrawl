@@ -340,7 +340,10 @@ CREATE INDEX IF NOT EXISTS nuq_group_crawl_completed_expires_at_idx ON nuq.group
 -- Index for backlog group_id lookups
 CREATE INDEX IF NOT EXISTS idx_queue_scrape_backlog_group_id ON nuq.queue_scrape_backlog (group_id);
 
+-- With stale stats the planner expects about one active group and picks nested
+-- loops that compare every active group with every unfinished job.
 SELECT cron.schedule('nuq_group_crawl_finished', '15 seconds', $$
+  SET enable_nestloop = off;
   WITH finished_groups AS (
     UPDATE nuq.group_crawl
     SET status = 'completed'::nuq.group_status,
