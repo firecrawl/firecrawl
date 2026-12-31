@@ -1,24 +1,24 @@
 import { config } from "../config";
 import { checkVendor } from "../lib/vendors";
-import type { SearchV2Response, WebSearchResult } from "../lib/entities";
+import type { SearchV2Response } from "../lib/entities";
 import { coreSearchProviderSpecs } from "../service/search-providers";
 import type {
   SearchProvider,
   SearchProviderName,
   SearchQuery,
 } from "../service/search-providers";
-import { matchesDomains } from "./operators";
+import { filterWebResults } from "./web-results";
 import { searxng_search as searxng_search_legacy } from "./searxng";
 import { ddgSearch } from "./v2/ddgsearch";
 import { searxng_search as searxng_search_v2 } from "./v2/searxng";
 
-function filterWebByDomains(
-  results: SearchV2Response,
-  query: SearchQuery,
-): Array<WebSearchResult> {
-  return (results.web ?? []).filter(result =>
-    matchesDomains(result.url, query.includeDomains, query.excludeDomains),
-  );
+function filterWebByDomains(results: SearchV2Response, query: SearchQuery) {
+  const web = results.web ?? [];
+  // Filter before deciding whether to fall back. Without constraints the
+  // dispatcher handles redirects once, just as it does for extension providers.
+  return query.includeDomains?.length || query.excludeDomains?.length
+    ? filterWebResults(web, query)
+    : web;
 }
 
 const providerImplementations: Record<
@@ -60,7 +60,7 @@ const providerImplementations: Record<
       if (query.page !== undefined) {
         v2Options.page = query.page;
       }
-      const web = filterWebByDomains(
+      const web = await filterWebByDomains(
         await searxng_search_v2(query.query, v2Options),
         query,
       );
@@ -82,7 +82,7 @@ const providerImplementations: Record<
       if (query.legacy) {
         return raw.web && raw.web.length > 0 ? { web: raw.web } : null;
       }
-      const web = filterWebByDomains(raw, query);
+      const web = await filterWebByDomains(raw, query);
       return web.length > 0 ? { web } : null;
     },
   },

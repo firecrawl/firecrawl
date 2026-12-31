@@ -294,7 +294,18 @@ export async function executeSearch(
           ]),
           usOnly,
           teamPlanClass: context.teamPlanClass,
-          ctx: context.ctx,
+          ctx:
+            context.ctx ??
+            (zeroDataRetention
+              ? requestContext({
+                  teamId,
+                  zeroDataRetention,
+                  flags,
+                  orgId,
+                  apiKeyId,
+                  billing,
+                })
+              : undefined),
         });
 
   const searchResponse: SearchV2Response =

@@ -1,6 +1,7 @@
 const mocks = vi.hoisted(() => ({
   searxngSearch: vi.fn(),
   ddgSearch: vi.fn(),
+  fetch: vi.fn(),
   baseLoggerWarn: vi.fn(),
 }));
 
@@ -14,6 +15,11 @@ vi.mock("../../lib/logger", () => ({
   },
 }));
 
+vi.mock("undici", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  fetch: mocks.fetch,
+}));
+vi.mock("../scrape", () => ({}));
 vi.mock("./searxng", () => ({ searxng_search: mocks.searxngSearch }));
 vi.mock("./ddgsearch", () => ({ ddgSearch: mocks.ddgSearch }));
 
@@ -28,6 +34,7 @@ import type { SearchProvider } from "../../service";
 import type { SearchProviderName } from "../../service/search-providers";
 import { createService, replaceService } from "../../service/service";
 import { coreSearchProviders } from "../providers";
+import { executeSearch } from "../execute";
 import { search } from "./index";
 
 const logger = createLogger({ silent: true });
@@ -155,6 +162,207 @@ describe("domain filters on the SearXNG and DuckDuckGo results", () => {
     const res = await search({ query: "firecrawl", logger });
 
     expect(res.web).toEqual(web);
+  });
+});
+
+describe("Google redirects and destination domains (#6577)", () => {
+  const allowed = "https://news.example.com/story?a=1&b=2";
+  const blocked = "https://ads.example.com/story";
+  const goto = "https://www.google.com/goto?url=CAESopaque&gsessionid=abc";
+  const googleUrl = "https://www.google.com/url?q=";
+  const wrapped = (url: string) => googleUrl + encodeURIComponent(url);
+
+  beforeEach(() => {
+    config.SEARXNG_ENDPOINT = "http://searxng.test";
+    mocks.fetch.mockReset();
+  });
+
+  it("keeps unresolved hits without filters and never follows a redirect to another wrapper", async () => {
+    mocks.searxngSearch.mockResolvedValue({
+      web: [result(goto), result(wrapped(allowed))],
+    });
+    mocks.fetch.mockResolvedValue(
+      new Response(null, {
+        status: 302,
+        headers: { location: wrapped(blocked) },
+      }),
+    );
+
+    const res = await search({ query: "story", logger });
+
+    expect(res.web?.map(r => r.url)).toEqual([goto, allowed]);
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("respects the vendor allowlist and resolves /url locally", async () => {
+    mocks.searxngSearch.mockResolvedValue({
+      web: [
+        result(goto),
+        result("https://google.com/url?url=" + encodeURIComponent(allowed)),
+      ],
+    });
+
+    const res = await search({
+      query: "story",
+      logger,
+      includeDomains: ["google.com", "example.com"],
+      ctx: {
+        teamId: "team",
+        zeroDataRetention: false,
+        dataPolicy: { allowedVendors: ["searxng"] },
+      },
+    });
+
+    expect(res.web?.map(r => r.url)).toEqual([allowed]);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  describe.each(["searchV2", "executeSearch"])("%s", path => {
+    async function run(
+      filters: {
+        includeDomains?: Array<string>;
+        excludeDomains?: Array<string>;
+      },
+      zeroDataRetention = false,
+    ) {
+      const query = "story";
+      if (path === "searchV2") {
+        return search({
+          query,
+          logger,
+          ...filters,
+          ctx: { teamId: "team", zeroDataRetention },
+        });
+      }
+      const res = await executeSearch(
+        {
+          query,
+          limit: 10,
+          sources: [{ type: "web" }],
+          timeout: 5000,
+          ...filters,
+        },
+        {
+          teamId: "team",
+          zeroDataRetention,
+          origin: "api",
+          apiKeyId: 1,
+          flags: {},
+          teamPlanClass: undefined,
+          requestId: "req",
+          jobId: "job",
+          apiVersion: "v2",
+        },
+        logger,
+      );
+      expect(res.billableResultsCount).toBe(res.response.web?.length ?? 0);
+      return res.response;
+    }
+
+    it("keeps included destinations behind /goto and /url in order", async () => {
+      mocks.searxngSearch.mockResolvedValue({
+        web: [result(goto), result(wrapped(allowed)), result(blocked)],
+      });
+      mocks.fetch.mockResolvedValue(
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://news.example.com/first" },
+        }),
+      );
+
+      const res = await run({ includeDomains: ["news.example.com"] });
+
+      expect(res.web?.map(r => r.url)).toEqual([
+        "https://news.example.com/first",
+        allowed,
+      ]);
+      expect(mocks.fetch).toHaveBeenCalledTimes(1);
+      expect(mocks.fetch).toHaveBeenCalledWith(
+        goto,
+        expect.objectContaining({ redirect: "manual" }),
+      );
+      expect(mocks.ddgSearch).not.toHaveBeenCalled();
+    });
+
+    it("rejects excluded destinations and falls back when none remain", async () => {
+      mocks.searxngSearch.mockResolvedValue({ web: [result(goto)] });
+      mocks.fetch.mockResolvedValue(
+        new Response(null, {
+          status: 302,
+          headers: { location: blocked },
+        }),
+      );
+      mocks.ddgSearch.mockResolvedValue({
+        web: [result(wrapped(blocked)), result(allowed), result(blocked)],
+      });
+
+      const res = await run({ excludeDomains: ["ads.example.com"] });
+
+      expect(res.web).toEqual([result(allowed)]);
+      expect(mocks.ddgSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops unresolved wrappers under exclusions without losing ordinary results", async () => {
+      mocks.searxngSearch.mockResolvedValue({
+        web: [result(goto), result(wrapped("invalid")), result(allowed)],
+      });
+      mocks.fetch.mockRejectedValue(new Error("timeout"));
+
+      const res = await run({ excludeDomains: ["ads.example.com"] });
+
+      expect(res.web).toEqual([result(allowed)]);
+      expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not fetch or allow opaque wrappers in zero-data-retention searches", async () => {
+      mocks.searxngSearch.mockResolvedValue({
+        web: [result(goto), result(allowed)],
+      });
+
+      const res = await run(
+        { includeDomains: ["google.com", "example.com"] },
+        true,
+      );
+
+      expect(res.web).toEqual([result(allowed)]);
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    });
+
+    it("also enforces destination filters on a registered provider", async () => {
+      const stub = provider(
+        "searxng",
+        {},
+        vi.fn(async () => ({
+          web: [
+            result(wrapped(allowed)),
+            result(wrapped(blocked)),
+            result(blocked),
+          ],
+        })),
+      );
+      installSearchService([
+        { name: "stub", searchProviders: [stub.provider] },
+      ]);
+
+      const res = await run({
+        includeDomains: ["example.com"],
+        excludeDomains: ["ads.example.com"],
+      });
+
+      expect(res.web?.map(r => r.url)).toEqual([allowed]);
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    });
+
+    it("does not fetch ordinary URLs or lookalike hosts", async () => {
+      const web = [
+        result(allowed),
+        result("https://google.com.example.com/goto?url=opaque"),
+      ];
+      mocks.searxngSearch.mockResolvedValue({ web });
+
+      expect((await run({ includeDomains: ["example.com"] })).web).toEqual(web);
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    });
   });
 });
 
