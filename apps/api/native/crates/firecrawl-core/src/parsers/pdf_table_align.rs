@@ -65,7 +65,7 @@ fn may_need_table_alignment(markdown: &str) -> bool {
   // Alignment preserves the number and order of values. Only a row that
   // contains both empty and filled cells can have a value in the wrong column.
   markdown.lines().filter_map(pipe_row_body).any(|row| {
-    let mut cells = row.split('|').map(str::trim);
+    let mut cells = cells(row);
     let first_empty = cells.next().is_some_and(str::is_empty);
     cells.any(|cell| cell.is_empty() != first_empty)
   })
@@ -178,11 +178,12 @@ fn align_table(
     .skip(starts.start)
     .find_map(|(start, rows)| {
       let (header_row, body_rows) = rows.split_first()?;
-      if header_row
-        .cells
-        .iter()
-        .map(|(_, text)| text.trim())
-        .ne(header.iter().map(|text| text.trim()))
+      if header_row.cells.len() != header.len()
+        || !header_row
+          .cells
+          .iter()
+          .zip(header)
+          .all(|((_, text), token)| reads_as(token, text))
       {
         return None;
       }
@@ -195,8 +196,32 @@ fn align_table(
         previous_y = row.y;
         body.push(row.cells.clone());
       }
-      let grid = place_on_columns(&header_row.cells, &body)?;
-      same_values(parsed, &grid).then_some((grid, start..start.saturating_add(rows.len())))
+      let mut grid = place_on_columns(&header_row.cells, &body)?;
+      keep_markdown_tokens(parsed, &mut grid)
+        .then_some((grid, start..start.saturating_add(rows.len())))
+    })
+}
+
+fn reads_as(token: &str, text: &str) -> bool {
+  token.trim() == text.trim() || token.trim().replace(r"\|", "|") == text.trim()
+}
+
+fn keep_markdown_tokens(parsed: &[Vec<String>], grid: &mut [Vec<String>]) -> bool {
+  parsed.len() == grid.len()
+    && parsed.iter().zip(grid).all(|(source, placed)| {
+      let mut tokens = nonempty(source);
+      source.len() == placed.len()
+        && placed
+          .iter_mut()
+          .filter(|cell| !cell.trim().is_empty())
+          .all(|cell| {
+            tokens
+              .next()
+              .filter(|token| reads_as(token, cell))
+              .map(|token| token.clone_into(cell))
+              .is_some()
+          })
+        && tokens.next().is_none()
     })
 }
 
@@ -391,12 +416,18 @@ fn pipe_row_body(line: &str) -> Option<&str> {
 }
 
 fn split_row(line: &str) -> Option<Vec<String>> {
-  Some(
-    pipe_row_body(line)?
-      .split('|')
-      .map(|cell| cell.trim().to_string())
-      .collect(),
-  )
+  Some(cells(pipe_row_body(line)?).map(str::to_string).collect())
+}
+
+fn cells(body: &str) -> impl Iterator<Item = &str> {
+  let mut escaped = false;
+  body
+    .split(move |character| {
+      let delimiter = character == '|' && !escaped;
+      escaped = character == '\\' && !escaped;
+      delimiter
+    })
+    .map(str::trim)
 }
 
 fn is_separator(row: &[String]) -> bool {
@@ -523,6 +554,30 @@ mod tests {
           .collect(),
       })
       .collect()
+  }
+
+  #[test]
+  fn an_escaped_pipe_stays_inside_its_cell() {
+    for (pdf, token) in [(r"a\|b", r"a\|b"), ("a|b", r"a\|b"), (r"a\\|b", r"a\\\|b")] {
+      let rows = three_column_rows(&[["A", "B|C", "D"], [pdf, "", "2"]]);
+      let heading = "|A|B\\|C|D|\n|---|---|---|\n";
+      let repaired = format!("{heading}|{token}||2|\n");
+      assert_eq!(
+        replace_matching_tables(format!("{heading}|{token}|2||\n"), &rows),
+        repaired
+      );
+      assert_eq!(replace_matching_tables(repaired.clone(), &rows), repaired);
+    }
+  }
+
+  #[test]
+  fn a_pipe_after_an_even_backslash_run_is_a_delimiter() {
+    let rows = three_column_rows(&[["A", "B", "C"], [r"a\\|b", "", "2"]]);
+    let markdown = "|A|B|C|\n|---|---|---|\n|a\\\\|b|2||\n";
+    assert_eq!(
+      replace_matching_tables(markdown.to_owned(), &rows),
+      markdown
+    );
   }
 
   #[test]
