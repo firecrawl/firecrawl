@@ -9,6 +9,11 @@ import {
 } from "./parseRules";
 import type { ParseRule, ParseRuleObject, ParseRules } from "./parseRules";
 
+const list = (selector: string): ParseRuleObject => ({
+  selector,
+  type: "list",
+});
+
 describe("parseRulesSchema", () => {
   it("accepts shorthand string rules and full object rules", () => {
     const input = {
@@ -383,6 +388,68 @@ describe("parseHtmlWithRules", () => {
       svgWrongCaseClass: null,
       pathWrongCaseClass: null,
     });
+  });
+
+  it("matches :contains() and :icontains() by element text", () => {
+    const html = `
+      <table id="a"><tr><td>Red<br>fox</td></tr><tr><td>x<!-- Red --></td></tr></table>
+      <table id="b"><tr><td><b>R</b>ed</td></tr></table>
+      <table id="c"><tr><td>null</td></tr></table>
+    `;
+    expect(
+      parseHtmlWithRules(html, {
+        rows: list("table:contains('Red') tr"),
+        cells: list("td:contains('Red')"),
+        caseSensitive: list("td:contains('red')"),
+        ignoreCase: list("td:icontains('rED')"),
+        lineBreak: list(String.raw`td:contains('Red\a fox')`),
+        negated: list("table:not(:contains('Red')) td"),
+        both: list("table:contains('Red'):contains('x') td"),
+        nested: list("table:has(td:contains('fox')) td"),
+        noArgument: list("td:contains"),
+        scoped: {
+          selector: "table",
+          type: "list",
+          output: { id: "table:contains('Red') td" },
+        },
+      }),
+    ).toEqual({
+      rows: ["Redfox", "x", "Red"],
+      cells: ["Redfox", "Red"],
+      caseSensitive: [],
+      ignoreCase: ["Redfox", "Red"],
+      lineBreak: ["Redfox"],
+      negated: ["null"],
+      both: ["Redfox", "x"],
+      nested: ["Redfox", "x"],
+      noArgument: ["null"],
+      scoped: [{ id: "Redfox" }, { id: "Red" }, { id: null }],
+    });
+  });
+
+  it("matches the same text after the html of a template was read", () => {
+    const html = "<div><template>Red</template><p>x</p></div>";
+    expect(
+      parseHtmlWithRules(html, {
+        before: list("div:contains('Red') p"),
+        template: { selector: "template", output: "html" },
+        after: list("div:contains('Red') p"),
+      }),
+    ).toEqual({ before: [], template: "Red", after: ["x"] });
+  });
+
+  it("evaluates text selectors above many elements in linear time", () => {
+    const count = 20_000;
+    const html = `<table>${"<tr><td>some text</td></tr>".repeat(count)}<tr><td>end</td></tr></table>`;
+
+    const start = performance.now();
+    const { rows } = parseHtmlWithRules(html, {
+      rows: { selector: "table:contains('end') tr", type: "list" },
+    });
+    const elapsed = performance.now() - start;
+
+    expect(rows).toHaveLength(MAX_PARSE_EVALUATIONS - 1);
+    expect(elapsed).toBeLessThan(5000);
   });
 
   it("bounds evaluation work on combinatorial nested list rules without stalling", () => {

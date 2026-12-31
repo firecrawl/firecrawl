@@ -1,12 +1,14 @@
 import { load } from "cheerio";
 import type { Cheerio, CheerioAPI } from "cheerio";
-import type { AnyNode } from "domhandler";
+import { isCDATA, isTag, isText } from "domhandler";
+import type { AnyNode, Element } from "domhandler";
 import { z } from "zod";
 
 export const MAX_PARSE_DEPTH = 5;
 export const MAX_PARSE_FIELDS = 100;
 export const MAX_PARSE_EVALUATIONS = 5000;
 const MAX_PARSE_SELECTOR_LENGTH = 1000;
+const MAX_REMEMBERED_TEXT_CHECKS = 1_000_000;
 
 const ATTR_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_.:-]*$/;
 const FORBIDDEN_RULE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -419,9 +421,80 @@ function selectElements(
   return scope.find(selector);
 }
 
+// The text css-select searches in, which is not always what cheerio's text() returns.
+function getSearchableText(node: AnyNode): string {
+  if (isText(node)) {
+    return node.data;
+  }
+  if (isTag(node) && node.name === "br") {
+    return "\n";
+  }
+  return isTag(node) || isCDATA(node)
+    ? node.children.map(getSearchableText).join("")
+    : "";
+}
+
+/**
+ * Drop-in versions of css-select's text pseudo-classes. The built-in ones can
+ * read the full text of an ancestor again for every element below it. These
+ * remember the answer for elements that contain others, so call `forget` when
+ * the document changes.
+ */
+function createTextPseudos() {
+  const checks = new Map<string, Map<Element, boolean>>();
+  let remembered = 0;
+
+  const forget = () => {
+    checks.clear();
+    remembered = 0;
+  };
+
+  const createPseudo =
+    (name: string, matches: (text: string, search: string) => boolean) =>
+    // css-select checks the number of declared parameters. Without any, it
+    // accepts the same selectors as for its own versions.
+    (...[elem, search]: [elem: Element, search?: string | null]): boolean => {
+      const check = () => matches(getSearchableText(elem), String(search));
+      if (!elem.children.some(isTag)) {
+        return check();
+      }
+      const key = `${name}:${search}`;
+      let results = checks.get(key);
+      const known = results?.get(elem);
+      if (known !== undefined) {
+        return known;
+      }
+      if (remembered >= MAX_REMEMBERED_TEXT_CHECKS) {
+        forget();
+        results = undefined;
+      }
+      if (!results) {
+        results = new Map();
+        checks.set(key, results);
+      }
+      const result = check();
+      results.set(elem, result);
+      remembered++;
+      return result;
+    };
+
+  return {
+    pseudos: {
+      contains: createPseudo("contains", (text, search) =>
+        text.includes(search),
+      ),
+      icontains: createPseudo("icontains", (text, search) =>
+        text.toLowerCase().includes(search.toLowerCase()),
+      ),
+    },
+    forget,
+  };
+}
+
 interface ParseBudget {
   remaining: number;
   truncated: boolean;
+  onDocumentChange: () => void;
 }
 
 function consumeBudget(budget: ParseBudget): boolean {
@@ -442,8 +515,14 @@ function extractElementValue(
   switch (output.kind) {
     case "text":
       return normalizeText(element.text());
-    case "html":
-      return element.html() ?? "";
+    case "html": {
+      const html = element.html() ?? "";
+      // Reading a template's html makes its content visible to later selectors.
+      if (element.is("template")) {
+        budget.onDocumentChange();
+      }
+      return html;
+    }
     case "attr": {
       const node = element.get(0);
       const isForeignNamespace =
@@ -541,10 +620,12 @@ export function executeParseRules(
   maxEvaluations: number = MAX_PARSE_EVALUATIONS,
 ): ParseExecutionResult {
   const normalized = normalizeRules(rules);
-  const $ = load(html);
+  const { pseudos, forget } = createTextPseudos();
+  const $ = load(html, { pseudos });
   const budget: ParseBudget = {
     remaining: Math.max(1, maxEvaluations),
     truncated: false,
+    onDocumentChange: forget,
   };
   const parsed = evaluateRules($, null, normalized, budget);
   return { parsed, truncated: budget.truncated };
