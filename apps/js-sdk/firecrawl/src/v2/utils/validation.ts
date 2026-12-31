@@ -102,7 +102,8 @@ function validateScreenshotOptions(s: {
 
 const NETWORK_URL_PATTERN_MAX_LENGTH = 2048;
 const NETWORK_URLS_MAX_COUNT = 10;
-const NETWORK_URL_GLOB_SCHEME_REGEX = /^(?:https?|\*):\/\/\S+$/;
+// URI schemes are case-insensitive (RFC 3986).
+const NETWORK_URL_GLOB_SCHEME_REGEX = /^(?:https?|\*):\/\/\S+$/i;
 
 function isValidNetworkUrlGlob(val: string): boolean {
   if (val.length === 0 || val.length > NETWORK_URL_PATTERN_MAX_LENGTH) {
