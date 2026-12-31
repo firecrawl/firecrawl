@@ -2419,12 +2419,16 @@ fn empty_frame_children(
   Ok(())
 }
 
-fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
+fn strip_chrome_and_hidden_dom(
+  document: &NodeRef,
+  class_rules: bool,
+  hidden_guard: HiddenDomGuard,
+) {
   detach_compiled(document, &EXCLUDE_ALWAYS_CHROME_SELECTORS, |el| {
     has_ancestor_tag(el.as_node(), "pre") || is_protected_el(el, false)
   });
 
-  strip_hidden_dom_svg_and_inputs(document, HiddenDomGuard::Legacy);
+  strip_hidden_dom_svg_and_inputs(document, hidden_guard);
 
   detach_where(document, "button", |btn| {
     let node = btn.as_node();
@@ -2480,7 +2484,10 @@ fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
 #[derive(Copy, Clone)]
 enum MainContentPass {
   None,
-  Legacy { class_rules: bool },
+  Legacy {
+    class_rules: bool,
+    hidden_guard: HiddenDomGuard,
+  },
   PostGbdt,
 }
 
@@ -2711,7 +2718,10 @@ fn finalize_gbdt_document(
   let legacy_fallback = transform_document_with(
     unpruned,
     &legacy_opts,
-    MainContentPass::Legacy { class_rules: false },
+    MainContentPass::Legacy {
+      class_rules: false,
+      hidden_guard: HiddenDomGuard::PostGbdt,
+    },
   )?;
   if has_visible_body_content(&legacy_fallback) {
     return Ok(legacy_fallback);
@@ -2826,8 +2836,14 @@ pub fn transform_html_checked(
   }
 
   let again = parse_html().one(opts.html.as_ref()).document_node;
-  let redone =
-    transform_document_with(again, &opts, MainContentPass::Legacy { class_rules: false })?;
+  let redone = transform_document_with(
+    again,
+    &opts,
+    MainContentPass::Legacy {
+      class_rules: false,
+      hidden_guard: HiddenDomGuard::Legacy,
+    },
+  )?;
   let fallback_text_chars = substantive_text_chars(&redone, &[], opts.preserve_section_headers);
   if fallback_text_chars <= text_after_chars {
     return Ok(TransformHtmlChecked {
@@ -2896,7 +2912,10 @@ pub fn transform_document(
   transform_document_with(
     document,
     opts,
-    MainContentPass::Legacy { class_rules: true },
+    MainContentPass::Legacy {
+      class_rules: true,
+      hidden_guard: HiddenDomGuard::Legacy,
+    },
   )
 }
 
@@ -2963,8 +2982,14 @@ fn transform_document_with(
     MainContentPass::PostGbdt => {
       strip_post_gbdt_hygiene(&document, opts.strip_permalinks_and_boilerplate)?;
     }
-    MainContentPass::Legacy { class_rules } if opts.only_main_content => {
-      strip_chrome_and_hidden_dom(&document, class_rules);
+    MainContentPass::Legacy {
+      class_rules,
+      hidden_guard,
+    } if opts.only_main_content => {
+      if hidden_guard == HiddenDomGuard::PostGbdt {
+        empty_frame_children(&document, true)?;
+      }
+      strip_chrome_and_hidden_dom(&document, class_rules, hidden_guard);
 
       let extra_excludes: &[&str] = if class_rules {
         &[]
@@ -3007,7 +3032,9 @@ fn transform_document_with(
         }
       }
 
-      empty_frame_children(&document, false)?;
+      if hidden_guard == HiddenDomGuard::Legacy {
+        empty_frame_children(&document, false)?;
+      }
 
       if opts.strip_permalinks_and_boilerplate {
         strip_heading_permalinks_and_boilerplate(&document)?;
@@ -5342,6 +5369,7 @@ mod tests {
       r#"<html>
         <head><script>window.__LEAK__ = 1;</script></head>
         <body>
+          <header><nav><a href="/home">Nav Home</a></nav></header>
           <div id="app" aria-hidden="true">
             <div class="related-posts">
               <p>{}</p>
@@ -5351,6 +5379,7 @@ mod tests {
           <div data-original-tag="iframe" src="https://www.youtube.com/embed/demo">
             <p>Embedded player fallback instructions explaining video controls, playback shortcuts, and caption toggles across browsers. {}</p>
           </div>
+          <footer><p>Site Footer 2026</p></footer>
         </body>
       </html>"#,
       "Distributed ledger verification checks merkle proofs for every committed block before serving snapshots to clients. ".repeat(3),
@@ -5373,5 +5402,8 @@ mod tests {
     );
     assert!(hidden_app_out.contains(r#"href="https://example.com/ledger/spec.html""#));
     assert!(!hidden_app_out.contains("__LEAK__"));
+    assert!(!hidden_app_out.contains("Nav Home"));
+    assert!(!hidden_app_out.contains("Site Footer 2026"));
+    assert!(!hidden_app_out.contains("Embedded player fallback instructions"));
   }
 }
