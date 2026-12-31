@@ -307,6 +307,8 @@ fn replace_matching_tables(markdown: String, pdf_rows: &[PdfRow]) -> String {
     })
     .collect();
   let mut tables = tables.into_iter();
+  let has_match =
+    |table: &[Vec<String>], starts| align_table(table, pdf_rows, starts, NEXT_ROW_LIMIT).is_some();
   let mut out: Vec<String> = Vec::new();
   let mut emitted = 0;
   let mut cursor = 0;
@@ -340,32 +342,17 @@ fn replace_matching_tables(markdown: String, pdf_rows: &[PdfRow]) -> String {
         else {
           return false;
         };
-        // Require a separate later match before discounting a fenced copy.
-        !matches_literal(&earlier_grid, false)
-          || align_table(
-            later,
-            pdf_rows,
-            earlier.start.saturating_add(1)..proposed.start,
-            NEXT_ROW_LIMIT,
-          )
-          .is_some()
-          || align_table(
-            later,
-            pdf_rows,
-            proposed.end..pdf_rows.len(),
-            NEXT_ROW_LIMIT,
-          )
-          .is_none()
+        let fenced = matches_literal(&earlier_grid, false);
+        let has_later = || has_match(later, proposed.end..pdf_rows.len());
+        // An overlap yields to a disjoint later match unless it matches a literal.
+        if earlier.end > proposed.start {
+          return fenced || !has_later();
+        }
+        !fenced || has_match(later, earlier.start.saturating_add(1)..proposed.start) || !has_later()
       });
     let ambiguous = matches_literal(&grid, true)
       || (matches_literal(&grid, false)
-        && align_table(
-          &parsed,
-          pdf_rows,
-          matched.start.saturating_add(1)..pdf_rows.len(),
-          NEXT_ROW_LIMIT,
-        )
-        .is_some());
+        && has_match(&parsed, matched.start.saturating_add(1)..pdf_rows.len()));
     if skips_neighbor || ambiguous {
       continue;
     }
