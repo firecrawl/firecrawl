@@ -16,6 +16,7 @@ from firecrawl.v2.types import (
 )
 from firecrawl.v2.methods.crawl import get_crawl_status, get_crawl_status_page, _fetch_all_pages
 from firecrawl.v2.methods.batch import get_batch_scrape_status, get_batch_scrape_status_page, _fetch_all_batch_pages
+from firecrawl.v2.methods.monitor import _fetch_all_monitor_check_pages
 from firecrawl.v2.methods.aio.crawl import (
     get_crawl_status as get_crawl_status_async,
     get_crawl_status_page as get_crawl_status_page_async,
@@ -998,6 +999,71 @@ class TestRunningJobPagination:
 
         assert client.get.call_count == 3
         assert len(result.data) == 1
+
+
+class TestRepeatedCursorPagination:
+    """A repeated next cursor must not loop forever (issue #6841)."""
+
+    def _client(self, pages):
+        client = Mock()
+        calls = []
+
+        def get(url, timeout=None):
+            calls.append(url)
+            assert len(calls) <= 4, f"pagination did not terminate: {calls}"
+            response = Mock()
+            response.ok = True
+            response.status_code = 200
+            response.json.return_value = pages[url]
+            return response
+
+        client.get.side_effect = get
+        client.calls = calls
+        return client
+
+    def test_crawl_self_repeating_cursor_with_data_stops(self):
+        url = "https://api.firecrawl.dev/v2/crawl/job?skip=1"
+        client = self._client({url: {"success": True, "status": "completed",
+                                     "data": [{"url": "https://example.com"}], "next": url}})
+        documents = _fetch_all_pages(client, url, [])
+        assert len(documents) == 1
+        assert client.calls == [url]
+
+    def test_crawl_two_cursor_cycle_stops(self):
+        a = "https://api.firecrawl.dev/v2/crawl/job?skip=1"
+        b = "https://api.firecrawl.dev/v2/crawl/job?skip=2"
+        client = self._client({
+            a: {"success": True, "status": "completed", "data": [{"url": "https://a.example"}], "next": b},
+            b: {"success": True, "status": "completed", "data": [{"url": "https://b.example"}], "next": a},
+        })
+        documents = _fetch_all_pages(client, a, [])
+        assert len(documents) == 2
+        assert client.calls == [a, b]
+
+    def test_batch_self_repeating_cursor_with_data_stops(self):
+        url = "https://api.firecrawl.dev/v2/batch/scrape/job?skip=1"
+        client = self._client({url: {"success": True, "status": "completed",
+                                     "data": [{"url": "https://example.com"}], "next": url}})
+        documents = _fetch_all_batch_pages(client, url, [])
+        assert len(documents) == 1
+        assert client.calls == [url]
+
+    def test_monitor_self_repeating_cursor_empty_page_stops(self):
+        url = "https://api.firecrawl.dev/v2/monitor/job/checks?skip=1"
+        client = self._client({url: {"success": True, "data": {"pages": []}, "next": url}})
+        assert _fetch_all_monitor_check_pages(client, url, []) == []
+        assert client.calls == [url]
+
+    @pytest.mark.asyncio
+    async def test_async_crawl_self_repeating_cursor_with_data_stops(self):
+        url = "https://api.firecrawl.dev/v2/crawl/job?skip=1"
+        sync_client = self._client({url: {"success": True, "status": "completed",
+                                          "data": [{"url": "https://example.com"}], "next": url}})
+        client = AsyncMock()
+        client.get.side_effect = sync_client.get.side_effect
+        documents = await _fetch_all_pages_async(client, url, [])
+        assert len(documents) == 1
+        assert sync_client.calls == [url]
 
 
 if __name__ == "__main__":
