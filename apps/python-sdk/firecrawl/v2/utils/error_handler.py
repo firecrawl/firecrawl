@@ -2,8 +2,9 @@
 Error handling utilities for v2 API.
 """
 
+import json
 import requests
-from typing import Dict, Any, Optional, List
+from typing import Any, Dict, Optional, List
 from .agent_hints import agent_hint_metadata
 
 PROVIDER_TERMS_REQUIRED_CODE = "THIRD_PARTY_DATA_TERMS_REQUIRED"
@@ -121,6 +122,97 @@ ERROR_CODE_CLASSES = {
     "SCRAPE_DNS_RESOLUTION_ERROR": DNSResolutionError,
     "SCRAPE_SSL_ERROR": TLSError,
 }
+
+_UTF8_BOM = b"\xef\xbb\xbf"
+_UTF8_BOM_CHAR = "\ufeff"
+
+
+def _response_status_code(response: Any) -> Optional[int]:
+    try:
+        status_code = response.status_code
+    except Exception:
+        return None
+    # bool is an int subclass; a stubbed flag must not become a status code.
+    if isinstance(status_code, bool) or not isinstance(status_code, int):
+        return None
+    return status_code
+
+
+def _response_content(response: Any) -> Optional[bytes]:
+    """Raw body bytes, or None when the response does not expose real bytes.
+
+    Test doubles often only stub ``json()``. Their ``content`` attribute is a
+    mock, not ``bytes``, and must not be treated as a body.
+    """
+    try:
+        content = response.content
+    except Exception:
+        return None
+    if isinstance(content, bytearray):
+        return bytes(content)
+    if isinstance(content, bytes):
+        return content
+    return None
+
+
+def _response_text(response: Any) -> Optional[str]:
+    try:
+        text = response.text
+    except Exception:
+        return None
+    return text if isinstance(text, str) else None
+
+
+def _decode_json_value(response: Any) -> Any:
+    """Decode a response body, stripping a UTF-8 BOM that ``json()`` keeps.
+
+    ``requests`` and ``httpx`` do not strip a BOM when the charset is UTF-8
+    (or when it is left as the default), so ``response.json()`` raises
+    ``JSONDecodeError: Unexpected UTF-8 BOM``.
+    """
+    content = _response_content(response)
+    if content is not None and content.startswith(_UTF8_BOM):
+        try:
+            return json.loads(content.decode("utf-8-sig"))
+        except UnicodeDecodeError as exc:
+            raise ValueError(str(exc)) from exc
+
+    try:
+        return response.json()
+    except ValueError:
+        text = _response_text(response)
+        if text is not None and text.startswith(_UTF8_BOM_CHAR):
+            return json.loads(text.lstrip(_UTF8_BOM_CHAR))
+        raise
+
+
+def parse_json_object(response: Any, action: str) -> Dict[str, Any]:
+    """Return the JSON object in an HTTP response body.
+
+    Works with ``requests`` and ``httpx`` responses, and with test doubles that
+    only implement ``json()`` (and optionally ``content`` / ``text`` /
+    ``status_code``). A leading UTF-8 BOM is removed before decoding. Invalid
+    JSON and JSON values that are not objects raise ``FirecrawlError``.
+    """
+    status_code = _response_status_code(response)
+    try:
+        value = _decode_json_value(response)
+    except ValueError as exc:
+        raise FirecrawlError(
+            f"Failed to {action}: invalid JSON response ({exc})",
+            status_code=status_code,
+            response=response,
+        ) from exc
+
+    if isinstance(value, dict):
+        return value
+
+    received = "null" if value is None else type(value).__name__
+    raise FirecrawlError(
+        f"Failed to {action}: expected JSON object, got {received}",
+        status_code=status_code,
+        response=response,
+    )
 
 
 def handle_response_error(response: requests.Response, action: str) -> None:

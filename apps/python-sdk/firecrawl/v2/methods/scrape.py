@@ -18,6 +18,7 @@ from ..types import (
 from ..utils.agent_hints import agent_hint_metadata
 from ..utils.normalize import normalize_document_input
 from ..utils import FirecrawlError, HttpClient, handle_response_error, prepare_scrape_options, validate_scrape_options
+from ..utils.error_handler import parse_json_object
 from ..utils.auto_resume import ResumeTracker
 
 
@@ -85,7 +86,7 @@ def scrape(
                 continue
             handle_response_error(response, "scrape")
 
-        body = response.json()
+        body = parse_json_object(response, "scrape")
         if not body.get("success"):
             handle_response_error(response, "scrape")
 
@@ -171,9 +172,12 @@ def scrape_alexandria(client: HttpClient, calls, *, timeout: Optional[int] = Non
     try:
         response = client.post("/v2/scrape", payload, headers=headers,
                                     timeout=_alexandria_transport_timeout(timeout))
-        if response.status_code != 200 or not response.json().get("success"):
+        if response.status_code != 200:
             handle_response_error(response, "scrape alexandria")
-        return _parse_scrape_alexandria_response(response.json(), request_id)
+        body = parse_json_object(response, "scrape alexandria")
+        if not body.get("success"):
+            handle_response_error(response, "scrape alexandria")
+        return _parse_scrape_alexandria_response(body, request_id)
     except FirecrawlError as error:
         error.request_id = request_id
         raise
@@ -233,7 +237,7 @@ def interact(
     if not response.ok:
         handle_response_error(response, "interact with scrape browser")
 
-    payload = response.json()
+    payload = parse_json_object(response, "interact with scrape browser")
     if not payload.get("success"):
         raise FirecrawlError(payload.get("error", "Unknown error occurred"))
 
@@ -270,7 +274,7 @@ def stop_interaction(
     if not response.ok:
         handle_response_error(response, "stop interaction")
 
-    payload = response.json()
+    payload = parse_json_object(response, "stop interaction")
     normalized = dict(payload)
     if "sessionDurationMs" in normalized and "session_duration_ms" not in normalized:
         normalized["session_duration_ms"] = normalized["sessionDurationMs"]
