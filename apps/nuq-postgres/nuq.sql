@@ -143,14 +143,15 @@ SELECT cron.schedule('nuq_queue_scrape_backlog_reaper', '* * * * *', $$
 $$);
 
 -- Per-index REINDEX CONCURRENTLY, spread across the global low-traffic window
--- (02:00-06:20 UTC). REINDEX INDEX takes a ShareUpdateExclusiveLock only on
+-- (02:20-06:20 UTC). REINDEX INDEX takes a ShareUpdateExclusiveLock only on
 -- the target index, not the whole table.
 --
 -- Note: REINDEX CONCURRENTLY cannot run inside a transaction block, and pg_cron
 -- wraps multi-statement commands in an implicit transaction. So each cron body
 -- must be a single REINDEX statement -- statement_timeout cannot be set
 -- inline. Stuck reindexes are caught by nuq_maintenance_watchdog below.
-SELECT cron.schedule('nuq_reindex_queue_scrape_pkey',                   '0 2 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.queue_scrape_pkey;$$);
+-- queue_scrape_pkey is not reindexed on a schedule: on a large table the
+-- rebuild outlasts the watchdog cap, so reindex it by hand when needed.
 SELECT cron.schedule('nuq_reindex_queue_scrape_active_locked_at',       '20 2 * * *', $$REINDEX INDEX CONCURRENTLY nuq.queue_scrape_active_locked_at_idx;$$);
 SELECT cron.schedule('nuq_reindex_queue_scrape_queued_optimal_2',       '40 2 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_queued_optimal_2_idx;$$);
 SELECT cron.schedule('nuq_reindex_queue_scrape_failed_created_at',      '0 3 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_failed_created_at_idx;$$);
