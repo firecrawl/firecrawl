@@ -1910,8 +1910,8 @@ async function processJobWithTracing(
   // Redis slot mirror and promotion-on-done below are PG-backend machinery
   const isFdbJob = "backend" in job && job.backend === "fdb";
   try {
+    let extendLockInterval: NodeJS.Timeout | null = null;
     try {
-      let extendLockInterval: NodeJS.Timeout | null = null;
       if (
         !isFdbJob &&
         job.data?.mode !== "kickoff" &&
@@ -1923,7 +1923,9 @@ async function processJobWithTracing(
             job.data.team_id,
             job.id,
             60 * 1000,
-          ); // 60s lock renew, just like in the queue
+          ).catch((error: unknown) => {
+            logger.warn("Failed to extend job lock", { error });
+          }); // 60s lock renew, just like in the queue
         }, jobLockExtendInterval);
       }
 
@@ -1999,11 +2001,11 @@ async function processJobWithTracing(
           job.data.team_id,
           job.id,
         );
-        if (extendLockInterval) {
-          clearInterval(extendLockInterval);
-        }
       }
     } finally {
+      if (extendLockInterval) {
+        clearInterval(extendLockInterval);
+      }
       if (!job.data.skipNuq && !isFdbJob) {
         await concurrentJobDone(job);
       }
