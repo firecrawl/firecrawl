@@ -26,10 +26,13 @@ import type {
   StoredJob,
   UploadDriver,
   UploadsModule,
+  WebhookDeliveryHistory,
   WebhooksModule,
 } from "./modules";
 import type { Redis } from "ioredis";
 import type { BaseCaller, BaseRequestContext } from "./request-context";
+import { createWebhookDeliveryHistory } from "../services/webhook/history";
+import type { WebhookDeliveryRedisClient } from "../services/webhook/history";
 
 /**
  * Default authentication module that admits every request under a single fixed
@@ -446,6 +449,60 @@ export interface DirectWebhooksOptions {
    * `SELF_HOSTED_WEBHOOK_HMAC_SECRET` from config at call time.
    */
   secret?: string | (() => string | undefined);
+  /**
+   * Terminal delivery history storage. When omitted, stores attempts in Redis
+   * while `WEBHOOK_DELIVERY_HISTORY_TTL_SECONDS` is greater than zero.
+   */
+  deliveryHistory?: WebhookDeliveryHistory;
+}
+
+function toWebhookDeliveryRedisClient(
+  client: Redis,
+): WebhookDeliveryRedisClient {
+  return {
+    get: key => client.get(key),
+    set: (key, value, mode, ttlSeconds, flag) =>
+      flag === "NX"
+        ? client.set(key, value, mode, ttlSeconds, flag)
+        : client.set(key, value, mode, ttlSeconds),
+    del: key => client.del(key),
+    mget: (...keys) => client.mget(...keys),
+    zadd: (key, score, member) => client.zadd(key, score, member),
+    zrevrange: (key, start, stop) => client.zrevrange(key, start, stop),
+    zremrangebyrank: (key, start, stop) =>
+      client.zremrangebyrank(key, start, stop),
+    expire: (key, seconds) => client.expire(key, seconds),
+  };
+}
+
+let webhookHistoryRedisPromise: Promise<WebhookDeliveryRedisClient> | undefined;
+
+function getWebhookHistoryRedis(): Promise<WebhookDeliveryRedisClient> {
+  if (!webhookHistoryRedisPromise) {
+    webhookHistoryRedisPromise = (async () => {
+      const [{ Redis }, { config }, { logger }] = await Promise.all([
+        import("ioredis"),
+        import("../config.js"),
+        import("../lib/logger.js"),
+      ]);
+      if (!config.REDIS_URL) {
+        throw new Error("REDIS_URL is not configured");
+      }
+      const client = new Redis(config.REDIS_URL, {
+        lazyConnect: true,
+        maxRetriesPerRequest: 3,
+        commandTimeout: 5000,
+      });
+      client.on("error", error => {
+        logger.warn("Webhook delivery history Redis error", { error });
+      });
+      return toWebhookDeliveryRedisClient(client);
+    })().catch((error: unknown) => {
+      webhookHistoryRedisPromise = undefined;
+      throw error;
+    });
+  }
+  return webhookHistoryRedisPromise;
 }
 
 /**
@@ -482,6 +539,15 @@ export function directWebhooks(
       const res = await send();
       return { delivered: res.ok, queued: false, statusCode: res.status };
     },
+    deliveryHistory:
+      options.deliveryHistory ??
+      createWebhookDeliveryHistory({
+        client: getWebhookHistoryRedis,
+        ttlSeconds: async () => {
+          const { config } = await import("../config.js");
+          return config.WEBHOOK_DELIVERY_HISTORY_TTL_SECONDS;
+        },
+      }),
   };
 }
 

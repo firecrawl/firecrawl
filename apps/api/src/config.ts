@@ -140,6 +140,13 @@ const configSchema = z.object({
   SELF_HOSTED_WEBHOOK_HMAC_SECRET: z.string().optional(),
   DISABLE_WEBHOOK_DELIVERY: z.stringbool().optional(),
   ALLOW_LOCAL_WEBHOOKS: z.stringbool().optional(),
+  // Retention for terminal webhook delivery records; 0 disables history.
+  WEBHOOK_DELIVERY_HISTORY_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(7 * 24 * 60 * 60)
+    .default(0),
 
   // Firecrawl Features
   FIRECRAWL_DEBUG_FILTER_LINKS: z.stringbool().optional(),

@@ -27,6 +27,10 @@ import { ongoingCrawlsController } from "../controllers/v2/crawl-ongoing";
 import { scrapeStatusController } from "../controllers/v2/scrape-status";
 import { crawlCancelController } from "../controllers/v2/crawl-cancel";
 import { concurrencyCheckController } from "../controllers/v2/concurrency-check";
+import {
+  listWebhookDeliveriesController,
+  redeliverWebhookDeliveryController,
+} from "../controllers/v2/webhook-deliveries";
 import { crawlStatusWSController } from "../controllers/v2/crawl-status-ws";
 import {
   authMiddleware as sharedAuthMiddleware,
@@ -332,6 +336,18 @@ v2Router.get(
   "/concurrency-check",
   authMiddleware(RateLimiterMode.CrawlStatus),
   wrap(concurrencyCheckController),
+);
+
+v2Router.get(
+  "/webhooks/deliveries",
+  authMiddleware(RateLimiterMode.Account),
+  wrap(listWebhookDeliveriesController),
+);
+
+v2Router.post(
+  "/webhooks/deliveries/:deliveryId/redeliver",
+  authMiddleware(RateLimiterMode.Account),
+  wrap(redeliverWebhookDeliveryController),
 );
 
 v2Router.get(

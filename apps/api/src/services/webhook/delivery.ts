@@ -11,8 +11,11 @@ import { service } from "../../service";
 import type {
   WebhookContext,
   WebhookDelivery,
+  WebhookDeliveryHistory,
+  WebhookDeliveryRecord,
   WebhookResponse,
 } from "../../service";
+import { isTerminalWebhookEvent } from "./history";
 import type { WebhookConfig, WebhookEvent, WebhookEventDataMap } from "./types";
 
 type WebhookSendResult = {
@@ -47,7 +50,7 @@ type WebhookSenderContext = {
   zeroDataRetention?: boolean;
 };
 
-type WebhookPayload = {
+export type WebhookPayload = {
   success: boolean;
   type: WebhookEvent;
   id?: string;
@@ -57,6 +60,16 @@ type WebhookPayload = {
   error?: string;
   metadata?: Record<string, string>;
 };
+
+function errorStatusCode(error: unknown): number | undefined {
+  if (error !== null && typeof error === "object" && "status" in error) {
+    const status = (error as { status?: unknown }).status;
+    if (typeof status === "number") {
+      return status;
+    }
+  }
+  return undefined;
+}
 
 export class WebhookSender {
   private config: WebhookConfig;
@@ -113,10 +126,19 @@ export class WebhookSender {
         };
 
     const scrapeId = "scrapeId" in eventData ? eventData.scrapeId : undefined;
-    const delivery = this.deliver(payload, scrapeId);
+    const delivery = this.attemptDelivery({
+      event,
+      webhookId: payload.webhookId,
+      payload,
+      scrapeId,
+    });
 
     if (eventData.awaitWebhook) {
-      return { attempted: true, ...(await delivery) };
+      const { result } = await delivery;
+      if (result === null) {
+        throw new Error("Webhook delivery did not complete");
+      }
+      return { attempted: true, ...result };
     }
 
     delivery.catch(() => {});
@@ -124,6 +146,105 @@ export class WebhookSender {
       attempted: true,
       delivered: false,
     };
+  }
+
+  /** Re-sends a stored terminal payload as a new redelivery attempt. */
+  async redeliverPayload(
+    payload: unknown,
+    previous: WebhookDeliveryRecord,
+  ): Promise<WebhookDeliveryRecord> {
+    const { record } = await this.attemptDelivery({
+      event: previous.event,
+      webhookId: previous.webhookId,
+      payload,
+      previous,
+      redeliver: true,
+    });
+    if (!record) {
+      throw new Error("Webhook delivery history is not enabled");
+    }
+    return record;
+  }
+
+  private async attemptDelivery(input: {
+    event: string;
+    webhookId: string;
+    payload: unknown;
+    scrapeId?: string;
+    previous?: WebhookDeliveryRecord;
+    redeliver?: boolean;
+  }): Promise<{
+    result: Omit<WebhookSendResult, "attempted"> | null;
+    record: WebhookDeliveryRecord | null;
+  }> {
+    const { event, payload, scrapeId, previous } = input;
+    const history = service.modules.webhooks.deliveryHistory;
+    if (!history || !isTerminalWebhookEvent(event)) {
+      if (input.redeliver) {
+        throw new Error("Webhook delivery history is not enabled");
+      }
+      return {
+        result: await this.deliver(event, payload, scrapeId),
+        record: null,
+      };
+    }
+
+    const now = Date.now();
+    let record: WebhookDeliveryRecord = {
+      id: randomUUID(),
+      webhookId: input.webhookId,
+      teamId: this.context.teamId,
+      jobId: this.context.jobId,
+      event,
+      url: this.config.url,
+      status: "pending",
+      redelivery: previous !== undefined,
+      attempt: previous ? previous.attempt + 1 : 1,
+      createdAt: now,
+      expiresAt: now + config.WEBHOOK_DELIVERY_HISTORY_TTL_SECONDS * 1000,
+      payload,
+    };
+    await this.saveHistoryRecord(history, record);
+    try {
+      const result = await this.deliver(event, payload, scrapeId);
+      record = {
+        ...record,
+        status: result.delivered
+          ? "delivered"
+          : result.skipped
+            ? "skipped"
+            : "failed",
+        statusCode: result.statusCode,
+      };
+      await this.saveHistoryRecord(history, record);
+      return { result, record };
+    } catch (error: unknown) {
+      record = {
+        ...record,
+        status: "failed",
+        statusCode: errorStatusCode(error),
+        error: error instanceof Error ? error.message : String(error),
+      };
+      await this.saveHistoryRecord(history, record);
+      if (input.redeliver) {
+        return { result: null, record };
+      }
+      throw error instanceof Error ? error : new Error(String(error));
+    }
+  }
+
+  private async saveHistoryRecord(
+    history: WebhookDeliveryHistory,
+    record: WebhookDeliveryRecord,
+  ): Promise<void> {
+    try {
+      await history.save(record);
+    } catch (error: unknown) {
+      this.logger.warn("Failed to record webhook delivery history", {
+        error,
+        deliveryId: record.id,
+      });
+    }
   }
 
   private shouldSendEvent(event: WebhookEvent): boolean {
@@ -135,7 +256,8 @@ export class WebhookSender {
   }
 
   private async deliver(
-    payload: WebhookPayload,
+    event: string,
+    payload: unknown,
     scrapeId?: string,
   ): Promise<Omit<WebhookSendResult, "attempted">> {
     const webhookHost = new URL(this.config.url).hostname;
@@ -153,7 +275,7 @@ export class WebhookSender {
     };
     const delivery: WebhookDelivery = {
       url: this.config.url,
-      event: payload.type,
+      event,
       payload,
       headers: this.config.headers,
       jobId: this.context.jobId,

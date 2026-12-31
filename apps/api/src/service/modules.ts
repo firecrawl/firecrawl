@@ -494,6 +494,52 @@ export interface WebhookDeliveryResult {
   statusCode?: number;
 }
 
+/** Lifecycle state of one terminal webhook delivery attempt. */
+export type WebhookDeliveryStatus =
+  | "pending"
+  | "delivered"
+  | "failed"
+  | "skipped";
+
+/** Persisted record of one attempt to deliver a terminal webhook event. */
+export interface WebhookDeliveryRecord {
+  /** Attempt id, unique per HTTP attempt. */
+  id: string;
+  /** Logical event id shared by the first delivery and every redelivery. */
+  webhookId: string;
+  teamId: string;
+  jobId: string;
+  event: string;
+  url: string;
+  status: WebhookDeliveryStatus;
+  statusCode?: number;
+  error?: string;
+  /** True for attempts started by a manual redelivery. */
+  redelivery: boolean;
+  /** 1 for the first delivery, 2 for the first redelivery, and so on. */
+  attempt: number;
+  createdAt: number;
+  expiresAt: number;
+  /** Exact JSON body sent to the receiver. */
+  payload: unknown;
+}
+
+/**
+ * Storage for terminal webhook delivery attempts, used to inspect failed
+ * deliveries and redeliver them. Implementations own retention.
+ */
+export interface WebhookDeliveryHistory {
+  save(record: WebhookDeliveryRecord): Promise<void>;
+  get(id: string): Promise<WebhookDeliveryRecord | null>;
+  list(
+    teamId: string,
+    options?: { limit?: number; status?: WebhookDeliveryStatus },
+  ): Promise<Array<WebhookDeliveryRecord>>;
+  /** Claims the right to redeliver a record; false when already claimed. */
+  claim(id: string): Promise<boolean>;
+  release(id: string): Promise<void>;
+}
+
 /** Resolves webhook signing secrets and dispatches webhook deliveries. */
 export interface WebhooksModule {
   /** Returns the HMAC signing secret for this request context, if configured. */
@@ -507,6 +553,8 @@ export interface WebhooksModule {
     delivery: WebhookDelivery,
     send: () => Promise<WebhookResponse>,
   ): Promise<WebhookDeliveryResult>;
+  /** Optional storage for terminal webhook delivery attempts. */
+  deliveryHistory?: WebhookDeliveryHistory;
   /** Optional graceful shutdown hook called when the server exits. */
   shutdown?(): Promise<void>;
 }
@@ -669,6 +717,29 @@ function freezeUploadDriver(driver: UploadDriver): Readonly<UploadDriver> {
     frozen.receiveUpload = driver.receiveUpload.bind(driver);
   }
   return Object.freeze(frozen);
+}
+
+function freezeWebhookDeliveryHistory(
+  history: WebhookDeliveryHistory,
+): WebhookDeliveryHistory {
+  if (
+    typeof history !== "object" ||
+    history === null ||
+    typeof history.save !== "function" ||
+    typeof history.get !== "function" ||
+    typeof history.list !== "function" ||
+    typeof history.claim !== "function" ||
+    typeof history.release !== "function"
+  ) {
+    throw new Error("Invalid webhooks deliveryHistory");
+  }
+  return Object.freeze({
+    save: history.save.bind(history),
+    get: history.get.bind(history),
+    list: history.list.bind(history),
+    claim: history.claim.bind(history),
+    release: history.release.bind(history),
+  });
 }
 
 /**
@@ -850,6 +921,11 @@ export function freezeModules(modules: Modules): Readonly<Modules> {
     signingSecret: webhooks.signingSecret.bind(webhooks),
     deliver: webhooks.deliver.bind(webhooks),
   };
+  if (webhooks.deliveryHistory !== undefined) {
+    webhooksSlot.deliveryHistory = freezeWebhookDeliveryHistory(
+      webhooks.deliveryHistory,
+    );
+  }
   if (webhooks.shutdown !== undefined) {
     webhooksSlot.shutdown = webhooks.shutdown.bind(webhooks);
   }
