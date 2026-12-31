@@ -113,7 +113,11 @@ async def _fetch_all_monitor_check_pages(
         if max_results is not None and len(pages) >= max_results:
             break
 
-        current_url = data.get("next")
+        next_url = data.get("next")
+        # A self-repeating cursor (including on an empty page) would spin forever here.
+        if next_url == current_url:
+            break
+        current_url = next_url
         page_count += 1
 
     return pages
