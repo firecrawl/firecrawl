@@ -78,25 +78,23 @@ def _monitor_check_data_or_error(response, action: str) -> Dict[str, Any]:
 
 def _fetch_all_monitor_check_pages(
     client: HttpClient,
-    next_url: str,
-    initial_pages: List[MonitorCheckPage],
+    detail: MonitorCheckDetail,
     pagination_config: Optional[PaginationConfig] = None,
-) -> List[MonitorCheckPage]:
-    pages = initial_pages.copy()
-    current_url = next_url
+) -> None:
+    pages = detail.pages
     page_count = 0
     max_pages = pagination_config.max_pages if pagination_config else None
     max_results = pagination_config.max_results if pagination_config else None
     max_wait_time = pagination_config.max_wait_time if pagination_config else None
     start_time = time.monotonic()
 
-    while current_url:
+    while detail.next:
         if max_pages is not None and page_count >= max_pages:
             break
         if max_wait_time is not None and (time.monotonic() - start_time) > max_wait_time:
             break
 
-        response = client.get(current_url)
+        response = client.get(detail.next)
         if not response.ok:
             break
         try:
@@ -106,16 +104,15 @@ def _fetch_all_monitor_check_pages(
 
         for page in data.get("pages") or []:
             if max_results is not None and len(pages) >= max_results:
-                break
+                # A next-page URL would skip the unconsumed rows on this page.
+                detail.next = None
+                return
             pages.append(MonitorCheckPage(**page))
 
+        detail.next = data.get("next")
+        page_count += 1
         if max_results is not None and len(pages) >= max_results:
             break
-
-        current_url = data.get("next")
-        page_count += 1
-
-    return pages
 
 
 def create_monitor(client: HttpClient, request: MonitorCreateRequest) -> Monitor:
@@ -203,12 +200,10 @@ def get_monitor_check(
         and pagination_config.max_results is not None
         and len(detail.pages) >= pagination_config.max_results
     ):
-        detail.pages = _fetch_all_monitor_check_pages(
+        _fetch_all_monitor_check_pages(
             client,
-            detail.next,
-            detail.pages,
+            detail,
             pagination_config,
         )
-        detail.next = None
 
     return detail
