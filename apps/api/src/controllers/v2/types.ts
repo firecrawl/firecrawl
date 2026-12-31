@@ -1524,6 +1524,7 @@ export type MapResponse =
       success: true;
       id: string;
       links?: Array<MapDocument>;
+      sitemapFound?: boolean;
       warning?: string;
     };
 
@@ -1721,7 +1722,8 @@ export type TeamFlags = {
   freshFeedFilters?: Record<string, string | undefined>;
   professionalProfileCompanyDataBeta?: boolean;
   // The org's DPA (or partner amendment) restricts how its data may be
-  // handled. Informational only: the API does not change behavior on it.
+  // handled: it bars training, evals, sampling, shadow capture, and
+  // shared-index capture on its data.
   dpaRestricted?: boolean;
   // The org's contract bars training on its data: FirePDF never captures its
   // documents (buildFirePdfTrainingCapture).

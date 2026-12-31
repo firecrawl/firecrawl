@@ -1884,6 +1884,7 @@ class MapData(BaseModel):
 
     agent_hints: Optional[List[str]] = None
     links: List["SearchResult"]
+    sitemap_found: Optional[bool] = None
 
 
 class MapResponse(BaseResponse[MapData]):

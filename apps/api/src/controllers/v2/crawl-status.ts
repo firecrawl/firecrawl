@@ -22,6 +22,11 @@ import type { ScrapeJobData } from "../../types";
 import { isBaseDomain, extractBaseDomain } from "../../lib/url-utils";
 import { storedZeroDataRetention } from "../../lib/request-context";
 import { safeParseLogged } from "../../lib/zod-log";
+import {
+  redisEvictConnection,
+  warnEvictReadFailure,
+  warnEvictWriteFailure,
+} from "../../services/redis";
 import { service } from "../../service";
 import type { StoredJob } from "../../service";
 configDotenv();
@@ -285,6 +290,40 @@ export async function getJobs(
   return jobs;
 }
 
+const RUNNING_CREDITS_CACHE_TTL_MS = 2000;
+
+/**
+ * Credits for a job that is still running, shared between API processes for a
+ * short time. The finished count is part of the key, so progress always causes
+ * a fresh read. Finished jobs and billing must read `jobStore.usage` directly.
+ */
+async function readRunningCredits(
+  jobId: string,
+  requestId: string,
+  finishedJobs: number,
+): Promise<number | null> {
+  const key = `crawl-status-credits:${jobId}:${finishedJobs}`;
+  const cached = await redisEvictConnection.get(key).catch((error: unknown) => {
+    warnEvictReadFailure("v2.crawl-status.runningCredits", error);
+    return null;
+  });
+  if (cached !== null && NON_NEGATIVE_INT_RE.test(cached)) {
+    return Number(cached);
+  }
+
+  const credits = await service.modules.jobStore.usage(requestId, {
+    emptyAsZero: true,
+  });
+  if (credits !== null) {
+    void redisEvictConnection
+      .set(key, credits, "PX", RUNNING_CREDITS_CACHE_TTL_MS)
+      .catch((error: unknown) => {
+        warnEvictWriteFailure("v2.crawl-status.runningCredits", error);
+      });
+  }
+  return credits;
+}
+
 export async function crawlStatusController(
   req: RequestWithAuth<CrawlStatusParams, undefined, CrawlStatusResponse>,
   res: Response<CrawlStatusResponse>,
@@ -345,10 +384,15 @@ export async function crawlStatusController(
     logger.child({ zeroDataRetention }),
   );
 
-  const creditsBilled = await service.modules.jobStore.usage(
-    sc?.requestId ?? req.params.jobId,
-    { emptyAsZero: true },
-  );
+  const requestId = sc?.requestId ?? req.params.jobId;
+  const isRunning = group.status === "active" && !sc?.cancelled;
+  const creditsBilled = isRunning
+    ? await readRunningCredits(
+        req.params.jobId,
+        requestId,
+        (numericStats.completed ?? 0) + (numericStats.failed ?? 0),
+      )
+    : await service.modules.jobStore.usage(requestId, { emptyAsZero: true });
 
   // check if the crawl failed during kickoff (e.g. queue full)
   const crawlError = await getCrawlError(req.params.jobId);
