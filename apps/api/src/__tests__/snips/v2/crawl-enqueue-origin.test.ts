@@ -44,6 +44,7 @@ vi.mock("../../../lib/crawl-redis", async importOriginal => ({
   getCrawl: mocks.getCrawl,
   crawlToCrawler: () => mocks.crawler,
   lockURL: vi.fn().mockResolvedValue(true),
+  tryLockURL: vi.fn().mockResolvedValue("locked"),
   lockURLsIndividually: vi.fn(
     async (_id: string, _sc: unknown, e: unknown) => e,
   ),
