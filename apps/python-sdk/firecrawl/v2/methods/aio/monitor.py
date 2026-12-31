@@ -85,6 +85,7 @@ async def _fetch_all_monitor_check_pages(
 ) -> List[MonitorCheckPage]:
     pages = initial_pages.copy()
     current_url = next_url
+    visited_urls = set()
     page_count = 0
     max_pages = pagination_config.max_pages if pagination_config else None
     max_results = pagination_config.max_results if pagination_config else None
@@ -92,6 +93,11 @@ async def _fetch_all_monitor_check_pages(
     start_time = time.monotonic()
 
     while current_url:
+        # Stop if the API returns a cursor we already fetched (self-repeat or cycle);
+        # re-requesting it would loop forever and duplicate results.
+        if current_url in visited_urls:
+            break
+        visited_urls.add(current_url)
         if max_pages is not None and page_count >= max_pages:
             break
         if max_wait_time is not None and (time.monotonic() - start_time) > max_wait_time:
