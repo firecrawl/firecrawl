@@ -1,6 +1,4 @@
-import { load } from "cheerio";
-import type { CheerioAPI } from "cheerio";
-import type { AnyNode } from "domhandler";
+import { Parser } from "htmlparser2";
 import { parse as parseDomain } from "tldts";
 import {
   isMarkdownContentType,
@@ -334,69 +332,92 @@ const LOCAL_NANP_PAREN_RE =
 const LOCAL_NANP_SEP_RE =
   /(?<![A-Za-z0-9_+.\-/])(?:1([ \t.-]))?([2-9]\d{2})([ \t.-])([2-9]\d{2})\3(\d{4})(?![A-Za-z0-9_\-/]|\.[0-9])/g;
 
-function extractVisibleText($: CheerioAPI): string {
+interface PageContacts {
+  hrefs: Array<string>;
+  text: string;
+}
+
+/**
+ * Collects the visible text and the `<a href>` values matching `scheme` in one
+ * streaming pass. A DOM takes tens of times the size of the HTML in memory,
+ * which one very large page can turn into gigabytes.
+ */
+function readHtml(html: string, scheme: RegExp): PageContacts {
+  const hrefs: Array<string> = [];
   const parts: Array<string> = [];
   let lastChunk = "";
+  let run = "";
+  let skippedTag: string | undefined;
+  let skippedDepth = 0;
 
-  const walk = (node: AnyNode): void => {
-    // htmlparser2 gives <script> and <style> elements their own node types
-    // rather than "tag", so skip them explicitly.
-    if (node.type === "script" || node.type === "style") {
+  // The parser splits a text run at every character reference.
+  const endRun = (): void => {
+    if (run.length === 0) {
       return;
     }
-
-    if (node.type === "text") {
-      const data = node.data;
-      if (data.length === 0) {
-        return;
-      }
-      if (
-        parts.length > 0 &&
-        lastChunk !== "\n" &&
-        !lastChunk.endsWith("@") &&
-        !data.startsWith("@") &&
-        !/\s$/.test(lastChunk) &&
-        !/^\s/.test(data)
-      ) {
-        parts.push(" ");
-      }
-      parts.push(data);
-      lastChunk = data;
-      return;
+    if (
+      parts.length > 0 &&
+      lastChunk !== "\n" &&
+      !lastChunk.endsWith("@") &&
+      !run.startsWith("@") &&
+      !/\s$/.test(lastChunk) &&
+      !/^\s/.test(run)
+    ) {
+      parts.push(" ");
     }
-
-    if (node.type === "tag") {
-      const tagName = node.name.toLowerCase();
-      if (SKIP_TEXT_TAGS.has(tagName)) {
-        return;
-      }
-      const isBlock = BLOCK_TEXT_TAGS.has(tagName);
-      if (isBlock && lastChunk !== "\n" && parts.length > 0) {
-        parts.push("\n");
-        lastChunk = "\n";
-      }
-      for (const child of node.children) {
-        walk(child);
-      }
-      if (isBlock && lastChunk !== "\n" && parts.length > 0) {
-        parts.push("\n");
-        lastChunk = "\n";
-      }
-      return;
-    }
-
-    if ("children" in node && Array.isArray(node.children)) {
-      for (const child of node.children) {
-        walk(child);
-      }
+    parts.push(run);
+    lastChunk = run;
+    run = "";
+  };
+  const breakAtBlock = (name: string): void => {
+    endRun();
+    if (BLOCK_TEXT_TAGS.has(name) && lastChunk !== "\n" && parts.length > 0) {
+      parts.push("\n");
+      lastChunk = "\n";
     }
   };
 
-  for (const node of $.root().contents().toArray()) {
-    walk(node);
-  }
+  const parser = new Parser({
+    onopentag(name, attributes) {
+      // <noscript> content is plain text to a browser, so it holds no links.
+      if (name === "a" && skippedTag !== "noscript") {
+        const href = attributes.href?.trim();
+        if (href && scheme.test(href)) {
+          hrefs.push(href);
+        }
+      }
+      if (skippedTag !== undefined) {
+        if (name === skippedTag) {
+          skippedDepth++;
+        }
+        return;
+      }
+      if (SKIP_TEXT_TAGS.has(name)) {
+        endRun();
+        skippedTag = name;
+        skippedDepth = 1;
+        return;
+      }
+      breakAtBlock(name);
+    },
+    ontext(data) {
+      if (skippedTag === undefined) {
+        run += data;
+      }
+    },
+    oncomment: endRun,
+    onclosetag(name) {
+      if (skippedTag === undefined) {
+        breakAtBlock(name);
+      } else if (name === skippedTag && --skippedDepth === 0) {
+        skippedTag = undefined;
+      }
+    },
+  });
+  parser.end(html);
+  endRun();
 
-  return parts.join("");
+  return { hrefs, text: parts.join("") };
 }
 
 function safeDecodeURIComponent(value: string): string {
@@ -560,17 +581,11 @@ export function extractEmails(
     return emails;
   }
 
-  const $ = load(content);
-
-  $("a[href]").each((_, element) => {
-    const href = $(element).attr("href")?.trim();
-    if (!href || !/^mailto:/i.test(href)) {
-      return;
-    }
+  const { hrefs, text } = readHtml(content, /^mailto:/i);
+  for (const href of hrefs) {
     extractEmailsFromMailtoHref(href, seen, emails);
-  });
-
-  scanTextForEmails(extractVisibleText($), seen, emails);
+  }
+  scanTextForEmails(text, seen, emails);
 
   return emails;
 }
@@ -847,17 +862,11 @@ export function extractPhoneNumbers(
     return phones;
   }
 
-  const $ = load(content);
-
-  $("a[href]").each((_, element) => {
-    const href = $(element).attr("href")?.trim();
-    if (!href || !/^tel:/i.test(href)) {
-      return;
-    }
+  const { hrefs, text } = readHtml(content, /^tel:/i);
+  for (const href of hrefs) {
     pushPhone(normalizeTelHref(href));
-  });
-
-  scanTextForPhones(extractVisibleText($), pushPhone);
+  }
+  scanTextForPhones(text, pushPhone);
 
   return phones;
 }

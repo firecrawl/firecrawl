@@ -52,6 +52,7 @@ export const DEPENDENCIES = {
   foundationdb: ["not a vendor", "client for the operator's FoundationDB"],
   "geoip-country": ["not a vendor", "local IP-to-country database"],
   he: ["not a vendor", "local HTML entity decoding"],
+  htmlparser2: ["not a vendor", "local HTML parsing"],
   "http-cookie-agent": [
     "not a vendor",
     "cookie handling for target-site requests",

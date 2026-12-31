@@ -159,6 +159,7 @@
     "foundationdb": "^2.0.1",
     "geoip-country": "^5.0.202612161017",
     "he": "^1.2.0",
+    "htmlparser2": "^10.1.0",
     "http-cookie-agent": "^7.0.4",
     "ioredis": "^5.6.1",
     "ipaddr.js": "^2.5.0",
