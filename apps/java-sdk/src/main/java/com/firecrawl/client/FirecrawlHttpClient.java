@@ -239,10 +239,7 @@ class FirecrawlHttpClient {
                     String bodyStr = responseBody != null ? responseBody.string() : "";
 
                     if (response.isSuccessful()) {
-                        if (responseType == Void.class || responseType == void.class) {
-                            return null;
-                        }
-                        return objectMapper.readValue(bodyStr, responseType);
+                        return parseSuccessfulBody(bodyStr, response.code(), responseType);
                     }
 
                     int code = response.code();
@@ -281,6 +278,38 @@ class FirecrawlHttpClient {
                 }
                 throw new FirecrawlException("Request failed: " + e.getMessage(), e);
             }
+        }
+    }
+
+    /**
+     * Parses a 2xx body. A single leading UTF-8 BOM is removed first. Empty and
+     * blank bodies are left for the parser so they still fail as JSON errors.
+     *
+     * <p>{@link JsonProcessingException} extends {@link IOException}. It must be
+     * translated here; otherwise a 2xx payload that is HTML or otherwise not JSON
+     * is treated as a transient transport failure, retried, and finally reported
+     * without the HTTP status code.
+     */
+    private <T> T parseSuccessfulBody(String bodyStr, int statusCode, Class<T> responseType) {
+        if (responseType == Void.class || responseType == void.class) {
+            return null;
+        }
+        if (bodyStr == null) {
+            bodyStr = "";
+        } else if (!bodyStr.isEmpty() && bodyStr.charAt(0) == '\uFEFF') {
+            bodyStr = bodyStr.substring(1);
+        }
+        try {
+            return objectMapper.readValue(bodyStr, responseType);
+        } catch (JsonProcessingException e) {
+            String detail = e.getOriginalMessage();
+            if (detail == null || detail.isBlank()) {
+                detail = e.getMessage();
+            }
+            FirecrawlException parseError = new FirecrawlException(
+                    "Failed to parse response body: " + detail, statusCode);
+            parseError.initCause(e);
+            throw parseError;
         }
     }
 
