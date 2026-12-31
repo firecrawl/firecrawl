@@ -32,37 +32,51 @@ function isUnsplittable(groups: Array<Array<Selector>>): boolean {
   );
 }
 
+// Selectors nested in :not() or :is() are relative to the scope, which only
+// find() knows, so filter() could read them differently.
+function isPlainCompound(tokens: Array<Selector>): boolean {
+  return (
+    tokens.length > 0 &&
+    !tokens.some(
+      token =>
+        isTraversal(token) ||
+        (token.type === SelectorType.Pseudo && Array.isArray(token.data)),
+    )
+  );
+}
+
 /**
- * Same result as `soup(selector)`, but `A ~ B` takes linear time. The selector
- * library checks every earlier sibling again for each element, which is
- * quadratic on long lists. Here each `A` runs once, and `B` then only looks up
- * whether it follows a match.
+ * Same result as `soup(selector)`, or `scope.find(selector)` with a scope, but
+ * `A ~ B` takes linear time. The selector library checks every earlier sibling
+ * again for each element, which is quadratic on long lists. Here each `A` runs
+ * once, and `B` then only looks up whether it follows a match.
  */
 export function selectElements(
   soup: CheerioAPI,
   selector: string,
+  scope?: Cheerio<AnyNode>,
 ): Cheerio<AnyNode> {
-  if (!selector.includes("~")) {
-    return soup(selector);
-  }
+  const selected = selector.includes("~")
+    ? selectBySiblingLookup(soup, selector, scope)
+    : undefined;
+  return selected ?? (scope ? scope.find(selector) : soup(selector));
+}
 
-  let groups: Array<Array<Selector>>;
-  try {
-    groups = parse(selector);
-  } catch {
-    return soup(selector);
-  }
-  if (isUnsplittable(groups)) {
-    return soup(selector);
-  }
-
+function selectBySiblingLookup(
+  soup: CheerioAPI,
+  selector: string,
+  scope?: Cheerio<AnyNode>,
+): Cheerio<AnyNode> | undefined {
+  const root = soup.root();
   const followers: Array<Set<AnyNode>> = [];
-  const pseudos = {
-    [FOLLOWS_MATCH]: (el: AnyNode, index?: string | null) =>
-      followers[Number(index)].has(el),
-  };
-  const run = (tokens: Array<Array<Selector>>) =>
-    soup(stringify(tokens), undefined, undefined, { pseudos });
+  const start = soup((scope ?? root).toArray(), undefined, undefined, {
+    pseudos: {
+      ...root.options.pseudos,
+      [FOLLOWS_MATCH]: (el: AnyNode, index?: string | null) =>
+        followers[Number(index)].has(el),
+    },
+  });
+  const run = (tokens: Array<Array<Selector>>) => start.find(stringify(tokens));
 
   const addFollowers = (matches: Cheerio<AnyNode>): number => {
     const found = new Set<AnyNode>();
@@ -99,6 +113,32 @@ export function selectElements(
     return rest;
   };
 
-  const rewritten = groups.map(rewrite);
-  return followers.length > 0 ? run(rewritten) : soup(selector);
+  try {
+    const groups = parse(selector);
+    if (isUnsplittable(groups)) {
+      return undefined;
+    }
+    // A selector that starts with `~` or `+` reaches outside its scope, where
+    // the lookups do not apply. A plain `~ B` only needs the scope's siblings.
+    if (
+      groups.some(
+        ([first]) =>
+          first.type === SelectorType.Sibling ||
+          first.type === SelectorType.Adjacent,
+      )
+    ) {
+      const [first, ...compound] = groups[0];
+      return scope?.length === 1 &&
+        groups.length === 1 &&
+        first.type === SelectorType.Sibling &&
+        isPlainCompound(compound)
+        ? scope.nextAll().filter(stringify([compound]))
+        : undefined;
+    }
+    const rewritten = groups.map(rewrite);
+    return followers.length > 0 ? run(rewritten) : undefined;
+  } catch {
+    // The library decides whether an invalid selector throws or matches nothing.
+    return undefined;
+  }
 }

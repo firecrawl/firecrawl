@@ -15,6 +15,14 @@ const HTML = `
   <section><p>h</p><div><h2>One</h2></div><p>i</p></section>
 `;
 
+function select(find: () => { toArray(): Array<unknown> }) {
+  try {
+    return find().toArray();
+  } catch {
+    return "invalid";
+  }
+}
+
 describe("selectElements", () => {
   it.each([
     "h2:contains('One') ~ p",
@@ -38,6 +46,29 @@ describe("selectElements", () => {
     expect(selectElements(soup, selector).toArray()).toEqual(
       soup(selector).toArray(),
     );
+  });
+
+  it.each([
+    "~ p",
+    "~ p.note",
+    "~ p:not(h2 ~ p)",
+    "~ p ~ h2",
+    "~ div p, ~ h2",
+    "+ p, h2 ~ p",
+    "+ p ~ h2",
+    "h2 ~ p",
+    "p ~ span",
+    "p:not(p ~ p)",
+    "section p ~ p",
+    "p ~ p:unknown",
+  ])("selects the same elements as cheerio inside a scope for %s", selector => {
+    const soup = load(HTML);
+    for (const element of soup("body, body *").toArray()) {
+      const scope = soup(element);
+      expect(select(() => selectElements(soup, selector, scope))).toEqual(
+        select(() => scope.find(selector)),
+      );
+    }
   });
 
   it("rejects the same selectors as cheerio", () => {
