@@ -4,7 +4,7 @@ from ...utils.http_client_async import AsyncHttpClient
 from ...utils.validation import prepare_scrape_options
 from ...utils.error_handler import FirecrawlError, handle_response_error
 from ...utils.normalize import normalize_document_input
-from ...methods.batch import validate_batch_urls
+from ...methods.batch import validate_batch_urls, _batch_job_id_from_next_url
 import time
 
 def _parse_batch_scrape_documents(data_list: Optional[List[Any]]) -> List[Document]:
@@ -107,6 +107,7 @@ async def get_batch_scrape_status(
         )
     
     return BatchScrapeJob(
+        id=job_id,
         status=payload["status"],
         completed=payload["completed"],
         total=payload["total"],
@@ -143,6 +144,7 @@ async def get_batch_scrape_status_page(
     body = response.json()
     payload = _parse_batch_scrape_status_response(body)
     return BatchScrapeJob(
+        id=_batch_job_id_from_next_url(next_url),
         status=payload["status"],
         completed=payload["completed"],
         total=payload["total"],
