@@ -398,6 +398,7 @@ async function deriveImagesFromHTML(
     zeroDataRetention,
     allowNetworkFetch: !lockdown,
     enableFileBuffering: hasFileHostHook,
+    zdrFileBuffering: hasFileHostHook && !lockdown,
     skipTlsVerification: meta.options.skipTlsVerification,
     signal: meta.abort.asSignal(),
     logger: meta.logger,
@@ -535,12 +536,16 @@ function coerceFieldsToFormats(meta: Meta, document: Document): Document {
   if (!wantsImageDetails && document.imageDetails !== undefined) {
     delete document.imageDetails;
   } else if (hasImages && document.imageDetails !== undefined) {
+    const lockdown = isLockdownOrIndexOnly(meta);
     const zeroDataRetention =
-      isLockdownOrIndexOnly(meta) ||
+      lockdown ||
       meta.internalOptions.zeroDataRetention === true ||
       meta.ctx?.zeroDataRetention === true;
     const wantsFile = hasImages.enrich?.includes("file") === true;
-    if (zeroDataRetention) {
+    if (
+      zeroDataRetention &&
+      (lockdown || meta.state.imageFileHostZdrHandled !== true)
+    ) {
       for (const detail of document.imageDetails) {
         if (detail.fileUrl !== undefined) {
           delete detail.fileUrl;
