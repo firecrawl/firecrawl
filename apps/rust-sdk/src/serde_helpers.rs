@@ -12,6 +12,11 @@ where
     match Option::<Value>::deserialize(deserializer)? {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s)),
+        // A singleton already owns the string; joining it would copy the value.
+        Some(Value::Array(mut arr)) if arr.len() == 1 => Ok(arr.pop().map(|v| match v {
+            Value::String(s) => s,
+            other => other.to_string(),
+        })),
         Some(Value::Array(arr)) => {
             let strings: Vec<String> = arr
                 .into_iter()
@@ -86,6 +91,30 @@ mod tests {
     fn test_single_element_array() {
         let h: Helper = serde_json::from_value(json!({"field": ["noindex"]})).unwrap();
         assert_eq!(h.field, Some("noindex".to_string()));
+    }
+
+    #[test]
+    fn test_singleton_array_preserves_value_representation() {
+        let cases = [
+            (json!([""]), ""),
+            (json!(["café, 東京"]), "café, 東京"),
+            (json!([null]), "null"),
+            (json!([false]), "false"),
+            (json!([42]), "42"),
+            (json!([{"key": "value"}]), r#"{"key":"value"}"#),
+            (json!([[1, "two"]]), r#"[1,"two"]"#),
+        ];
+        for (field, expected) in cases {
+            let h: Helper = serde_json::from_value(json!({"field": field})).unwrap();
+            assert_eq!(h.field.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn test_multiple_array_values_preserve_order_and_types() {
+        let h: Helper =
+            serde_json::from_value(json!({"field": ["", 4, false, null, "end"]})).unwrap();
+        assert_eq!(h.field.as_deref(), Some(", 4, false, null, end"));
     }
 
     #[test]
