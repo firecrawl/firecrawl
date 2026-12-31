@@ -34,6 +34,7 @@ import {
 import { withSpan, setSpanAttributes } from "../../../../lib/otel-tracer";
 import { hasFilePrefetchEngine } from "../utils/specialtyHandler";
 import { scrapePDFWithParsePDF } from "./pdfParse";
+import { scrapePDFWithOCR } from "./ocr";
 import { reconcilePageCountWithPdfParse } from "./pageCount";
 import { isPdfBuffer, PDF_SNIFF_WINDOW } from "./pdfUtils";
 import { completeTruncatedHandoff } from "./truncatedHandoff";
@@ -388,6 +389,19 @@ export async function scrapePDF(meta: Meta): Promise<EngineScrapeResult> {
       throw new PDFInsufficientTimeError(
         effectivePageCount,
         effectivePageCount * MILLISECONDS_PER_PAGE + 5000,
+      );
+    }
+
+    if (!result && mode !== "fast") {
+      result = await scrapePDFWithOCR(
+        {
+          ...meta,
+          logger: meta.logger.child({
+            method: "scrapePDF/scrapePDFWithOCR",
+          }),
+        },
+        tempFilePath,
+        maxPages ?? undefined,
       );
     }
 
