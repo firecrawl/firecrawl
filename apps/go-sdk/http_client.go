@@ -16,8 +16,11 @@ import (
 )
 
 const (
-	defaultAPIURL        = "https://api.firecrawl.dev"
-	defaultTimeout       = 5 * time.Minute
+	defaultAPIURL = "https://api.firecrawl.dev"
+	// defaultTimeout carries 30s of headroom over the API's 5-minute scrape wall,
+	// matching the JS SDK, so a processing_continues response is not lost to a
+	// client-side abort in a photo finish.
+	defaultTimeout       = 5*time.Minute + 30*time.Second
 	defaultMaxRetries    = 3
 	defaultBackoffFactor = 0.5
 )
@@ -202,24 +205,31 @@ func (h *httpClient) postMultipart(
 			return json.RawMessage(respBody), nil
 		}
 
-		errMsg, errCode, requiresAction := extractError(respBody, resp.StatusCode)
+		errMsg, errCode, requiresAction, details := extractError(respBody, resp.StatusCode)
+		retryAfter := resp.Header.Get("Retry-After")
 
 		switch resp.StatusCode {
 		case 401:
 			return nil, &AuthenticationError{
-				FirecrawlError: FirecrawlError{StatusCode: 401, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction},
+				FirecrawlError: FirecrawlError{StatusCode: 401, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction, Details: details, RetryAfter: retryAfter},
 			}
 		case 429:
 			return nil, &RateLimitError{
-				FirecrawlError: FirecrawlError{StatusCode: 429, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction},
+				FirecrawlError: FirecrawlError{StatusCode: 429, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction, Details: details, RetryAfter: retryAfter},
 			}
 		}
 
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 408 && resp.StatusCode != 409 {
-			return nil, &FirecrawlError{StatusCode: resp.StatusCode, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction}
+		// The document is still processing server-side. Scrape's auto-resume owns the
+		// wait, so surface the error now instead of burning the generic backoff retries.
+		if isProcessingContinues(resp.StatusCode, errCode, details) {
+			return nil, &FirecrawlError{StatusCode: resp.StatusCode, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction, Details: details, RetryAfter: retryAfter}
 		}
 
-		lastErr = &FirecrawlError{StatusCode: resp.StatusCode, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction}
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 408 && resp.StatusCode != 409 {
+			return nil, &FirecrawlError{StatusCode: resp.StatusCode, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction, Details: details, RetryAfter: retryAfter}
+		}
+
+		lastErr = &FirecrawlError{StatusCode: resp.StatusCode, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction, Details: details, RetryAfter: retryAfter}
 	}
 
 	if lastErr != nil {
@@ -296,26 +306,33 @@ func (h *httpClient) doJSON(ctx context.Context, method, url string, body interf
 		}
 
 		// Parse error details from the response.
-		errMsg, errCode, requiresAction := extractError(respBody, resp.StatusCode)
+		errMsg, errCode, requiresAction, details := extractError(respBody, resp.StatusCode)
+		retryAfter := resp.Header.Get("Retry-After")
 
 		// Non-retryable client errors.
 		switch resp.StatusCode {
 		case 401:
 			return nil, &AuthenticationError{
-				FirecrawlError: FirecrawlError{StatusCode: 401, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction},
+				FirecrawlError: FirecrawlError{StatusCode: 401, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction, Details: details, RetryAfter: retryAfter},
 			}
 		case 429:
 			return nil, &RateLimitError{
-				FirecrawlError: FirecrawlError{StatusCode: 429, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction},
+				FirecrawlError: FirecrawlError{StatusCode: 429, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction, Details: details, RetryAfter: retryAfter},
 			}
 		}
 
+		// The document is still processing server-side. Scrape's auto-resume owns the
+		// wait, so surface the error now instead of burning the generic backoff retries.
+		if isProcessingContinues(resp.StatusCode, errCode, details) {
+			return nil, &FirecrawlError{StatusCode: resp.StatusCode, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction, Details: details, RetryAfter: retryAfter}
+		}
+
 		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 408 && resp.StatusCode != 409 {
-			return nil, &FirecrawlError{StatusCode: resp.StatusCode, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction}
+			return nil, &FirecrawlError{StatusCode: resp.StatusCode, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction, Details: details, RetryAfter: retryAfter}
 		}
 
 		// Retryable: 408, 409, 5xx
-		lastErr = &FirecrawlError{StatusCode: resp.StatusCode, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction}
+		lastErr = &FirecrawlError{StatusCode: resp.StatusCode, ErrorCode: errCode, Message: errMsg, RequiresAction: requiresAction, Details: details, RetryAfter: retryAfter}
 	}
 
 	if lastErr != nil {
@@ -337,11 +354,11 @@ func (h *httpClient) sleepBackoff(ctx context.Context, attempt int) error {
 	}
 }
 
-// extractError parses an API error response to get the message, error code, and any required action.
-func extractError(body []byte, statusCode int) (string, string, *RequiresAction) {
+// extractError parses an API error response to get the message, error code, any required action, and the structured details.
+func extractError(body []byte, statusCode int) (string, string, *RequiresAction, *ErrorDetails) {
 	var parsed map[string]interface{}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return fmt.Sprintf("HTTP %d error", statusCode), "", nil
+		return fmt.Sprintf("HTTP %d error", statusCode), "", nil, nil
 	}
 
 	msg := fmt.Sprintf("HTTP %d error", statusCode)
@@ -367,5 +384,68 @@ func extractError(body []byte, statusCode int) (string, string, *RequiresAction)
 		}
 	}
 
-	return msg, errCode, requiresAction
+	return msg, errCode, requiresAction, extractErrorDetails(parsed)
+}
+
+// extractErrorDetails parses the structured `details` object. retryAfterSeconds
+// is kept only when it is a finite JSON number: a payload `true` must not read
+// as 1 second, and NaN/Infinity must not survive into the clamp.
+func extractErrorDetails(parsed map[string]interface{}) *ErrorDetails {
+	raw, ok := parsed["details"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	details := &ErrorDetails{Raw: raw}
+	if state, ok := raw["state"].(string); ok {
+		details.State = state
+	}
+	if seconds, ok := raw["retryAfterSeconds"].(float64); ok && !math.IsNaN(seconds) && !math.IsInf(seconds, 0) {
+		details.RetryAfterSeconds = &seconds
+	}
+	if jobID, ok := raw["jobId"].(string); ok {
+		details.JobID = jobID
+	}
+	if status, ok := raw["status"].(string); ok {
+		details.Status = status
+	}
+	if est, ok := firstFloat(raw, "estimatedSeconds", "estimatedRemainingSeconds", "estimateSeconds"); ok {
+		details.EstimatedSeconds = &est
+	}
+	if total, ok := firstInt(raw, "pagesTotal", "totalPages", "pageCount"); ok {
+		details.PagesTotal = &total
+	}
+	if done, ok := firstInt(raw, "pagesProcessed", "processedPages"); ok {
+		details.PagesProcessed = &done
+	}
+	if risk, ok := raw["processingWindowRisk"].(bool); ok {
+		details.ProcessingWindowRisk = &risk
+	}
+	return details
+}
+
+// firstFloat returns the first finite numeric field among the candidate keys.
+func firstFloat(raw map[string]interface{}, keys ...string) (float64, bool) {
+	for _, k := range keys {
+		if v, ok := raw[k].(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+// firstInt returns the first whole-number field among the candidate keys.
+func firstInt(raw map[string]interface{}, keys ...string) (int, bool) {
+	for _, k := range keys {
+		if v, ok := raw[k].(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v == math.Trunc(v) {
+			return int(v), true
+		}
+	}
+	return 0, false
+}
+
+// isProcessingContinues reports the API's explicit "the document is still
+// processing" signal: HTTP 408, code SCRAPE_TIMEOUT, state processing_continues.
+func isProcessingContinues(statusCode int, errCode string, details *ErrorDetails) bool {
+	return statusCode == http.StatusRequestTimeout && errCode == scrapeTimeoutCode &&
+		details != nil && details.State == processingContinues
 }

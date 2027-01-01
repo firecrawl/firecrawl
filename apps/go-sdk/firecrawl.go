@@ -96,18 +96,45 @@ func (c *Client) Scrape(ctx context.Context, url string, opts *ScrapeOptions) (*
 	if _, ok := body["origin"]; !ok {
 		body["origin"] = "go-sdk@" + Version
 	}
-	raw, err := c.http.post(ctx, "/v2/scrape", body, nil)
-	if err != nil {
+	autoResume := opts == nil || opts.AutoResume == nil || *opts.AutoResume
+	resumes := 0
+	var waited time.Duration
+
+	for {
+		reqCtx, cancel := scrapeRequestContext(ctx, opts)
+		raw, err := c.http.post(reqCtx, "/v2/scrape", body, nil)
+		cancel()
+		if err == nil {
+			return decodeScrapeResponse(raw)
+		}
+
+		// The document outlived the request window and is still processing
+		// server-side (HTTP 408 + processing_continues). Sleep the server-provided
+		// delay and re-issue the same request — the retry attaches to the in-flight
+		// job and returns the finished document. Bounded: 5 resumes / 20 min wait.
+		if autoResume {
+			if delay, ok := processingContinuesDelay(err); ok && resumes < resumeMaxAttempts && waited+delay <= resumeMaxTotalWait {
+				resumes++
+				waited += delay
+				if sleepErr := resumeSleep(ctx, delay); sleepErr != nil {
+					return nil, sleepErr
+				}
+				continue
+			}
+		}
 		return nil, err
 	}
+}
 
-	// Some scrape failures (e.g. SCRAPE_DNS_RESOLUTION_ERROR) arrive as HTTP 200 with success: false.
+// decodeScrapeResponse turns a 2xx /v2/scrape body into a Document. Some scrape
+// failures (e.g. SCRAPE_DNS_RESOLUTION_ERROR) arrive as HTTP 200 with success: false.
+func decodeScrapeResponse(raw json.RawMessage) (*Document, error) {
 	var envelope struct {
 		Success *bool `json:"success"`
 	}
 	if json.Unmarshal(raw, &envelope) == nil && envelope.Success != nil && !*envelope.Success {
-		msg, code, requiresAction := extractError(raw, 200)
-		return nil, &FirecrawlError{StatusCode: 200, ErrorCode: code, Message: msg, RequiresAction: requiresAction}
+		msg, code, requiresAction, details := extractError(raw, 200)
+		return nil, &FirecrawlError{StatusCode: 200, ErrorCode: code, Message: msg, RequiresAction: requiresAction, Details: details}
 	}
 
 	doc, err := extractDataAs[Document](raw)
