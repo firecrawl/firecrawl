@@ -258,8 +258,16 @@ export function parseWikimediaUrl(url: string): {
         return null;
       }
 
+      let articleName: string;
+      try {
+        articleName = decodeURIComponent(pathMatch[1]).replaceAll(" ", "_");
+      } catch {
+        // Malformed percent escapes are not a valid Wikimedia article path.
+        return null;
+      }
+
       return {
-        articleName: decodeURIComponent(pathMatch[1]).replaceAll(" ", "_"),
+        articleName,
         lang,
         projectIdentifier: `${lang}${projectSuffix}`,
       };

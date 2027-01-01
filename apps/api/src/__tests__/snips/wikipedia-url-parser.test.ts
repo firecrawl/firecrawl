@@ -291,6 +291,15 @@ describe("Wikipedia URL parser", () => {
           projectIdentifier: "enwiki",
         });
       });
+
+      it("returns null instead of throwing on malformed percent escapes", () => {
+        expect(
+          parseWikimediaUrl("https://en.wikipedia.org/wiki/100%"),
+        ).toBeNull();
+        expect(
+          parseWikimediaUrl("https://en.wikipedia.org/wiki/%E0%A4%A"),
+        ).toBeNull();
+      });
     });
   });
 
@@ -331,6 +340,13 @@ describe("Wikipedia URL parser", () => {
       ).toBe(false);
       expect(isWikimediaUrl("https://www.wikidata.org/wiki/Q42")).toBe(false);
       expect(isWikimediaUrl("https://meta.wikimedia.org/wiki/Main_Page")).toBe(
+        false,
+      );
+    });
+
+    it("returns false without throwing on malformed percent escapes", () => {
+      expect(isWikimediaUrl("https://en.wikipedia.org/wiki/100%")).toBe(false);
+      expect(isWikimediaUrl("https://en.wikipedia.org/wiki/%E0%A4%A")).toBe(
         false,
       );
     });
