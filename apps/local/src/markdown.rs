@@ -139,20 +139,29 @@ fn escape_line_starts(paragraph: &str) -> String {
       out.push('\n');
     }
     let bytes = line.as_bytes();
-    let needs = match bytes.first() {
-      Some(b'#') => line.trim_start_matches('#').starts_with(' '),
-      Some(b'>') => true,
-      Some(b'-') | Some(b'+') => bytes.get(1) == Some(&b' '),
+    let escape_at = match bytes.first() {
+      Some(b'#') if line.trim_start_matches('#').starts_with(' ') => Some(0),
+      Some(b'>') => Some(0),
+      Some(b'-') | Some(b'+') | Some(b'*') if matches!(bytes.get(1), None | Some(b' ')) => Some(0),
       Some(c) if c.is_ascii_digit() => {
         let digits = line.chars().take_while(|c| c.is_ascii_digit()).count();
-        matches!(bytes.get(digits), Some(b'.') | Some(b')')) && bytes.get(digits + 1) == Some(&b' ')
+        if matches!(bytes.get(digits), Some(b'.') | Some(b')'))
+          && matches!(bytes.get(digits + 1), None | Some(b' '))
+        {
+          Some(digits)
+        } else {
+          None
+        }
       }
-      _ => false,
+      _ => None,
     };
-    if needs {
+    if let Some(pos) = escape_at {
+      out.push_str(&line[..pos]);
       out.push('\\');
+      out.push_str(&line[pos..]);
+    } else {
+      out.push_str(line);
     }
-    out.push_str(line);
   }
   out
 }
@@ -438,12 +447,11 @@ fn list(node: &NodeRef, ordered: bool) -> String {
         if parts.is_empty() {
           continue;
         }
-        // Keep an item and its nested list tight; separate real paragraphs.
+        // Keep nested lists tight only when their marker can interrupt a paragraph.
         let mut body = String::new();
         for (i, part) in parts.iter().enumerate() {
           if i > 0 {
-            let nested_list =
-              part.starts_with("- ") || part.starts_with(|c: char| c.is_ascii_digit());
+            let nested_list = part.starts_with("- ") || part.starts_with("1. ");
             body.push_str(if nested_list { "\n" } else { "\n\n" });
           }
           body.push_str(part);
@@ -901,6 +909,30 @@ mod tests {
   }
 
   #[test]
+  fn list_paragraphs_starting_with_numbers_are_not_nested_lists() {
+    assert_eq!(
+      md("<ul><li><p>intro</p><p>1. literal</p><p>12) literal</p><p>2026 edition</p></li></ul>"),
+      "- intro\n\n  1\\. literal\n\n  12\\) literal\n\n  2026 edition"
+    );
+    assert_eq!(
+      md("<ul><li><p>intro</p><ol start='12'><li>actual</li></ol></li></ul>"),
+      "- intro\n\n  12. actual"
+    );
+    assert_eq!(
+      md("<ul><li><p>intro</p><ol start='0'><li>zero</li></ol></li></ul>"),
+      "- intro\n\n  0. zero"
+    );
+    assert_eq!(
+      md("<ul><li><p>intro</p><ol start='1'><li>one</li></ol></li></ul>"),
+      "- intro\n  1. one"
+    );
+    assert_eq!(
+      md("<ul><li><p>intro</p><ul><li>actual</li></ul></li></ul>"),
+      "- intro\n  - actual"
+    );
+  }
+
+  #[test]
   fn list_item_with_paragraphs_and_code() {
     let out = md("<ol><li><p>Run it:</p><pre><code>npm start</code></pre></li><li>Done</li></ol>");
     assert_eq!(out, "1. Run it:\n\n   ```\n   npm start\n   ```\n2. Done");
@@ -914,12 +946,19 @@ mod tests {
 
   #[test]
   fn plain_text_that_looks_like_markdown_is_escaped() {
-    let out =
-      md("<p># not a heading</p><p>- not a list</p><p>1. not ordered</p><p>#hashtag stays</p>");
+    let out = md("<p># not a heading</p><p>- not a list</p><p>* not a list</p><p>1. not ordered</p><p>12) not ordered paren</p><p>#hashtag stays</p>");
     assert_eq!(
       out,
-      "\\# not a heading\n\n\\- not a list\n\n\\1. not ordered\n\n#hashtag stays"
+      "\\# not a heading\n\n\\- not a list\n\n\\* not a list\n\n1\\. not ordered\n\n12\\) not ordered paren\n\n#hashtag stays"
     );
+  }
+
+  #[test]
+  fn paragraphs_containing_only_a_list_marker_remain_text() {
+    for (marker, escaped) in [("*", r"\*"), ("-", r"\-"), ("+", r"\+"), ("1.", r"1\."), ("12)", r"12\)")] {
+      assert_eq!(md(&format!("<p>{marker}</p>")), escaped);
+    }
+    assert_eq!(md("<ul><li>one</li></ul>"), "- one");
   }
 
   #[test]
