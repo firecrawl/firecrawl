@@ -63,28 +63,14 @@ def normalize_schema_for_openai(schema: Any) -> Any:
 
         normalized = dict(obj)
 
+        defs = normalized.pop("$defs", None)
+
         # Handle $ref recursion
         if "$ref" in normalized:
+            if isinstance(defs, dict):
+                normalized["$defs"] = {key: normalize_object(value) for key, value in defs.items()}
             visited.discard(obj_id)
             return normalized
-
-        if "$defs" in normalized:
-            defs = normalized.pop("$defs")
-            processed_rest = {}
-            
-            for key, value in normalized.items():
-                if isinstance(value, dict) and "$ref" not in value:
-                    processed_rest[key] = normalize_object(value)
-                else:
-                    processed_rest[key] = value
-            
-            normalized_defs = {}
-            for key, value in defs.items():
-                normalized_defs[key] = normalize_object(value)
-            
-            result = {**processed_rest, "$defs": normalized_defs}
-            visited.discard(obj_id)
-            return result
 
         if (normalized.get("type") == "object" and 
             "properties" in normalized and 
@@ -108,8 +94,11 @@ def normalize_schema_for_openai(schema: Any) -> Any:
         for key, value in list(normalized.items()):
             if isinstance(value, dict) and "$ref" not in value:
                 normalized[key] = normalize_object(value)
-            elif isinstance(value, list):
+            elif isinstance(value, list) and key in ("anyOf", "oneOf", "allOf", "prefixItems", "items"):
                 normalized[key] = [normalize_object(item) if isinstance(item, dict) else item for item in value]
+
+        if isinstance(defs, dict):
+            normalized["$defs"] = {key: normalize_object(value) for key, value in defs.items()}
 
         visited.discard(obj_id)
         return normalized
