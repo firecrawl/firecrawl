@@ -1,9 +1,14 @@
 import asyncio
 import json
+from unittest.mock import AsyncMock, MagicMock
 import time
 import pytest
 
+from firecrawl.v2.client import FirecrawlClient
+from firecrawl.v2.client_async import AsyncFirecrawlClient
+from firecrawl.v2.types import BatchScrapeJob
 from firecrawl.v2.watcher import Watcher
+from firecrawl.v2.watcher_async import AsyncWatcher
 
 
 class DummyHttpClient:
@@ -386,3 +391,110 @@ def test_ws_watcher_reports_error_when_polling_keeps_failing(monkeypatch):
 
     assert len(errors) == 1
     assert watcher._thread is not None and not watcher._thread.is_alive()
+
+
+class FinalStatusClient(DummyClient):
+    """Answers the status lookup a watcher makes after a done frame."""
+
+    def __init__(self, status):
+        super().__init__()
+        self._status = status
+        self.final_lookups = []
+
+    def _job(self, pagination_config):
+        if pagination_config is None:
+            # AsyncWatcher's snapshot on connect, while the job is still running
+            return BatchScrapeJob(status="scraping", completed=0, total=1)
+        self.final_lookups.append(pagination_config)
+        if isinstance(self._status, Exception):
+            raise self._status
+        return BatchScrapeJob(status=self._status, completed=1, total=1)
+
+    def get_crawl_status(self, job_id, pagination_config=None):
+        return self._job(pagination_config)
+
+    def get_batch_scrape_status(self, job_id, pagination_config=None):
+        return self._job(pagination_config)
+
+
+def _watch(monkeypatch, client, kind, async_mode, done_frame):
+    """Run a watcher over a mid-job stream; return its job snapshots and done/error events."""
+    messages = [
+        {"type": "catchup", "data": {"status": "scraping", "data": []}},
+        {"type": "document", "data": {"markdown": "first"}},
+        done_frame,
+    ]
+    monkeypatch.setattr("websockets.connect", lambda *args, **kwargs: FakeConnect(FakeWebSocket(messages)))
+    snapshots, events = [], []
+
+    if async_mode:
+        async def consume():
+            async for snapshot in AsyncWatcher(client, "jid", kind=kind):
+                snapshots.append(snapshot)
+        asyncio.run(consume())
+    else:
+        watcher = Watcher(client, "jid", kind=kind)
+        watcher.add_listener(snapshots.append)
+        for name in ("done", "error"):
+            watcher.add_event_listener(name, lambda detail, name=name: events.append((name, detail["status"])))
+        _run_until_done(watcher)
+    return snapshots, events
+
+
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("kind", ["crawl", "batch"])
+@pytest.mark.parametrize("looked_up,expected,expected_events", [
+    ("cancelled", "cancelled", []),
+    ("failed", "failed", [("error", "failed")]),
+    ("completed", "completed", [("done", "completed")]),
+    # No usable answer: keep treating done as completed.
+    ("scraping", "completed", [("done", "completed")]),
+    (RuntimeError("503"), "completed", [("done", "completed")]),
+], ids=["cancelled", "failed", "completed", "still-scraping", "lookup-error"])
+def test_bare_done_frame_reports_actual_job_status(
+    monkeypatch, async_mode, kind, looked_up, expected, expected_events
+):
+    client = FinalStatusClient(looked_up)
+    snapshots, events = _watch(monkeypatch, client, kind, async_mode, {"type": "done"})
+
+    assert snapshots[-1].status == expected
+    assert [doc.markdown for doc in snapshots[-1].data] == ["first"]
+    assert len(client.final_lookups) == 1
+    assert client.final_lookups[0].auto_paginate is False
+    if not async_mode:
+        assert events == expected_events
+
+
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+def test_done_frame_status_is_used_without_a_lookup(monkeypatch, async_mode):
+    client = FinalStatusClient("completed")
+    done_frame = {"type": "done", "data": {"status": "cancelled", "data": []}}
+    snapshots, _ = _watch(monkeypatch, client, "crawl", async_mode, done_frame)
+
+    assert snapshots[-1].status == "cancelled"
+    assert client.final_lookups == []
+
+
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("kind", ["crawl", "batch"])
+@pytest.mark.parametrize("status_code,expected,expected_events", [
+    # A job that failed during kickoff is a 200 response with success: false.
+    (200, "failed", [("error", "failed")]),
+    (500, "completed", [("done", "completed")]),
+], ids=["failed-job", "http-error"])
+def test_bare_done_frame_reads_status_through_client(
+    monkeypatch, async_mode, kind, status_code, expected, expected_events
+):
+    response = MagicMock(status_code=status_code, ok=status_code < 400)
+    response.json.return_value = {"success": False, "status": "failed", "error": "Queue full", "data": []}
+    if async_mode:
+        client = AsyncFirecrawlClient(api_key="fc-test", api_url="http://localhost")
+        client.async_http_client.get = AsyncMock(return_value=response)
+    else:
+        client = FirecrawlClient(api_key="fc-test", api_url="http://localhost")
+        client.http_client.get = MagicMock(return_value=response)
+    snapshots, events = _watch(monkeypatch, client, kind, async_mode, {"type": "done"})
+
+    assert snapshots[-1].status == expected
+    if not async_mode:
+        assert events == expected_events

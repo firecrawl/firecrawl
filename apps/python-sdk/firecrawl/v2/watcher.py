@@ -14,7 +14,8 @@ from typing import Callable, List, Optional, Literal, Union, Dict, Any
 
 import websockets
 
-from .types import CrawlJob, BatchScrapeJob, Document
+from .types import CrawlJob, BatchScrapeJob, Document, PaginationConfig
+from .utils.error_handler import FirecrawlError
 from .utils.normalize import normalize_document_input
 
 
@@ -156,18 +157,22 @@ class Watcher:
                             self.data.append(doc)
                             self.dispatch_event("document", {"data": doc, "id": self._job_id})
                     elif msg_type == "done":
-                        self.status = "completed"
                         # Gather any documents in the done payload
                         raw_payload = body.get("data", {}) or {}
+                        self.status = await self._final_status(raw_payload)
                         docs_in = raw_payload.get("data", []) or []
                         if isinstance(docs_in, list) and docs_in:
                             for doc in docs_in:
                                 if isinstance(doc, dict):
                                     self.data.append(doc)
-                        # Dispatch done event first
-                        self.dispatch_event("done", {"status": self.status, "data": self.data, "id": self._job_id})
-                        self._sent_done = True
-                        # Emit a final completed snapshot for listeners and break immediately
+                        # Dispatch the terminal event first; a cancelled job has none
+                        if self.status == "completed":
+                            self.dispatch_event("done", {"status": self.status, "data": self.data, "id": self._job_id})
+                            self._sent_done = True
+                        elif self.status == "failed" and not self._sent_error:
+                            self.dispatch_event("error", {"status": self.status, "data": self.data, "id": self._job_id})
+                            self._sent_error = True
+                        # Emit a final snapshot for listeners and break immediately
                         docs: List[Document] = []
                         for doc in self.data:
                             if isinstance(doc, dict):
@@ -175,7 +180,7 @@ class Watcher:
                                 docs.append(Document(**d))
                         if self._kind == "crawl":
                             job = CrawlJob(
-                                status="completed",
+                                status=self.status,
                                 completed=raw_payload.get("completed", 0),
                                 total=raw_payload.get("total", 0),
                                 credits_used=raw_payload.get("creditsUsed", 0),
@@ -185,7 +190,7 @@ class Watcher:
                             )
                         else:
                             job = BatchScrapeJob(
-                                status="completed",
+                                status=self.status,
                                 completed=raw_payload.get("completed", 0),
                                 total=raw_payload.get("total", 0),
                                 credits_used=raw_payload.get("creditsUsed", 0),
@@ -283,6 +288,24 @@ class Watcher:
             if deadline is not None and asyncio.get_event_loop().time() >= deadline:
                 return
             await asyncio.sleep(self._poll_interval or 2)
+
+    async def _final_status(self, payload: Dict[str, Any]) -> str:
+        """The API sends the same bare done frame for completed and cancelled jobs, so look the status up."""
+        status = payload.get("status")
+        if status is None:
+            try:
+                get_status = self._client.get_crawl_status if self._kind == "crawl" else self._client.get_batch_scrape_status
+                job = await asyncio.get_event_loop().run_in_executor(
+                    None, get_status, self._job_id, PaginationConfig(auto_paginate=False)
+                )
+                status = job.status
+            except FirecrawlError as err:
+                # A failed job is a 200 response with success: false; HTTP errors carry a status code.
+                if err.status_code is None:
+                    status = "failed"
+            except Exception:
+                pass
+        return status if status in ("failed", "cancelled") else "completed"
 
     async def _poll_status_once(self) -> bool:
         """Poll job status over HTTP once. Returns True if terminal."""
