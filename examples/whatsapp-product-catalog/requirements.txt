@@ -1,0 +1,3 @@
+firecrawl-py>=4.0.0
+# Only needed to run the offline unit tests
+pytest>=8.0.0
