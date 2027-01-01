@@ -2549,8 +2549,16 @@ fn transform_document_with(
   Ok(document)
 }
 
-/// Extract inner text content from HTML body.
+/// Extract the body text of a browser-wrapped JSON document (Chrome's `<pre>` viewer).
+/// Input that is not markup, such as a raw JSON body, is returned verbatim.
 pub fn get_inner_json(html: &str) -> Result<String, &'static str> {
+  if !html
+    .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+    .starts_with('<')
+  {
+    return Ok(html.to_string());
+  }
+
   parse_html()
     .one(html)
     .document_node
@@ -3070,6 +3078,20 @@ fn remove_skip_to_content_links(input: &str) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn get_inner_json_returns_raw_json_verbatim() {
+    let raw = "{\"a\": \"<b>bold<\\/b>\", \"b\": \"x &amp; y\"}";
+    assert_eq!(get_inner_json(raw).unwrap(), raw);
+    let with_bom = format!("\u{feff}\n{raw}");
+    assert_eq!(get_inner_json(&with_bom).unwrap(), with_bom);
+  }
+
+  #[test]
+  fn get_inner_json_unwraps_chrome_pre_viewer() {
+    let wrapped = r#"<html><head><meta name="color-scheme" content="light dark"></head><body><pre style="word-wrap: break-word; white-space: pre-wrap;">{"a": "&lt;b&gt;bold&lt;/b&gt;"}</pre></body></html>"#;
+    assert_eq!(get_inner_json(wrapped).unwrap(), r#"{"a": "<b>bold</b>"}"#);
+  }
 
   fn transform(html: &str, only_main_content: bool) -> String {
     transform_with_section_headers(html, only_main_content, false)
