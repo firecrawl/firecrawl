@@ -100,16 +100,17 @@ class TestNormalization(unittest.TestCase):
 
     def test_header_collision_with_literal_suffix(self):
         headers = te.normalize_headers(["price", "price_2", "price"])
-        self.assertEqual(len(set(headers)), 3)
+        self.assertEqual(headers, ["price", "price_2", "price_3"])
 
-    def test_ragged_rows_padded_and_truncated(self):
+    def test_ragged_rows_padded_and_widened(self):
         table = te.normalize_table(
             ["a", "b", "c"],
             [["1"], ["1", "2", "3", "4"], ["1", "2"]],
         )
+        self.assertEqual(table.headers, ["a", "b", "c", "column_4"])
         self.assertEqual(
             table.rows,
-            [["1", "", ""], ["1", "2", "3"], ["1", "2", ""]],
+            [["1", "", "", ""], ["1", "2", "3", "4"], ["1", "2", "", ""]],
         )
 
     def test_empty_rows_and_columns_dropped(self):
@@ -338,8 +339,8 @@ class TestParsingEdgeCases(unittest.TestCase):
     def test_delimiter_wider_than_header_and_extra_row_cells(self):
         md = "| A |\n|---|---|\n| 1 | 2 | 3 |\n"
         (table,) = te.parse_markdown_tables(md)
-        self.assertEqual(table.headers, ["A", "column_2"])
-        self.assertEqual(table.rows, [["1", "2"]])
+        self.assertEqual(table.headers, ["A", "column_2", "column_3"])
+        self.assertEqual(table.rows, [["1", "2", "3"]])
 
     def test_non_table_pipe_lines_ignored(self):
         md = "a | b\nnot a delimiter\n| x | y |\n| nope | nah |\n"
@@ -355,7 +356,7 @@ class TestNormalizationEdgeCases(unittest.TestCase):
 
     def test_duplicate_then_literal_suffix_stays_unique(self):
         headers = te.normalize_headers(["price", "price", "price_2"])
-        self.assertEqual(len(headers), len(set(headers)))
+        self.assertEqual(headers, ["price", "price_2", "price_2_2"])
 
     def test_all_empty_table_keeps_shape(self):
         table = te.normalize_table(["", ""], [["", ""]])
@@ -466,8 +467,8 @@ class TestSdkShapes(unittest.TestCase):
             def __init__(self, api_key):
                 calls["api_key"] = api_key
 
-            def scrape_url(self, url, formats=None):
-                calls["scrape_url"] = (url, formats)
+            def scrape_url(self, url):  # old SDK: formats= would TypeError
+                calls["scrape_url"] = (url,)
                 return {"data": {"markdown": "# legacy"}}
 
         # No Firecrawl attribute -> ImportError path -> legacy client.
@@ -475,9 +476,7 @@ class TestSdkShapes(unittest.TestCase):
         with patch.dict(sys.modules, {"firecrawl": fake_module}):
             scrape = te.make_scraper("fc-test")
             self.assertEqual(scrape("https://example.com/"), "# legacy")
-        self.assertEqual(
-            calls["scrape_url"], ("https://example.com/", ["markdown"])
-        )
+        self.assertEqual(calls["scrape_url"], ("https://example.com/",))
 
 
 class TestPipelineEdgeCases(unittest.TestCase):
@@ -623,9 +622,100 @@ class TestCliEdgeCases(unittest.TestCase):
 
     def test_slugify_root_and_query(self):
         self.assertEqual(te.slugify_url("https://example.com/"), "example-com")
+        slug = te.slugify_url("https://example.com/a b?x=1")
+        self.assertTrue(slug.startswith("example-com-a-b-"))
+
+
+class TestReviewFixes(unittest.TestCase):
+    """Regression tests for the cubic review findings on PR #6916."""
+
+    def test_query_string_urls_get_distinct_stable_slugs(self):
+        a = te.slugify_url("https://example.com/p?page=1")
+        b = te.slugify_url("https://example.com/p?page=2")
+        self.assertNotEqual(a, b)
+        self.assertEqual(a, te.slugify_url("https://example.com/p?page=1"))
+        self.assertTrue(a.startswith("example-com-p-"))
+        # Plain URLs keep the readable slug (README sample filename).
         self.assertEqual(
-            te.slugify_url("https://example.com/a b?x=1"), "example-com-a-b"
+            te.slugify_url("https://example.com/pricing"),
+            "example-com-pricing",
         )
+
+    def test_query_urls_do_not_overwrite_each_others_csv(self):
+        def scrape(url):
+            value = "one" if url.endswith("=1") else "two"
+            return f"| V |\n|---|\n| {value} |\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _results, manifest = te.process_urls(
+                [
+                    "https://example.com/p?page=1",
+                    "https://example.com/p?page=2",
+                    "https://example.com/p?page=1",  # exact repeat too
+                ],
+                scrape,
+                out,
+            )
+            files = [t["file"] for t in manifest["tables"]]
+            self.assertEqual(len(files), len(set(files)))
+            contents = [(out / f).read_text() for f in files]
+            self.assertIn("one", contents[0])
+            self.assertIn("two", contents[1])
+            self.assertIn("one", contents[2])
+
+    def test_extra_cells_preserved_via_widening(self):
+        md = "| A | B |\n|---|---|\n| 1 | 2 | 3 | 4 |\n| 5 | 6 |\n"
+        (table,) = te.parse_markdown_tables(md)
+        self.assertEqual(table.headers, ["A", "B", "column_3", "column_4"])
+        self.assertEqual(
+            table.rows, [["1", "2", "3", "4"], ["5", "6", "", ""]]
+        )
+
+    def test_csv_formula_injection_escaped_numbers_untouched(self):
+        table = te.Table(
+            headers=["=hdr", "Note", "Amount"],
+            rows=[
+                ["=2+5", "+SUM(A1:A2)", "-5"],
+                ["@SUM(A1)", "-not-a-number", "-12.5"],
+                ["plain", "safe", "3"],
+            ],
+        )
+        types = {"=hdr": "string", "Note": "string", "Amount": "float"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.csv"
+            te.write_table_csv(table, types, path)
+            with path.open(newline="", encoding="utf-8") as fh:
+                rows = list(csv.reader(fh))
+        self.assertEqual(rows[0], ["'=hdr", "Note", "Amount"])
+        self.assertEqual(rows[1], ["'=2+5", "'+SUM(A1:A2)", "-5.0"])
+        self.assertEqual(rows[2], ["'@SUM(A1)", "'-not-a-number", "-12.5"])
+        self.assertEqual(rows[3], ["plain", "safe", "3.0"])
+
+    def test_mixed_fence_characters_do_not_close_block(self):
+        md = (
+            "~~~\n```\n| A |\n|---|\n| 1 |\n~~~\n\n"
+            "```\n~~~\n| B |\n|---|\n| 2 |\n```\n\n"
+            "| C |\n|---|\n| 3 |\n"
+        )
+        tables = te.parse_markdown_tables(md)
+        self.assertEqual([t.headers for t in tables], [["C"]])
+
+    def test_longer_fence_needs_longer_close(self):
+        md = (
+            "````\n```\n| A |\n|---|\n| 1 |\n````\n\n"
+            "| B |\n|---|\n| 2 |\n"
+        )
+        tables = te.parse_markdown_tables(md)
+        self.assertEqual([t.headers for t in tables], [["B"]])
+
+    def test_header_only_and_all_empty_tables_keep_shape(self):
+        (table,) = te.parse_markdown_tables("| A | B |\n|---|---|\n")
+        self.assertEqual(table.headers, ["A", "B"])
+        self.assertEqual(table.rows, [])
+        empty = te.normalize_table(["", ""], [["", ""]])
+        self.assertEqual(empty.headers, ["column_1", "column_2"])
+        self.assertEqual(empty.rows, [])
 
 
 if __name__ == "__main__":

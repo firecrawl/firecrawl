@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -108,31 +109,52 @@ def parse_markdown_tables(markdown: str) -> list[Table]:
     lines = markdown.splitlines()
     tables: list[Table] = []
     i = 0
-    in_fence = False
+    # Track the opening fence character/length: a ``` line inside a
+    # ~~~ block (or vice versa) is content, not a closing fence, and a
+    # longer opening fence needs an at-least-as-long closing fence.
+    fence_char: Optional[str] = None
+    fence_len = 0
     while i < len(lines):
         line = lines[i]
-        if line.strip().startswith("```") or line.strip().startswith("~~~"):
-            in_fence = not in_fence
-            i += 1
-            continue
+        fence = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            marker, rest = fence.group(1), fence.group(2)
+            if fence_char is None:
+                fence_char, fence_len = marker[0], len(marker)
+                i += 1
+                continue
+            if (
+                marker[0] == fence_char
+                and len(marker) >= fence_len
+                and not rest.strip()
+            ):
+                fence_char, fence_len = None, 0
+                i += 1
+                continue
         if (
-            not in_fence
+            fence_char is None
             and "|" in line
             and i + 1 < len(lines)
             and _is_delimiter_row(lines[i + 1])
         ):
             header = _split_row(line)
             delimiter = _split_row(lines[i + 1])
-            # GFM requires the delimiter row to have the same number of
-            # cells as the header; be lenient and use the wider count.
-            width = max(len(header), len(delimiter))
-            header = _pad(header, width)
             rows: list[list[str]] = []
             j = i + 2
             while j < len(lines) and "|" in lines[j] and lines[j].strip():
-                rows.append(_pad(_split_row(lines[j]), width))
+                rows.append(_split_row(lines[j]))
                 j += 1
-            tables.append(normalize_table(header, rows))
+            # GFM requires the delimiter row to have the same number of
+            # cells as the header; be lenient and widen to the widest
+            # row seen so extra cells are preserved, never truncated.
+            width = max(
+                [len(header), len(delimiter)] + [len(r) for r in rows]
+            )
+            tables.append(
+                normalize_table(
+                    _pad(header, width), [_pad(r, width) for r in rows]
+                )
+            )
             i = j
             continue
         i += 1
@@ -140,9 +162,9 @@ def parse_markdown_tables(markdown: str) -> list[Table]:
 
 
 def _pad(cells: list[str], width: int) -> list[str]:
-    """Pad *cells* with empty strings (or truncate) to exactly *width*."""
+    """Pad *cells* with empty strings to *width* (never truncates)."""
     if len(cells) >= width:
-        return cells[:width]
+        return list(cells)
     return cells + [""] * (width - len(cells))
 
 
@@ -181,15 +203,19 @@ def normalize_table(headers: Sequence[str], rows: Iterable[Sequence[str]]) -> Ta
     """Normalize raw header/row cells into a tidy Table.
 
     - trims whitespace in every cell
-    - pads ragged rows to the table width (extra cells are dropped)
+    - pads ragged rows; rows wider than the header widen the table
+      (extra cells are preserved under generated ``column_<n>``
+      headers, never truncated)
     - drops fully-empty rows
-    - drops fully-empty columns (header and every cell empty)
+    - drops fully-empty columns (header and every cell empty); a
+      degenerate all-empty table keeps its original shape instead
     - de-duplicates / renames headers via :func:`normalize_headers`
     """
-    raw_headers = [h.strip() for h in headers]
-    width = len(raw_headers)
+    materialized = [list(row) for row in rows]
+    width = max([len(headers)] + [len(r) for r in materialized])
+    raw_headers = _pad([h.strip() for h in headers], width)
     body: list[list[str]] = []
-    for row in rows:
+    for row in materialized:
         cells = _pad([c.strip() for c in row], width)
         if any(cells):
             body.append(cells)
@@ -350,11 +376,35 @@ def convert_value(text: str, kind: str) -> Any:
 
 
 def slugify_url(url: str) -> str:
-    """Turn a URL into a filesystem-friendly slug."""
+    """Turn a URL into a filesystem-friendly slug.
+
+    URLs that differ only by query string (or fragment) get a short,
+    stable hash suffix so their CSVs cannot overwrite each other;
+    plain URLs keep the readable slug. Over-long slugs are truncated
+    with the same hash suffix to avoid truncation collisions.
+    """
     parsed = urlparse(url)
     base = f"{parsed.netloc}{parsed.path}".strip("/")
-    slug = re.sub(r"[^A-Za-z0-9]+", "-", base).strip("-").lower()
-    return slug[:80] or "page"
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", base).strip("-").lower() or "page"
+    if parsed.query or parsed.fragment or len(slug) > 80:
+        digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:8]
+        slug = f"{slug[:71].rstrip('-')}-{digest}"
+    return slug
+
+
+def _escape_csv_cell(value: Any) -> Any:
+    """Neutralize spreadsheet formula injection in string cells.
+
+    A scraped string starting with ``=``, ``+``, ``-`` or ``@`` can be
+    evaluated as a formula when the CSV is opened in a spreadsheet, so
+    prefix it with an apostrophe (the spreadsheet "treat as text"
+    marker). Genuinely numeric values have already been converted to
+    int/float by :func:`convert_value`, so negative numbers are
+    unaffected.
+    """
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
 
 
 def write_table_csv(table: Table, types: dict[str, str], path: Path) -> None:
@@ -362,11 +412,11 @@ def write_table_csv(table: Table, types: dict[str, str], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
-        writer.writerow(table.headers)
+        writer.writerow([_escape_csv_cell(h) for h in table.headers])
         for row in table.rows:
             writer.writerow(
                 [
-                    convert_value(cell, types[header])
+                    _escape_csv_cell(convert_value(cell, types[header]))
                     for header, cell in zip(table.headers, row)
                 ]
             )
@@ -427,8 +477,10 @@ def make_scraper(api_key: str):
         ) from exc
     app = FirecrawlApp(api_key=api_key)
 
-    def scrape_legacy(url: str) -> str:  # pragma: no cover
-        return _extract_markdown(app.scrape_url(url, formats=["markdown"]))
+    def scrape_legacy(url: str) -> str:
+        # Older SDKs reject a formats= keyword (TypeError on every
+        # scrape) and return Markdown by default, so call it bare.
+        return _extract_markdown(app.scrape_url(url))
 
     return scrape_legacy
 
@@ -465,6 +517,7 @@ def process_urls(
     results: list[UrlResult] = []
     manifest_tables: list[dict[str, Any]] = []
     manifest_errors: list[dict[str, str]] = []
+    used_filenames: set[str] = set()
 
     for url in urls:
         try:
@@ -479,6 +532,13 @@ def process_urls(
         for index, table in enumerate(tables, start=1):
             types = infer_types(table)
             filename = f"{slug}-table-{index}.csv"
+            # Same URL twice (or any residual slug collision) must not
+            # overwrite an earlier CSV in this run.
+            suffix = 2
+            while filename in used_filenames:
+                filename = f"{slug}-table-{index}-{suffix}.csv"
+                suffix += 1
+            used_filenames.add(filename)
             write_table_csv(table, types, out_dir / filename)
             total_rows += table.row_count
             manifest_tables.append(

@@ -54,19 +54,26 @@ still run; the failure is reported in the summary and in
 
 1. **Parse** — every GFM table in the scraped Markdown (tables inside
    fenced code blocks are ignored; escaped pipes `\|` in cells work).
-2. **Normalize** — trims whitespace, pads ragged rows, drops
-   fully-empty rows and columns, and de-duplicates headers
-   (`price`, `price_2`, …; empty headers become `column_3`, …).
+2. **Normalize** — trims whitespace, pads ragged rows (rows wider
+   than the header widen the table under generated `column_<n>`
+   headers — extra cells are preserved, never truncated), drops
+   fully-empty rows and columns (a header-only or all-empty table
+   keeps its shape, with empty headers renamed `column_1`, …), and
+   de-duplicates headers (`price`, `price_2`, …; empty headers become
+   `column_3`, …).
 3. **Infer types** — one type per column: `integer`, `float`,
    `boolean`, `date` (ISO 8601), or `string`. Thousands separators
    (`1,234`), currency symbols/codes (`$1,299.50`, `USD 9`), percent
    signs (`12.5%` → `12.5`, face value), and accounting negatives
    (`(1,234)` → `-1234`) are handled. Integers mixed with floats widen
    to `float`; anything ambiguous (e.g. `01/15/2024`) stays `string`,
-   and values that don't parse are written unchanged — data is never
-   silently dropped.
+   and values that don't parse are written unchanged.
 4. **Write** — one CSV per table with type-converted values, plus
-   `manifest.json`.
+   `manifest.json`. String cells starting with `=`, `+`, `-` or `@`
+   are apostrophe-escaped so a spreadsheet can't evaluate scraped
+   text as a formula (genuine negative numbers stay numeric). URLs
+   differing only by query string get a short hash suffix in the
+   filename so their CSVs can't overwrite each other.
 
 ## Sample input / output
 
@@ -127,13 +134,15 @@ needed:
 
 ```bash
 python -m unittest discover -s tests -v
-# or
+# or, if you have pytest installed (it is not a dependency):
 python -m pytest tests -q
 ```
 
-They cover table parsing, header normalization, type inference,
-ragged/empty rows and columns, CSV/manifest writing, and per-URL
-failure handling.
+They cover table parsing (including mixed ``` / ~~~ code fences),
+header normalization, type inference, ragged rows widening the
+table, empty rows/columns, CSV formula-injection escaping,
+query-string filename collisions, CSV/manifest writing, both
+Firecrawl SDK generations, and per-URL failure handling.
 
 ## Please scrape responsibly
 
