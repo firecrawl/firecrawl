@@ -927,7 +927,8 @@ export default class FirecrawlApp {
       );
       if (response.status === 200) {
         let allData = response.data.data;
-        if (getAllData && response.data.status === "completed") {
+        const fetchedAllPages = getAllData && response.data.status === "completed";
+        if (fetchedAllPages) {
           let statusData = response.data
           if ("data" in statusData) {
             let data = statusData.data;
@@ -948,7 +949,7 @@ export default class FirecrawlApp {
           total: response.data.total,
           completed: response.data.completed,
           creditsUsed: response.data.creditsUsed,
-          next: getAllData ? undefined : response.data.next,
+          next: fetchedAllPages ? undefined : response.data.next,
           expiresAt: new Date(response.data.expiresAt),
           data: allData
         }
@@ -961,10 +962,6 @@ export default class FirecrawlApp {
           } as ErrorResponse;
         }
 
-        if (response.data.next) {
-          (resp as CrawlStatusResponse).next = response.data.next;
-        }
-        
         return resp;
       } else {
         this.handleError(response, "check crawl status");
@@ -1215,7 +1212,8 @@ export default class FirecrawlApp {
       );
       if (response.status === 200) {
         let allData = response.data.data;
-        if (getAllData && response.data.status === "completed") {
+        const fetchedAllPages = getAllData && response.data.status === "completed";
+        if (fetchedAllPages) {
           let statusData = response.data
           if ("data" in statusData) {
             let data = statusData.data;
@@ -1236,7 +1234,7 @@ export default class FirecrawlApp {
           total: response.data.total,
           completed: response.data.completed,
           creditsUsed: response.data.creditsUsed,
-          next: getAllData ? undefined : response.data.next,
+          next: fetchedAllPages ? undefined : response.data.next,
           expiresAt: new Date(response.data.expiresAt),
           data: allData
         }
@@ -1249,10 +1247,6 @@ export default class FirecrawlApp {
           } as ErrorResponse;
         }
 
-        if (response.data.next) {
-          (resp as BatchScrapeStatusResponse).next = response.data.next;
-        }
-        
         return resp;
       } else {
         this.handleError(response, "check batch scrape status");
