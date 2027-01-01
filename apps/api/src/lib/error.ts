@@ -59,6 +59,7 @@ export interface ErrorCodes {
   BAD_REQUEST: true;
   CATEGORY_REMOVED: true;
   CONCURRENCY_QUEUE_TIMEOUT: true;
+  CLIENT_DISCONNECTED: true;
   SAFE_MODE_BLOCKED: true;
   SCRAPE_SITE_RESTRICTION_BLOCKED: true;
   // Threat protection (enterprise domain risk blocking). Lowercase by design:
@@ -150,6 +151,7 @@ export const ERROR_CODE_FAULT_DOMAIN: Readonly<Record<ErrorCode, FaultDomain>> =
     BAD_REQUEST: "client_error",
     CATEGORY_REMOVED: "client_error",
     CONCURRENCY_QUEUE_TIMEOUT: "platform_error",
+    CLIENT_DISCONNECTED: "client_error",
     SAFE_MODE_BLOCKED: "target_blocked",
     SCRAPE_SITE_RESTRICTION_BLOCKED: "target_blocked",
     unsafe_domain_blocked: "target_blocked",
@@ -686,6 +688,33 @@ export class ConcurrencyQueueTimeoutError extends TransportableError {
     data: ReturnType<typeof this.prototype.serialize>,
   ) {
     const x = new ConcurrencyQueueTimeoutError(data.message);
+    x.stack = data.stack;
+    return x;
+  }
+}
+
+/** The client closed the connection before its request was answered. */
+export class ClientDisconnectedError extends TransportableError {
+  static readonly codes: ReadonlyArray<ErrorCode> = ["CLIENT_DISCONNECTED"];
+
+  constructor() {
+    super(
+      "CLIENT_DISCONNECTED",
+      "The client disconnected before the request was completed.",
+    );
+  }
+
+  // Nobody is left to receive this status. It only keeps disconnects out of
+  // the 408 and 5xx counts.
+  get httpStatus(): number {
+    return 499;
+  }
+
+  static deserialize(
+    _code: ErrorCode,
+    data: ReturnType<typeof this.prototype.serialize>,
+  ) {
+    const x = new ClientDisconnectedError();
     x.stack = data.stack;
     return x;
   }

@@ -626,7 +626,7 @@ export async function parseController(
         const jobIdField = agentRequestId ? {} : { jobId };
 
         if (isTransportableError(error)) {
-          if (!timeoutErr) {
+          if (!timeoutErr && error.code !== "CLIENT_DISCONNECTED") {
             logger.error("Error in parseController", {
               version: "v2",
               error,

@@ -7,6 +7,7 @@ import { isFdbTeam } from "./nuq-router";
 import { externalSlotsFdb, nuqFdbHealthCheck, withFdbTimeout } from "./nuq-fdb";
 import type { RequestContext } from "../../service/request-context";
 import {
+  ClientDisconnectedError,
   ConcurrencyQueueTimeoutError,
   TransportableError,
 } from "../../lib/error";
@@ -145,6 +146,10 @@ async function acquireBlocking(
     delay = Math.min(options.max_delay_ms, Math.floor(delay * 1.5));
   }
 
+  // The client left the queue, so the queue did not time out.
+  if (options.signal.reason instanceof ClientDisconnectedError) {
+    throw options.signal.reason;
+  }
   throw new ConcurrencyQueueTimeoutError();
 }
 

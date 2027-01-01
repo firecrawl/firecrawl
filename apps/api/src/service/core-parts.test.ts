@@ -315,6 +315,7 @@ describe("coreParts", () => {
       hooks: {},
       errors: {
         AGENT_INDEX_ONLY: "core",
+        CLIENT_DISCONNECTED: "core",
         CONCURRENCY_QUEUE_TIMEOUT: "core",
         CRAWL_DENIAL: "core",
         MAP_FAILED: "core",

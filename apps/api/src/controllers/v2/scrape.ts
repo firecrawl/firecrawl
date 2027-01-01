@@ -375,7 +375,7 @@ export async function scrapeController(
         const jobIdField = agentRequestId ? {} : { jobId };
 
         if (isTransportableError(error)) {
-          if (!timeoutErr) {
+          if (!timeoutErr && error.code !== "CLIENT_DISCONNECTED") {
             logger.error(`Error in scrapeController`, {
               version: "v2",
               error,

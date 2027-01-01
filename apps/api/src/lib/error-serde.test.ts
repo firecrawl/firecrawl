@@ -35,6 +35,7 @@ import { createService, replaceService } from "../service/service";
 import { DATA_CHUNK_BYTES } from "../services/worker/nuq-fdb/queue";
 import {
   ActionsNotSupportedError,
+  ClientDisconnectedError,
   ConcurrencyQueueTimeoutError,
   CrawlDenialError,
   isTransportableError,
@@ -271,6 +272,12 @@ describe("the wire form of every class", () => {
       "CONCURRENCY_QUEUE_TIMEOUT",
       "ConcurrencyQueueTimeoutError",
       () => new ConcurrencyQueueTimeoutError(),
+      {},
+    ],
+    [
+      "CLIENT_DISCONNECTED",
+      "ClientDisconnectedError",
+      () => new ClientDisconnectedError(),
       {},
     ],
     [
