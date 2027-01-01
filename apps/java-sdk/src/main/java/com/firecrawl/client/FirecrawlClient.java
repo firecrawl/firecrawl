@@ -598,7 +598,13 @@ public class FirecrawlClient {
             mergeOptions(body, options);
         }
         body.putIfAbsent("origin", SDK_ORIGIN);
-        return extractData(http.post("/v2/search", body, Map.class), SearchData.class);
+        Map<?, ?> raw = http.post("/v2/search", body, Map.class);
+        SearchData results = extractData(raw, SearchData.class);
+        Object warning = raw.get("warning");
+        if (warning instanceof String) {
+            results.setWarning((String) warning);
+        }
+        return results;
     }
 
     public ResearchModels.SearchPapersResponse searchPapers(String query) {
