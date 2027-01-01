@@ -206,7 +206,8 @@ func (c *Client) StartCrawl(ctx context.Context, url string, opts *CrawlOptions)
 	return &resp, nil
 }
 
-// GetCrawlStatus gets the status and results of a crawl job.
+// GetCrawlStatus gets the status and results of a crawl job. Once the job has
+// finished, every page of results is fetched and returned together.
 func (c *Client) GetCrawlStatus(ctx context.Context, jobID string) (*CrawlJob, error) {
 	if jobID == "" {
 		return nil, &FirecrawlError{Message: "job ID is required"}
@@ -225,6 +226,9 @@ func (c *Client) GetCrawlStatus(ctx context.Context, jobID string) (*CrawlJob, e
 	// can reach the per-job endpoints from the returned job.
 	if job.ID == "" {
 		job.ID = jobID
+	}
+	if job.IsDone() {
+		return c.paginateCrawl(ctx, &job)
 	}
 	return &job, nil
 }
@@ -331,6 +335,8 @@ func (c *Client) StartBatchScrape(ctx context.Context, urls []string, opts *Batc
 }
 
 // GetBatchScrapeStatus gets the status and results of a batch scrape job.
+// Once the job has finished, every page of results is fetched and returned
+// together.
 func (c *Client) GetBatchScrapeStatus(ctx context.Context, jobID string) (*BatchScrapeJob, error) {
 	if jobID == "" {
 		return nil, &FirecrawlError{Message: "job ID is required"}
@@ -349,6 +355,9 @@ func (c *Client) GetBatchScrapeStatus(ctx context.Context, jobID string) (*Batch
 	// can reach the per-job endpoints from the returned job.
 	if job.ID == "" {
 		job.ID = jobID
+	}
+	if job.IsDone() {
+		return c.paginateBatchScrape(ctx, &job)
 	}
 	return &job, nil
 }
@@ -1165,7 +1174,7 @@ func (c *Client) pollCrawl(ctx context.Context, jobID string, pollIntervalSec, t
 			return nil, err
 		}
 		if job.IsDone() {
-			return c.paginateCrawl(ctx, job)
+			return job, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -1195,7 +1204,7 @@ func (c *Client) pollBatchScrape(ctx context.Context, jobID string, pollInterval
 			return nil, err
 		}
 		if job.IsDone() {
-			return c.paginateBatchScrape(ctx, job)
+			return job, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -1225,9 +1234,15 @@ func (c *Client) paginateCrawl(ctx context.Context, job *CrawlJob) (*CrawlJob, e
 		if err := json.Unmarshal(raw, &nextPage); err != nil {
 			return nil, &FirecrawlError{Message: fmt.Sprintf("failed to decode pagination response: %v", err)}
 		}
+		// A failed or cancelled job keeps sending `next` past its last
+		// result, so an empty page is where the results end.
+		if len(nextPage.Data) == 0 {
+			break
+		}
 		job.Data = append(job.Data, nextPage.Data...)
 		current = &nextPage
 	}
+	job.Next = ""
 	return job, nil
 }
 
@@ -1245,9 +1260,15 @@ func (c *Client) paginateBatchScrape(ctx context.Context, job *BatchScrapeJob) (
 		if err := json.Unmarshal(raw, &nextPage); err != nil {
 			return nil, &FirecrawlError{Message: fmt.Sprintf("failed to decode pagination response: %v", err)}
 		}
+		// A failed or cancelled job keeps sending `next` past its last
+		// result, so an empty page is where the results end.
+		if len(nextPage.Data) == 0 {
+			break
+		}
 		job.Data = append(job.Data, nextPage.Data...)
 		current = &nextPage
 	}
+	job.Next = ""
 	return job, nil
 }
 
