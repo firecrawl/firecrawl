@@ -55,4 +55,7 @@ async def developer_search(
     response = await client.post(ENDPOINT, request.model_dump(exclude_none=True))
     if response.status_code != 200:
         handle_response_error(response, "search developer sources")
-    return DeveloperSearchResponse.model_validate(response.json())
+    response_data = response.json()
+    if isinstance(response_data, dict) and response_data.get("success") is False:
+        handle_response_error(response, "search developer sources")
+    return DeveloperSearchResponse.model_validate(response_data)

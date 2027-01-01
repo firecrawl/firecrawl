@@ -5,6 +5,7 @@ import pytest
 from firecrawl.v2.client import FirecrawlClient
 from firecrawl.v2.client_async import AsyncFirecrawlClient
 from firecrawl.v2.types import DeveloperSearchLicenseDisclosure
+from firecrawl.v2.utils.error_handler import FirecrawlError
 
 
 RESPONSE = {
@@ -103,3 +104,27 @@ async def test_async_developer_search_forwards_all_filters():
 
     transport.post.assert_awaited_once_with("/v2/search/developer", EXPECTED_REQUEST)
     assert result.results[0].id == "issue:firecrawl/firecrawl#1"
+
+
+@pytest.fixture(params=[{}, {"results": []}], ids=["missing-results", "empty-results"])
+def failed_response(request):
+    return _response({"success": False, "error": "Developer search failed", **request.param})
+
+
+def test_developer_search_raises_on_unsuccessful_body(failed_response):
+    client = FirecrawlClient.__new__(FirecrawlClient)
+    client.http_client = Mock()
+    client.http_client.post.return_value = failed_response
+
+    with pytest.raises(FirecrawlError, match="Developer search failed"):
+        client.developer_search("retry configuration")
+
+
+@pytest.mark.asyncio
+async def test_async_developer_search_raises_on_unsuccessful_body(failed_response):
+    client = AsyncFirecrawlClient.__new__(AsyncFirecrawlClient)
+    client.async_http_client = Mock()
+    client.async_http_client.post = AsyncMock(return_value=failed_response)
+
+    with pytest.raises(FirecrawlError, match="Developer search failed"):
+        await client.developer_search("retry configuration")
