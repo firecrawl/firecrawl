@@ -15,6 +15,13 @@ describe("zdrUmbrella", () => {
     expect(zdrUmbrella({ zdr: "allowed" })).toBe("allowed");
   });
 
+  it("reads a malformed marker as forced even without a value", () => {
+    expect(zdrUmbrella({ zdrMalformed: true })).toBe("forced");
+    expect(zdrUmbrella({ zdr: null, zdrMalformed: true })).toBe("forced");
+    expect(zdrUmbrella({ zdr: "allowed", zdrMalformed: true })).toBe("forced");
+    expect(zdrUmbrella({ zdrMalformed: false })).toBeNull();
+  });
+
   it("reads any other value as forced", () => {
     for (const zdr of [true, false, "on", "Forced", 1, 0, {}, []]) {
       expect(zdrUmbrella({ zdr })).toBe("forced");

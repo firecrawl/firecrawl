@@ -1700,7 +1700,9 @@ export type TeamFlags = {
   // A per-surface key above wins when present. Any other non-null value
   // reads as "forced" (see lib/zdr-flags).
   zdr?: unknown;
-  // Surfaces whose per-surface key loosens a forced team-level setting.
+  // Informational, for logging and admin display: surfaces whose per-surface
+  // key loosens a forced team-level setting. Enforcement reads the resolved
+  // per-surface keys, which already carry these exceptions.
   zdrExceptions?: Array<string>;
   // The stored team-level setting was not "forced", "allowed" or null.
   zdrMalformed?: boolean;

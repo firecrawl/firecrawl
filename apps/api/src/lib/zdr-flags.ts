@@ -20,10 +20,15 @@ function flagsRecord(flags: unknown): FlagsRecord {
 /**
  * The team-level zero data retention setting that applies to every surface.
  * Absent or null is off, "allowed" lets each request opt in, and any other
- * value reads as "forced" so a malformed setting fails closed.
+ * value, or a zdrMalformed marker, reads as "forced" so a malformed setting
+ * fails closed.
  */
 export function zdrUmbrella(flags: unknown): "forced" | "allowed" | null {
-  const value = flagsRecord(flags).zdr;
+  const record = flagsRecord(flags);
+  const value = record.zdr;
+  if (record.zdrMalformed === true) {
+    return "forced";
+  }
   if (value === undefined || value === null) {
     return null;
   }
