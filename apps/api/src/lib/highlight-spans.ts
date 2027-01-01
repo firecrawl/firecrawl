@@ -1,4 +1,4 @@
-import { lexer } from "marked";
+import { Lexer } from "marked";
 import type { MarkedToken, Token } from "marked";
 import { decode as decodeHtmlEntities } from "he";
 
@@ -46,6 +46,30 @@ const MARKED_TOKEN_TYPES = new Set([
 
 function isMarkedToken(token: Token): token is MarkedToken {
   return MARKED_TOKEN_TYPES.has(token.type);
+}
+
+const INLINE_CHUNK_CHARS = 10_000;
+const CODE_SPAN = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
+
+// marked's inline lexing is quadratic in the length of a block, so a page with
+// megabytes of text on one line would block the event loop for minutes. Longer
+// blocks are lexed in pieces, cut after whitespace and outside code spans where
+// possible.
+class ChunkedLexer extends Lexer {
+  override inlineTokens(src: string, tokens: Array<Token> = []): Array<Token> {
+    let start = 0;
+    while (src.length - start > INLINE_CHUNK_CHARS) {
+      let piece = src.slice(start, start + INLINE_CHUNK_CHARS);
+      const masked = piece.replaceAll(CODE_SPAN, m => "x".repeat(m.length));
+      const openSpan = masked.indexOf("`", INLINE_CHUNK_CHARS / 2);
+      const end = openSpan === -1 ? piece.length : openSpan;
+      const length = masked.slice(0, end).search(/\s\S*$/) + 1 || end;
+      piece = piece.slice(0, length).replace(/[\uD800-\uDBFF]$/, "");
+      super.inlineTokens(piece, tokens);
+      start += piece.length;
+    }
+    return super.inlineTokens(src.slice(start), tokens);
+  }
 }
 
 function formatTableRow(text: string): string {
@@ -102,7 +126,7 @@ function extractInlineText(tokens: Array<Token>): string {
  */
 export function parseMarkdownToSentences(markdown: string): Array<Sentence> {
   const result: Array<Sentence> = [];
-  const tokens = lexer(markdown);
+  const tokens = new ChunkedLexer().lex(markdown);
   let blockId = 0;
 
   function pushSentences(text: string, source: SentenceSource, bid: number) {
