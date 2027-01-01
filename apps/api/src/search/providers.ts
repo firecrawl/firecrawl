@@ -8,15 +8,26 @@ import type {
   SearchQuery,
 } from "../service/search-providers";
 import { matchesDomains } from "./operators";
+import { resolveSearchResultRedirects } from "./redirects";
 import { searxng_search as searxng_search_legacy } from "./searxng";
 import { ddgSearch } from "./v2/ddgsearch";
 import { searxng_search as searxng_search_v2 } from "./v2/searxng";
 
-function filterWebByDomains(
+async function filterWebByDomains(
   results: SearchV2Response,
   query: SearchQuery,
-): Array<WebSearchResult> {
-  return (results.web ?? []).filter(result =>
+): Promise<Array<WebSearchResult>> {
+  if (
+    (query.includeDomains?.length ?? 0) === 0 &&
+    (query.excludeDomains?.length ?? 0) === 0
+  ) {
+    return results.web ?? [];
+  }
+  const resolved = await resolveSearchResultRedirects(results, {
+    timeoutMs: query.timeout,
+    logger: query.logger,
+  });
+  return (resolved.web ?? []).filter(result =>
     matchesDomains(result.url, query.includeDomains, query.excludeDomains),
   );
 }
@@ -60,7 +71,7 @@ const providerImplementations: Record<
       if (query.page !== undefined) {
         v2Options.page = query.page;
       }
-      const web = filterWebByDomains(
+      const web = await filterWebByDomains(
         await searxng_search_v2(query.query, v2Options),
         query,
       );
@@ -82,7 +93,7 @@ const providerImplementations: Record<
       if (query.legacy) {
         return raw.web && raw.web.length > 0 ? { web: raw.web } : null;
       }
-      const web = filterWebByDomains(raw, query);
+      const web = await filterWebByDomains(raw, query);
       return web.length > 0 ? { web } : null;
     },
   },
