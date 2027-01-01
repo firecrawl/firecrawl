@@ -92,3 +92,18 @@ class TestDocumentMetadataExtras:
         md = DocumentMetadata(title="T", **{"x-foo": "bar"})
         # extras accessor should expose unknown keys
         assert md.extras == {"x-foo": "bar"}
+
+    def test_document_dump_respects_metadata_include(self):
+        doc = Document(metadata={"title": "Page", "twitter:site": "@site"})
+        assert doc.model_dump(include={"metadata": {"title"}}) == {
+            "metadata": {"title": "Page"}
+        }
+
+    def test_metadata_dump_respects_extra_exclusions(self):
+        md = DocumentMetadata(
+            title="Page", **{"x-tags": ["first", "second"], "theme-color": "#fff"}
+        )
+        assert md.model_dump(exclude_none=True, exclude={"x-tags": {0}, "theme-color": True}) == {
+            "title": "Page",
+            "x-tags": ["second"],
+        }

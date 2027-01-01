@@ -19,7 +19,6 @@ from pydantic import (
     Field,
     field_validator,
     ValidationError,
-    model_serializer,
     model_validator,
     StringConstraints,
 )
@@ -81,16 +80,6 @@ class DocumentMetadata(BaseModel):
     """Metadata for scraped documents (snake_case only; API camelCase normalized in code)."""
 
     model_config = {"extra": "allow"}
-
-    @model_serializer(mode="wrap")
-    def _serialize(self, handler):
-        out = handler(self)
-        extra = getattr(self, "__pydantic_extra__", None)
-        if isinstance(extra, dict):
-            for k, v in extra.items():
-                if v is not None:
-                    out[k] = v
-        return out
 
     # Common metadata fields
     title: Optional[str] = None
