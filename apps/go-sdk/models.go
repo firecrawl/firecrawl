@@ -8,9 +8,13 @@ type Document struct {
 	HTML           string                   `json:"html,omitempty"`
 	RawHTML        string                   `json:"rawHtml,omitempty"`
 	JSON           interface{}              `json:"json,omitempty"`
+	Parsed         map[string]interface{}   `json:"parsed,omitempty"`
 	Summary        string                   `json:"summary,omitempty"`
 	Metadata       map[string]interface{}   `json:"metadata,omitempty"`
 	Links          []string                 `json:"links,omitempty"`
+	LinksWithText  []LinkWithText           `json:"linksWithText,omitempty"`
+	Emails         []string                 `json:"emails,omitempty"`
+	PhoneNumbers   []string                 `json:"phoneNumbers,omitempty"`
 	Images         []string                 `json:"images,omitempty"`
 	Screenshot     string                   `json:"screenshot,omitempty"`
 	Audio          string                   `json:"audio,omitempty"`
@@ -31,6 +35,12 @@ type Document struct {
 	// Tools contains domain tools discovered during the scrape, present only
 	// when domainTools is enabled.
 	Tools []DiscoveredTool `json:"tools,omitempty"`
+}
+
+// LinkWithText pairs a link URL with its anchor text when includeText is enabled.
+type LinkWithText struct {
+	URL  string `json:"url"`
+	Text string `json:"text"`
 }
 
 // PDFParser configures PDF parsing. Use in ScrapeOptions.Parsers / ParseOptions.Parsers.
