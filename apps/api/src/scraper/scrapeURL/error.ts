@@ -1127,6 +1127,42 @@ export class JsonExtractionContentTooLargeError extends TransportableError {
   }
 }
 
+export class ParseRulesTimeoutError extends TransportableError {
+  static readonly codes: ReadonlyArray<ErrorCode> = ["SCRAPE_PARSE_TIMEOUT"];
+
+  get stopsCrawlRetry(): boolean {
+    return true;
+  }
+
+  get httpStatus(): number {
+    return 408;
+  }
+
+  get scrapeLog(): ErrorScrapeLog {
+    return {
+      errorType: "ParseRulesTimeoutError",
+      message: "scrapeURL: Parse rules exceeded their time or memory limit",
+    };
+  }
+
+  constructor(message?: string) {
+    super(
+      "SCRAPE_PARSE_TIMEOUT",
+      message ??
+        "The parse rules took too long or needed too much memory on this page, so they were stopped. To fix this, use simpler CSS selectors, or make the page smaller with includeTags, excludeTags or onlyMainContent.",
+    );
+  }
+
+  static deserialize(
+    _: ErrorCode,
+    data: ReturnType<typeof this.prototype.serialize>,
+  ) {
+    const x = new ParseRulesTimeoutError(data.message);
+    x.stack = data.stack;
+    return x;
+  }
+}
+
 export class FEPageLoadFailed extends EngineError {
   constructor() {
     super(

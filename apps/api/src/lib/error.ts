@@ -47,6 +47,7 @@ export interface ErrorCodes {
   SCRAPE_PROMPT_INJECTION_DETECTED: true;
   SCRAPE_PAYWALLED_CONTENT: true;
   SCRAPE_JSON_CONTENT_TOO_LARGE: true;
+  SCRAPE_PARSE_TIMEOUT: true;
   LLM_NOT_CONFIGURED: true;
   US_ONLY_UNAVAILABLE: true;
   ZDR_UNAVAILABLE: true;
@@ -140,6 +141,7 @@ export const ERROR_CODE_FAULT_DOMAIN: Readonly<Record<ErrorCode, FaultDomain>> =
     SCRAPE_PROMPT_INJECTION_DETECTED: "target_blocked",
     SCRAPE_PAYWALLED_CONTENT: "target_blocked",
     SCRAPE_JSON_CONTENT_TOO_LARGE: "client_error",
+    SCRAPE_PARSE_TIMEOUT: "client_error",
     LLM_NOT_CONFIGURED: "client_error",
     US_ONLY_UNAVAILABLE: "client_error",
     ZDR_UNAVAILABLE: "client_error",

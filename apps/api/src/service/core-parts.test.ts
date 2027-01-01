@@ -333,6 +333,7 @@ describe("coreParts", () => {
         SCRAPE_LOCKDOWN_CACHE_MISS: "core",
         SCRAPE_MARKDOWN_NOT_AVAILABLE: "core",
         SCRAPE_NO_CACHED_DATA: "core",
+        SCRAPE_PARSE_TIMEOUT: "core",
         SCRAPE_PAYWALLED_CONTENT: "core",
         SCRAPE_PDF_ANTIBOT_ERROR: "core",
         SCRAPE_PDF_FETCH_PROXY_ERROR: "core",
