@@ -3,7 +3,10 @@ import multer from "multer";
 import { ZodError, z } from "zod";
 import { RateLimiterMode } from "../types";
 import expressWs from "express-ws";
-import { searchController } from "../controllers/v2/search";
+import {
+  parseSearchRequestBody,
+  searchController,
+} from "../controllers/v2/search";
 import { scrapeController } from "../controllers/v2/scrape";
 import {
   parseController,
@@ -40,7 +43,7 @@ import {
 } from "./shared";
 import { queueStatusController } from "../controllers/v2/queue-status";
 import type { RequestWithAuth } from "../controllers/v2/types";
-import { openRequest, resolveRequestContext, service } from "../service";
+import { openRequest, resolveRequestContext } from "../service";
 
 const rawBodyRecordSchema = z.record(z.string(), z.unknown());
 
@@ -129,18 +132,7 @@ v2Router.post(
   restrictedOptionsCountryCheck,
   openRequest("search", {
     authorizeState: { mcpCredits: true },
-    parse: rawBody => {
-      const parsed = rawBodyRecordSchema.safeParse(rawBody);
-      if (parsed.success) {
-        const {
-          objective: _objective,
-          clientModel: _clientModel,
-          ...rest
-        } = parsed.data;
-        return service.schemas.search.parse(rest);
-      }
-      return service.schemas.search.parse(rawBody);
-    },
+    parse: parseSearchRequestBody,
     onParseError: (error, _req, res) => {
       if (error instanceof ZodError) {
         res.status(400).json({

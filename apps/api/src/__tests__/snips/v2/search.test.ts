@@ -19,6 +19,53 @@ beforeAll(async () => {
   });
 }, 10_000);
 
+describeIf(!TEST_PRODUCTION)("self-hosted search client compatibility", () => {
+  it("returns web results for the CLI's mixed-source request", async () => {
+    const res = await searchRaw(
+      {
+        query: "firecrawl documentation",
+        limit: 1,
+        sources: [{ type: "web" }, { type: "alexandria" }],
+        toolDetail: "compact",
+        domainTools: true,
+        integration: "cli",
+        origin: "cli.firecrawl@1.30.0",
+        ignoreInvalidURLs: false,
+      },
+      identity,
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.web?.length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("still rejects unrelated unknown fields", async () => {
+    const res = await searchRaw(
+      { query: "firecrawl", toolDetail: "compact", unknownField: true },
+      identity,
+    );
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.details).toContainEqual(
+      expect.objectContaining({
+        code: "unrecognized_keys",
+        keys: ["unknownField"],
+      }),
+    );
+  });
+
+  it("still rejects an explicitly Alexandria-only search", async () => {
+    const res = await searchRaw(
+      { query: "firecrawl", sources: [{ type: "alexandria" }] },
+      identity,
+    );
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.success).toBe(false);
+  });
+});
+
 // NOTE: if DDG gives us issues with this, we can disable if SEARXNG is not enabled
 describeIf(TEST_PRODUCTION || HAS_SEARCH || HAS_PROXY)("Search tests", () => {
   it.concurrent("works", async () => {
