@@ -663,21 +663,6 @@ const imagesFormatWithOptions = z
 
 export type ImagesFormatWithOptions = z.output<typeof imagesFormatWithOptions>;
 
-const imageFileFormatCheckSchema = z.object({
-  type: z.literal("images"),
-  enrich: z.array(z.string()).optional(),
-});
-
-function hasImageFileEnrichment(formats: ReadonlyArray<unknown>): boolean {
-  return formats.some(format => {
-    const parsed = imageFileFormatCheckSchema.safeParse(format);
-    return parsed.success && parsed.data.enrich?.includes("file") === true;
-  });
-}
-
-const IMAGE_FILE_ZDR_ERROR_MESSAGE =
-  "Image file hosting (enrich: 'file') cannot be used with zeroDataRetention";
-
 const markdownSourceSchema = z.enum(["html-conversion", "markdown-direct"]);
 
 export type MarkdownSource = z.infer<typeof markdownSourceSchema>;
@@ -1079,13 +1064,6 @@ const scrapeRequestSchemaBase = baseScrapeOptions.safeExtend({
 });
 
 export const scrapeRequestSchema = strictWithMessage(scrapeRequestSchemaBase)
-  .refine(
-    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
-    {
-      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
-      path: ["formats"],
-    },
-  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(extractTransformRequired);
 
@@ -1135,13 +1113,6 @@ export const parseRequestSchema = strictWithMessage(parseRequestSchemaBase)
     x => !x.formats.some(format => format.type === "network"),
     "The network format is not supported for parse uploads",
   )
-  .refine(
-    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
-    {
-      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
-      path: ["formats"],
-    },
-  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(x => {
     const { file, ...scrapeLike } = x;
@@ -1168,13 +1139,6 @@ const batchScrapeRequestSchemaBase = baseScrapeOptions.safeExtend({
 export const batchScrapeRequestSchema = strictWithMessage(
   batchScrapeRequestSchemaBase,
 )
-  .refine(
-    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
-    {
-      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
-      path: ["formats"],
-    },
-  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(extractTransformRequired);
 
@@ -1193,13 +1157,6 @@ const batchScrapeRequestSchemaNoURLValidationBase =
 export const batchScrapeRequestSchemaNoURLValidation = strictWithMessage(
   batchScrapeRequestSchemaNoURLValidationBase,
 )
-  .refine(
-    x => !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
-    {
-      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
-      path: ["formats"],
-    },
-  )
   .refine(waitForRefine, waitForRefineOpts)
   .transform(extractTransformRequired);
 
@@ -1274,17 +1231,6 @@ export const crawlRequestSchema = strictWithMessage(crawlRequestSchemaBase)
   .superRefine((x, ctx) => {
     addPathRegexIssues(x, ctx);
   })
-  .refine(
-    x =>
-      !(
-        x.zeroDataRetention === true &&
-        hasImageFileEnrichment(x.scrapeOptions.formats)
-      ),
-    {
-      message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
-      path: ["scrapeOptions", "formats"],
-    },
-  )
   .refine(x => waitForRefine(x.scrapeOptions), waitForRefineOpts)
   .transform(x => {
     const scrapeOptionsValue = x.scrapeOptions ?? baseScrapeOptions.parse({});
@@ -2646,17 +2592,6 @@ export function buildV2RequestSchemas(
             ...Object.entries(contributions.scrape),
           ]),
         )
-          .refine(
-            x =>
-              !(
-                x.zeroDataRetention === true &&
-                hasImageFileEnrichment(x.formats)
-              ),
-            {
-              message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
-              path: ["formats"],
-            },
-          )
           .refine(x => waitForRefine(x), waitForRefineOpts)
           .transform((x, ctx) =>
             applyExtractTransformAndRules(
@@ -2683,17 +2618,6 @@ export function buildV2RequestSchemas(
           .refine(
             x => !x.formats.some(format => hasFormatType(format, "network")),
             "The network format is not supported for parse uploads",
-          )
-          .refine(
-            x =>
-              !(
-                x.zeroDataRetention === true &&
-                hasImageFileEnrichment(x.formats)
-              ),
-            {
-              message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
-              path: ["formats"],
-            },
           )
           .refine(x => waitForRefine(x), waitForRefineOpts)
           .transform((x, ctx) => {
@@ -2723,17 +2647,6 @@ export function buildV2RequestSchemas(
           .superRefine((x, ctx) => {
             addPathRegexIssues(x, ctx);
           })
-          .refine(
-            x =>
-              !(
-                x.zeroDataRetention === true &&
-                hasImageFileEnrichment(x.scrapeOptions.formats)
-              ),
-            {
-              message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
-              path: ["scrapeOptions", "formats"],
-            },
-          )
           .refine(x => waitForRefine(x.scrapeOptions), waitForRefineOpts)
           .transform((x, ctx) => {
             const scrapeOptionsValue =
@@ -2835,14 +2748,6 @@ export function buildV2RequestSchemas(
         ...Object.entries(contributions.batchScrape),
       ]),
     )
-      .refine(
-        x =>
-          !(x.zeroDataRetention === true && hasImageFileEnrichment(x.formats)),
-        {
-          message: IMAGE_FILE_ZDR_ERROR_MESSAGE,
-          path: ["formats"],
-        },
-      )
       .refine(x => waitForRefine(x), waitForRefineOpts)
       .transform((x, ctx) =>
         applyExtractTransformAndRules(
