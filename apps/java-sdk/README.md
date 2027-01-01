@@ -109,6 +109,7 @@ implementation 'com.firecrawl:firecrawl-java:1.20.0'
 import com.firecrawl.client.FirecrawlClient;
 import com.firecrawl.models.*;
 import java.util.List;
+import java.util.Map;
 
 // Create client with explicit API key
 FirecrawlClient client = FirecrawlClient.builder()
@@ -148,6 +149,22 @@ Document doc = client.scrape("https://example.com",
 System.out.println(doc.getMarkdown());
 System.out.println(doc.getMetadata().get("title"));
 ```
+
+Use the `includeText` and `detailed` options to get link text and image details alongside the URL lists.
+
+```java
+Document doc = client.scrape("https://example.com",
+    ScrapeOptions.builder()
+        .formats(List.of(
+            Map.of("type", "links", "includeText", true),
+            Map.of("type", "images", "detailed", true)))
+        .build());
+
+List<LinkWithText> links = doc.getLinksWithText();
+List<DetailedImage> images = doc.getImageDetails();
+```
+
+Both getters return `null` when the response omits the corresponding field.
 
 ### Video Extraction
 
