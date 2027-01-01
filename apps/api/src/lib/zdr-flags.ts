@@ -2,7 +2,7 @@ import { z } from "zod";
 
 type ZdrSurface = "scrape" | "search" | "alexandria" | (string & {});
 
-const flagsRecordSchema = z.record(z.string(), z.unknown());
+const flagsRecordSchema = z.looseObject({});
 
 const FORCED_SEARCH_ZDR_MODES: ReadonlySet<unknown> = new Set([
   "forced",
@@ -21,8 +21,8 @@ function flagsRecord(flags: unknown): FlagsRecord {
  * The team-level zero data retention setting that applies to every surface.
  * Absent or null is off, "allowed" lets each request opt in, and any other
  * value reads as "forced" so a malformed setting fails closed. The
- * zdrMalformed marker alone is not a setting: it only accompanies a stored
- * value, which already reads as "forced".
+ * zdrMalformed marker is informational and never changes the result: the
+ * setting is read from the value alone.
  */
 export function zdrUmbrella(flags: unknown): "forced" | "allowed" | null {
   const value = flagsRecord(flags).zdr;
