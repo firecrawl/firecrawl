@@ -295,6 +295,40 @@ class FirecrawlClientTest {
     }
 
     @Test
+    void testDocumentDeserializesLinkTextAndImageDetails() throws Exception {
+        String json = "{\"links\":[\"https://example.com/guide\"],"
+                + "\"linksWithText\":[{\"url\":\"https://example.com/guide\",\"text\":\"Guide\"}],"
+                + "\"images\":[\"https://example.com/logo.png\",\"https://example.com/icon.png\"],"
+                + "\"imageDetails\":[{\"url\":\"https://example.com/logo.png\",\"alt\":\"Logo\","
+                + "\"width\":120,\"height\":60,\"classification\":\"logo\",\"fileUrl\":\"https://example.com/file\"},"
+                + "{\"url\":\"https://example.com/icon.png\",\"alt\":null}]}";
+
+        Document doc = new com.fasterxml.jackson.databind.ObjectMapper().readValue(json, Document.class);
+        LinkWithText link = doc.getLinksWithText().get(0);
+        assertEquals(doc.getLinks().get(0), link.getUrl());
+        assertEquals("Guide", link.getText());
+        DetailedImage image = doc.getImageDetails().get(0);
+        assertEquals(doc.getImages().get(0), image.getUrl());
+        assertEquals("Logo", image.getAlt());
+        assertEquals(120, image.getWidth());
+        assertEquals(60, image.getHeight());
+        assertEquals("logo", image.getClassification());
+        assertEquals("https://example.com/file", image.getFileUrl());
+        assertNull(doc.getImageDetails().get(1).getAlt());
+        assertNull(doc.getImageDetails().get(1).getWidth());
+    }
+
+    @Test
+    void testPlainLinksAndImagesDoNotRequireDetails() throws Exception {
+        String json = "{\"links\":[\"https://example.com\"],\"images\":[]}";
+        Document doc = new com.fasterxml.jackson.databind.ObjectMapper().readValue(json, Document.class);
+        assertEquals(List.of("https://example.com"), doc.getLinks());
+        assertTrue(doc.getImages().isEmpty());
+        assertNull(doc.getLinksWithText());
+        assertNull(doc.getImageDetails());
+    }
+
+    @Test
     void testDocumentDeserializesPages() throws Exception {
         String json = "{\"markdown\":\"# Annual Report 2025\",\"pages\":["
                 + "{\"pageNumber\":1,\"markdown\":\"# Cover\"},"

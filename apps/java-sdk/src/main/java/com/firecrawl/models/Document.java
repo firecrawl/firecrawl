@@ -17,7 +17,9 @@ public class Document {
     private String summary;
     private Map<String, Object> metadata;
     private List<String> links;
+    private List<LinkWithText> linksWithText;
     private List<String> images;
+    private List<DetailedImage> imageDetails;
     private String screenshot;
     private String audio;
     private String video;
@@ -42,7 +44,9 @@ public class Document {
     public String getSummary() { return summary; }
     public Map<String, Object> getMetadata() { return metadata; }
     public List<String> getLinks() { return links; }
+    public List<LinkWithText> getLinksWithText() { return linksWithText; }
     public List<String> getImages() { return images; }
+    public List<DetailedImage> getImageDetails() { return imageDetails; }
     public String getScreenshot() { return screenshot; }
     public String getAudio() { return audio; }
     public String getVideo() { return video; }
