@@ -34,7 +34,10 @@ def _prepare(urls: List[str], *, options: Optional[ScrapeOptions] = None, **kwar
     if not urls:
         raise ValueError("URLs list cannot be empty")
 
-    validated_urls = validate_batch_urls([u.strip() if isinstance(u, str) else u for u in urls])
+    ignore_invalid_urls = kwargs.get("ignore_invalid_urls")
+    if ignore_invalid_urls is not True:
+        urls = [u.strip() if isinstance(u, str) else u for u in urls]
+    validated_urls = validate_batch_urls(urls, ignore_invalid_urls=ignore_invalid_urls)
     payload: Dict[str, Any] = {"urls": validated_urls}
     if options:
         opts = prepare_scrape_options(options)
@@ -46,8 +49,8 @@ def _prepare(urls: List[str], *, options: Optional[ScrapeOptions] = None, **kwar
         payload["webhook"] = w if isinstance(w, str) else w.model_dump(exclude_none=True)
     if (v := kwargs.get("append_to_id")) is not None:
         payload["appendToId"] = v
-    if (v := kwargs.get("ignore_invalid_urls")) is not None:
-        payload["ignoreInvalidURLs"] = v
+    if ignore_invalid_urls is not None:
+        payload["ignoreInvalidURLs"] = ignore_invalid_urls
     if (v := kwargs.get("max_concurrency")) is not None:
         payload["maxConcurrency"] = v
     if (v := kwargs.get("zero_data_retention")) is not None:
