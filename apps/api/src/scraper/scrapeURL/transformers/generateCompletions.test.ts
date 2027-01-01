@@ -191,24 +191,22 @@ beforeEach(() => {
 });
 
 describe("generateCompletions content trimming", () => {
-  // ~3.3 characters per token like real pages: ~400k tokens, three times
-  // gpt-4o-mini's window.
+  // ~3.3 characters per token like real pages: ~400k tokens, more than
+  // gpt-6-luna's window.
   const hugeMarkdown =
     "The quick brown fox jumps over the lazy dog. [link](https://example.com/a/b?c=1) 12345 ".repeat(
       15_000,
     );
 
   it("trims content that would overflow the model's context window", async () => {
-    const result = await run(hugeMarkdown, "gpt-4o-mini");
+    const result = await run(hugeMarkdown, "gpt-6-luna");
 
     expect(result.warning).toContain(
       "the input has been automatically trimmed",
     );
     // The content is trimmed to exactly 80% of the window; the rest of the
     // prompt is a short instruction.
-    const budget = Math.floor(
-      modelPrices["gpt-4o-mini"].max_input_tokens * 0.8,
-    );
+    const budget = Math.floor(modelPrices["gpt-6-luna"].max_input_tokens * 0.8);
     const promptTokens = countTokens(lastCallPrompt());
     expect(promptTokens).toBeGreaterThan(budget);
     expect(promptTokens).toBeLessThanOrEqual(budget + 100);
@@ -216,7 +214,7 @@ describe("generateCompletions content trimming", () => {
 
   it("leaves content that fits untouched", async () => {
     const markdown = "a small page";
-    const result = await run(markdown, "gpt-4o-mini");
+    const result = await run(markdown, "gpt-6-luna");
 
     expect(result.warning).toBeUndefined();
     expect(lastCallPrompt()).toContain(markdown);
@@ -503,6 +501,11 @@ describe("performCleanContent zero data retention", () => {
     expect(document.markdown).toBe("Cleaned content.");
     expect(document.warning).toBeUndefined();
     expect(lastCallTelemetryEnabled()).toBe(false);
+    expect(lastCall().providerOptions?.openai).toEqual({
+      strictJsonSchema: true,
+      reasoningEffort: "none",
+      store: false,
+    });
   });
 
   it("keeps telemetry on without zero data retention", async () => {
@@ -513,6 +516,10 @@ describe("performCleanContent zero data retention", () => {
 
     expect(document.markdown).toBe("Cleaned content.");
     expect(lastCallTelemetryEnabled()).toBe(true);
+    expect(lastCall().providerOptions?.openai).toEqual({
+      strictJsonSchema: true,
+      reasoningEffort: "none",
+    });
   });
 });
 
