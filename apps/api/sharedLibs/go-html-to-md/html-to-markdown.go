@@ -168,7 +168,7 @@ func layoutSpacingPlugin() md.Plugin {
 					}
 					raw := collectInlineCodeText(selection.Nodes[0])
 					hasNewline := strings.ContainsAny(raw, "\r\n")
-					if !hasNewline && !strings.HasPrefix(raw, "`") && !strings.HasSuffix(raw, "`") && !strings.Contains(raw, "```") {
+					if !hasNewline && !strings.Contains(raw, "`") {
 						return nil
 					}
 					code := raw
@@ -465,10 +465,7 @@ func collectTableRows(table *html.Node) []tableRowSpec {
 				}
 			}
 		}
-		if len(cells) == 0 {
-			return
-		}
-		*dst = append(*dst, tableRowSpec{cells: cells, fromThead: fromThead, allTh: allTh})
+		*dst = append(*dst, tableRowSpec{cells: cells, fromThead: fromThead, allTh: len(cells) > 0 && allTh})
 	}
 	for c := table.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type != html.ElementNode {
@@ -531,7 +528,14 @@ func newEmptyCell(tag string) *html.Node {
 
 func normalizeDataTable(table *html.Node) {
 	rows := collectTableRows(table)
-	if len(rows) == 0 {
+	firstNonEmpty := -1
+	for i, row := range rows {
+		if len(row.cells) > 0 {
+			firstNonEmpty = i
+			break
+		}
+	}
+	if firstNonEmpty < 0 {
 		if hasContent(table) {
 			unwrapLayoutTable(table)
 		} else if table.Parent != nil {
@@ -540,15 +544,23 @@ func normalizeDataTable(table *html.Node) {
 		return
 	}
 
-	hasHeaderRow := rows[0].fromThead || rows[0].allTh
+	hasHeaderRow := rows[firstNonEmpty].fromThead || rows[firstNonEmpty].allTh
 	var activeRowSpan []int
-	grid := make([][]*html.Node, len(rows))
+	grid := make([][]*html.Node, 0, len(rows))
 	maxCols := 0
 
 	var hasRealCol []bool
-	for rIdx, row := range rows {
+	for _, row := range rows {
+		if len(row.cells) == 0 {
+			for c := range activeRowSpan {
+				if activeRowSpan[c] > 0 {
+					activeRowSpan[c]--
+				}
+			}
+			continue
+		}
 		cellTag := "td"
-		if rIdx == 0 && hasHeaderRow {
+		if len(grid) == 0 && hasHeaderRow {
 			cellTag = "th"
 		}
 		var out []*html.Node
@@ -604,7 +616,7 @@ func normalizeDataTable(table *html.Node) {
 		if len(out) > maxCols {
 			maxCols = len(out)
 		}
-		grid[rIdx] = out
+		grid = append(grid, out)
 	}
 
 	keepCols := make([]int, 0, maxCols)
@@ -633,7 +645,7 @@ func normalizeDataTable(table *html.Node) {
 		next := c.NextSibling
 		table.RemoveChild(c)
 		if isTag(c, "caption") && table.Parent != nil {
-			table.Parent.InsertBefore(c, table.NextSibling)
+			table.Parent.InsertBefore(c, table)
 		}
 		c = next
 	}

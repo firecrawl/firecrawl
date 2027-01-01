@@ -387,6 +387,11 @@ func TestLayoutSpacingTablesAndGFMFormatting(t *testing.T) {
 			html: `<table><tr><td colspan="2">Title</td></tr><tr><td colspan="2">Body</td></tr></table>`,
 			want: "|     |\n| --- |\n| Title |\n| Body |",
 		},
+		{
+			name: "empty tr consumes active rowspan so subsequent rows stay aligned",
+			html: `<table><thead><tr><th rowspan="2">A</th><th>B</th></tr></thead><tbody><tr></tr><tr><td>C</td><td>D</td></tr></tbody></table>`,
+			want: "| A | B |\n| --- | --- |\n| C | D |",
+		},
 	}
 
 	for _, tc := range tests {
