@@ -1,5 +1,7 @@
 use pdf_inspector::{PdfOptions, PdfType, process_pdf_with_options as rust_process_pdf};
 
+use super::pdf_table_align::{realign_tagged_tables_with_pdf, selected_pages};
+
 #[derive(Debug, Clone)]
 pub struct PdfProcessOutput {
   pub pdf_type: String,
@@ -37,8 +39,8 @@ fn to_output(result: pdf_inspector::PdfProcessResult) -> PdfProcessOutput {
 pub fn process_pdf_file(path: &str, max_pages: Option<u32>) -> Result<PdfProcessOutput, String> {
   tracing::info!(max_pages = ?max_pages, "starting PDF processing");
 
-  let opts = match max_pages {
-    Some(n) if n > 0 => PdfOptions::new().pages(1..=n),
+  let opts = match selected_pages(max_pages) {
+    Some(pages) => PdfOptions::new().pages(pages),
     _ => PdfOptions::new(),
   };
 
@@ -55,7 +57,13 @@ pub fn process_pdf_file(path: &str, max_pages: Option<u32>) -> Result<PdfProcess
     "PDF processing complete"
   );
 
-  Ok(to_output(result))
+  let mut output = to_output(result);
+  if let Some(markdown) = output.markdown.take() {
+    output.markdown = Some(realign_tagged_tables_with_pdf(markdown, max_pages, || {
+      std::fs::read(path).ok()
+    }));
+  }
+  Ok(output)
 }
 
 pub fn detect_pdf_file(path: &str) -> Result<PdfProcessOutput, String> {
