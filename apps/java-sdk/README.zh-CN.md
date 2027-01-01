@@ -29,7 +29,7 @@ Firecrawl Java SDK 支持网页搜索、网页抓取、文件解析、网站爬�
   # Ubuntu/Debian
   sudo apt-get update
   sudo apt-get install openjdk-11-jdk
-  
+
   # Fedora/RHEL
   sudo dnf install java-11-openjdk-devel
   ```
@@ -51,7 +51,7 @@ Firecrawl Java SDK 支持网页搜索、网页抓取、文件解析、网站爬�
   ```bash
   # Ubuntu/Debian
   sudo apt-get install gradle
-  
+
   # Or use SDKMAN
   curl -s "https://get.sdkman.io" | bash
   sdk install gradle
@@ -75,7 +75,7 @@ Firecrawl Java SDK 支持网页搜索、网页抓取、文件解析、网站爬�
    # For Zsh (macOS/Linux)
    echo 'export FIRECRAWL_API_KEY="fc-your-api-key-here"' >> ~/.zshrc
    source ~/.zshrc
-   
+
    # For Bash
    echo 'export FIRECRAWL_API_KEY="fc-your-api-key-here"' >> ~/.bashrc
    source ~/.bashrc
@@ -562,7 +562,7 @@ xdg-open build/reports/tests/test/index.html  # Linux
    ```bash
    # Quick compilation check
    gradle compileJava
-   
+
    # Run tests
    gradle test --tests "*testYourFeature*"
    ```
