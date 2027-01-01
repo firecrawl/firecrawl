@@ -1516,11 +1516,16 @@ public class FirecrawlClient {
         CrawlJob current = job;
         while (current.getNext() != null && !current.getNext().isEmpty()) {
             CrawlJob nextPage = http.getAbsolute(current.getNext(), CrawlJob.class);
-            if (nextPage.getData() != null && !nextPage.getData().isEmpty()) {
-                job.getData().addAll(nextPage.getData());
+            // A failed or cancelled job can keep returning a next cursor with no
+            // documents, sometimes the same cursor again. Stop at the first empty
+            // page instead of following it forever.
+            if (nextPage.getData() == null || nextPage.getData().isEmpty()) {
+                break;
             }
+            job.getData().addAll(nextPage.getData());
             current = nextPage;
         }
+        job.setNext(null);
         return job;
     }
 
@@ -1534,11 +1539,16 @@ public class FirecrawlClient {
         BatchScrapeJob current = job;
         while (current.getNext() != null && !current.getNext().isEmpty()) {
             BatchScrapeJob nextPage = http.getAbsolute(current.getNext(), BatchScrapeJob.class);
-            if (nextPage.getData() != null && !nextPage.getData().isEmpty()) {
-                job.getData().addAll(nextPage.getData());
+            // A failed or cancelled job can keep returning a next cursor with no
+            // documents, sometimes the same cursor again. Stop at the first empty
+            // page instead of following it forever.
+            if (nextPage.getData() == null || nextPage.getData().isEmpty()) {
+                break;
             }
+            job.getData().addAll(nextPage.getData());
             current = nextPage;
         }
+        job.setNext(null);
         return job;
     }
 
