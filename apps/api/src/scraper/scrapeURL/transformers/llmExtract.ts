@@ -36,6 +36,7 @@ import { shouldPropagateFromExtraction } from "../../../lib/error";
 import { AbortManagerThrownError } from "../lib/abortManager";
 import type { RequestContext } from "../../../service/request-context";
 import { isZeroDataRetentionActive } from "../../../lib/otel-tracer";
+import { encodeText } from "../../../lib/tokenizer";
 import { hasFormatOfType } from "../../../lib/format-utils";
 import { aiTelemetry } from "../../../lib/ai-telemetry";
 import { jsonRecordSchema, jsonValueSchema } from "../../../lib/json-types";
@@ -428,7 +429,7 @@ export function trimToTokenLimit(
     }
     const encoder = encoding_for_model(modelId);
     try {
-      const tokens = encoder.encode(candidate);
+      const tokens = encodeText(encoder, candidate);
       const numTokens = tokens.length;
 
       // The candidate fits within the token budget. If we never pre-trimmed, the
