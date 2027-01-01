@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
+use crate::plain_rows::{PlainRows, selectors_skip_plain_rows};
+
 static URL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
   Regex::new(r#"url\(['"]?([^'")]+)['"]?\)"#).expect("URL_REGEX is a valid static regex pattern")
 });
@@ -51,12 +53,20 @@ pub fn base_href_of_document(document: &NodeRef, url: &Url) -> String {
   extract_base_href_from_document(document, url).unwrap_or_else(|_| url.to_string())
 }
 
+/// Parses a page to read links, images or metadata from it, which plain table
+/// rows never hold.
+fn parse_for_extraction(html: &str) -> NodeRef {
+  let plain_rows = PlainRows::collapse(html);
+  let html = plain_rows.as_ref().map_or(html, |rows| rows.html.as_str());
+  parse_html().one(html).document_node
+}
+
 /// Extract the base href from an HTML document.
 pub fn extract_base_href(
   html: &str,
   url: &str,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-  let document = parse_html().one(html).document_node;
+  let document = parse_for_extraction(html);
   let url = Url::parse(url)?;
   extract_base_href_from_document(&document, &url)
 }
@@ -90,7 +100,7 @@ pub fn extract_links_from_document(document: &NodeRef) -> Result<Vec<String>, St
 
 /// Extract all links from an HTML document.
 pub fn extract_links(html: &str) -> Result<Vec<String>, String> {
-  let document = parse_html().one(html).document_node;
+  let document = parse_for_extraction(html);
   extract_links_from_document(&document)
 }
 
@@ -390,7 +400,7 @@ fn extract_json_ld(document: &NodeRef) -> Vec<Value> {
 pub fn extract_metadata(
   html: &str,
 ) -> Result<HashMap<String, Value>, Box<dyn std::error::Error + Send + Sync>> {
-  let document = parse_html().one(html).document_node;
+  let document = parse_for_extraction(html);
   extract_metadata_from_document(&document)
 }
 
@@ -2205,8 +2215,33 @@ fn strip_chrome_and_hidden_dom(document: &NodeRef, class_rules: bool) {
 pub fn transform_html(
   opts: TransformHtmlOptions,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+  if let Some((rows, collapsed)) = collapse_plain_rows(&opts) {
+    let document = parse_html().one(collapsed.html.as_ref()).document_node;
+    let cleaned = transform_document(document, &collapsed)?.to_string();
+    if let Some(html) = rows.restore(&cleaned) {
+      return Ok(html);
+    }
+  }
   let document = parse_html().one(opts.html.as_ref()).document_node;
   Ok(transform_document(document, &opts)?.to_string())
+}
+
+/// The same request with the plain rows of large tables taken out of its HTML.
+fn collapse_plain_rows(
+  opts: &TransformHtmlOptions,
+) -> Option<(PlainRows<'_>, TransformHtmlOptions)> {
+  if !selectors_skip_plain_rows(opts.include_tags.iter().chain(&opts.exclude_tags)) {
+    return None;
+  }
+  let mut rows = PlainRows::collapse(&opts.html)?;
+  let collapsed = TransformHtmlOptions {
+    html: std::mem::take(&mut rows.html),
+    url: opts.url.clone(),
+    include_tags: opts.include_tags.clone(),
+    exclude_tags: opts.exclude_tags.clone(),
+    ..*opts
+  };
+  Some((rows, collapsed))
 }
 
 /// Like `transform_html`, and reports whether class/id main-content rules
@@ -2216,6 +2251,26 @@ pub fn transform_html_checked(
   opts: TransformHtmlOptions,
   fallback: bool,
 ) -> Result<TransformHtmlChecked, Box<dyn std::error::Error + Send + Sync>> {
+  if let Some((rows, collapsed)) = collapse_plain_rows(&opts) {
+    let cleaned = transform_html_checked_whole(&collapsed, fallback)?;
+    let restored = (!cleaned.main_content_misfired)
+      .then(|| rows.restore(&cleaned.html))
+      .flatten();
+    if let Some(html) = restored {
+      return Ok(TransformHtmlChecked {
+        baseline_html_len: html.len(),
+        html,
+        ..cleaned
+      });
+    }
+  }
+  transform_html_checked_whole(&opts, fallback)
+}
+
+fn transform_html_checked_whole(
+  opts: &TransformHtmlOptions,
+  fallback: bool,
+) -> Result<TransformHtmlChecked, Box<dyn std::error::Error + Send + Sync>> {
   let document = parse_html().one(opts.html.as_ref()).document_node;
   let check = opts.only_main_content && opts.include_tags.is_empty();
   let text_before_chars = if check {
@@ -2223,7 +2278,7 @@ pub fn transform_html_checked(
   } else {
     0
   };
-  let cleaned = transform_document(document, &opts)?;
+  let cleaned = transform_document(document, opts)?;
   let text_after_chars = if check {
     substantive_text_chars(&cleaned, &[], opts.preserve_section_headers)
   } else {
@@ -2255,7 +2310,7 @@ pub fn transform_html_checked(
   }
 
   let again = parse_html().one(opts.html.as_ref()).document_node;
-  let redone = transform_document_with(again, &opts, false)?;
+  let redone = transform_document_with(again, opts, false)?;
   let fallback_text_chars = substantive_text_chars(&redone, &[], opts.preserve_section_headers);
   if fallback_text_chars <= text_after_chars {
     return Ok(TransformHtmlChecked {
@@ -2631,7 +2686,7 @@ pub fn extract_images(
   html: &str,
   base_url: &str,
 ) -> Result<Vec<String>, Box<dyn std::error::Error + Send + Sync>> {
-  let document = parse_html().one(html).document_node;
+  let document = parse_for_extraction(html);
   let base_url = Url::parse(base_url)?;
   let base_href = extract_base_href_from_document(&document, &base_url)?;
   let base_href_url = Url::parse(&base_href)?;

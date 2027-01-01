@@ -26,6 +26,8 @@ macro_rules! declare_vendored_native {
     pub mod document;
     #[path = "native/html.rs"]
     pub mod html;
+    #[path = "native/plain_rows.rs"]
+    mod plain_rows;
     #[path = "native/xml.rs"]
     mod xml;
   };
