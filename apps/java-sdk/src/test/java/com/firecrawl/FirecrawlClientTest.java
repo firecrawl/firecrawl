@@ -3,10 +3,16 @@ package com.firecrawl;
 import com.firecrawl.client.FirecrawlClient;
 import com.firecrawl.errors.FirecrawlException;
 import com.firecrawl.models.*;
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -487,6 +493,31 @@ class FirecrawlClientTest {
 
         assertNotNull(check);
         assertTrue(check.getMaxConcurrency() > 0);
+    }
+
+    @ParameterizedTest(name = "getCreditUsage reads credits with data wrapper = {0}")
+    @ValueSource(booleans = {true, false})
+    void testCreditUsageResponse(boolean wrapped) {
+        String usage = "{\"remainingCredits\":42,\"planCredits\":100,"
+                + "\"billingPeriodStart\":\"2026-02-01T00:00:00Z\",\"billingPeriodEnd\":\"2026-03-01T00:00:00Z\"}";
+        String body = wrapped ? "{\"success\":true,\"data\":" + usage + "}" : usage;
+        OkHttpClient http = new OkHttpClient.Builder()
+                .addInterceptor(chain -> new Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(ResponseBody.create(body, MediaType.get("application/json")))
+                        .build())
+                .build();
+        FirecrawlClient client = FirecrawlClient.builder().apiKey("fc-test-key").httpClient(http).build();
+
+        CreditUsage credits = client.getCreditUsage();
+
+        assertEquals(42, credits.getRemainingCredits());
+        assertEquals(100, credits.getPlanCredits());
+        assertEquals("2026-02-01T00:00:00Z", credits.getBillingPeriodStart());
+        assertEquals("2026-03-01T00:00:00Z", credits.getBillingPeriodEnd());
     }
 
     @Test
