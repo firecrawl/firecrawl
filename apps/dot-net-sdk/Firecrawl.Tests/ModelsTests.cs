@@ -216,6 +216,65 @@ public class ModelsTests
     }
 
     [Fact]
+    public void Document_DeserializesAttributesCorrectly()
+    {
+        var json = """
+        {
+            "markdown": "# Stories",
+            "attributes": [
+                {
+                    "selector": ".athing",
+                    "attribute": "id",
+                    "values": ["1", "2", "3"]
+                },
+                {
+                    "selector": "a.storylink",
+                    "attribute": "href",
+                    "values": ["https://example.com/a", "https://example.com/b"]
+                }
+            ]
+        }
+        """;
+
+        var doc = JsonSerializer.Deserialize<Document>(json, JsonOptions);
+        Assert.NotNull(doc);
+        Assert.Equal("# Stories", doc.Markdown);
+        Assert.NotNull(doc.Attributes);
+        Assert.Equal(2, doc.Attributes.Count);
+
+        DocumentAttribute storyIds = doc.Attributes[0];
+        Assert.Equal(".athing", storyIds.Selector);
+        Assert.Equal("id", storyIds.Attribute);
+        Assert.Equal(3, storyIds.Values.Count);
+        Assert.Equal("1", storyIds.Values[0]);
+        Assert.Equal("2", storyIds.Values[1]);
+        Assert.Equal("3", storyIds.Values[2]);
+
+        DocumentAttribute links = doc.Attributes[1];
+        Assert.Equal("a.storylink", links.Selector);
+        Assert.Equal("href", links.Attribute);
+        Assert.Equal(2, links.Values.Count);
+        Assert.Equal("https://example.com/a", links.Values[0]);
+        Assert.Equal("https://example.com/b", links.Values[1]);
+
+        var roundTrip = JsonSerializer.Serialize(doc, JsonOptions);
+        var again = JsonSerializer.Deserialize<Document>(roundTrip, JsonOptions);
+        Assert.NotNull(again);
+        Assert.NotNull(again.Attributes);
+        Assert.Equal(2, again.Attributes.Count);
+        Assert.Equal(".athing", again.Attributes[0].Selector);
+        Assert.Equal("id", again.Attributes[0].Attribute);
+        Assert.Equal(new[] { "1", "2", "3" }, again.Attributes[0].Values);
+        Assert.Equal("a.storylink", again.Attributes[1].Selector);
+        Assert.Equal("href", again.Attributes[1].Attribute);
+        Assert.Equal(new[] { "https://example.com/a", "https://example.com/b" }, again.Attributes[1].Values);
+        Assert.Contains("\"attributes\"", roundTrip);
+        Assert.Contains("\"selector\":\".athing\"", roundTrip);
+        Assert.Contains("\"attribute\":\"href\"", roundTrip);
+        Assert.Contains("\"values\":[\"1\",\"2\",\"3\"]", roundTrip);
+    }
+
+    [Fact]
     public void Document_DeserializesProductCorrectly()
     {
         var json = """

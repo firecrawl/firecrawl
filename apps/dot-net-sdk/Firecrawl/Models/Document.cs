@@ -52,6 +52,12 @@ public class Document
     [JsonPropertyName("warning")]
     public string? Warning { get; set; }
 
+    /// <summary>
+    /// Extracted HTML attribute values, present when the attributes format is requested.
+    /// </summary>
+    [JsonPropertyName("attributes")]
+    public List<DocumentAttribute>? Attributes { get; set; }
+
     [JsonPropertyName("changeTracking")]
     public object? ChangeTracking { get; set; }
 
