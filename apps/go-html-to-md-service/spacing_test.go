@@ -378,9 +378,14 @@ func TestLayoutSpacingTablesAndGFMFormatting(t *testing.T) {
 			want: `[![Widget \[v2\]](/img.png)](/item)`,
 		},
 		{
-			name: "pathological huge colspan is bounded without dropping cells",
+			name: "pathological huge colspan collapses synthetic-only columns without dropping cells",
 			html: `<table><thead><tr><th colspan="99999">Wide</th></tr></thead><tbody><tr><td>A</td><td>B</td></tr></tbody></table>`,
-			want: "| Wide " + strings.Repeat("|  ", 63) + "|\n| --- " + strings.Repeat("| --- ", 63) + "|\n| A | B " + strings.Repeat("|  ", 62) + "|",
+			want: "| Wide |  |\n| --- | --- |\n| A | B |",
+		},
+		{
+			name: "uniform colspan across every row does not create empty phantom columns",
+			html: `<table><tr><td colspan="2">Title</td></tr><tr><td colspan="2">Body</td></tr></table>`,
+			want: "|     |\n| --- |\n| Title |\n| Body |",
 		},
 	}
 

@@ -37,6 +37,7 @@ func layoutSpacingPlugin() md.Plugin {
 			// Remove elements omitted from Markdown so CollectText never reads script or style bodies.
 			selection.Find("script,style,textarea,template").Remove()
 			normalizeSplitPriceSups(selection)
+			normalizeTables(selection)
 		})
 		return []md.Rule{
 			{
@@ -68,6 +69,56 @@ func layoutSpacingPlugin() md.Plugin {
 						return md.String("\n\n" + trimmed + "\n")
 					}
 					return md.String("\n" + trimmed + "\n")
+				},
+			},
+			{
+				Filter: []string{"del", "s", "strike"},
+				Replacement: func(content string, _ *goquery.Selection, _ *md.Options) *string {
+					if strings.TrimSpace(content) == "" {
+						return md.String("")
+					}
+					return nil
+				},
+			},
+			{
+				Filter: []string{"img"},
+				Replacement: func(_ string, selection *goquery.Selection, opt *md.Options) *string {
+					src := strings.TrimSpace(selection.AttrOr("src", ""))
+					if src == "" {
+						return md.String("")
+					}
+					alt := selection.AttrOr("alt", "")
+					if !strings.ContainsAny(alt, "[]\r") {
+						return nil
+					}
+					src = opt.GetAbsoluteURL(selection, src, "")
+					alt = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "[", "\\[", "]", "\\]").Replace(alt)
+					return md.String("![" + alt + "](" + src + ")")
+				},
+			},
+			{
+				Filter: []string{"code"},
+				Replacement: func(_ string, selection *goquery.Selection, _ *md.Options) *string {
+					if selection.ParentsFiltered("pre").Length() > 0 {
+						return nil
+					}
+					raw := collectInlineCodeText(selection.Nodes[0])
+					hasNewline := strings.ContainsAny(raw, "\r\n")
+					if !hasNewline && !strings.HasPrefix(raw, "`") && !strings.HasSuffix(raw, "`") && !strings.Contains(raw, "```") {
+						return nil
+					}
+					code := raw
+					if hasNewline {
+						code = collapseInlineCodeNewlines(raw)
+						if code == "" {
+							return md.String("")
+						}
+					}
+					fence := inlineCodeFence(code)
+					if strings.HasPrefix(code, "`") || strings.HasSuffix(code, "`") {
+						code = " " + code + " "
+					}
+					return md.String(fence + code + fence)
 				},
 			},
 			{
@@ -259,4 +310,346 @@ func attr(n *html.Node, key string) string {
 		}
 	}
 	return ""
+}
+
+const (
+	maxTableSpan    = 64
+	maxExpandedCols = 128
+)
+
+func normalizeTables(root *goquery.Selection) {
+	var layoutTables []*html.Node
+	root.Find("table").Each(func(_ int, sel *goquery.Selection) {
+		if sel.ParentsFiltered("pre").Length() > 0 {
+			return
+		}
+		if isLayoutTable(sel) {
+			layoutTables = append(layoutTables, sel.Nodes[0])
+		}
+	})
+	for _, table := range layoutTables {
+		unwrapLayoutTable(table)
+	}
+
+	root.Find("table").Each(func(_ int, sel *goquery.Selection) {
+		if sel.ParentsFiltered("pre").Length() > 0 {
+			return
+		}
+		normalizeDataTable(sel.Nodes[0])
+	})
+}
+
+func isLayoutTable(sel *goquery.Selection) bool {
+	if sel.Find("table").Length() > 0 {
+		return true
+	}
+	role := strings.ToLower(strings.TrimSpace(sel.AttrOr("role", "")))
+	return (role == "presentation" || role == "none") && sel.Find("th").Length() == 0
+}
+
+func unwrapLayoutTable(table *html.Node) {
+	var rewrite func(n *html.Node, isRoot bool)
+	rewrite = func(n *html.Node, isRoot bool) {
+		if n == nil || n.Type != html.ElementNode {
+			return
+		}
+		tag := strings.ToLower(n.Data)
+		if !isRoot && tag == "table" {
+			return
+		}
+		switch tag {
+		case "colgroup", "col":
+			if n.Parent != nil {
+				n.Parent.RemoveChild(n)
+			}
+			return
+		case "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption":
+			n.Data = "section"
+			n.DataAtom = 0
+		}
+		for c := n.FirstChild; c != nil; {
+			next := c.NextSibling
+			if c.Type == html.ElementNode {
+				rewrite(c, false)
+			}
+			c = next
+		}
+	}
+	rewrite(table, true)
+}
+
+type tableRowSpec struct {
+	cells     []*html.Node
+	fromThead bool
+	allTh     bool
+}
+
+func collectTableRows(table *html.Node) []tableRowSpec {
+	var headRows, bodyRows, footRows []tableRowSpec
+	addRow := func(tr *html.Node, fromThead bool, dst *[]tableRowSpec) {
+		var cells []*html.Node
+		allTh := true
+		for c := tr.FirstChild; c != nil; c = c.NextSibling {
+			if c.Type != html.ElementNode {
+				continue
+			}
+			tag := strings.ToLower(c.Data)
+			if tag == "td" || tag == "th" {
+				cells = append(cells, c)
+				if tag != "th" {
+					allTh = false
+				}
+			}
+		}
+		if len(cells) == 0 {
+			return
+		}
+		*dst = append(*dst, tableRowSpec{cells: cells, fromThead: fromThead, allTh: allTh})
+	}
+	for c := table.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type != html.ElementNode {
+			continue
+		}
+		switch strings.ToLower(c.Data) {
+		case "thead":
+			for tr := c.FirstChild; tr != nil; tr = tr.NextSibling {
+				if isTag(tr, "tr") {
+					addRow(tr, true, &headRows)
+				}
+			}
+		case "tbody":
+			for tr := c.FirstChild; tr != nil; tr = tr.NextSibling {
+				if isTag(tr, "tr") {
+					addRow(tr, false, &bodyRows)
+				}
+			}
+		case "tfoot":
+			for tr := c.FirstChild; tr != nil; tr = tr.NextSibling {
+				if isTag(tr, "tr") {
+					addRow(tr, false, &footRows)
+				}
+			}
+		case "tr":
+			addRow(c, false, &bodyRows)
+		}
+	}
+	rows := make([]tableRowSpec, 0, len(headRows)+len(bodyRows)+len(footRows))
+	rows = append(rows, headRows...)
+	rows = append(rows, bodyRows...)
+	rows = append(rows, footRows...)
+	return rows
+}
+
+func parseTableSpan(n *html.Node, key string) int {
+	v := strings.TrimSpace(attr(n, key))
+	if v == "" {
+		return 1
+	}
+	val := 0
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return 1
+		}
+		val = val*10 + int(v[i]-'0')
+		if val > maxTableSpan {
+			return maxTableSpan
+		}
+	}
+	if val < 1 {
+		return 1
+	}
+	return val
+}
+
+func newEmptyCell(tag string) *html.Node {
+	return &html.Node{Type: html.ElementNode, Data: tag}
+}
+
+func normalizeDataTable(table *html.Node) {
+	rows := collectTableRows(table)
+	if len(rows) == 0 {
+		if hasContent(table) {
+			unwrapLayoutTable(table)
+		} else if table.Parent != nil {
+			table.Parent.RemoveChild(table)
+		}
+		return
+	}
+
+	hasHeaderRow := rows[0].fromThead || rows[0].allTh
+	var activeRowSpan []int
+	grid := make([][]*html.Node, len(rows))
+	maxCols := 0
+
+	var hasRealCol []bool
+	for rIdx, row := range rows {
+		cellTag := "td"
+		if rIdx == 0 && hasHeaderRow {
+			cellTag = "th"
+		}
+		var out []*html.Node
+		col := 0
+		flushOccupied := func() {
+			for col < len(activeRowSpan) && activeRowSpan[col] > 0 {
+				out = append(out, newEmptyCell(cellTag))
+				activeRowSpan[col]--
+				col++
+			}
+		}
+		for _, cell := range row.cells {
+			flushOccupied()
+			colSpan := parseTableSpan(cell, "colspan")
+			rowSpan := parseTableSpan(cell, "rowspan")
+			if col >= maxExpandedCols {
+				colSpan = 1
+				rowSpan = 1
+			} else if col+colSpan > maxExpandedCols {
+				colSpan = maxExpandedCols - col
+			}
+			if cell.Parent != nil {
+				cell.Parent.RemoveChild(cell)
+			}
+			cell.Data = cellTag
+			cell.DataAtom = 0
+			out = append(out, cell)
+			if col >= len(hasRealCol) {
+				grown := make([]bool, col+1)
+				copy(grown, hasRealCol)
+				hasRealCol = grown
+			}
+			hasRealCol[col] = true
+			for i := 1; i < colSpan; i++ {
+				out = append(out, newEmptyCell(cellTag))
+			}
+			if rowSpan > 1 {
+				need := col + colSpan
+				if need > len(activeRowSpan) {
+					grown := make([]int, need)
+					copy(grown, activeRowSpan)
+					activeRowSpan = grown
+				}
+				for c := col; c < need; c++ {
+					if rowSpan-1 > activeRowSpan[c] {
+						activeRowSpan[c] = rowSpan - 1
+					}
+				}
+			}
+			col += colSpan
+		}
+		flushOccupied()
+		if len(out) > maxCols {
+			maxCols = len(out)
+		}
+		grid[rIdx] = out
+	}
+
+	keepCols := make([]int, 0, maxCols)
+	for c := 0; c < maxCols; c++ {
+		if c < len(hasRealCol) && hasRealCol[c] {
+			keepCols = append(keepCols, c)
+		}
+	}
+	for rIdx := range grid {
+		cellTag := "td"
+		if rIdx == 0 && hasHeaderRow {
+			cellTag = "th"
+		}
+		compacted := make([]*html.Node, len(keepCols))
+		for i, c := range keepCols {
+			if c < len(grid[rIdx]) {
+				compacted[i] = grid[rIdx][c]
+			} else {
+				compacted[i] = newEmptyCell(cellTag)
+			}
+		}
+		grid[rIdx] = compacted
+	}
+
+	for c := table.FirstChild; c != nil; {
+		next := c.NextSibling
+		table.RemoveChild(c)
+		if isTag(c, "caption") && table.Parent != nil {
+			table.Parent.InsertBefore(c, table.NextSibling)
+		}
+		c = next
+	}
+
+	appendRow := func(parent *html.Node, cells []*html.Node) {
+		tr := &html.Node{Type: html.ElementNode, Data: "tr"}
+		for _, cell := range cells {
+			tr.AppendChild(cell)
+		}
+		parent.AppendChild(tr)
+	}
+
+	startBody := 0
+	if hasHeaderRow {
+		thead := &html.Node{Type: html.ElementNode, Data: "thead"}
+		appendRow(thead, grid[0])
+		table.AppendChild(thead)
+		startBody = 1
+	}
+	if startBody < len(grid) {
+		tbody := &html.Node{Type: html.ElementNode, Data: "tbody"}
+		for rIdx := startBody; rIdx < len(grid); rIdx++ {
+			appendRow(tbody, grid[rIdx])
+		}
+		table.AppendChild(tbody)
+	}
+}
+
+func collectInlineCodeText(root *html.Node) string {
+	var b strings.Builder
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		if n == nil {
+			return
+		}
+		switch n.Type {
+		case html.TextNode:
+			b.WriteString(n.Data)
+		case html.ElementNode:
+			tag := strings.ToLower(n.Data)
+			if tag == "br" {
+				b.WriteByte('\n')
+				return
+			}
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				walk(c)
+			}
+			if blockTags[tag] {
+				b.WriteByte('\n')
+			}
+		}
+	}
+	walk(root)
+	return b.String()
+}
+
+func collapseInlineCodeNewlines(raw string) string {
+	s := strings.ReplaceAll(raw, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	lines := strings.Split(s, "\n")
+	parts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func inlineCodeFence(code string) string {
+	maxRun, cur := 0, 0
+	for i := 0; i < len(code); i++ {
+		if code[i] == '`' {
+			cur++
+			if cur > maxRun {
+				maxRun = cur
+			}
+		} else {
+			cur = 0
+		}
+	}
+	return strings.Repeat("`", maxRun+1)
 }
