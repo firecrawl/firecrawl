@@ -2,6 +2,7 @@ import { load } from "cheerio";
 import type { Cheerio, CheerioAPI } from "cheerio";
 import type { AnyNode } from "domhandler";
 import { z } from "zod";
+import { selectElements } from "./selectElements";
 
 export const MAX_PARSE_DEPTH = 5;
 export const MAX_PARSE_FIELDS = 100;
@@ -408,17 +409,6 @@ function normalizeText(text: string): string {
   return text.replaceAll(/\s+/g, " ").trim();
 }
 
-function selectElements(
-  $: CheerioAPI,
-  scope: Cheerio<AnyNode> | null,
-  selector: string,
-): Cheerio<AnyNode> {
-  if (scope === null) {
-    return $(selector);
-  }
-  return scope.find(selector);
-}
-
 interface ParseBudget {
   remaining: number;
   truncated: boolean;
@@ -475,7 +465,7 @@ function evaluateRule(
 
   let matched: Cheerio<AnyNode>;
   try {
-    matched = selectElements($, scope, rule.selector);
+    matched = selectElements($, rule.selector, scope ?? undefined);
   } catch {
     return rule.type === "list" ? [] : null;
   }

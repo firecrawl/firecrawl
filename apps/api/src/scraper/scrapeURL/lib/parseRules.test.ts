@@ -422,4 +422,29 @@ describe("parseHtmlWithRules", () => {
     expect(result.truncated).toBe(true);
     expect(elapsed).toBeLessThan(1000);
   });
+
+  it("handles sibling selectors on very long lists in linear time", () => {
+    const rows = "<p>x</p>".repeat(50_000);
+    const html = `<h2 id="a">A</h2>${rows}<p>last</p><h2 id="b">B</h2>${rows}`;
+
+    const start = performance.now();
+    const result = parseHtmlWithRules(html, {
+      section: {
+        selector: "#a ~ *:not(#b ~ *):not(#b):not(:contains(x))",
+        type: "list",
+      },
+      headings: {
+        selector: "h2",
+        type: "list",
+        output: { next: "~ p:contains(last)" },
+      },
+    });
+    const elapsed = performance.now() - start;
+
+    expect(result).toEqual({
+      section: ["last"],
+      headings: [{ next: "last" }, { next: null }],
+    });
+    expect(elapsed).toBeLessThan(5000);
+  });
 });
