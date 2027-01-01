@@ -563,6 +563,27 @@ class TestPrepareScrapeOptions:
         assert result["parsers"][0]["maxPages"] == 3
         assert "max_pages" not in result["parsers"][0]
 
+    def test_prepare_pdf_parser_api_keys(self):
+        options = ScrapeOptions(
+            parsers=[{"type": "pdf", "maxPages": 3, "pageMarkers": True}]
+        )
+
+        result = prepare_scrape_options(options)
+        assert result["parsers"] == [{"type": "pdf", "maxPages": 3, "pageMarkers": True}]
+
+    def test_pdf_parser_prefers_python_names(self):
+        parser = PDFParser.model_validate(
+            {
+                "max_pages": 2,
+                "maxPages": 5,
+                "page_markers": False,
+                "pageMarkers": True,
+            }
+        )
+
+        result = prepare_scrape_options(ScrapeOptions(parsers=[parser]))
+        assert result["parsers"] == [{"type": "pdf", "maxPages": 2, "pageMarkers": False}]
+
     def test_prepare_parsers_max_pages_model(self):
         """Ensure parser models convert max_pages to maxPages."""
         parser = PDFParser(max_pages=5)
