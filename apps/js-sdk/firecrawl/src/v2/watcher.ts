@@ -151,6 +151,7 @@ export class Watcher extends Emitter {
   private readonly timeout?: number;
   private ws?: WebSocket;
   private closed = false;
+  private lastStatus?: CrawlJob["status"];
   private readonly emittedDocumentKeys = new Set<string>();
 
   constructor(http: HttpClient, jobId: string, opts: WatcherOptions = {}) {
@@ -232,7 +233,16 @@ export class Watcher extends Emitter {
           const payload = body.data || body;
           const data = (payload.data || []) as Document[];
           if (data.length) this.emitDocuments(data);
-          this.emit("done", { status: "completed", data, id: this.jobId, total: payload.total, completed: payload.completed, creditsUsed: payload.creditsUsed });
+          const explicitStatus = [payload?.status, body?.status].find(
+            (status: unknown): status is "completed" | "failed" | "cancelled" =>
+              status === "completed" || status === "failed" || status === "cancelled",
+          );
+          const status =
+            explicitStatus ??
+            (this.lastStatus === "failed" || this.lastStatus === "cancelled"
+              ? this.lastStatus
+              : "completed");
+          this.emit("done", { status, data, id: this.jobId, total: payload.total, completed: payload.completed, creditsUsed: payload.creditsUsed });
           this.close();
           return;
         }
@@ -281,6 +291,7 @@ export class Watcher extends Emitter {
 
   private emitSnapshot(payload: any) {
     const status = payload.status as Snapshot["status"];
+    this.lastStatus = status;
     const data = (payload.data || []) as Document[];
     const snap: Snapshot = this.kind === "crawl"
       ? {
