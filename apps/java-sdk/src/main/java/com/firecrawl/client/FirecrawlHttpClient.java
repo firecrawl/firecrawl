@@ -160,6 +160,14 @@ class FirecrawlHttpClient {
         return executeWithRetry(request, responseType);
     }
 
+    HttpUrl requestUrl(String path) {
+        return HttpUrl.get(baseUrl + path);
+    }
+
+    HttpUrl nextPageUrl(String nextUrl) {
+        return pinToApiOrigin(baseUrl + "/", nextUrl);
+    }
+
     /**
      * Sends a GET request.
      */
@@ -178,7 +186,7 @@ class FirecrawlHttpClient {
      */
     <T> T getAbsolute(String nextUrl, Class<T> responseType) {
         Request.Builder builder = new Request.Builder()
-                .url(pinToApiOrigin(baseUrl + "/", nextUrl))
+                .url(nextPageUrl(nextUrl))
                 .get();
         applyAuth(builder);
         Request request = builder.build();
