@@ -2,7 +2,7 @@
 
 import asyncio
 import warnings
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -168,3 +168,63 @@ def test_async_aliases_map_params():
     assert crawl.call_args.kwargs["limit"] == 1
     assert result["success"] is True
     assert result["data"][0]["markdown"] == "# hi"
+
+@pytest.mark.parametrize("async_client", [False, True])
+@pytest.mark.parametrize("dict_get", [False, True])
+def test_scrape_url_preserves_verbatim_metadata_extras(async_client, dict_get):
+    response = Mock(status_code=200, ok=True)
+    response.json.return_value = {
+        "success": True,
+        "data": {
+            "markdown": "# hi",
+            "metadata": {
+                "statusCode": "200",
+                "sourceURL": "https://example.com",
+                "twitterCard": "summary_large_image",
+                "customCamelCase": "verbatim",
+                "twitter_card": "custom snake case",
+                "twitter:card": "summary",
+                "theme-color": "#fff",
+            },
+        },
+    }
+    if async_client:
+        client = AsyncFirecrawl(api_key="fc-test", api_url="http://localhost:9")
+        with patch.object(client._v2_client.async_http_client, "post", new=AsyncMock(return_value=response)) as post:
+            result = asyncio.run(client.scrape_url("https://example.com"))
+        post.assert_awaited_once()
+    else:
+        client = Firecrawl(api_key="fc-test", api_url="http://localhost:9")
+        with patch.object(client._v2_client.http_client, "post", return_value=response) as post:
+            result = client.scrape_url("https://example.com")
+        post.assert_called_once()
+
+    metadata = result["metadata"]
+    assert metadata["statusCode"] == 200
+    assert metadata["status_code"] == 200
+    assert metadata["sourceURL"] == "https://example.com"
+    assert metadata["twitter:card"] == "summary"
+    assert metadata["theme-color"] == "#fff"
+    assert metadata["twitter_card"] == "custom snake case"
+    assert metadata.get("missing", "fallback") == "fallback"
+    if dict_get:
+        assert metadata.get("twitterCard") == "summary_large_image"
+        assert metadata.get("customCamelCase") == "verbatim"
+    else:
+        assert metadata["twitterCard"] == "summary_large_image"
+        assert metadata["customCamelCase"] == "verbatim"
+
+def test_defined_metadata_aliases_still_take_precedence(client):
+    document = Document(
+        metadata=DocumentMetadata(
+            status_code=200,
+            source_url="https://example.com",
+            statusCode=404,
+            sourceURL="https://other.example",
+        )
+    )
+    with patch.object(client._v2_client, "scrape", return_value=document):
+        metadata = client.scrape_url("https://example.com")["metadata"]
+
+    assert metadata["statusCode"] == metadata["status_code"] == 200
+    assert metadata["sourceURL"] == metadata["source_url"] == "https://example.com"
