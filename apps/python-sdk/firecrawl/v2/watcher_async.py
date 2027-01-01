@@ -16,6 +16,7 @@ import websockets
 from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, ConnectionClosedError
 
 from .types import BatchScrapeJob, CrawlJob, Document, PaginationConfig
+from .utils.error_handler import FirecrawlError
 from .utils.normalize import normalize_document_input
 
 JobKind = Literal["crawl", "batch"]
@@ -176,6 +177,10 @@ class AsyncWatcher:
         if status is None:
             try:
                 status = (await self._fetch_job_status(PaginationConfig(auto_paginate=False))).status
+            except FirecrawlError as err:
+                # A failed job is a 200 response with success: false; HTTP errors carry a status code.
+                if err.status_code is None:
+                    status = "failed"
             except Exception:
                 pass
         return status if status in ("failed", "cancelled") else "completed"

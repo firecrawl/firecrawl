@@ -1,8 +1,11 @@
 import asyncio
 import json
+from unittest.mock import AsyncMock, MagicMock
 import time
 import pytest
 
+from firecrawl.v2.client import FirecrawlClient
+from firecrawl.v2.client_async import AsyncFirecrawlClient
 from firecrawl.v2.types import BatchScrapeJob
 from firecrawl.v2.watcher import Watcher
 from firecrawl.v2.watcher_async import AsyncWatcher
@@ -470,3 +473,28 @@ def test_done_frame_status_is_used_without_a_lookup(monkeypatch, async_mode):
 
     assert snapshots[-1].status == "cancelled"
     assert client.final_lookups == []
+
+
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("kind", ["crawl", "batch"])
+@pytest.mark.parametrize("status_code,expected,expected_events", [
+    # A job that failed during kickoff is a 200 response with success: false.
+    (200, "failed", [("error", "failed")]),
+    (500, "completed", [("done", "completed")]),
+], ids=["failed-job", "http-error"])
+def test_bare_done_frame_reads_status_through_client(
+    monkeypatch, async_mode, kind, status_code, expected, expected_events
+):
+    response = MagicMock(status_code=status_code, ok=status_code < 400)
+    response.json.return_value = {"success": False, "status": "failed", "error": "Queue full", "data": []}
+    if async_mode:
+        client = AsyncFirecrawlClient(api_key="fc-test", api_url="http://localhost")
+        client.async_http_client.get = AsyncMock(return_value=response)
+    else:
+        client = FirecrawlClient(api_key="fc-test", api_url="http://localhost")
+        client.http_client.get = MagicMock(return_value=response)
+    snapshots, events = _watch(monkeypatch, client, kind, async_mode, {"type": "done"})
+
+    assert snapshots[-1].status == expected
+    if not async_mode:
+        assert events == expected_events

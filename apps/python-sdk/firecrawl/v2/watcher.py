@@ -15,6 +15,7 @@ from typing import Callable, List, Optional, Literal, Union, Dict, Any
 import websockets
 
 from .types import CrawlJob, BatchScrapeJob, Document, PaginationConfig
+from .utils.error_handler import FirecrawlError
 from .utils.normalize import normalize_document_input
 
 
@@ -298,6 +299,10 @@ class Watcher:
                     None, get_status, self._job_id, PaginationConfig(auto_paginate=False)
                 )
                 status = job.status
+            except FirecrawlError as err:
+                # A failed job is a 200 response with success: false; HTTP errors carry a status code.
+                if err.status_code is None:
+                    status = "failed"
             except Exception:
                 pass
         return status if status in ("failed", "cancelled") else "completed"
