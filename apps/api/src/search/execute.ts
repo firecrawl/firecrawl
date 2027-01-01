@@ -295,6 +295,7 @@ export async function executeSearch(
           usOnly,
           teamPlanClass: context.teamPlanClass,
           ctx: context.ctx,
+          throwOnSelfHostedProviderError: context.apiVersion === "v2",
         });
 
   const searchResponse: SearchV2Response =
