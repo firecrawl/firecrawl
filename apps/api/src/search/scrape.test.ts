@@ -93,6 +93,64 @@ describe("scrapeSearchResults", () => {
     );
   });
 
+  it("applies the search timeout to result scrapes when scrapeOptions has no timeout", async () => {
+    await scrapeSearchResults(
+      [
+        {
+          url: "https://example.com",
+          title: "Example",
+          description: "Desc",
+        },
+      ],
+      {
+        teamId: "team-1",
+        origin: "api",
+        timeout: 45_000,
+        scrapeOptions: defaultScrapeOptions,
+        apiKeyId: 123,
+      },
+      logger,
+      null,
+    );
+
+    expect(processJobInternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          scrapeOptions: expect.objectContaining({ timeout: 45_000 }),
+        }),
+      }),
+    );
+  });
+
+  it("keeps an explicit scrapeOptions.timeout over the search timeout", async () => {
+    await scrapeSearchResults(
+      [
+        {
+          url: "https://example.com",
+          title: "Example",
+          description: "Desc",
+        },
+      ],
+      {
+        teamId: "team-1",
+        origin: "api",
+        timeout: 45_000,
+        scrapeOptions: scrapeOptions.parse({ timeout: 20_000 }),
+        apiKeyId: 123,
+      },
+      logger,
+      null,
+    );
+
+    expect(processJobInternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          scrapeOptions: expect.objectContaining({ timeout: 20_000 }),
+        }),
+      }),
+    );
+  });
+
   it("puts the request context on spawned scrape jobs", async () => {
     await scrapeSearchResults(
       [
