@@ -221,8 +221,10 @@ async def _fetch_all_batch_pages_async(
         if (max_results is not None) and (len(documents) >= max_results):
             break
         
-        # A running job repeats its cursor on an empty page until new documents finish.
-        if not page_payload["data"] and page_payload["next"] == current_url:
+        # A running job's cursor can point back at itself until new documents land;
+        # re-requesting it only spins. A self-repeating cursor is terminal even on a
+        # page with data (mirrors the JS SDK's followPages).
+        if page_payload["next"] == current_url:
             break
         current_url = page_payload["next"]
         page_count += 1
