@@ -26,7 +26,10 @@ spec:
             - name: POSTGRES_USER
               value: "{{ .Values.nuqPostgres.auth.username | default "postgres" }}"
             - name: POSTGRES_PASSWORD
-              value: "{{ .Values.nuqPostgres.auth.password | default "password" }}"
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "firecrawl.fullname" . }}-secret
+                  key: NUQ_POSTGRES_PASSWORD
             - name: POSTGRES_DB
               value: "{{ .Values.nuqPostgres.auth.database | default "postgres" }}"
           ports:

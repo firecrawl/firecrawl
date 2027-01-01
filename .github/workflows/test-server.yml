@@ -57,7 +57,6 @@ jobs:
       PROXY_SERVER: ${{ matrix.proxy == 'proxy' && secrets.PROXY_SERVER || '' }}
       PROXY_USERNAME: ${{ matrix.proxy == 'proxy' && secrets.PROXY_USERNAME || '' }}
       PROXY_PASSWORD: ${{ matrix.proxy == 'proxy' && secrets.PROXY_PASSWORD || '' }}
-      NUQ_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       NUQ_RABBITMQ_URL: amqp://localhost:5672
       NUQ_BACKEND: ${{ matrix.nuq == 'fdb' && 'fdb' || '' }}
       FDB_CLUSTER_FILE: ${{ matrix.nuq == 'fdb' && '/tmp/fdb.cluster' || '' }}
@@ -211,7 +210,7 @@ jobs:
           search:
             formats: [html, json, csv]
           server:
-            secret_key: 'fcsecret'" > searxng/settings.yml
+            secret_key: '$(openssl rand -hex 32)'" > searxng/settings.yml
 
           docker run -d -p 3434:8080 -v "${PWD}/searxng:/etc/searxng" --name searxng searxng/searxng
           pnpx wait-on tcp:3434 -t 30s
@@ -283,12 +282,18 @@ jobs:
       - name: Run Docker Postgres
         if: matrix.nuq == 'postgres'
         run: |
+          POSTGRES_PASSWORD=$(openssl rand -hex 16)
+          echo "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}" >> "$GITHUB_ENV"
+          echo "NUQ_DATABASE_URL=postgres://postgres:${POSTGRES_PASSWORD}@localhost:5432/postgres" >> "$GITHUB_ENV"
           docker build -t firecrawl/nuq-postgres:latest ./apps/nuq-postgres
-          docker run -d -p 5432:5432 -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=postgres --name postgres firecrawl/nuq-postgres:latest
+          docker run -d -p 5432:5432 -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" -e POSTGRES_DB=postgres --name postgres firecrawl/nuq-postgres:latest
 
       - name: Start FoundationDB
         if: matrix.nuq == 'fdb'
         run: |
+          # The harness skips managing its own NuQ PostgreSQL container when a
+          # database URL is set; the FDB matrix never connects to it.
+          echo "NUQ_DATABASE_URL=postgres://postgres:$(openssl rand -hex 16)@localhost:5432/postgres" >> "$GITHUB_ENV"
           docker run -d --name fdb -p 4500:4500 -e FDB_NETWORKING_MODE=host foundationdb/foundationdb:${FDB_VERSION}
           for i in $(seq 1 30); do
             if docker exec fdb fdbcli --exec "status minimal" 2>/dev/null; then break; fi
