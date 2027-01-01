@@ -78,21 +78,7 @@ export const checkUrl = (url: string) => {
  * @returns
  */
 export function isSameDomain(url: string, baseUrl: string) {
-  const parsed1 = getURLobj(url);
-  const parsed2 = getURLobj(baseUrl);
-
-  if (parsed1.error || parsed2.error) {
-    return false;
-  }
-
-  const domain1 =
-    parseHostname(cleanHostname(parsed1.urlObj.hostname)).domain ??
-    cleanHostname(parsed1.urlObj.hostname);
-  const domain2 =
-    parseHostname(cleanHostname(parsed2.urlObj.hostname)).domain ??
-    cleanHostname(parsed2.urlObj.hostname);
-
-  return domain1 === domain2;
+  return isSameRegistrableDomain(url, baseUrl);
 }
 
 export function isSameSubdomain(url: string, baseUrl: string) {
