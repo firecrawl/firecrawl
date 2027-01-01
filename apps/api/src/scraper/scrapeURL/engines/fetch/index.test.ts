@@ -30,6 +30,29 @@ import { UnsupportedFileError } from "../../error";
 import { PDF_DOWNLOAD_MAX_FILE_SIZE } from "../pdf/types";
 
 describe("decodeHtmlBuffer", () => {
+  it.each([
+    ["utf8", "efbbbfe697a5"],
+    ["utf-16le", "fffee565"],
+    ["utf-16be", "feff65e5"],
+  ])("uses a %s BOM before a conflicting header", (charset, hex) => {
+    const result = decodeHtmlBuffer(
+      Buffer.from(hex, "hex"),
+      "text/html; charset=windows-1252",
+    );
+
+    expect(result).toEqual({ text: "日", charset, charsetSource: "bom" });
+  });
+
+  it("does not treat a partial UTF-8 BOM as an encoding signal", () => {
+    const result = decodeHtmlBuffer(
+      Buffer.from([0xef, 0xbb]),
+      "text/html; charset=windows-1252",
+    );
+
+    expect(result.charsetSource).toBe("header");
+    expect(result.text).toBe("ï»");
+  });
+
   it("prefers the Content-Type header charset over a conflicting meta tag", () => {
     const buf = Buffer.from('<meta charset="utf-8"><p>Caf\u00e9</p>', "latin1");
     const result = decodeHtmlBuffer(buf, "text/html; charset=iso-8859-1");
@@ -360,6 +383,21 @@ describe("scrapeURLWithFetch markdown-direct and rawBase64", () => {
     );
     expect(res.rawBase64).toBe(buf.toString("base64"));
     expect(res.html).toBe(html);
+  });
+
+  it("decodes UTF-16 HTML without a charset and preserves the original bytes", async () => {
+    const html = "<p>日本語</p>";
+    const buf = Buffer.from("\uFEFF" + html, "utf16le");
+    const res = await scrapeURLWithFetch(
+      makeFetchMeta(
+        [{ type: "rawBase64" }, { type: "markdown" }],
+        buf,
+        "text/html",
+      ),
+    );
+
+    expect(res.html).toBe(html);
+    expect(res.rawBase64).toBe(buf.toString("base64"));
   });
 
   it("allows arbitrary binary bytes when rawBase64 is requested alone", async () => {
