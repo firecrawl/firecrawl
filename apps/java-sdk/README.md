@@ -347,6 +347,10 @@ SearchData results = client.search("firecrawl",
         .limit(10)
         .build());
 
+if (results.getWarning() != null) {
+    System.err.println(results.getWarning());
+}
+
 if (results.getWeb() != null) {
     for (Map<String, Object> result : results.getWeb()) {
         System.out.println(result.get("title") + " — " + result.get("url"));

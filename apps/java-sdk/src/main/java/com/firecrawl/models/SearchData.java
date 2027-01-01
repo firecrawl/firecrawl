@@ -11,10 +11,15 @@ import java.util.Map;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class SearchData {
 
+    private String warning;
     private List<Map<String, Object>> web;
     private List<Map<String, Object>> news;
     private List<Map<String, Object>> images;
     private List<Map<String, Object>> additionalResults;
+
+    /** Warning returned with a successful search, or null if none was provided. */
+    public String getWarning() { return warning; }
+    public void setWarning(String warning) { this.warning = warning; }
 
     /** Web search results. */
     public List<Map<String, Object>> getWeb() { return web; }
