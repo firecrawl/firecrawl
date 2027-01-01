@@ -42,6 +42,13 @@ describe("deployment configuration avoids default credentials", () => {
     expect(rawSecret).toContain("NUQ_DATABASE_URL_LISTEN");
     expect(rawSecret).not.toMatch(/POSTGRES_PASSWORD:\s*"?password"?/);
     expect(rawSecret).not.toContain("postgres:password@");
+    expect(rawSecret).toMatch(/^\s*POSTGRES_PASSWORD:\s*"CHANGE_ME"\s*$/m);
+    expect(rawSecret).toMatch(
+      /^\s*NUQ_DATABASE_URL:\s*"postgresql:\/\/postgres:CHANGE_ME@nuq-postgres:5432\/postgres"\s*$/m,
+    );
+    expect(rawSecret).toMatch(
+      /^\s*NUQ_DATABASE_URL_LISTEN:\s*"postgresql:\/\/postgres:CHANGE_ME@nuq-postgres:5432\/postgres"\s*$/m,
+    );
     expect(rawPostgres).not.toMatch(/value:\s*"password"/);
     expect(rawPostgres).toContain("secretKeyRef");
   });
