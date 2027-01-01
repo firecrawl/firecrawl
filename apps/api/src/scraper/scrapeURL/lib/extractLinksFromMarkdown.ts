@@ -14,27 +14,234 @@ export function isMarkdownContentType(contentType?: string): boolean {
   return MARKDOWN_CONTENT_TYPES.has(mediaType);
 }
 
-// A link destination may contain balanced parentheses (up to two levels of
-// nesting, as in CommonMark), e.g. https://en.wikipedia.org/wiki/Mercury_(planet).
-// Stopping at the first ")" truncates such URLs to ".../Mercury_(planet".
-const BALANCED_DESTINATION =
-  String.raw`(?:[^()\s]+|\((?:[^()\s]+|\([^()\s]*\))*\))+`;
-const IMAGE = new RegExp(
-  String.raw`!\[([^\]]*)\]\(\s*(?:<[^>\n]*>|${BALANCED_DESTINATION})?(?:\s+["'][^"'\n]*["'])?\s*\)`,
-  "g",
-);
 const INLINE_CODE = /(`+)(?:(?!\1)[^\n])*\1/g;
-const INLINE_LINK = new RegExp(
-  String.raw`\[([^\]\n]*)\]\(\s*(<[^>\n]*>|${BALANCED_DESTINATION})(?:\s+["'][^"'\n]*["'])?\s*\)`,
-  "g",
-);
 const REFERENCE_DEFINITION =
   /^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(<[^>\n]+>|\S+)/gm;
 const REFERENCE_LINK = /\[([^\]\n]+)\]\[([^\]\n]*)\]/g;
 const AUTOLINK = /<((?:https?:\/\/|mailto:)[^>\s]+)>/g;
-const BARE_URL =
-  /(?:^|[\s(<])(https?:\/\/(?:[^\s<>"'`()\[\]]+|\((?:[^\s<>"'`()\[\]]+|\([^\s<>"'`()\[\]]*\))*\))+)/g;
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
+
+// A link destination may contain balanced parentheses (up to two levels of
+// nesting, as in CommonMark), e.g. https://en.wikipedia.org/wiki/Mercury_(planet).
+// Stopping at the first ")" truncates such URLs to ".../Mercury_(planet".
+// This is scanned by hand instead of with a nested regex: a pattern such as
+// (?:[^()\s]+|\(...*\))+ can partition a long run of text in exponentially
+// many ways when the closing ")" is missing, so crafted Markdown could stall
+// link extraction. The scanners below walk each candidate once, and quoted
+// titles may span lines, as CommonMark allows.
+
+interface ParsedBracketLink {
+  start: number;
+  end: number;
+  label: string;
+  destination: string;
+}
+
+interface ParsedBareUrl {
+  start: number;
+  end: number;
+  url: string;
+}
+
+function isWhitespace(char: string | undefined): boolean {
+  return char !== undefined && /\s/.test(char);
+}
+
+function skipWhitespace(text: string, index: number): number {
+  let i = index;
+  while (i < text.length && isWhitespace(text[i])) {
+    i++;
+  }
+  return i;
+}
+
+/** Returns the index just past a quoted or parenthesised title, or null. */
+function parseLinkTitle(text: string, index: number): number | null {
+  const opener = text[index];
+  if (opener === '"' || opener === "'") {
+    const closing = text.indexOf(opener, index + 1);
+    return closing === -1 ? null : closing + 1;
+  }
+  if (opener === "(") {
+    let i = index + 1;
+    while (i < text.length && text[i] !== ")" && text[i] !== "(") {
+      i++;
+    }
+    return text[i] === ")" ? i + 1 : null;
+  }
+  return null;
+}
+
+/**
+ * Parses "(destination)", "(destination \"title\")" and the angle-bracket
+ * form, starting at the opening "(". Images may have an empty destination.
+ */
+function parseLinkDestination(
+  text: string,
+  openParen: number,
+  allowEmpty: boolean,
+): { destination: string; end: number } | null {
+  let i = skipWhitespace(text, openParen + 1);
+
+  // An image with only a title, e.g. ![alt]( "title").
+  if (allowEmpty && (text[i] === '"' || text[i] === "'")) {
+    const afterTitle = parseLinkTitle(text, i);
+    if (afterTitle !== null) {
+      const closing = skipWhitespace(text, afterTitle);
+      if (text[closing] === ")") {
+        return { destination: "", end: closing + 1 };
+      }
+    }
+  }
+
+  let destination: string;
+  if (text[i] === "<") {
+    let closing = i + 1;
+    while (
+      closing < text.length &&
+      text[closing] !== ">" &&
+      text[closing] !== "\n"
+    ) {
+      closing++;
+    }
+    if (text[closing] !== ">") {
+      return null;
+    }
+    destination = text.slice(i, closing + 1);
+    i = closing + 1;
+  } else {
+    const start = i;
+    let depth = 0;
+    while (i < text.length) {
+      const char = text[i];
+      if (isWhitespace(char)) {
+        break;
+      }
+      if (char === "(") {
+        depth++;
+        if (depth > 2) {
+          return null;
+        }
+      } else if (char === ")") {
+        if (depth === 0) {
+          break;
+        }
+        depth--;
+      }
+      i++;
+    }
+    if (depth !== 0) {
+      return null;
+    }
+    destination = text.slice(start, i);
+    if (destination === "" && !allowEmpty) {
+      return null;
+    }
+  }
+
+  const afterDestination = i;
+  i = skipWhitespace(text, i);
+  if (i > afterDestination && i < text.length && text[i] !== ")") {
+    const afterTitle = parseLinkTitle(text, i);
+    if (afterTitle === null) {
+      return null;
+    }
+    i = skipWhitespace(text, afterTitle);
+  }
+  if (text[i] !== ")") {
+    return null;
+  }
+  return { destination, end: i + 1 };
+}
+
+/** Yields inline links, or images when `isImage` is set, in source order. */
+function* scanBracketLinks(
+  text: string,
+  isImage: boolean,
+): Generator<ParsedBracketLink> {
+  let pos = 0;
+  let cachedCloseBracket = -1;
+  while (pos < text.length) {
+    const start = text.indexOf(isImage ? "![" : "[", pos);
+    if (start === -1) {
+      return;
+    }
+    const labelStart = start + (isImage ? 2 : 1);
+    if (cachedCloseBracket < labelStart) {
+      cachedCloseBracket = text.indexOf("]", labelStart);
+    }
+    const closeBracket = cachedCloseBracket;
+    if (closeBracket === -1) {
+      return;
+    }
+    const label = text.slice(labelStart, closeBracket);
+    if (!isImage && label.includes("\n")) {
+      // A link label stays on one line; a later "[" on the next line may
+      // still start a link that ends at this same "]".
+      pos = labelStart + label.lastIndexOf("\n") + 1;
+      continue;
+    }
+    if (text[closeBracket + 1] !== "(") {
+      pos = start + 1;
+      continue;
+    }
+    const parsed = parseLinkDestination(text, closeBracket + 1, isImage);
+    if (parsed === null) {
+      pos = start + 1;
+      continue;
+    }
+    yield { start, end: parsed.end, label, destination: parsed.destination };
+    pos = parsed.end;
+  }
+}
+
+/** Yields bare http(s) URLs, keeping balanced parentheses inside them. */
+function* scanBareUrls(text: string): Generator<ParsedBareUrl> {
+  let pos = 0;
+  while (pos < text.length) {
+    const http = text.indexOf("http://", pos);
+    const https = text.indexOf("https://", pos);
+    const start =
+      http === -1 ? https : https === -1 ? http : Math.min(http, https);
+    if (start === -1) {
+      return;
+    }
+    if (start > 0 && !/[\s(<]/.test(text[start - 1])) {
+      pos = start + 1;
+      continue;
+    }
+    const schemeEnd = start + (text.startsWith("https://", start) ? 8 : 7);
+    let i = schemeEnd;
+    let depth = 0;
+    let lastBalancedEnd = schemeEnd;
+    while (i < text.length) {
+      const char = text[i];
+      if (char === "(") {
+        if (depth === 2) {
+          break;
+        }
+        depth++;
+      } else if (char === ")") {
+        if (depth === 0) {
+          break;
+        }
+        depth--;
+      } else if (isWhitespace(char) || "<>\"'`[]".includes(char)) {
+        break;
+      }
+      i++;
+      if (depth === 0) {
+        lastBalancedEnd = i;
+      }
+    }
+    // An unclosed "(" and everything after it is surrounding text, not URL.
+    const urlEnd = depth === 0 ? i : lastBalancedEnd;
+    if (urlEnd > schemeEnd) {
+      yield { start, end: i, url: text.slice(start, urlEnd) };
+    }
+    pos = Math.max(i, start + 1);
+  }
+}
 
 interface TextRange {
   start: number;
@@ -201,33 +408,37 @@ export function extractLinksWithTextFromMarkdown(
   // alt text so `[![Logo](img.png)](https://example.com)` keeps `"Logo"`, while
   // marking the image range in `consumedMask` so `![https://a.com](img.png)`
   // never emits `https://a.com` as a link.
-  const body = withoutFences.replaceAll(
-    IMAGE,
-    (full: string, alt: string, offset: number) => {
-      if (isInsideSortedRanges(offset, codeRanges)) {
-        return full;
-      }
-      markRange(consumedMask, offset, offset + full.length);
-      return alt + " ".repeat(full.length - alt.length);
-    },
-  );
+  let body = "";
+  let cursor = 0;
+  for (const image of scanBracketLinks(withoutFences, true)) {
+    if (isInsideSortedRanges(image.start, codeRanges)) {
+      continue;
+    }
+    markRange(consumedMask, image.start, image.end);
+    body +=
+      withoutFences.slice(cursor, image.start) +
+      image.label +
+      " ".repeat(image.end - image.start - image.label.length);
+    cursor = image.end;
+  }
+  body += withoutFences.slice(cursor);
 
   const positioned: Array<PositionedLink> = [];
 
-  for (const match of body.matchAll(INLINE_LINK)) {
-    const start = match.index ?? 0;
+  for (const link of scanBracketLinks(body, false)) {
+    const start = link.start;
     if (isInsideSortedRanges(start, codeRanges) || consumedMask[start] === 1) {
       continue;
     }
-    const resolved = resolve(match[2], baseUrl, false);
+    const resolved = resolve(link.destination, baseUrl, false);
     if (!resolved) {
       continue;
     }
-    markRange(consumedMask, start, start + match[0].length);
+    markRange(consumedMask, start, link.end);
     positioned.push({
       index: start,
       url: resolved,
-      text: cleanMarkdownLabel(match[1]),
+      text: cleanMarkdownLabel(link.label),
     });
   }
 
@@ -294,16 +505,15 @@ export function extractLinksWithTextFromMarkdown(
     positioned.push({ index: start, url: resolved, text: "" });
   }
 
-  for (const match of body.matchAll(BARE_URL)) {
-    const fullStart = match.index ?? 0;
-    const urlOffset = fullStart + (match[0].length - match[1].length);
+  for (const bareUrl of scanBareUrls(body)) {
+    const urlOffset = bareUrl.start;
     if (
       isInsideSortedRanges(urlOffset, codeRanges) ||
       consumedMask[urlOffset] === 1
     ) {
       continue;
     }
-    const resolved = resolve(match[1], baseUrl, true);
+    const resolved = resolve(bareUrl.url, baseUrl, true);
     if (!resolved) {
       continue;
     }
