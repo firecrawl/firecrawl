@@ -163,6 +163,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      # Signals whether POSTGRES_PASSWORD came from .env or the "postgres"
+      # fallback above, so the entrypoint does not reset an existing role to
+      # the default when the operator left it unset.
+      FIRECRAWL_NUQ_PASSWORD_CONFIGURED: ${POSTGRES_PASSWORD:-}
     healthcheck:
       test:
         [

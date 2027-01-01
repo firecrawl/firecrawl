@@ -60,6 +60,11 @@ security, availability, capacity, upgrades, data retention, and compliance.
 - **If you change the PostgreSQL settings,** keep the API and database values
   consistent. At this revision, the bundled `pg_cron` configuration targets
   the default `postgres` database.
+- **If you set `POSTGRES_PASSWORD`,** the queue database applies it on every
+  start, including to a data volume created by an earlier value. If you leave
+  it unset, an existing queue database keeps its stored credential instead of
+  being reset to the `postgres` fallback; set it to that credential so the API
+  can connect.
 - **If you publish dependency ports,** secure them explicitly. PostgreSQL,
   Redis, RabbitMQ, and worker ports should remain private by default.
 - **If you have availability or scale targets,** define monitoring, resource
