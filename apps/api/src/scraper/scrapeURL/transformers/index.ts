@@ -20,6 +20,7 @@ import {
 } from "./llmExtract";
 import { performQuery } from "./query";
 import { removeBase64Images } from "./removeBase64Images";
+import { dropBase64ImageData } from "./dropBase64ImageData";
 import { performAttributes } from "./performAttributes";
 import { performContacts } from "./performContacts";
 import { performParse } from "./performParse";
@@ -233,11 +234,16 @@ async function deriveMarkdownFromHTML(
 
   // Use scrape ID or crawl ID as request_id for tracing
   const requestId = meta.id || meta.internalOptions.crawlId;
-  document.markdown = await parseMarkdown(document.html, {
-    logger: meta.logger,
-    requestId,
-    zeroDataRetention: meta.internalOptions.zeroDataRetention,
-  });
+  const convert = (html = "") =>
+    parseMarkdown(
+      meta.options.removeBase64Images ? dropBase64ImageData(html) : html,
+      {
+        logger: meta.logger,
+        requestId,
+        zeroDataRetention: meta.internalOptions.zeroDataRetention,
+      },
+    );
+  document.markdown = await convert(document.html);
 
   if (
     meta.options.onlyMainContent === true &&
@@ -256,11 +262,7 @@ async function deriveMarkdownFromHTML(
     };
 
     document = await deriveHTMLFromRawHTML(fallbackMeta, document);
-    document.markdown = await parseMarkdown(document.html, {
-      logger: meta.logger,
-      requestId,
-      zeroDataRetention: meta.internalOptions.zeroDataRetention,
-    });
+    document.markdown = await convert(document.html);
 
     meta.logger.info("Fallback to full content extraction completed", {
       markdownLength: document.markdown?.length || 0,
