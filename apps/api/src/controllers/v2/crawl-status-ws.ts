@@ -76,7 +76,7 @@ async function crawlStatusWS(
   ws: CrawlStatusSocket,
   req: RequestWithAuth<CrawlStatusParams, undefined, undefined>,
 ) {
-  let doneJobIDs: Array<string> = [];
+  let doneJobIDs = new Set<string>();
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -162,7 +162,7 @@ async function crawlStatusWS(
       return finish(1000, { type: "done" });
     }
 
-    const notDoneJobIDs = jobIDs.filter(x => !doneJobIDs.includes(x));
+    const notDoneJobIDs = jobIDs.filter(x => !doneJobIDs.has(x));
     if (notDoneJobIDs.length === 0) {
       return finish(1000, { type: "done" });
     }
@@ -211,7 +211,9 @@ async function crawlStatusWS(
         }
       }
 
-      doneJobIDs.push(...newlyDoneJobIDs);
+      for (const id of newlyDoneJobIDs) {
+        doneJobIDs.add(id);
+      }
     }
 
     scheduleLoop();
@@ -229,7 +231,7 @@ async function crawlStatusWS(
 
   let jobIDs = initialJobIDs;
 
-  doneJobIDs = _doneJobIDs;
+  doneJobIDs = new Set(_doneJobIDs);
   const jobs = new Map((await scrapeQueue.getJobs(jobIDs)).map(x => [x.id, x]));
   if (isStopped()) {
     stop();
@@ -272,7 +274,7 @@ async function crawlStatusWS(
 
   jobIDs = validJobIDs; // Use validJobIDs instead of jobIDs for further processing
 
-  const doneJobs = await getJobs(doneJobIDs, logger);
+  const doneJobs = await getJobs([...doneJobIDs], logger);
   if (isStopped()) {
     stop();
     return;
@@ -317,7 +319,7 @@ async function crawlStatusWS(
       success: true,
       status,
       total: jobIDs.length,
-      completed: doneJobIDs.length,
+      completed: doneJobIDs.size,
       creditsUsed: jobIDs.length,
       expiresAt,
       data,
