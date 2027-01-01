@@ -1884,17 +1884,20 @@ export const processJobInternal = async (job: NuQJob<ScrapeJobData>) => {
     }
 
     return withTraceContextAsync(job.data.traceContext, () =>
-      withSpan("worker.scrape.process", async span => {
-        setSpanAttributes(span, {
-          "worker.job_id": job.id,
-          "worker.mode": job.data.mode,
-          "worker.team_id": job.data.team_id,
-          "worker.crawl_id": job.data.crawl_id || "none",
-          "worker.url": job.data.mode === "single_urls" ? job.data.url : "n/a",
-        });
+      withSpan(
+        "worker.scrape.process",
+        async span => {
+          setSpanAttributes(span, {
+            "worker.job_id": job.id,
+            "worker.mode": job.data.mode,
+            "worker.team_id": job.data.team_id,
+            "worker.crawl_id": job.data.crawl_id || "none",
+          });
 
-        return processJobWithTracing(job, logger);
-      }),
+          return processJobWithTracing(job, logger);
+        },
+        { redactExceptionDetails: true },
+      ),
     );
   });
 };

@@ -141,7 +141,6 @@ type ScrapeAbortHandle = {
 
 type EngineAttemptOutcome = {
   outcome: string;
-  reason: string;
   expected: boolean;
 };
 
@@ -735,36 +734,27 @@ function isCacheEngine(engine: Engine): boolean {
 function engineAttemptOutcome(error: unknown): EngineAttemptOutcome {
   const inner =
     error instanceof AbortManagerThrownError ? error.inner : undefined;
-  const source = inner instanceof Error ? inner : error;
-  const reason =
-    source instanceof Error
-      ? source.name !== "Error"
-        ? source.name
-        : source.constructor.name
-      : typeof source;
 
   if (error instanceof EngineUnsuccessfulError) {
-    return { outcome: "unsuccessful", reason, expected: true };
+    return { outcome: "unsuccessful", expected: true };
   }
   if (
     error instanceof EngineSnipedError ||
     inner instanceof EngineSnipedError
   ) {
-    return { outcome: "cancelled", reason, expected: true };
+    return { outcome: "cancelled", expected: true };
   }
   if (error instanceof AbortManagerThrownError) {
     return {
       outcome: "timeout",
-      reason: reason + ":" + error.tier,
       expected: true,
     };
   }
   if (error instanceof AddFeatureError || error instanceof RemoveFeatureError) {
-    return { outcome: "retry_with_features", reason, expected: true };
+    return { outcome: "retry_with_features", expected: true };
   }
   return {
     outcome: "error",
-    reason,
     expected: error instanceof EngineError,
   };
 }
@@ -789,10 +779,9 @@ async function scrapeURLLoopIter(
         setSpanAttributes(span, { "engine.outcome": "success" });
         return { ok: true as const, result };
       } catch (error: unknown) {
-        const { outcome, reason, expected } = engineAttemptOutcome(error);
+        const { outcome, expected } = engineAttemptOutcome(error);
         setSpanAttributes(span, {
           "engine.outcome": outcome,
-          "engine.fallback_reason": reason,
         });
         if (!expected) {
           recordSpanException(span, error);
@@ -982,7 +971,6 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
     );
 
     setSpanAttributes(span, {
-      "engine.url": meta.rewrittenUrl ?? meta.url,
       "engine.features": Array.from(meta.featureFlags).join(","),
     });
 
@@ -1426,7 +1414,6 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
     // Set final span attributes
     setSpanAttributes(span, {
       "engine.final_status_code": document.metadata.statusCode,
-      "engine.final_url": document.metadata.url,
       "engine.content_type": document.metadata.contentType,
       "engine.proxy_used": document.metadata.proxyUsed,
       "engine.cache_state": document.metadata.cacheState,
@@ -1482,7 +1469,6 @@ export async function scrapeURL(
       // Set initial span attributes
       setSpanAttributes(span, {
         "scrape.id": id,
-        "scrape.url": url,
         "scrape.team_id": internalOptions.teamId,
         "scrape.crawl_id": internalOptions.crawlId,
         "scrape.zero_data_retention": zeroDataRetention,
@@ -1563,8 +1549,6 @@ export async function scrapeURL(
           }
           setSpanAttributes(span, {
             "scrape.success": false,
-            "scrape.error":
-              error instanceof Error ? error.message : String(error),
             "scrape.duration_ms": Date.now() - startTime,
           });
           const failedResponse: ScrapeUrlResponse = {
@@ -1581,9 +1565,6 @@ export async function scrapeURL(
 
       if (meta.rewrittenUrl) {
         meta.logger.info("Rewriting URL");
-        setSpanAttributes(span, {
-          "scrape.rewritten_url": meta.rewrittenUrl,
-        });
       }
 
       if (internalOptions.isPreCrawl === true) {
@@ -1609,7 +1590,6 @@ export async function scrapeURL(
             const isRobotsTxtPath = urlObj.pathname === "/robots.txt";
 
             setSpanAttributes(robotsSpan, {
-              "robots.url": urlToCheck,
               "robots.is_robots_txt_path": isRobotsTxtPath,
             });
 
@@ -2097,10 +2077,6 @@ export async function scrapeURL(
 
         setSpanAttributes(span, {
           "scrape.success": false,
-          "scrape.error":
-            reportedError instanceof Error
-              ? reportedError.message
-              : String(reportedError),
           "scrape.error_type": errorType,
           "scrape.duration_ms": Date.now() - startTime,
         });
@@ -2116,6 +2092,6 @@ export async function scrapeURL(
         return failedResponse;
       }
     },
-    { zeroDataRetention },
+    { zeroDataRetention, redactExceptionDetails: true },
   );
 }

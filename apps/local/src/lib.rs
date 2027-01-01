@@ -13,8 +13,6 @@ pub use firecrawl_core::crawler;
 #[cfg(not(vendored_native))]
 pub use firecrawl_core::html;
 #[cfg(not(vendored_native))]
-pub use firecrawl_core::main_content;
-#[cfg(not(vendored_native))]
 pub use firecrawl_core::parsers::document;
 #[cfg(not(vendored_native))]
 use firecrawl_core::parsers::pdf_table_align;
@@ -30,8 +28,6 @@ macro_rules! declare_vendored_native {
     pub mod document;
     #[path = "native/html.rs"]
     pub mod html;
-    #[path = "native/main_content/mod.rs"]
-    pub mod main_content;
     #[path = "native/pdf_table_align.rs"]
     mod pdf_table_align;
     #[path = "native/xml.rs"]
