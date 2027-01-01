@@ -150,36 +150,40 @@ func (o ScrapeOptions) MarshalJSON() ([]byte, error) {
 
 // CrawlOptions configures a crawl request.
 type CrawlOptions struct {
-	Prompt                 *string        `json:"prompt,omitempty"`
-	ExcludePaths           []string       `json:"excludePaths,omitempty"`
-	IncludePaths           []string       `json:"includePaths,omitempty"`
-	MaxDiscoveryDepth      *int           `json:"maxDiscoveryDepth,omitempty"`
-	Sitemap                *string        `json:"sitemap,omitempty"`
-	IgnoreQueryParameters  *bool          `json:"ignoreQueryParameters,omitempty"`
-	DeduplicateSimilarURLs *bool          `json:"deduplicateSimilarURLs,omitempty"`
-	Limit                  *int           `json:"limit,omitempty"`
-	CrawlEntireDomain      *bool          `json:"crawlEntireDomain,omitempty"`
-	AllowExternalLinks     *bool          `json:"allowExternalLinks,omitempty"`
-	AllowSubdomains        *bool          `json:"allowSubdomains,omitempty"`
-	Delay                  *int           `json:"delay,omitempty"`
-	MaxConcurrency         *int           `json:"maxConcurrency,omitempty"`
-	Webhook                interface{}    `json:"webhook,omitempty"`
-	ScrapeOptions          *ScrapeOptions `json:"scrapeOptions,omitempty"`
-	RegexOnFullURL         *bool          `json:"regexOnFullURL,omitempty"`
-	ZeroDataRetention      *bool          `json:"zeroDataRetention,omitempty"`
-	Integration            *string        `json:"integration,omitempty"`
+	// Pagination bounds auto-pagination of crawl results. Not sent to the API.
+	Pagination             *PaginationConfig `json:"-"`
+	Prompt                 *string           `json:"prompt,omitempty"`
+	ExcludePaths           []string          `json:"excludePaths,omitempty"`
+	IncludePaths           []string          `json:"includePaths,omitempty"`
+	MaxDiscoveryDepth      *int              `json:"maxDiscoveryDepth,omitempty"`
+	Sitemap                *string           `json:"sitemap,omitempty"`
+	IgnoreQueryParameters  *bool             `json:"ignoreQueryParameters,omitempty"`
+	DeduplicateSimilarURLs *bool             `json:"deduplicateSimilarURLs,omitempty"`
+	Limit                  *int              `json:"limit,omitempty"`
+	CrawlEntireDomain      *bool             `json:"crawlEntireDomain,omitempty"`
+	AllowExternalLinks     *bool             `json:"allowExternalLinks,omitempty"`
+	AllowSubdomains        *bool             `json:"allowSubdomains,omitempty"`
+	Delay                  *int              `json:"delay,omitempty"`
+	MaxConcurrency         *int              `json:"maxConcurrency,omitempty"`
+	Webhook                interface{}       `json:"webhook,omitempty"`
+	ScrapeOptions          *ScrapeOptions    `json:"scrapeOptions,omitempty"`
+	RegexOnFullURL         *bool             `json:"regexOnFullURL,omitempty"`
+	ZeroDataRetention      *bool             `json:"zeroDataRetention,omitempty"`
+	Integration            *string           `json:"integration,omitempty"`
 }
 
 // BatchScrapeOptions configures a batch scrape request.
 type BatchScrapeOptions struct {
-	ScrapeOptions     *ScrapeOptions `json:"options,omitempty"`
-	Webhook           interface{}    `json:"webhook,omitempty"`
-	AppendToID        *string        `json:"appendToId,omitempty"`
-	IgnoreInvalidURLs *bool          `json:"ignoreInvalidURLs,omitempty"`
-	MaxConcurrency    *int           `json:"maxConcurrency,omitempty"`
-	ZeroDataRetention *bool          `json:"zeroDataRetention,omitempty"`
-	IdempotencyKey    *string        `json:"-"` // Sent as HTTP header, not in body
-	Integration       *string        `json:"integration,omitempty"`
+	// Pagination bounds auto-pagination of batch scrape results. Not sent to the API.
+	Pagination        *PaginationConfig `json:"-"`
+	ScrapeOptions     *ScrapeOptions    `json:"options,omitempty"`
+	Webhook           interface{}       `json:"webhook,omitempty"`
+	AppendToID        *string           `json:"appendToId,omitempty"`
+	IgnoreInvalidURLs *bool             `json:"ignoreInvalidURLs,omitempty"`
+	MaxConcurrency    *int              `json:"maxConcurrency,omitempty"`
+	ZeroDataRetention *bool             `json:"zeroDataRetention,omitempty"`
+	IdempotencyKey    *string           `json:"-"` // Sent as HTTP header, not in body
+	Integration       *string           `json:"integration,omitempty"`
 }
 
 // MapOptions configures a map (URL discovery) request.

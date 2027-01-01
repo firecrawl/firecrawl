@@ -64,6 +64,55 @@ func main() {
 }
 ```
 
+## Pagination
+
+Crawl, batch scrape and monitor-check results are auto-paginated: the SDK follows
+the `next` cursor until the API stops returning one. Two things the cursor can do
+that you cannot ignore:
+
+* **Bound the work** with `PaginationConfig`. No config means "follow every
+  cursor", which is the historical behaviour.
+* **A repeated cursor is an error.** If the API hands back a cursor it already
+  sent — a repeat, or a cycle like `A -> B -> A` — pagination stops with
+  `ErrPaginationRepeatedCursor` instead of looping and growing `Data` forever.
+
+```go
+job, err := client.Crawl(ctx, "https://docs.firecrawl.dev", &firecrawl.CrawlOptions{
+    Limit: firecrawl.Int(500),
+    Pagination: &firecrawl.PaginationConfig{
+        MaxPages:    5,               // up to 5 extra pages after the first one
+        MaxResults:  200,             // stop once a page brings the total to >= 200
+        MaxWaitTime: 30 * time.Second, // also bounds each in-flight page request
+    },
+})
+if err != nil {
+    if errors.Is(err, firecrawl.ErrPaginationRepeatedCursor) {
+        // the API looped: nothing was returned, retry or narrow the crawl
+    }
+    return err
+}
+if job.Next != "" {
+    // bounded stop, not a complete result: resume later from job.Next
+}
+```
+
+Notes on the bounds:
+
+* `MaxPages` counts **additional** page requests, so `MaxPages: 5` performs the
+  first request plus at most five more.
+* `MaxResults` stops after the page that brings the total **to at least** that
+  number, so the result can exceed it by up to one page. A first response that is
+  already larger is returned unchanged.
+* `MaxWaitTime` is applied to each next-page request as a context deadline, so a
+  slow cursor cannot outlive the budget.
+* Negative values are normalised to zero (no bound).
+
+`PaginationConfig` is available on `CrawlOptions`, `BatchScrapeOptions` and
+`GetMonitorCheckOptions`. The JS SDK has comparable bounds (`maxPages`,
+`maxResults`, `maxWaitTime`); its cursor-loop behaviour is its own — only the Go
+SDK treats a repeated cursor as an error, so do not assume identical results
+across SDKs.
+
 ## Configuration
 
 ```go

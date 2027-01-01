@@ -240,7 +240,7 @@ func (c *Client) CrawlWithPolling(ctx context.Context, url string, opts *CrawlOp
 	if err != nil {
 		return nil, err
 	}
-	return c.pollCrawl(ctx, start.ID, pollIntervalSec, timeoutSec)
+	return c.pollCrawl(ctx, start.ID, pollIntervalSec, timeoutSec, crawlPagination(opts))
 }
 
 // CancelCrawl cancels a running crawl job.
@@ -408,7 +408,7 @@ func (c *Client) BatchScrapeWithPolling(ctx context.Context, urls []string, opts
 	if err != nil {
 		return nil, err
 	}
-	job, err := c.pollBatchScrape(ctx, start.ID, pollIntervalSec, timeoutSec)
+	job, err := c.pollBatchScrape(ctx, start.ID, pollIntervalSec, timeoutSec, batchScrapePagination(opts))
 	if err != nil {
 		return nil, err
 	}
@@ -597,8 +597,26 @@ func (c *Client) GetMonitorCheck(ctx context.Context, monitorID, checkID string,
 	if opts != nil && opts.AutoPaginate != nil {
 		autoPaginate = *opts.AutoPaginate
 	}
-	for autoPaginate && detail.Next != "" {
-		raw, err := c.http.getAbsolute(ctx, detail.Next)
+	var cfg *PaginationConfig
+	if opts != nil {
+		cfg = opts.Pagination
+	}
+	tracker := newPaginationTracker(cfg)
+	if tracker.addDocuments(len(detail.Pages)) {
+		// The first response alone already satisfies MaxResults.
+		return detail, nil
+	}
+	for autoPaginate {
+		more, err := tracker.begin(detail.Next)
+		if err != nil {
+			return nil, err
+		}
+		if !more {
+			return detail, nil
+		}
+		pageCtx, cancel := tracker.withDeadline(ctx)
+		raw, err := c.http.getAbsolute(pageCtx, detail.Next)
+		cancel()
 		if err != nil {
 			return nil, err
 		}
@@ -607,6 +625,10 @@ func (c *Client) GetMonitorCheck(ctx context.Context, monitorID, checkID string,
 			return nil, err
 		}
 		detail.Pages = append(detail.Pages, nextPage.Pages...)
+		if tracker.addDocuments(len(nextPage.Pages)) {
+			detail.Next = nextPage.Next
+			return detail, nil
+		}
 		detail.Next = nextPage.Next
 	}
 
@@ -1151,7 +1173,7 @@ func (c *Client) GetCreditUsage(ctx context.Context) (*CreditUsage, error) {
 // INTERNAL POLLING HELPERS
 // ================================================================
 
-func (c *Client) pollCrawl(ctx context.Context, jobID string, pollIntervalSec, timeoutSec int) (*CrawlJob, error) {
+func (c *Client) pollCrawl(ctx context.Context, jobID string, pollIntervalSec, timeoutSec int, pagination *PaginationConfig) (*CrawlJob, error) {
 	deadline := time.Now().Add(time.Duration(timeoutSec) * time.Second)
 	for time.Now().Before(deadline) {
 		select {
@@ -1165,7 +1187,7 @@ func (c *Client) pollCrawl(ctx context.Context, jobID string, pollIntervalSec, t
 			return nil, err
 		}
 		if job.IsDone() {
-			return c.paginateCrawl(ctx, job)
+			return c.paginateCrawl(ctx, job, pagination)
 		}
 		select {
 		case <-ctx.Done():
@@ -1181,7 +1203,7 @@ func (c *Client) pollCrawl(ctx context.Context, jobID string, pollIntervalSec, t
 	}
 }
 
-func (c *Client) pollBatchScrape(ctx context.Context, jobID string, pollIntervalSec, timeoutSec int) (*BatchScrapeJob, error) {
+func (c *Client) pollBatchScrape(ctx context.Context, jobID string, pollIntervalSec, timeoutSec int, pagination *PaginationConfig) (*BatchScrapeJob, error) {
 	deadline := time.Now().Add(time.Duration(timeoutSec) * time.Second)
 	for time.Now().Before(deadline) {
 		select {
@@ -1195,7 +1217,7 @@ func (c *Client) pollBatchScrape(ctx context.Context, jobID string, pollInterval
 			return nil, err
 		}
 		if job.IsDone() {
-			return c.paginateBatchScrape(ctx, job)
+			return c.paginateBatchScrape(ctx, job, pagination)
 		}
 		select {
 		case <-ctx.Done():
@@ -1211,13 +1233,29 @@ func (c *Client) pollBatchScrape(ctx context.Context, jobID string, pollInterval
 	}
 }
 
-func (c *Client) paginateCrawl(ctx context.Context, job *CrawlJob) (*CrawlJob, error) {
+func (c *Client) paginateCrawl(ctx context.Context, job *CrawlJob, cfg *PaginationConfig) (*CrawlJob, error) {
 	if job.Data == nil {
 		job.Data = []Document{}
 	}
+	tracker := newPaginationTracker(cfg)
+	if tracker.addDocuments(len(job.Data)) {
+		return job, nil
+	}
 	current := job
-	for current.Next != "" {
-		raw, err := c.http.getAbsolute(ctx, current.Next)
+	for {
+		more, err := tracker.begin(current.Next)
+		if err != nil {
+			return nil, err
+		}
+		if !more {
+			// Keep the cursor we stopped at so callers can tell a complete
+			// result (empty Next) from a bounded one, and resume later.
+			job.Next = current.Next
+			return job, nil
+		}
+		pageCtx, cancel := tracker.withDeadline(ctx)
+		raw, err := c.http.getAbsolute(pageCtx, current.Next)
+		cancel()
 		if err != nil {
 			return nil, err
 		}
@@ -1226,18 +1264,35 @@ func (c *Client) paginateCrawl(ctx context.Context, job *CrawlJob) (*CrawlJob, e
 			return nil, &FirecrawlError{Message: fmt.Sprintf("failed to decode pagination response: %v", err)}
 		}
 		job.Data = append(job.Data, nextPage.Data...)
+		if tracker.addDocuments(len(nextPage.Data)) {
+			job.Next = nextPage.Next
+			return job, nil
+		}
 		current = &nextPage
 	}
-	return job, nil
 }
 
-func (c *Client) paginateBatchScrape(ctx context.Context, job *BatchScrapeJob) (*BatchScrapeJob, error) {
+func (c *Client) paginateBatchScrape(ctx context.Context, job *BatchScrapeJob, cfg *PaginationConfig) (*BatchScrapeJob, error) {
 	if job.Data == nil {
 		job.Data = []Document{}
 	}
+	tracker := newPaginationTracker(cfg)
+	if tracker.addDocuments(len(job.Data)) {
+		return job, nil
+	}
 	current := job
-	for current.Next != "" {
-		raw, err := c.http.getAbsolute(ctx, current.Next)
+	for {
+		more, err := tracker.begin(current.Next)
+		if err != nil {
+			return nil, err
+		}
+		if !more {
+			job.Next = current.Next
+			return job, nil
+		}
+		pageCtx, cancel := tracker.withDeadline(ctx)
+		raw, err := c.http.getAbsolute(pageCtx, current.Next)
+		cancel()
 		if err != nil {
 			return nil, err
 		}
@@ -1246,9 +1301,12 @@ func (c *Client) paginateBatchScrape(ctx context.Context, job *BatchScrapeJob) (
 			return nil, &FirecrawlError{Message: fmt.Sprintf("failed to decode pagination response: %v", err)}
 		}
 		job.Data = append(job.Data, nextPage.Data...)
+		if tracker.addDocuments(len(nextPage.Data)) {
+			job.Next = nextPage.Next
+			return job, nil
+		}
 		current = &nextPage
 	}
-	return job, nil
 }
 
 // ================================================================
