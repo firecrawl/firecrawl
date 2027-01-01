@@ -77,7 +77,10 @@ overrides:
   "brace-expansion@>=5.0.0 <5.0.12": "5.0.12"
   "postcss@>=8.0.0 <8.5.26": "8.5.26"
   "nanoid@>=3.0.0 <3.3.18": "3.3.18"
-  "ws@>=7.0.0 <7.5.14": "7.5.14"
+  # GHSA-rx28-c24h-x234 / GHSA-w7p6-25gg-jppr: fixed in 7.5.15.
+  # GHSA-8862-65x6-997w / GHSA-25qv-j4h4-x525: fixed in 7.5.16.
+  # Exact 7.5.16 cannot resolve to 8.x.
+  "ws@>=7.0.0 <7.5.16": "7.5.16"
   "ws@>=8.0.0 <8.23.0": "8.23.0"
   "form-data@>=2.0.0 <2.5.6": "2.5.6"
   "form-data@>=3.0.0 <3.0.5": "3.0.5"
@@ -119,6 +122,11 @@ overrides:
   # GHSA-4X64-245J-54H4 / GHSA-2XP8-P559-R942 / GHSA-9J36-46C5-8QFF: css-what
   # vulnerable >=3.0.0 <8.1.0; fixed in 8.1.0. Exact pin; cannot resolve to 9.x.
   "css-what@>=3.0.0 <8.1.0": "8.1.0"
+  # GHSA-wp8c-jm64-5g84: parse5 >=7.0.0 <8.1.1 is affected; fixed in 8.1.1
+  # (no 7.x fix exists). Selector matches the 8.x line only. Exact 8.1.1
+  # pin cannot resolve to 9.x. cheerio@1.2.0 still requires parse5@^7 and
+  # is deferred until an upstream cheerio release.
+  "parse5@>=8.0.0 <8.1.1": "8.1.1"
 allowBuilds:
   "@mendable/firecrawl-rs": true
   bigint-buffer: true
