@@ -5,6 +5,7 @@ import com.firecrawl.errors.FirecrawlException;
 import com.firecrawl.errors.JobTimeoutException;
 import com.firecrawl.models.*;
 
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 
 import java.util.*;
@@ -561,12 +562,10 @@ public class FirecrawlClient {
             String monitorId, String checkId, Integer limit, Integer skip, String status, boolean autoPaginate) {
         Objects.requireNonNull(monitorId, "Monitor ID is required");
         Objects.requireNonNull(checkId, "Check ID is required");
-        MonitorCheckDetail check = extractData(
-                http.get("/v2/monitor/" + monitorId + "/checks/" + checkId
-                        + monitorCheckQuery(limit, skip, status), Map.class),
-                MonitorCheckDetail.class
-        );
-        return autoPaginate ? paginateMonitorCheck(check) : check;
+        String path = "/v2/monitor/" + monitorId + "/checks/" + checkId
+                + monitorCheckQuery(limit, skip, status);
+        MonitorCheckDetail check = extractData(http.get(path, Map.class), MonitorCheckDetail.class);
+        return autoPaginate ? paginateMonitorCheck(check, path) : check;
     }
 
     // ================================================================
@@ -1542,20 +1541,26 @@ public class FirecrawlClient {
         return job;
     }
 
-    private MonitorCheckDetail paginateMonitorCheck(MonitorCheckDetail check) {
+    private MonitorCheckDetail paginateMonitorCheck(MonitorCheckDetail check, String firstPath) {
         if (check.getPages() == null) {
             check.setPages(new ArrayList<>());
         }
-        MonitorCheckDetail current = check;
-        while (current.getNext() != null && !current.getNext().isEmpty()) {
-            MonitorCheckDetail nextPage = extractData(
-                    http.getAbsolute(current.getNext(), Map.class),
-                    MonitorCheckDetail.class
-            );
+        String next = check.getNext();
+        if (next == null) {
+            return check;
+        }
+        Set<HttpUrl> visited = new HashSet<>();
+        visited.add(http.requestUrl(firstPath));
+        while (next != null && !next.isEmpty()) {
+            // Relative and absolute cursors can point to the same page.
+            if (!visited.add(http.nextPageUrl(next))) {
+                break;
+            }
+            MonitorCheckDetail nextPage = extractData(http.getAbsolute(next, Map.class), MonitorCheckDetail.class);
             if (nextPage.getPages() != null && !nextPage.getPages().isEmpty()) {
                 check.getPages().addAll(nextPage.getPages());
             }
-            current = nextPage;
+            next = nextPage.getNext();
         }
         check.setNext(null);
         return check;
