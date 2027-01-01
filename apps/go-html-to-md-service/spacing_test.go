@@ -349,7 +349,7 @@ func TestLayoutSpacingTablesAndGFMFormatting(t *testing.T) {
 		},
 		{
 			name: "inline code with newlines, br, gutters, and backticks stays valid",
-			html: "<p><a href=\"/docs\"><code>\n  alpha\n  beta\n</code></a> and <code>a<br>b</code> and <code><span class=\"line-numbers\">1</span>x\n<span class=\"code-gutter\">2</span>y</code> and <code>`x`</code> and <code>a ``` b</code></p>",
+			html: "<p><a href=\"/docs\"><code>\n  alpha\n  beta\n</code></a> and <code>a<br>b</code> and <code class=\"line-numbers\"><span class=\"line-numbers\">1</span>x\n<span class=\"code-gutter\">2</span>y</code> and <code>`x`</code> and <code>a ``` b</code></p>",
 			want: "[`alpha beta`](/docs) and `a b` and `x y` and `` `x` `` and ````a ``` b````",
 		},
 		{

@@ -441,8 +441,10 @@ func collectInlineCodeText(root *html.Node) string {
 		case html.TextNode:
 			b.WriteString(n.Data)
 		case html.ElementNode:
-			if class := strings.ToLower(attr(n, "class")); strings.Contains(class, "gutter") || strings.Contains(class, "line-numbers") {
-				return
+			if n != root {
+				if class := strings.ToLower(attr(n, "class")); strings.Contains(class, "gutter") || strings.Contains(class, "line-numbers") {
+					return
+				}
 			}
 			tag := strings.ToLower(n.Data)
 			if tag == "br" {
