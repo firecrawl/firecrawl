@@ -13,6 +13,7 @@ import { getAdjustedMaxDepth } from "../scraper/WebScraper/utils/maxDepthUtils";
 import type { Logger } from "winston";
 import { withSpan, setSpanAttributes } from "./otel-tracer";
 import { recordError } from "./otel-errors";
+import { isZdrForced } from "./zdr-flags";
 import { contextUsOnly, crawlContext } from "./request-context";
 import {
   firstPipelineError,
@@ -1120,8 +1121,7 @@ export function crawlToCrawler(
   const safeModeActive =
     Boolean(effectiveFlags?.safeMode) && !sc.internalOptions?.safeModeBypassed;
   const forcedScrapeZdr =
-    effectiveFlags?.scrapeZDR === "forced" ||
-    effectiveFlags?.forceZDR === true ||
+    isZdrForced(effectiveFlags, "scrape") ||
     forcedAllowZdrSchema.safeParse(effectiveFlags).success;
 
   const lockdown =

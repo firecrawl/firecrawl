@@ -486,6 +486,8 @@ describe("isOptionalScalarAbstentionShadowEligible", () => {
       { scrapeZDR: "allowed" as const },
       { searchZDR: "forced" as const },
       { alexandriaZDR: "forced" as const },
+      { zdr: "forced" },
+      { zdr: "allowed" },
       { dpaRestricted: true },
       { trainingRestricted: true },
       { usOnly: true },

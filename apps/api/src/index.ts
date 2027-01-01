@@ -3,6 +3,7 @@ import { config } from "./config";
 import { shutdownLogs, shutdownTracing } from "./otel";
 import { recordError, redactedErrorLogMeta } from "./lib/otel-errors";
 import { isZeroDataRetentionActive } from "./lib/otel-tracer";
+import { zdrUmbrella } from "./lib/zdr-flags";
 import { getMatchedRoutePattern, getRoutePattern } from "./lib/http-metrics";
 import type {
   Express,
@@ -384,6 +385,7 @@ app.use(
       isZeroDataRetentionActive() ||
       req.ctx?.zeroDataRetention !== false ||
       req.acuc?.flags?.forceZDR === true ||
+      zdrUmbrella(req.acuc?.flags) === "forced" ||
       bodyZdr;
     const teamId = req.ctx?.teamId ?? req.caller?.teamId ?? req.acuc?.team_id;
     recordError(err, {
