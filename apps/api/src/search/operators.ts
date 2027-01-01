@@ -173,6 +173,23 @@ export function siteHostnames(sites: Array<string>): Array<string> {
   return [...hosts];
 }
 
+// Match one UTF-8 character at a time so a malformed byte cannot spoil a
+// valid prefix. Leave %25 encoded to distinguish %252F from %2F.
+const CONTINUATION_BYTE = "%[89ab][0-9a-f]";
+const SITE_PATH_ESCAPE = new RegExp(
+  [
+    "%(?!25)[0-7][0-9a-f]",
+    `%[cd][0-9a-f]${CONTINUATION_BYTE}`,
+    `%e[0-9a-f](?:${CONTINUATION_BYTE}){2}`,
+    `%f[0-4](?:${CONTINUATION_BYTE}){3}`,
+  ].join("|"),
+  "gi",
+);
+
+function normalizeSitePath(path: string): string {
+  return path.replace(SITE_PATH_ESCAPE, decodeUrl).toLowerCase();
+}
+
 function matchesSite(url: URL, site: string, matchSitePath = true): boolean {
   const slash = site.indexOf("/");
   const host = slash === -1 ? site : site.slice(0, slash);
@@ -181,7 +198,12 @@ function matchesSite(url: URL, site: string, matchSitePath = true): boolean {
   if (hostname !== host && !hostname.endsWith("." + host)) {
     return false;
   }
-  return !matchSitePath || !path || url.pathname.toLowerCase().startsWith(path);
+  // URL.pathname is percent-encoded, but site: can contain literal text.
+  return (
+    !matchSitePath ||
+    !path ||
+    normalizeSitePath(url.pathname).startsWith(normalizeSitePath(path))
+  );
 }
 
 /** True when the URL's host is, or is under, an included domain and no excluded one. */
@@ -206,11 +228,11 @@ export function matchesDomains(
   );
 }
 
-function decodedUrl(url: string): string {
+function decodeUrl(url: string): string {
   try {
-    return decodeURI(url).toLowerCase();
+    return decodeURI(url);
   } catch {
-    return url.toLowerCase();
+    return url;
   }
 }
 
@@ -253,7 +275,7 @@ export function matchesQueryOperators(
     return true;
   }
 
-  const url = decodedUrl(result.url);
+  const url = decodeUrl(result.url).toLowerCase();
   const title = (result.title ?? "").toLowerCase();
   return (
     operators.inurl.every(term => inUrl(url, term)) &&
