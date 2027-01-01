@@ -63,6 +63,22 @@ describe("safeMarkdownToHtml", () => {
     expect(htmlTable.length).toBeGreaterThan(0);
   });
 
+  it.each([
+    ["plain cells", "| 1 | -0.5 |\n"],
+    ["escapes, links and ragged rows", "| a \\| b | [ref] *c* |\n| <br> |\n"],
+    ["raw tags that span cells", "| <code>*a* | *b* |\n"],
+    ["a blank row", "| a | b |\n\t\n"],
+  ])("gives the same HTML as marked for a large table: %s", async (_, rows) => {
+    const { parse } = await vi.importActual<MarkedModule>("marked");
+    const table = `| x | y |\n| --- | :-: |\n${rows.repeat(10_000)}`;
+    const item = `- item\n\n  ${table.trimEnd().replaceAll("\n", "\n  ")}`;
+    const markdown = `${table}\n${item}\n\n${table}\n[ref]: http://r.s "title"`;
+
+    const html = await safeMarkdownToHtml(markdown, noopLogger, "test-large");
+
+    expect(html === (await parse(markdown, { async: true }))).toBe(true);
+  });
+
   it("falls back to escaped <pre> and logs a warning when marked.parse throws", async () => {
     markedOverride.parse = () => {
       throw new RangeError("Maximum call stack size exceeded");
