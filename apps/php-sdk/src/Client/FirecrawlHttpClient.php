@@ -56,9 +56,9 @@ final class FirecrawlHttpClient
     }
 
     /** @return array<string, mixed> */
-    public function getAbsolute(string $absoluteUrl): array
+    public function getAbsolute(string $absoluteUrl, ?float $timeoutSeconds = null): array
     {
-        return $this->request('GET', $absoluteUrl);
+        return $this->request('GET', $absoluteUrl, timeoutSeconds: $timeoutSeconds);
     }
 
     /** @return array<string, mixed> */

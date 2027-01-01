@@ -32,7 +32,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static BrowserExecuteResponse interact(string $jobId, string $code, string $language = 'node', ?int $timeout = null, ?string $origin = null)
  * @method static BrowserDeleteResponse stopInteractiveBrowser(string $jobId)
  * @method static CrawlJob crawl(string $url, ?CrawlOptions $options = null, int $pollIntervalSec = 2, int $timeoutSec = 300)
- * @method static CrawlJob getCrawlStatus(string $jobId)
+ * @method static CrawlJob getCrawlStatus(string $jobId, ?float $requestTimeoutSeconds = null, bool $autoPaginate = true)
  * @method static array<string, mixed> cancelCrawl(string $jobId)
  * @method static BatchScrapeJob batchScrape(list<string> $urls, ?BatchScrapeOptions $options = null, int $pollIntervalSec = 2, int $timeoutSec = 300)
  * @method static array<string, mixed> cancelBatchScrape(string $jobId)
