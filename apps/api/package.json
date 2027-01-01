@@ -167,6 +167,7 @@
     "koffi": "^2.16.4",
     "marked": "^14.1.4",
     "multer": "^2.5.0",
+    "nth-check": "^2.1.1",
     "ollama-ai-provider-v2": "^4.1.0",
     "pdf-parse": "^1.1.4",
     "pg": "^8.23.1",
