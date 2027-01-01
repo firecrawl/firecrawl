@@ -114,6 +114,7 @@ export const HOSTS = {
   "duckduckgo.com": ["duckduckgo", "base for resolving result redirect links"],
   "example.com": ["not a vendor", "placeholder result URL"],
   "firecrawl.dev": ["not a vendor", "Firecrawl link in user-facing messages"],
+  "google.com": ["google-redirects", "resolve opaque search result redirects"],
   "html.duckduckgo.com": ["duckduckgo", "default search provider"],
   "parse.firecrawl.dev": [
     "not a vendor",
@@ -122,6 +123,10 @@ export const HOSTS = {
   "www.firecrawl.dev": [
     "not a vendor",
     "Firecrawl link in user-facing messages",
+  ],
+  "www.google.com": [
+    "google-redirects",
+    "resolve opaque search result redirects",
   ],
 } as const satisfies Reviewed;
 

@@ -9,6 +9,7 @@ import type { TeamPlanClass } from "../../service/search-providers";
 import type { RequestContext } from "../../service/request-context";
 import { service } from "../../service";
 import type { SearchQuery } from "../../service";
+import { filterWebResults } from "../web-results";
 import { searchWithProvider } from "../../lib/search-metrics";
 
 export async function search({
@@ -128,7 +129,10 @@ export async function search({
     for (const provider of providers) {
       const result = await searchWithProvider(provider, searchQuery);
       if (result !== null) {
-        return result;
+        // Extension providers can return raw web hits, even with domain filters.
+        return result.web?.length
+          ? { ...result, web: await filterWebResults(result.web, searchQuery) }
+          : result;
       }
     }
 

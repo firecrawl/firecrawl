@@ -35,6 +35,12 @@ export const VENDORS = {
     hostedBy: "third-party",
     regions: [],
   },
+  "google-redirects": {
+    id: "google-redirects",
+    name: "Google Search redirects",
+    hostedBy: "third-party",
+    regions: [],
+  },
   searxng: {
     id: "searxng",
     name: "SearXNG",
