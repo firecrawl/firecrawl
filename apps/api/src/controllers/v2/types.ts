@@ -769,25 +769,36 @@ function transformIframeSelector(selector: string): string {
 
 const SPECIAL_COUNTRIES = new Set(["us-generic", "us-whitelist"]);
 
-const locationSchema = z
-  .object({
-    country: z
-      .string()
-      .optional()
-      .refine(
-        val =>
-          !val ||
-          Object.keys(countries).includes(val.toUpperCase()) ||
-          SPECIAL_COUNTRIES.has(val.toLowerCase()),
-        "Invalid country code. Use a valid ISO 3166-1 alpha-2 country code.",
-      )
-      .transform(val => {
-        if (!val) {
-          return "us-generic";
-        }
-        return val.toLowerCase();
-      }),
-    languages: z.array(z.string()).optional(),
+const locationFieldsSchema = z.object({
+  country: z
+    .string()
+    .optional()
+    .refine(
+      val =>
+        !val ||
+        Object.keys(countries).includes(val.toUpperCase()) ||
+        SPECIAL_COUNTRIES.has(val.toLowerCase()),
+      "Invalid country code. Use a valid ISO 3166-1 alpha-2 country code.",
+    )
+    .transform(val => {
+      if (!val) {
+        return "us-generic";
+      }
+      return val.toLowerCase();
+    }),
+  languages: z.array(z.string()).optional(),
+});
+
+const locationSchema = locationFieldsSchema.optional();
+
+const scrapeLocationSchema = locationFieldsSchema
+  .extend({
+    strict: z.boolean().optional(),
+  })
+  .refine(location => !location.strict || /^[a-z]{2}$/.test(location.country), {
+    message:
+      "location.strict requires location.country to be an ISO 3166-1 alpha-2 country code.",
+    path: ["strict"],
   })
   .optional();
 
@@ -913,7 +924,7 @@ const scrapeOptionFields = z.strictObject({
   parsers: parsersSchema.optional(),
   actions: actionsSchema.optional(),
 
-  location: locationSchema,
+  location: scrapeLocationSchema,
 
   skipTlsVerification: z.boolean().optional(),
   removeBase64Images: z.boolean().prefault(true),

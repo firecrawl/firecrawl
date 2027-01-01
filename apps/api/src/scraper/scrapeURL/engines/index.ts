@@ -21,7 +21,11 @@ import {
 import { hasFormatOfType } from "../../../lib/format-utils";
 import { isRawBase64Only, prefersMarkdownDirect } from "../lib/markdownOptions";
 import type { PdfMetadata } from "./pdf/types";
-import { AgentIndexOnlyError, NoCachedDataError } from "../error";
+import {
+  AgentIndexOnlyError,
+  NoCachedDataError,
+  ProxySelectionError,
+} from "../error";
 import {
   hasCustomRenderingOptions,
   hasCustomRequestContext,
@@ -318,6 +322,44 @@ function isRawBase64CapableEngine(engine: Engine): boolean {
   return registered?.cache !== true;
 }
 
+/**
+ * The country a strict-location request must exit in. A re-run that only
+ * parses a file already fetched under the request is exempt.
+ */
+function strictLocationCountry(meta: Meta): string | undefined {
+  const location = meta.options.location;
+  if (
+    location?.strict !== true ||
+    (meta.pdfPrefetch !== undefined && meta.pdfPrefetch !== null) ||
+    (meta.documentPrefetch !== undefined && meta.documentPrefetch !== null) ||
+    (meta.imagePrefetch !== undefined && meta.imagePrefetch !== null)
+  ) {
+    return undefined;
+  }
+  return location.country;
+}
+
+/**
+ * Under location.strict, keeps only engines that pick an in-country exit.
+ * Cached results are dropped since their exit country is unknown.
+ */
+export function filterStrictLocationEngines(
+  meta: Meta,
+  entries: Array<FallbackEngineEntry>,
+): Array<FallbackEngineEntry> {
+  if (strictLocationCountry(meta) === undefined) {
+    return entries;
+  }
+  return entries.filter(entry => {
+    const registered = service.engines.get(entry.engine);
+    return (
+      registered !== undefined &&
+      hasFeature(registered.features, "location") &&
+      registered.cache !== true
+    );
+  });
+}
+
 export async function buildFallbackList(
   meta: Meta,
 ): Promise<Array<FallbackEngineEntry>> {
@@ -337,6 +379,16 @@ export async function buildFallbackList(
 
   if (hasFormatOfType(meta.options.formats, "rawBase64") !== undefined) {
     selected = selected.filter(entry => isRawBase64CapableEngine(entry.engine));
+  }
+
+  const strictCountry = strictLocationCountry(meta);
+  if (strictCountry !== undefined) {
+    selected = filterStrictLocationEngines(meta, selected);
+    if (selected.length === 0) {
+      throw new ProxySelectionError(
+        `location.strict is set, but no scrape engine available for this request can guarantee an exit in ${strictCountry.toUpperCase()}. Remove location.strict to allow other countries.`,
+      );
+    }
   }
 
   meta.logger.info("Selected engines", {

@@ -215,6 +215,11 @@ export interface LocationConfig {
   languages?: string[];
 }
 
+export interface ScrapeLocationConfig extends LocationConfig {
+  /** Fail instead of using an exit outside `country` when none in it is available. */
+  strict?: boolean;
+}
+
 export interface WaitAction {
   type: "wait";
   milliseconds?: number;
@@ -382,7 +387,7 @@ export interface ScrapeOptions {
   includeFrames?: IncludeFrames;
   parsers?: Array<string | PDFParser | ImageParser>;
   actions?: ActionOption[];
-  location?: LocationConfig;
+  location?: ScrapeLocationConfig;
   skipTlsVerification?: boolean;
   removeBase64Images?: boolean;
   fastMode?: boolean;
