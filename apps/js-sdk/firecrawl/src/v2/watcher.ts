@@ -315,9 +315,11 @@ export class Watcher extends Emitter {
     const timeoutMs = this.timeout ? this.timeout * 1000 : undefined;
     while (!this.closed) {
       try {
+        // Keep emitting documents beyond the first page while jobs are running.
+        const pagination = { autoPaginate: true };
         const snap = this.kind === "crawl"
-          ? await getCrawlStatus(this.http as any, this.jobId)
-          : await getBatchScrapeStatus(this.http as any, this.jobId);
+          ? await getCrawlStatus(this.http as any, this.jobId, pagination)
+          : await getBatchScrapeStatus(this.http as any, this.jobId, pagination);
         this.emitDocuments((snap.data || []) as Document[]);
         this.emit("snapshot", snap);
         if (["completed", "failed", "cancelled"].includes(snap.status)) {
