@@ -76,6 +76,9 @@ security, availability, capacity, upgrades, data retention, and compliance.
 Treat the Kubernetes and Helm examples as versioned starting points, not as
 evidence that these production decisions have been made for you.
 
+Use the [Self-hosted security hardening checklist](./SELF_HOST_SECURITY_CHECKLIST.md)
+for a consolidated review across deployment types.
+
 ## Admin routes
 
 The key-protected routes on the main API port, `/admin/ops/...` and
