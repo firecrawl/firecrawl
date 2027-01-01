@@ -567,7 +567,14 @@ export async function parseUploadRefPayloadMiddleware(
       ...options,
       file: resolved.file,
     };
-    res.once("finish", () => {
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) {
+        return;
+      }
+      cleaned = true;
+      res.off("finish", cleanup);
+      res.off("close", cleanup);
       Promise.all([
         resolved.cleanup(),
         releaseUnparsedUploadRef(payload.teamId, payload.uploadId),
@@ -577,7 +584,11 @@ export async function parseUploadRefPayloadMiddleware(
           uploadId: payload.uploadId,
         });
       });
-    });
+    };
+    // Clean up on normal completion and on client aborts (which emit close
+    // without finish, otherwise the staged upload and quota reservation leak).
+    res.once("finish", cleanup);
+    res.once("close", cleanup);
     next();
   } catch (error: unknown) {
     res.status(400).json({
