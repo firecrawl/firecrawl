@@ -1,0 +1,3 @@
+firecrawl-py>=4.0,<5
+httpx>=0.27,<1
+markdown-it-py>=3,<5
