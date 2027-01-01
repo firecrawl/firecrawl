@@ -255,6 +255,13 @@ fn inline(node: &NodeRef, out: &mut String) {
     "strong" | "b" => out.push_str(&wrap("**", &inline_children(node))),
     "em" | "i" | "cite" | "dfn" | "var" => out.push_str(&wrap("*", &inline_children(node))),
     "del" | "s" | "strike" => out.push_str(&wrap("~~", &inline_children(node))),
+    "sup" => {
+      let text = inline_children(node);
+      let text = text.trim();
+      if !text.is_empty() {
+        out.push_str(&format!("^({text})"));
+      }
+    }
     "code" | "kbd" | "samp" | "tt" => {
       let lead = out.ends_with(|c: char| c.is_alphanumeric());
       if lead {
@@ -819,10 +826,10 @@ mod tests {
 
   #[test]
   fn headings_paragraphs_inline() {
-    let out = md("<h1>Title</h1><p>Hello <strong>bold</strong>, <em>em</em>, <code>x = 1</code> and <a href=\"https://x.dev/a\">a link</a>.</p><h2>Sub <a class=\"headerlink\" href=\"#sub\">¶</a></h2>");
+    let out = md("<h1>Title</h1><p>Hello <strong>bold</strong>, <em>em</em>, <code>x = 1</code> and <a href=\"https://x.dev/a\">a link</a>.</p><h2>Sub <a class=\"headerlink\" href=\"#sub\">¶</a></h2><p>10<sup>6</sup> циклов</p><p>106 циклов</p>");
     assert_eq!(
       out,
-      "# Title\n\nHello **bold**, *em*, `x = 1` and [a link](https://x.dev/a).\n\n## Sub"
+      "# Title\n\nHello **bold**, *em*, `x = 1` and [a link](https://x.dev/a).\n\n## Sub\n\n10^(6) циклов\n\n106 циклов"
     );
   }
 
