@@ -18,7 +18,8 @@ Before applying anything:
 1. Review [`configmap.yaml`](./configmap.yaml) and [`secret.yaml`](./secret.yaml).
 2. Replace every placeholder secret and keep the populated file out of Git. Set
    `POSTGRES_PASSWORD`, `NUQ_DATABASE_URL`, and `NUQ_DATABASE_URL_LISTEN` in
-   `secret.yaml` to the same password value.
+   `secret.yaml` to the same password value; the two URLs must percent-encode
+   the password (for example `@` as `%40`) while `POSTGRES_PASSWORD` stays raw.
 3. Point image references at registries and immutable tags you trust.
 4. Create `docker-registry-secret`, or remove the `imagePullSecrets` entries after confirming the images are public.
 5. Decide how PostgreSQL data, Redis state, and other required data survive pod replacement.

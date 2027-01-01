@@ -32,9 +32,16 @@ describe("deployment configuration avoids default credentials", () => {
     expect(helmDeployment).not.toMatch(/default\s+"password"/);
     expect(helmDeployment).toContain("secretKeyRef");
     expect(helmSecret).toContain("NUQ_POSTGRES_PASSWORD");
+    expect(helmSecret).toContain("NUQ_DATABASE_URL");
+    expect(helmSecret).toContain("NUQ_DATABASE_URL_LISTEN");
+    expect(helmSecret).toContain("uriComponent");
     expect(helmConfigmap).not.toContain("NUQ_DATABASE_URL");
     expect(rawConfigmap).not.toContain("postgresql://");
     expect(rawSecret).toContain("POSTGRES_PASSWORD");
+    expect(rawSecret).toContain("NUQ_DATABASE_URL");
+    expect(rawSecret).toContain("NUQ_DATABASE_URL_LISTEN");
+    expect(rawSecret).not.toMatch(/POSTGRES_PASSWORD:\s*"?password"?/);
+    expect(rawSecret).not.toContain("postgres:password@");
     expect(rawPostgres).not.toMatch(/value:\s*"password"/);
     expect(rawPostgres).toContain("secretKeyRef");
   });
@@ -44,9 +51,11 @@ describe("deployment configuration avoids default credentials", () => {
     const envExample = read("apps/api/.env.example");
 
     expect(workflow).not.toContain("secret_key: 'fcsecret'");
-    expect(workflow).toContain("openssl rand");
+    expect(workflow).toMatch(/secret_key:\s*'\$\(openssl rand -hex 32\)'/);
     expect(workflow).not.toContain("POSTGRES_PASSWORD=postgres");
     expect(workflow).not.toContain("postgres://postgres:postgres@");
     expect(envExample).not.toMatch(/^BULL_AUTH_KEY=@/m);
+    expect(envExample).not.toMatch(/^[^#\n]*BULL_AUTH_KEY=/m);
+    expect(envExample).toMatch(/^# BULL_AUTH_KEY=/m);
   });
 });

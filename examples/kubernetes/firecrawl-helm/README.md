@@ -34,6 +34,13 @@ Review these fields first:
 
 Keep populated secret values outside Git.
 
+`nuqPostgres.auth.password` is embedded in the generated `NUQ_DATABASE_URL`
+Secret entry with URI percent-encoding. On an existing release whose PostgreSQL
+volume was already initialized, keep the current database password or rotate the
+`postgres` role password first, then restart the API and worker pods so they
+pick up the matching Secret. Changing only the values value leaves the volume on
+the old password and NuQ fails to connect.
+
 ## Render before installing
 
 From this directory, render the production overlay:
