@@ -162,7 +162,10 @@ export type {
   UploadTarget,
   WebhookContext,
   WebhookDelivery,
+  WebhookDeliveryHistory,
+  WebhookDeliveryRecord,
   WebhookDeliveryResult,
+  WebhookDeliveryStatus,
   WebhookResponse,
   WebhooksModule,
 } from "./modules";
