@@ -82,9 +82,12 @@ class _V1Result:
     """Dict-style reads and a ``success`` field, as v1 results had."""
 
     def __getitem__(self, key: str) -> Any:
+        extras = self.model_extra or {}
+        if key in extras:
+            return as_v1_result(extras[key])
         name = _snake_case(key)
         cls = type(self)
-        if name not in cls.model_fields and name not in cls.model_computed_fields and name not in (self.model_extra or {}):
+        if name not in cls.model_fields and name not in cls.model_computed_fields and name not in extras:
             raise KeyError(key)
         return as_v1_result(getattr(self, name))
 
