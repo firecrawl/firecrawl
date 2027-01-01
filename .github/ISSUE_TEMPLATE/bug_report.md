@@ -7,6 +7,22 @@ assignees: ''
 
 ---
 
+**Severity**
+Pick one. Maintainers apply the matching `sev:*` label.
+- [ ] `sev:1-critical` — Data loss, security exposure, or a core scrape/crawl path completely broken with no workaround.
+- [ ] `sev:2-high` — A core scrape/crawl path fails or returns wrong data for many users, with only a costly workaround.
+- [ ] `sev:3-medium` — A feature is broken or degraded for some users, with a reasonable workaround.
+- [ ] `sev:4-low` — Cosmetic, documentation, or edge-case issue that does not block normal use.
+
+**Who is hurt**
+Who is affected and how (e.g. all self-hosted deployments, Python SDK users calling `scrape`, one specific engine).
+
+**Done when**
+The concrete, verifiable outcome that means this bug is fixed (e.g. `scrape` returns Markdown for the attached URL).
+
+**Why this severity**
+Why the bug belongs at the severity picked above.
+
 **Describe the Bug**
 Provide a clear and concise description of what the bug is.
 
