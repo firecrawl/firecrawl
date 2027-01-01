@@ -313,3 +313,86 @@ func TestLargeSiblingSpanList(t *testing.T) {
 		t.Fatalf("output mismatch for %d sibling pairs: got len=%d, want len=%d", count, len(out), len(want))
 	}
 }
+
+func TestLayoutSpacingTablesAndGFMFormatting(t *testing.T) {
+	converter := NewConverter()
+
+	tests := []struct {
+		name string
+		html string
+		want string
+	}{
+		{
+			name: "nested layout table unwraps outer shell and preserves inner data table",
+			html: `<table><tr><td><h2>Pricing</h2><table><thead><tr><th>Plan</th><th>Price</th></tr></thead><tbody><tr><td>Pro</td><td>$19</td></tr></tbody></table></td></tr></table>`,
+			want: "## Pricing\n\n| Plan | Price |\n| --- | --- |\n| Pro | $19 |",
+		},
+		{
+			name: "multi-level nested layout tables keep only innermost data table",
+			html: `<table><tr><td><table><tr><td><p>Intro</p><table><tr><th>Key</th><th>Val</th></tr><tr><td>A</td><td>1</td></tr></table></td></tr></table></td></tr></table>`,
+			want: "Intro\n\n| Key | Val |\n| --- | --- |\n| A | 1 |",
+		},
+		{
+			name: "aria presentation table without th unwraps while presentation table with th stays table",
+			html: `<table role="presentation"><tr><td>Left</td><td>Right</td></tr></table><table role="none"><tr><th>Col</th></tr><tr><td>Cell</td></tr></table>`,
+			want: "Left\n\nRight\n\n| Col |\n| --- |\n| Cell |",
+		},
+		{
+			name: "table inside pre stays untouched for code block extraction",
+			html: `<pre><code class="language-go"><table><tr><td class="gutter">1</td><td>fmt.Println("hi")</td></tr></table></code></pre>`,
+			want: "```go\nfmt.Println(\"hi\")\n```",
+		},
+		{
+			name: "row-header table without thead emits empty header and separator",
+			html: `<table><tbody><tr><th>Weight</th><td>250 g</td></tr><tr><th>Voltage</th><td>5 V</td></tr></tbody></table>`,
+			want: "|     |     |\n| --- | --- |\n| Weight | 250 g |\n| Voltage | 5 V |",
+		},
+		{
+			name: "table with colgroup and multiple tbodies emits single separator",
+			html: `<table><colgroup><col><col></colgroup><tbody><tr><th align="left">Item</th><th align="right">Qty</th></tr></tbody><tbody><tr><td>Bolt</td><td>4</td></tr></tbody></table>`,
+			want: "| Item | Qty |\n| :-- | --: |\n| Bolt | 4 |",
+		},
+		{
+			name: "multi-row thead with colspan and rowspan emits one rectangular GFM table",
+			html: `<table><thead><tr><th rowspan="2">Metric</th><th colspan="2">Latency</th></tr><tr><th>P50</th><th>P95</th></tr></thead><tbody><tr><td>Parse</td><td>1 ms</td><td>4 ms</td></tr></tbody></table>`,
+			want: "| Metric | Latency |  |\n| --- | --- | --- |\n|  | P50 | P95 |\n| Parse | 1 ms | 4 ms |",
+		},
+		{
+			name: "colspan header and empty tr do not truncate columns or split table",
+			html: `<table><thead><tr><th colspan="3">Models</th></tr></thead><tbody><tr><td>A</td><td>B</td><td>C</td></tr><tr></tr><tr><td>D</td><td>E</td></tr></tbody></table>`,
+			want: "| Models |  |  |\n| --- | --- | --- |\n| A | B | C |\n| D | E |  |",
+		},
+		{
+			name: "empty table emits nothing and empty strikethrough does not emit tilde fence",
+			html: `<table><tr></tr></table><p>Price: $20 <s>  </s> <del></del> <strike>old</strike></p>`,
+			want: "Price: $20 ~~old~~",
+		},
+		{
+			name: "inline code with newlines, br, and backticks does not break links or fences",
+			html: "<p><a href=\"/docs\"><code>\n  alpha\n  beta\n</code></a> and <code>a<br>b</code> and <code>`x`</code> and <code>a ``` b</code></p>",
+			want: "[`alpha beta`](/docs) and `a b` and `` `x` `` and ````a ``` b````",
+		},
+		{
+			name: "image alt brackets are escaped cleanly",
+			html: `<a href="/item"><img src="/img.png" alt="Widget [v2]"></a>`,
+			want: `[![Widget \[v2\]](/img.png)](/item)`,
+		},
+		{
+			name: "pathological huge colspan is bounded without dropping cells",
+			html: `<table><thead><tr><th colspan="99999">Wide</th></tr></thead><tbody><tr><td>A</td><td>B</td></tr></tbody></table>`,
+			want: "| Wide " + strings.Repeat("|  ", 63) + "|\n| --- " + strings.Repeat("| --- ", 63) + "|\n| A | B " + strings.Repeat("|  ", 62) + "|",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := converter.ConvertHTMLToMarkdownWithOptions(tc.html, true)
+			if err != nil {
+				t.Fatalf("ConvertHTMLToMarkdownWithOptions returned error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}
