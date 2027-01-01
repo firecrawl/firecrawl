@@ -10,6 +10,7 @@ import type {
 } from "@mendable/firecrawl-rs";
 import { transformHtml, transformHtmlChecked } from "@mendable/firecrawl-rs";
 import { logger } from "../../../lib/logger";
+import { selectElements } from "./selectElements";
 
 const excludeNonMainTags = [
   "header",
@@ -697,7 +698,7 @@ const transformHtmlCheerio = (
     // Create a new root element to hold the tags to keep
     const newRoot = load("<div></div>")("div");
     scrapeOptions.includeTags.forEach(tag => {
-      soup(tag).each((_, element) => {
+      selectElements(soup, tag).each((_, element) => {
         newRoot.append(soup(element).clone());
       });
     });
@@ -734,7 +735,7 @@ const transformHtmlCheerio = (
           return false;
         });
       } else {
-        elementsToRemove = soup(tag);
+        elementsToRemove = selectElements(soup, tag);
       }
       elementsToRemove.remove();
     });
