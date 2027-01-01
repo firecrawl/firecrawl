@@ -214,6 +214,7 @@ def _fetch_all_batch_pages(
     """
     documents = initial_documents.copy()
     current_url = next_url
+    visited_urls = set()
     page_count = 0
     
     # Apply pagination limits
@@ -224,6 +225,11 @@ def _fetch_all_batch_pages(
     start_time = time.monotonic()
     
     while current_url:
+        # Stop if the API returns a cursor we already fetched (self-repeat or cycle);
+        # re-requesting it would loop forever and duplicate results.
+        if current_url in visited_urls:
+            break
+        visited_urls.add(current_url)
         # Check pagination limits (treat 0 as a valid limit)
         if (max_pages is not None) and page_count >= max_pages:
             break
@@ -262,9 +268,6 @@ def _fetch_all_batch_pages(
         if max_results is not None and len(documents) >= max_results:
             break
         
-        # A running job repeats its cursor on an empty page until new documents finish.
-        if not page_payload["data"] and page_payload["next"] == current_url:
-            break
         current_url = page_payload["next"]
         page_count += 1
     
