@@ -1,5 +1,6 @@
 import {
   ActionsNotSupportedError,
+  ClientDisconnectedError,
   ConcurrencyQueueTimeoutError,
   CrawlDenialError,
   isTransportableError,
@@ -96,6 +97,7 @@ export const coreErrors: Array<TransportableErrorClass> = [
   ReservedCapacityUnavailableError,
   MapFailedError,
   ConcurrencyQueueTimeoutError,
+  ClientDisconnectedError,
 ];
 
 export function serializeTransportableError(error: TransportableError) {

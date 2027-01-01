@@ -40,6 +40,7 @@ import type { BillingMetadata } from "../../lib/billing-types";
 import { jsonRecordSchema } from "../../lib/json-types";
 import type { InternalOptions } from "../../scraper/scrapeURL";
 import { readAgentInterop, readBooleanField } from "./agent-interop";
+import { abortOnClientDisconnect } from "../../lib/response-abort";
 
 const AGENT_INTEROP_CONCURRENCY_BOOST = 3;
 
@@ -236,6 +237,7 @@ export async function scrapeController(
       let concurrencyLimited: boolean = false;
 
       let timeoutHandle: NodeJS.Timeout | null = null;
+      let cleanupClientAbort: (() => void) | undefined;
       let doc: Document | null = null;
 
       try {
@@ -247,7 +249,7 @@ export async function scrapeController(
             aborter.abort();
           }, timeout * 0.667);
         }
-        req.on("close", () => aborter.abort());
+        cleanupClientAbort = abortOnClientDisconnect(res, aborter);
 
         const baseConcurrency = await currentLimits().concurrency(ctx);
         const concurrency =
@@ -375,7 +377,7 @@ export async function scrapeController(
         const jobIdField = agentRequestId ? {} : { jobId };
 
         if (isTransportableError(error)) {
-          if (!timeoutErr) {
+          if (!timeoutErr && error.code !== "CLIENT_DISCONNECTED") {
             logger.error(`Error in scrapeController`, {
               version: "v2",
               error,
@@ -497,6 +499,7 @@ export async function scrapeController(
           });
         }
       } finally {
+        cleanupClientAbort?.();
         if (timeoutHandle) {
           clearTimeout(timeoutHandle);
         }
