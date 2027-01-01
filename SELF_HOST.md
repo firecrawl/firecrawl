@@ -76,6 +76,28 @@ security, availability, capacity, upgrades, data retention, and compliance.
 Treat the Kubernetes and Helm examples as versioned starting points, not as
 evidence that these production decisions have been made for you.
 
+## PDF OCR (optional)
+
+Scanned PDFs that the native extractor cannot read as text fall back to
+`pdf-parse`, which only reads an embedded text layer. Set `PDF_OCR_URL` to the
+HTTP endpoint of your own OCR service (MinerU, PaddleOCR, Docling, ...) to try
+OCR before that fallback. It is off when unset and does not change cloud
+behavior.
+
+- The API `POST`s `multipart/form-data` with `file` (the PDF), `max_pages`
+  when the request sets one, and `timeout` (milliseconds).
+- The service answers with JSON `{ "markdown": "...", "html": "..." }` (`html`
+  optional) or a `text/markdown` body. Markdown is converted to HTML when
+  `html` is absent.
+- Any error, timeout (`PDF_OCR_TIMEOUT_MS`, default 30000), oversized file
+  (`PDF_OCR_MAX_BYTES`, default 52428800), or unusable response falls back to
+  `pdf-parse`.
+- The hook is a document-level fallback: it runs only when native extraction
+  yields no usable result. A mixed PDF that the native extractor accepts as
+  text is not OCRed, so an embedded scanned page can still be missed. `fast`
+  mode (`mode: "fast"`) still raises `PDFOCRRequiredError` for scanned PDFs and
+  never calls the OCR hook.
+
 ## Admin routes
 
 The key-protected routes on the main API port, `/admin/ops/...` and

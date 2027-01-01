@@ -134,6 +134,19 @@ const configSchema = z.object({
   // PDF Rust Extraction (pdf-inspector)
   PDF_RUST_EXTRACT_ENABLE: z.stringbool().optional(),
 
+  // Opt-in self-hosted PDF OCR. Unset keeps the existing pdf-parse fallback.
+  PDF_OCR_URL: emptyStringAsUndefined(z.string().url()),
+  PDF_OCR_TIMEOUT_MS: emptyStringAsDefault(
+    z.coerce.number().int().positive().default(30_000),
+  ),
+  PDF_OCR_MAX_BYTES: emptyStringAsDefault(
+    z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(50 * 1024 * 1024),
+  ),
+
   // Webhooks
   SELF_HOSTED_WEBHOOK_URL: z.string().optional(),
   SELF_HOSTED_WEBHOOK_HMAC_SECRET: z.string().optional(),
