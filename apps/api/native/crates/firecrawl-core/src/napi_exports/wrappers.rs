@@ -241,15 +241,19 @@ pub async fn convert_document_to_markdown(
   })?
 }
 
+/// `release_memory` runs on the blocking thread once the parser has dropped its
+/// working memory, whether or not parsing succeeded.
 pub async fn process_pdf(
   path: String,
   max_pages: Option<u32>,
   ctx: Option<NativeContext>,
+  release_memory: fn(),
 ) -> Result<TracedPdfOutput> {
   task::spawn_blocking(move || {
     let traced = with_native_tracing(ctx.as_ref(), "pdf", || {
       pdf::process_pdf_file(&path, max_pages).map_err(to_napi_err)
     });
+    release_memory();
 
     match traced.value {
       Ok(output) => Ok(TracedPdfOutput {
@@ -764,6 +768,23 @@ macro_rules! export_oss_napi {
       $crate::napi_exports::wrappers::convert_document_to_markdown(data, extension_hint).await
     }
 
+    /// Returns freed memory to the OS. A large PDF can use over 1 GB while it is
+    /// parsed, and glibc keeps that memory in its arenas after it is freed.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[allow(unsafe_code)]
+    fn _release_freed_memory() {
+      unsafe extern "C" {
+        fn malloc_trim(pad: usize) -> std::ffi::c_int;
+      }
+      // SAFETY: malloc_trim takes no pointers and is thread-safe.
+      unsafe {
+        malloc_trim(0);
+      }
+    }
+
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    fn _release_freed_memory() {}
+
     /// Process a PDF file: detect type, extract text + markdown if text-based.
     /// When `max_pages` is provided, only the first N pages are extracted.
     /// Pass `ctx` (NativeContext) for structured tracing with scrape_id/url.
@@ -781,7 +802,9 @@ macro_rules! export_oss_napi {
         scrape_id: c.scrape_id,
         url: c.url,
       });
-      let res = $crate::napi_exports::wrappers::process_pdf(path, max_pages, ctx).await?;
+      let res =
+        $crate::napi_exports::wrappers::process_pdf(path, max_pages, ctx, _release_freed_memory)
+          .await?;
       Ok(_convert_pdf_result(res))
     }
 
