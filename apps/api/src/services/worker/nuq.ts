@@ -26,6 +26,47 @@ nuqPool.on("error", err =>
   logger.error("Error in NuQ idle client", { err, module: "nuq" }),
 );
 
+async function withPrefetchDnsRetry<T>(
+  query: () => Promise<T>,
+  _logger: Logger,
+): Promise<T> {
+  const delays = [1000, 2000, 4000, 8000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await query();
+    } catch (error) {
+      const code =
+        error instanceof Error && "code" in error ? error.code : undefined;
+      const syscall =
+        error instanceof Error && "syscall" in error
+          ? error.syscall
+          : undefined;
+      // Name resolution fails before SQL is submitted. Other connection errors
+      // may occur after a claim committed and must not replay the UPDATE.
+      if (
+        syscall !== "getaddrinfo" ||
+        (code !== "ENOTFOUND" && code !== "EAI_AGAIN") ||
+        attempt >= delays.length
+      ) {
+        throw error;
+      }
+      _logger.warn(
+        "PostgreSQL name resolution failed during NuQ prefetch; retrying",
+        {
+          module: "nuq",
+          method: "prefetchJobs",
+          code,
+          retry: attempt + 1,
+          delayMs: delays[attempt],
+        },
+      );
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, delays[attempt]);
+      });
+    }
+  }
+}
+
 const nuqJobStatusSchema = z.enum([
   "queued",
   "active",
@@ -1517,11 +1558,15 @@ class NuQ<JobData = JsonValue, JobReturnValue = JsonValue> {
     const start = Date.now();
     try {
       const jobs = (
-        await nuqPool.query<JobRow<JobData, JobReturnValue>>(
-          `
+        await withPrefetchDnsRetry(
+          () =>
+            nuqPool.query<JobRow<JobData, JobReturnValue>>(
+              `
             WITH next AS (SELECT id FROM ${this.queueName} WHERE ${this.queueName}.status = 'queued'::nuq.job_status ORDER BY ${this.queueName}.priority ASC, ${this.queueName}.created_at ASC FOR UPDATE SKIP LOCKED LIMIT 500)
             UPDATE ${this.queueName} q SET status = 'active'::nuq.job_status, lock = gen_random_uuid(), locked_at = now() FROM next WHERE q.id = next.id RETURNING ${this.jobReturning.map(x => `q.${x}`).join(", ")};
           `,
+            ),
+          _logger,
         )
       ).rows.map(row => this.rowToJob(row));
 
