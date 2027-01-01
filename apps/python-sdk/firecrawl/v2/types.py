@@ -1430,6 +1430,14 @@ class ScrapeOptions(BaseModel):
 
     model_config = {"populate_by_name": True}
 
+    @field_validator("wait_for", mode="before")
+    @classmethod
+    def reject_boolean_wait_for(cls, value: Any) -> Any:
+        # Pydantic otherwise converts True and False to 1 and 0 milliseconds.
+        if isinstance(value, bool):
+            raise ValueError("wait_for must be an integer or CSS selector string")
+        return value
+
     @field_validator("formats", mode="before")
     @classmethod
     def reject_bare_parse_format(cls, v):

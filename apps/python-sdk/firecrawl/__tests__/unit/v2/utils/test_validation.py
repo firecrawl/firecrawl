@@ -40,6 +40,16 @@ class TestValidateScrapeOptions:
         with pytest.raises(ValueError, match="Timeout must be positive"):
             validate_scrape_options(options)
 
+    @pytest.mark.parametrize("value", [True, False])
+    def test_wait_for_rejects_booleans_before_integer_coercion(self, value):
+        with pytest.raises(ValueError, match="wait_for must be an integer or CSS selector string"):
+            ScrapeOptions(wait_for=value)
+
+    @pytest.mark.parametrize("value", [0, 1, 60000, "#results"])
+    def test_wait_for_preserves_duration_or_selector(self, value):
+        payload = prepare_scrape_options(ScrapeOptions(wait_for=value))
+        assert payload["waitFor"] == value
+
     def test_validate_invalid_wait_for(self):
         """Test validation with invalid wait_for."""
         options = ScrapeOptions(wait_for=-500)
