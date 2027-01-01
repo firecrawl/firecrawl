@@ -24,6 +24,7 @@ Use [`values.yaml`](./values.yaml) plus one environment overlay.
 
 Review these fields first:
 
+- `nuqPostgres.auth.password` (required; rendering fails when empty);
 - `secret.*` for API keys and sensitive values;
 - `config.extra` and `secret.extra` for custom environment variables;
 - `image.dockerSecretEnabled` and `imagePullSecrets` for private registries;

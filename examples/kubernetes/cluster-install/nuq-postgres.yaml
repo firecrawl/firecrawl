@@ -20,7 +20,10 @@ spec:
             - name: POSTGRES_USER
               value: "postgres"
             - name: POSTGRES_PASSWORD
-              value: "password"
+              valueFrom:
+                secretKeyRef:
+                  name: firecrawl-secret
+                  key: POSTGRES_PASSWORD
             - name: POSTGRES_DB
               value: "postgres"
           ports:

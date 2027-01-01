@@ -67,7 +67,8 @@ nuqPostgres:
     pullPolicy: Always
   auth:
     username: postgres
-    password: password
+    # Required: set in your overlay. The chart refuses to render with an empty value.
+    password: ""
     database: postgres
   resources:
     requests:
