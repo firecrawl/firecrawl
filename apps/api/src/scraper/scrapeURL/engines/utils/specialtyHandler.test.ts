@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "winston";
 import { readFile, unlink } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
 import { AddFeatureError, UnsupportedFileError } from "../../error";
 import type { SpecialtyHandoffResponse } from "./specialtyHandler";
 
@@ -259,6 +260,82 @@ describe("specialtyScrapeCheck: the bytes decide when the header does not", () =
     );
     expect(docx.featureFlags).toEqual(["document"]);
     expect(docx.documentPrefetch?.contentType).toBe("application/octet-stream");
+  });
+
+  it.each([
+    "application/octet-stream",
+    "binary/octet-stream",
+    "application/x-msdownload",
+  ])("rejects a binary file served as %s", async contentType => {
+    const executable = Buffer.concat([
+      Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03]),
+      Buffer.alloc(64),
+    ]);
+    const captured = await expectUnsupported(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": contentType },
+        download(executable),
+      ),
+    );
+    expect(captured).toContain(contentType);
+
+    await expectUnsupported(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": contentType },
+        inline(executable.toString("latin1")),
+      ),
+    );
+  });
+
+  it.each([
+    ["HTML", Buffer.from("<!DOCTYPE html><html><body>Page</body></html>")],
+    ["plain text", Buffer.from("Caf\u00e9, na\u00efve\n")],
+    [
+      "UTF-16 text",
+      Buffer.concat([
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from("a,b\n1,2\n", "utf16le"),
+      ]),
+    ],
+    [
+      "UTF-32BE text",
+      Buffer.from([0x00, 0x00, 0xfe, 0xff, 0x00, 0x00, 0x00, 0x61]),
+    ],
+    ["gzip", gzipSync("<urlset></urlset>")],
+  ])("keeps %s served as application/octet-stream", async (_name, bytes) => {
+    await expect(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": "application/octet-stream" },
+        download(bytes),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("keeps UTF-16 text without a byte order mark when the charset says so", async () => {
+    await expect(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": "application/octet-stream; charset=utf-16le" },
+        download(Buffer.from("a,b\n1,2\n", "utf16le")),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("sends an image served as binary/octet-stream to OCR", async () => {
+    const handoff = await expectHandoff(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": "binary/octet-stream" },
+        download(PNG),
+        undefined,
+        undefined,
+        ocrGate(),
+      ),
+    );
+    expect(handoff.featureFlags).toEqual(["image"]);
   });
 
   it("sniffs a body fire-engine returned inline as text", async () => {

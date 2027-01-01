@@ -454,6 +454,66 @@ describe("scrapeURLWithFetch markdown-direct and rawBase64", () => {
   });
 });
 
+describe("scrapeURLWithFetch file type check", () => {
+  const mockedFetch = vi.mocked(undiciFetch);
+
+  beforeEach(() => {
+    mockedFetch.mockReset();
+  });
+
+  it("stops downloading a binary file after its leading bytes", async () => {
+    let pulls = 0;
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls++;
+        controller.enqueue(new Uint8Array(64 * 1024));
+      },
+      cancel() {
+        cancel();
+      },
+    });
+    mockedFetch.mockResolvedValueOnce(
+      new UndiciResponse(stream, {
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+      }),
+    );
+
+    await expect(
+      scrapeURLWithFetch(makeFetchMeta([{ type: "markdown" }])),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
+    expect(pulls).toBeLessThan(5);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands a PDF served as application/octet-stream to the pdf engine", async () => {
+    mockedFetch.mockResolvedValueOnce(
+      new UndiciResponse("%PDF-1.7\n\0", {
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+      }),
+    );
+
+    await expect(
+      scrapeURLWithFetch(makeFetchMeta([{ type: "markdown" }])),
+    ).rejects.toMatchObject({ featureFlags: ["pdf"] });
+  });
+
+  it("returns a page served as application/octet-stream", async () => {
+    const page = `<html><body>${"Hello ".repeat(5000)}</body></html>`;
+    mockedFetch.mockResolvedValueOnce(
+      new UndiciResponse(page, {
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+      }),
+    );
+
+    const res = await scrapeURLWithFetch(makeFetchMeta([{ type: "markdown" }]));
+    expect(res.html).toBe(page);
+  });
+});
+
 function makeFetchMockMeta(headers: Array<[string, string]>): Meta {
   return {
     id: "fetch-etag-test",
