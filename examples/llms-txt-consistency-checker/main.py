@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     except re.error as exc:
         parser.error(f"invalid --include-pattern: {exc}")
 
-    api_key = os.getenv("FIRECRAWL_API_KEY")
+    api_key = (os.getenv("FIRECRAWL_API_KEY") or "").strip()
     if not api_key:
         parser.error("set FIRECRAWL_API_KEY before running the checker")
     try:
@@ -184,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"could not fetch /llms.txt ({type(exc).__name__})")
     if "text/html" in response.headers.get("content-type", "").lower():
         parser.error("expected Markdown at /llms.txt but received HTML")
-    listed_urls = parse_llms_txt(response.text, args.base_url)
+    listed_urls = parse_llms_txt(response.text, str(response.url))
 
     try:
         client = Firecrawl(api_key=api_key)

@@ -211,10 +211,11 @@ class CliTests(unittest.TestCase):
         ):
             with self.subTest(args=args):
                 self.assertEqual(self.run_cli(*args)[0], 2)
-        with patch.dict("os.environ", {"FIRECRAWL_API_KEY": ""}):
-            status, out, err = self.run_cli(SITE)
-        self.assertEqual((status, out), (2, ""))
-        self.assertIn("FIRECRAWL_API_KEY", err)
+        for key in ("", "   "):
+            with self.subTest(key=key), patch.dict("os.environ", {"FIRECRAWL_API_KEY": key}):
+                status, out, err = self.run_cli(SITE)
+            self.assertEqual((status, out), (2, ""))
+            self.assertIn("FIRECRAWL_API_KEY", err)
         self.get.assert_not_called()
         self.client.map.assert_not_called()
 
