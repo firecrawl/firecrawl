@@ -15,7 +15,7 @@ from typing import AsyncIterator, Dict, List, Literal, Optional
 import websockets
 from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, ConnectionClosedError
 
-from .types import BatchScrapeJob, CrawlJob, Document
+from .types import BatchScrapeJob, CrawlJob, Document, PaginationConfig
 from .utils.normalize import normalize_document_input
 
 JobKind = Literal["crawl", "batch"]
@@ -137,15 +137,15 @@ class AsyncWatcher:
                             self._data.append(doc)
                         # Fall through to emit a snapshot below
                     elif msg_type == "done":
-                        self._status = "completed"
                         raw_payload = body.get("data", {}) or {}
+                        self._status = await self._final_status(raw_payload)
                         docs_in = raw_payload.get("data", []) or []
                         if isinstance(docs_in, list) and docs_in:
                             for doc in docs_in:
                                 if isinstance(doc, dict):
                                     self._data.append(doc)
                         # Emit final snapshot then end
-                        yield self._make_snapshot(status="completed", payload=raw_payload, docs_override=self._data)
+                        yield self._make_snapshot(status=self._status, payload=raw_payload, docs_override=self._data)
                         return
 
                     # Generic snapshot emit for status messages and periodic progress
@@ -170,21 +170,31 @@ class AsyncWatcher:
                     return
                 await asyncio.sleep(1)
 
-    async def _fetch_job_status(self):
-        if self._kind == "crawl":
-            return await self._call_status_method("get_crawl_status")
-        return await self._call_status_method("get_batch_scrape_status")
+    async def _final_status(self, payload: Dict) -> str:
+        """The API sends the same bare done frame for completed and cancelled jobs, so look the status up."""
+        status = payload.get("status")
+        if status is None:
+            try:
+                status = (await self._fetch_job_status(PaginationConfig(auto_paginate=False))).status
+            except Exception:
+                pass
+        return status if status in ("failed", "cancelled") else "completed"
 
-    async def _call_status_method(self, method_name: str):
+    async def _fetch_job_status(self, *args):
+        if self._kind == "crawl":
+            return await self._call_status_method("get_crawl_status", *args)
+        return await self._call_status_method("get_batch_scrape_status", *args)
+
+    async def _call_status_method(self, method_name: str, *args):
         meth = getattr(self._client, method_name, None)
         if meth is None:
             meth = getattr(getattr(self._client, "v2", None), method_name, None)
         if meth is None:
             raise RuntimeError(f"Client does not expose {method_name}")
         if inspect.iscoroutinefunction(meth):
-            return await meth(self._job_id)
+            return await meth(self._job_id, *args)
         # Sync clients block on HTTP, so keep them off the event loop.
-        result = await asyncio.get_event_loop().run_in_executor(None, meth, self._job_id)
+        result = await asyncio.get_event_loop().run_in_executor(None, meth, self._job_id, *args)
         if inspect.isawaitable(result):
             return await result
         return result
