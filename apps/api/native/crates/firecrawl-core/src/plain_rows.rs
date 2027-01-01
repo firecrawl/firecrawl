@@ -57,7 +57,7 @@ const NESTING_TAGS: [&str; 26] = [
 static PLAIN_ROW: LazyLock<Option<Regex>> = LazyLock::new(|| {
   Regex::new(concat!(
     r#"\A<tr>[ \t\n]*(?:<td(?: align="(?:left|center|right)")?>"#,
-    r"(?:[^<&]|&(?:amp|lt|gt|quot|#39);|<br>)*",
+    r"(?:[^<&]|&(?:amp|lt|gt|quot|nbsp|#39);|<br>)*",
     r"</td>[ \t\n]*)+</tr>",
   ))
   .ok()
@@ -192,7 +192,7 @@ fn split_plain_rows(html: &str) -> Option<(&str, &str)> {
 fn push_text(rows: &str, out: &mut String) {
   for piece in rows.split('<') {
     if let Some((_, text)) = piece.split_once('>') {
-      out.push_str(text.trim());
+      out.push_str(text.replace("&nbsp;", "\u{a0}").trim());
     }
   }
 }

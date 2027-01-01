@@ -2253,9 +2253,10 @@ pub fn transform_html_checked(
 ) -> Result<TransformHtmlChecked, Box<dyn std::error::Error + Send + Sync>> {
   if let Some((rows, collapsed)) = collapse_plain_rows(&opts) {
     let cleaned = transform_html_checked_whole(&collapsed, fallback)?;
-    if !cleaned.main_content_misfired
-      && let Some(html) = rows.restore(&cleaned.html)
-    {
+    let restored = (!cleaned.main_content_misfired)
+      .then(|| rows.restore(&cleaned.html))
+      .flatten();
+    if let Some(html) = restored {
       return Ok(TransformHtmlChecked {
         baseline_html_len: html.len(),
         html,
