@@ -20,14 +20,15 @@ setup(
     name="firecrawl-py",
     version=get_version(),
     url="https://github.com/firecrawl/firecrawl",
-    author="Mendable.ai",
+    author="Firecrawl",
     author_email="nick@mendable.ai",
-    description="Python SDK for Firecrawl API",
+    description="Python SDK for Firecrawl, the knowledge infrastructure to make your agents smarter. Search, scrape and interact with the web, plus Firecrawl Alexandria, our library of everything else.",
     long_description=long_description_content,
     long_description_content_type="text/markdown",
-    packages=find_packages(),
+    packages=find_packages(include=["firecrawl*"], exclude=["tests*", "*.__tests__", "*.__tests__.*"]),
     install_requires=[
         'requests',
+        'certifi>=2026.10.19',
         'pytest',
         'python-dotenv',
         'websockets',
@@ -57,8 +58,16 @@ setup(
         "Topic :: Software Development :: Libraries :: Python Modules",
         "Topic :: Text Processing",
         "Topic :: Text Processing :: Indexing",
+        "Intended Audience :: Science/Research",
+        "Topic :: Scientific/Engineering",
+        "Topic :: Scientific/Engineering :: Bio-Informatics",
+        "Topic :: Scientific/Engineering :: Medical Science Apps.",
     ],
-    keywords="SDK API firecrawl",
+    keywords=(
+        "SDK API firecrawl ai agents knowledge infrastructure web scraping crawler web search literature search "
+        "research scientific papers academic search biomedical life sciences "
+        "pubmed biorxiv medrxiv arxiv preprints citations bioinformatics"
+    ),
     project_urls={
         "Documentation": "https://docs.firecrawl.dev",
         "Source": "https://github.com/firecrawl/firecrawl",

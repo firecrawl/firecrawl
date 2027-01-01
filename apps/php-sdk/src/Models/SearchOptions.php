@@ -25,6 +25,8 @@ final class SearchOptions
         private readonly ?array $includeDomains = null,
         private readonly ?array $excludeDomains = null,
         private readonly ?bool $highlights = null,
+        private readonly ?string $country = null,
+        private readonly ?bool $enrichment = null,
     ) {}
 
     /**
@@ -46,11 +48,13 @@ final class SearchOptions
         ?array $includeDomains = null,
         ?array $excludeDomains = null,
         ?bool $highlights = null,
+        ?string $country = null,
+        ?bool $enrichment = null,
     ): self {
         return new self(
             $sources, $categories, $limit, $tbs, $location, $ignoreInvalidURLs,
             $timeout, $scrapeOptions, $integration, $includeDomains, $excludeDomains,
-            $highlights,
+            $highlights, $country, $enrichment,
         );
     }
 
@@ -59,12 +63,14 @@ final class SearchOptions
     {
         $fields = [
             'sources' => $this->sources,
+            'enrichment' => $this->enrichment,
             'categories' => $this->categories,
             'includeDomains' => $this->includeDomains,
             'excludeDomains' => $this->excludeDomains,
             'limit' => $this->limit,
             'tbs' => $this->tbs,
             'location' => $this->location,
+            'country' => $this->country,
             'ignoreInvalidURLs' => $this->ignoreInvalidURLs,
             'timeout' => $this->timeout,
             'highlights' => $this->highlights,

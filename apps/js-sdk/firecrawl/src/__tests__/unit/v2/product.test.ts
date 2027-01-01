@@ -1,9 +1,9 @@
-import { describe, test, expect, jest } from "@jest/globals";
+import { describe, test, expect, vi } from "vitest";
 import { scrape } from "../../../v2/methods/scrape";
 
 describe("JS SDK v2 product format", () => {
   function makeHttp(postImpl: (url: string, data: any) => any) {
-    return { post: jest.fn(async (u: string, d: any) => postImpl(u, d)) } as any;
+    return { post: vi.fn(async (u: string, d: any) => postImpl(u, d)) } as any;
   }
 
   test("scrape with product format returns product data", async () => {
@@ -158,5 +158,33 @@ describe("JS SDK v2 product format", () => {
     expect(result.product?.variants?.[0]?.sale?.originalPrice?.amount).toBe(24.0);
     expect(result.product?.variants?.[1]?.availability?.inStock).toBe(false);
     expect(result.product?.variants?.[1]?.availability?.text).toBe("Sold out");
+  });
+
+  test("scrape passes unknown stock through as null", async () => {
+    const mockResponse = {
+      status: 200,
+      data: {
+        success: true,
+        data: {
+          product: {
+            title: "Acme Mug",
+            url: "https://example.com/mug",
+            variants: [
+              { id: "a", availability: { inStock: true } },
+              { id: "b", availability: { inStock: false } },
+              { id: "c", availability: { inStock: null, text: "See store" } },
+            ],
+          },
+        },
+      },
+    };
+
+    const http = makeHttp(() => mockResponse);
+    const result = await scrape(http, "https://example.com", { formats: ["product"] });
+
+    const stock: Array<boolean | null> | undefined = result.product?.variants.map(
+      v => v.availability.inStock,
+    );
+    expect(stock).toEqual([true, false, null]);
   });
 });

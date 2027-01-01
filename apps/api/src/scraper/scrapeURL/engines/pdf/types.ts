@@ -3,12 +3,15 @@ export type PDFProcessorResult = {
   markdown?: string;
   /**
    * Pages the underlying engine actually processed for this request.
-   * Currently populated only by fire-pdf (via OcrSuccessBody.pages_processed).
-   * Optional because older fire-pdf builds and the runpodMU / pdf-parse
-   * engines don't report it. Consumers must treat undefined as "no signal"
-   * and fall back to whatever upstream metadata pass set.
+   * Optional because not every local extractor reports it.
    */
   pagesProcessed?: number;
+  /**
+   * Total pages in the document as reported by the underlying engine.
+   * Used when native page detection fails so truncated results still
+   * surface a total page count.
+   */
+  pageCount?: number;
 };
 
 export type PdfMetadata = {
@@ -16,15 +19,12 @@ export type PdfMetadata = {
   numPages: number;
   /**
    * True page count of the document, before any maxPages capping. Omitted when
-   * the underlying engine couldn't determine it (e.g. native detection failed),
-   * so consumers must treat undefined as "no signal" rather than "not truncated".
-   * When present, `totalPages > numPages` means the result was truncated.
+   * the underlying engine couldn't determine it.
    */
   totalPages?: number;
   title?: string;
 };
 
-export const MAX_FILE_SIZE = 19 * 1024 * 1024; // 19MB
-export const FIRE_PDF_MAX_FILE_SIZE = 30 * 1024 * 1024; // 30MB
+/** Raw (non-parsed) PDF fetches return the file base64-encoded inline. */
 export const PDF_DOWNLOAD_MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
 export const MILLISECONDS_PER_PAGE = 150;

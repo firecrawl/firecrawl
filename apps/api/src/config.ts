@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { z } from "zod";
-import { getMcpActionLogConfigErrors } from "./lib/mcp-action-log-config";
+import { emptyStringAsUndefined } from "./config-helpers";
 
 /* Codecs */
 const delimitedList = (separator = ",") => {
@@ -10,11 +10,11 @@ const delimitedList = (separator = ",") => {
   });
 };
 
-const emptyStringAsUndefined = <T extends z.ZodTypeAny>(schema: T) =>
-  z.preprocess(value => (value === "" ? undefined : value), schema.optional());
-
 const emptyStringAsDefault = <T extends z.ZodTypeAny>(schema: T) =>
   z.preprocess(value => (value === "" ? undefined : value), schema);
+
+const coercedNumberWithFallback = (fallback: number) =>
+  z.coerce.number().default(fallback).catch(fallback);
 
 /* Schema */
 const configSchema = z.object({
@@ -28,126 +28,34 @@ const configSchema = z.object({
   FIRECRAWL_APP_PORT: z.string().default("3002"),
   FIRECRAWL_APP_SCHEME: z.string().default("http"),
   LOGGING_LEVEL: z.string().optional(),
-  FIRECRAWL_DASHBOARD_URL: z.url().default("https://www.firecrawl.dev"),
-  SUPPORT_AGENT_URL: z.string().url().optional(),
-  SUPPORT_AGENT_VERCEL_BYPASS_SECRET: z.string().optional(),
-  RESEARCH_PROXY_URL: z.string().url().optional(),
-  LABS_SEARCH_URL: z.string().url().optional(),
-  LABS_SEARCH_SECRET: z.string().optional(),
 
   // Express
   EXPRESS_TRUST_PROXY: z.coerce.number().optional(),
 
-  // Keyless free tier (scrape/search/interact without an API key, per-IP/day).
-  // Non-negative integers; 0 means "enabled but no budget", unset means "off".
-  KEYLESS_CREDITS_PER_DAY: z.coerce.number().int().nonnegative().optional(),
-  KEYLESS_REQUESTS_PER_DAY: z.coerce.number().int().nonnegative().optional(),
-  // Shared secret that lets a trusted proxy (e.g. the hosted MCP server)
-  // forward the real client IP for keyless rate-limiting via the
-  // `x-firecrawl-keyless-ip` header. Untrusted callers can't override their IP.
-  KEYLESS_PROXY_SECRET: z.string().optional(),
-  // Dedicated signer/verifier secret for short-lived MCP delegated credentials.
-  // Keep separate from KEYLESS_PROXY_SECRET because delegated credentials can
-  // authorize billed requests for a managed OAuth connection.
-  MCP_DELEGATED_CREDENTIAL_SECRET: emptyStringAsUndefined(z.string().min(32)),
-  // Optional Spur Context API token (https://docs.spur.us/context-api). When
-  // set, keyless requests have their client IP checked against Spur and are
-  // refused if the IP fronts anonymizing/rotating infrastructure (VPN/proxy/
-  // TOR). Unset disables the check entirely (keyless behaves as before).
-  SPUR_API_KEY: z.string().optional(),
-
-  // Threat protection (enterprise domain risk blocking). "normal" mode uses
-  // Google Web Risk. An unset key disables the provider (lookups then fail
-  // per the org's failurePolicy).
-  GOOGLE_WEB_RISK_API_KEY: z.string().optional(),
-  GOOGLE_WEB_RISK_API_URL: z
-    .string()
-    .url()
-    .default("https://webrisk.googleapis.com"),
-  // Google Web Risk Update API sync tuning. ZDR: "normal" mode checks run
-  // against a locally synced hash-prefix database (threatLists:computeDiff)
-  // instead of sending URLs to Google, and verdicts are never persisted.
-  //
-  // Floor for how often threatLists:computeDiff may run per list. Google's
-  // recommendedNextDiff is respected when it is later than this floor.
-  THREAT_LIST_SYNC_MIN_INTERVAL_SECONDS: z.coerce
-    .number()
-    .int()
-    .positive()
-    .default(60),
-  // A synced threat list older than this is treated as unavailable
-  // (provider-failure semantics → the org's failurePolicy decides).
-  THREAT_LIST_STALENESS_SECONDS: z.coerce
-    .number()
-    .int()
-    .positive()
-    .default(6 * 60 * 60),
-
-  // Zscaler ZIA provider ("zscaler" threat protection mode). Base-URL
-  // overrides exist for tests (mock ZIA server); production always uses the
-  // real endpoints derived from the org's vanity domain and cloud name.
-  ZSCALER_TOKEN_URL_OVERRIDE: z.string().url().optional(),
-  ZSCALER_API_URL_OVERRIDE: z.string().url().optional(),
-
-  // Organization SIEM logging delivery. The encryption key must decode to
-  // exactly 32 bytes; validation happens when a secret is encrypted/decrypted
-  // so self-hosted deployments that do not use this feature need no key.
-  SIEM_LOGGING_ENCRYPTION_KEY: z.string().optional(),
-  PARTNER_EGRESS_PROXY_URL: z.string().url().optional(),
-
-  // API Keys & Authentication
+  // Admin & AI Keys
   BULL_AUTH_KEY: z.string().optional(),
+  BULL_AUTH_KEY_PREVIOUS: emptyStringAsUndefined(z.string()),
+  BULL_AUTH_KEY_PATH_ROUTES: emptyStringAsDefault(
+    z.stringbool().default(false),
+  ),
+  ADMIN_INTERNAL_PORT: emptyStringAsUndefined(
+    z.coerce.number().int().positive().max(65_535),
+  ),
+  ADMIN_INTERNAL_HOST: emptyStringAsDefault(z.string().default("localhost")),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_BASE_URL: z.string().optional(),
-  OPENROUTER_API_KEY: z.string().optional(),
-  XAI_API_KEY: z.string().optional(),
-  LLAMAPARSE_API_KEY: z.string().optional(),
-  STRIPE_SECRET_KEY: z.string().optional(),
-  AUTUMN_SECRET_KEY: z.string().optional(),
-  RESEND_API_KEY: z.string().optional(),
-  PREVIEW_TOKEN: z.string().optional(),
-  SEARCH_PREVIEW_TOKEN: z.string().optional(),
-  SEARCH_SERVICE_API_SECRET: z.string().optional(),
-  SEARCH_FEEDBACK_MAX_AGE_SEC: z.coerce.number().int().positive().default(120),
-  SEARCH_FEEDBACK_DAILY_CAP_CREDITS: z.coerce
-    .number()
-    .int()
-    .nonnegative()
-    .default(100),
-  FEEDBACK_MAX_AGE_SEC: z.coerce.number().int().positive().default(120),
-  FEEDBACK_DAILY_CAP_CREDITS: z.coerce.number().int().nonnegative().default(50),
-  FEEDBACK_REFUND_ENABLED: z.stringbool().default(true),
 
-  // OAuth token introspection
-  OAUTH_INTROSPECT_URL: z.string().optional(),
-  OAUTH_INTROSPECT_SECRET: z.string().optional(),
-  MCP_ACTION_LOG_SECRET: z.string().optional(),
-  MCP_ACTION_LOG_STORAGE_ENABLED: z.stringbool().default(false),
-  MCP_ACTION_LOG_WRITES_ENABLED: z.stringbool().default(false),
-
-  // Agent auth discovery (RFC 9728 WWW-Authenticate on 401)
-  AGENT_AUTH_RESOURCE_METADATA_URL: z
-    .url()
-    .default("https://www.firecrawl.dev/.well-known/oauth-protected-resource"),
-
-  // Database & Storage
+  // Database, Queue & Redis
   POSTGRES_HOST: z.string().default("localhost"),
   POSTGRES_PORT: z.string().default("5432"),
   POSTGRES_DB: z.string().default("postgres"),
   POSTGRES_USER: z.string().default("postgres"),
   POSTGRES_PASSWORD: z.string().default("postgres"),
-  DATABASE_URL: z.string().optional(),
-  DATABASE_REPLICA_URL: z.string().optional(),
-  INDEX_DATABASE_URL: z.string().optional(),
-  INDEX_CACHE_REDIS_URL: z.string().optional(),
-  // Negative (miss) caching TTL for index URL->id lookups, in ms. 0 disables
-  // it; the cache then only shields lookups that find data. A positive value
-  // (e.g. 600000 = 10min) also short-circuits repeat lookups for URLs with no
-  // index entry. Kept short so any missed cache-clear self-heals quickly.
-  INDEX_CACHE_NEGATIVE_TTL_MS: z.coerce.number().default(0),
   REDIS_URL: z.string().optional(),
   REDIS_EVICT_URL: z.string().optional(),
   REDIS_RATE_LIMIT_URL: z.string().optional(),
+  REDIS_CRAWL_STATE_URL: z.string().optional(),
+  REDIS_CRAWL_STATE_FALLBACK_URL: z.string().optional(),
   NUQ_DATABASE_URL: z.string().optional(),
   NUQ_DATABASE_URL_LISTEN: z.string().optional(),
   NUQ_RABBITMQ_URL: z.string().optional(),
@@ -165,86 +73,54 @@ const configSchema = z.object({
     z.coerce.number().int().positive().default(16),
   ),
 
-  // Google Cloud Storage
-  GCS_BUCKET_NAME: z.string().optional(),
-  GCS_CREDENTIALS: z.string().optional(),
-  GCS_FIRE_ENGINE_BUCKET_NAME: z.string().optional(),
-  GCS_INDEX_BUCKET_NAME: z.string().optional(),
-  GCS_MEDIA_BUCKET_NAME: z.string().optional(),
-  GCS_SCREENSHOT_RESIGN_BEFORE: emptyStringAsUndefined(z.string().datetime()),
-  GCS_PARSE_UPLOAD_BUCKET_NAME: z.string().optional(),
+  // Parse Uploads
   PARSE_UPLOAD_STORAGE_DRIVER: z.enum(["local", "gcs"]).optional(),
   PARSE_UPLOAD_REF_SECRET: emptyStringAsUndefined(z.string().trim().min(1)),
   PARSE_UPLOAD_PUBLIC_BASE_URL: z.string().url().optional(),
 
-  // ClickHouse (Search Analytics)
-  CLICKHOUSE_ANALYTICS_URL: z.string().optional(),
-  CLICKHOUSE_ANALYTICS_DATABASE: z.string().optional(),
-
-  // Search highlights: highlighter service base URL. TOKEN is optional
-  // bearer auth for legacy/external services; the in-cluster service omits it.
-  HIGHLIGHT_MODEL_URL: z.string().optional(),
-  HIGHLIGHT_MODEL_TOKEN: z.string().optional(),
-  // Stable percentage of non-MCP/CLI cohorts whose generated highlights are
-  // returned. The remaining eligible traffic still runs in shadow mode.
-  HIGHLIGHT_ROLLOUT_PERCENT: z.coerce.number().min(0).max(100).default(0),
-
-  // Exchange (routed data sources service)
-  FIRE_EXCHANGE_URL: z.url().optional(),
-
-  // Fire Engine
-  FIRE_ENGINE_BETA_URL: z.string().optional(),
-  FIRE_ENGINE_STAGING_URL: z.string().optional(),
-  FIRE_ENGINE_AB_URL: z.string().optional(),
-  FIRE_ENGINE_AB_RATE: z.coerce.number().optional(),
-  FIRE_ENGINE_AB_MODE: z.enum(["mirror", "split"]).default("mirror"),
-
-  // Indexer
-  INDEXER_RABBITMQ_URL: z.string().optional(),
-  INDEXER_TRAFFIC_SHARE: z.coerce.number().default(0.0),
-
-  // ScrapeURL
-  SCRAPEURL_AB_HOST: z.string().optional(),
-  SCRAPEURL_AB_RATE: z.coerce.number().optional(),
-  SCRAPEURL_AB_EXTEND_MAXAGE: z.stringbool().optional(),
+  // ScrapeURL & Retry Limits
+  ONLY_MAIN_CONTENT_MISFIRE_FALLBACK: z.preprocess(
+    value => {
+      if (typeof value !== "string") {
+        return value;
+      }
+      const normalized = value.trim().toLowerCase();
+      return normalized === "" ? undefined : normalized;
+    },
+    z.enum(["off", "shadow", "enforce"]).default("shadow"),
+  ),
   SCRAPEURL_ENGINE_WATERFALL_DELAY_MS: z.coerce.number().default(0),
-
-  // Scrape Retry Limits
   SCRAPE_MAX_ATTEMPTS: z.coerce.number().int().positive().default(6),
   SCRAPE_MAX_FEATURE_TOGGLES: z.coerce.number().int().positive().default(3),
   SCRAPE_MAX_FEATURE_REMOVALS: z.coerce.number().int().positive().default(3),
   SCRAPE_MAX_PDF_PREFETCHES: z.coerce.number().int().positive().default(2),
   SCRAPE_MAX_DOCUMENT_PREFETCHES: z.coerce.number().int().positive().default(2),
+  // Max concurrent native PDF extractions per process. Each extraction holds
+  // the (<=50MB) PDF plus its parsed text/markdown in memory on a tokio blocking
+  // thread; bounding concurrency prevents memory spikes when several large PDFs
+  // land on one process at once.
+  PDF_EXTRACTION_CONCURRENCY: z.coerce.number().int().positive().default(3),
 
   // Search Services
   SEARXNG_ENDPOINT: z.string().optional(),
   SEARXNG_ENGINES: z.string().optional(),
   SEARXNG_CATEGORIES: z.string().optional(),
-  SEARCH_SERVICE_URL: z.string().optional(),
-  SEARCH_INDEX_SAMPLE_RATE: z.coerce.number().default(0.1),
-  ENABLE_SEARCH_INDEX: z.stringbool().optional(),
 
   // Worker Configuration
   WORKER_PORT: z.coerce.number().default(3005),
-  NUQ_WORKER_PORT: z.coerce.number().default(3000).catch(3000), // todo: investigate why .catch is needed
+  NUQ_WORKER_PORT: coercedNumberWithFallback(3000),
   NUQ_WORKER_START_PORT: z.coerce.number().default(3006),
   NUQ_WORKER_COUNT: z.coerce.number().default(5),
-  NUQ_PREFETCH_WORKER_PORT: z.coerce.number().default(3011).catch(3011), // todo: investigate why .catch is needed
-  NUQ_RECONCILER_WORKER_PORT: z.coerce.number().default(3012).catch(3012),
-  CCLOG_WORKER_PORT: z.coerce.number().default(3013).catch(3013),
-  EXTRACT_WORKER_PORT: z.coerce.number().default(3004),
+  NUQ_PREFETCH_WORKER_PORT: coercedNumberWithFallback(3011),
+  NUQ_RECONCILER_WORKER_PORT: coercedNumberWithFallback(3012),
   NUQ_WAIT_MODE: z.string().optional(),
 
   // Harness Configuration
-  HARNESS_STARTUP_TIMEOUT_MS: z.coerce.number().default(60000),
+  HARNESS_STARTUP_TIMEOUT_MS: z.coerce.number().default(60_000),
 
   // Job & Lock Management
-  JOB_LOCK_EXTEND_INTERVAL: z.coerce.number().default(10000),
-  JOB_LOCK_EXTENSION_TIME: z.coerce.number().default(60000),
-  WORKER_LOCK_DURATION: z.coerce.number().default(60000),
-  WORKER_STALLED_CHECK_INTERVAL: z.coerce.number().default(30000),
-  CONNECTION_MONITOR_INTERVAL: z.coerce.number().default(10),
-  CANT_ACCEPT_CONNECTION_INTERVAL: z.coerce.number().default(2000),
+  JOB_LOCK_EXTEND_INTERVAL: z.coerce.number().default(10_000),
+  JOB_LOCK_EXTENSION_TIME: z.coerce.number().default(60_000),
 
   // Proxy
   PROXY_SERVER: z.string().optional(),
@@ -254,171 +130,92 @@ const configSchema = z.object({
   // External Services
   PLAYWRIGHT_MICROSERVICE_URL: z.string().optional(),
   HTML_TO_MARKDOWN_SERVICE_URL: z.string().optional(),
-  SMART_SCRAPE_API_URL: z.string().optional(),
-
-  // PDF Processing
-  PDF_MU_V2_BASE_URL: z.string().optional(),
-  PDF_MU_V2_API_KEY: z.string().optional(),
-  PDF_MU_V2_EXPERIMENT: z.string().optional(),
-  PDF_MU_V2_EXPERIMENT_PERCENT: z.coerce.number().default(100),
-
-  // MinerU direct routing (bypass Rust extraction for a % of traffic)
-  MINERU_PERCENT: z.coerce.number().min(0).max(100).default(0),
-
-  // Fire PDF (replaces MinerU for a % of traffic)
-  FIRE_PDF_ENABLE: z.stringbool().optional(),
-  FIRE_PDF_PERCENT: z.coerce.number().min(0).max(100).default(10),
-  FIRE_PDF_BASE_URL: z.string().optional(),
-  FIRE_PDF_API_KEY: z.string().optional(),
-  // Async /jobs rollout is a separate, server-controlled cohort inside
-  // traffic already selected for FirePDF. It is disabled by default.
-  FIRE_PDF_ASYNC_PERCENT: z.coerce.number().min(0).max(100).default(0),
-  FIRE_PDF_ASYNC_FORCE_TEAM_IDS: z.string().optional(),
-  FIRE_PDF_ASYNC_DISABLE_TEAM_IDS: z.string().optional(),
-  FIRE_PDF_ASYNC_ALLOW_REQUEST_OVERRIDE: z.stringbool().default(false),
-
-  // RunPod
-  RUNPOD_MU_API_KEY: z.string().optional(),
-  RUNPOD_MU_POD_ID: z.string().optional(),
 
   // PDF Rust Extraction (pdf-inspector)
   PDF_RUST_EXTRACT_ENABLE: z.stringbool().optional(),
-  PDF_SHADOW_COMPARISON_ENABLE: z.stringbool().optional(),
 
   // Webhooks
   SELF_HOSTED_WEBHOOK_URL: z.string().optional(),
   SELF_HOSTED_WEBHOOK_HMAC_SECRET: z.string().optional(),
-  SLACK_WEBHOOK_URL: z.string().optional(),
-  SLACK_ADMIN_WEBHOOK_URL: z.string().optional(),
   DISABLE_WEBHOOK_DELIVERY: z.stringbool().optional(),
-
-  // Slack integration ("Add to Slack" for monitor notifications + /monitor
-  // slash command). Credentials come from the Firecrawl Slack app.
-  SLACK_CLIENT_ID: z.string().optional(),
-  SLACK_CLIENT_SECRET: z.string().optional(),
-  SLACK_SIGNING_SECRET: z.string().optional(),
-  // Bot scopes requested during install. Override only if the Slack app manifest
-  // changes; keep in sync with slack-app-manifest.json.
-  SLACK_OAUTH_SCOPES: z
-    .string()
-    .default(
-      "chat:write,chat:write.public,commands,channels:read,groups:read,team:read,incoming-webhook",
-    ),
-  // Absolute URL Slack redirects back to after authorize. Must exactly match a
-  // Redirect URL configured on the Slack app (e.g.
-  // https://api.firecrawl.dev/v2/slack/oauth/callback).
-  SLACK_OAUTH_REDIRECT_URL: z.string().optional(),
-  // 32-byte key (hex or base64) used to AES-256-GCM encrypt stored bot tokens.
-  // If unset, tokens are stored with a `plain:` prefix (self-hosted only).
-  SLACK_TOKEN_ENCRYPTION_KEY: z.string().optional(),
   ALLOW_LOCAL_WEBHOOKS: z.stringbool().optional(),
-  WEBHOOK_USE_RABBITMQ: z.stringbool().optional(),
 
   // Firecrawl Features
   FIRECRAWL_DEBUG_FILTER_LINKS: z.stringbool().optional(),
   FIRECRAWL_LOG_TO_FILE: z.stringbool().optional(),
   FIRECRAWL_SAVE_MOCKS: z.stringbool().optional(),
-  FIRECRAWL_INDEX_WRITE_ONLY: z.stringbool().optional(),
-  DISABLE_BLOCKLIST: z.stringbool().optional(),
   FORCED_ENGINE_DOMAINS: z.string().optional(),
-  DEBUG_BRANDING: z.stringbool().optional(),
+  // Warn scrapes of search engine results pages (google.*/search, ...) that
+  // /search returns those results directly (lib/serp-url.ts).
+  // SERP_SCRAPE_WARNING turns it on for every team, SERP_SCRAPE_WARNING_TEAM_IDS
+  // (comma-separated) for listed teams, and SERP_SCRAPE_WARNING_ROLLOUT_PERCENT
+  // for a stable share of teams.
+  SERP_SCRAPE_WARNING: emptyStringAsUndefined(z.stringbool()),
+  SERP_SCRAPE_WARNING_TEAM_IDS: delimitedList(",").optional(),
+  SERP_SCRAPE_WARNING_ROLLOUT_PERCENT: z.coerce
+    .number()
+    .min(0)
+    .max(100)
+    .default(0),
+  // Send a default system prompt with json format extractions that tells the
+  // model to fill fields only from the page
+  // (scraper/scrapeURL/transformers/jsonGroundingPrompt.ts).
+  // JSON_GROUNDING_PROMPT turns it on for every team,
+  // JSON_GROUNDING_PROMPT_TEAM_IDS (comma-separated) for listed teams, and
+  // JSON_GROUNDING_PROMPT_ROLLOUT_PERCENT for a stable share of teams.
+  JSON_GROUNDING_PROMPT: emptyStringAsUndefined(z.stringbool()),
+  JSON_GROUNDING_PROMPT_TEAM_IDS: delimitedList(",").optional(),
+  JSON_GROUNDING_PROMPT_ROLLOUT_PERCENT: z.coerce
+    .number()
+    .min(0)
+    .max(100)
+    .default(0),
 
   // AI/ML
   MODEL_NAME: z.string().optional(),
-  MODEL_EMBEDDING_NAME: z.string().optional(),
   OLLAMA_BASE_URL: z.string().optional(),
-  VERTEX_CREDENTIALS: z.string().optional(),
-
-  // LangSmith (tracing for interact agent)
-  LANGSMITH_API_KEY: z.string().optional(),
-  LANGSMITH_PROJECT: z.string().optional(),
-  LANGSMITH_ENDPOINT: z.string().optional(),
-  LANGSMITH_TRACING: z.stringbool().optional(),
-
-  // Rate Limiting
-  RATE_LIMIT_TEST_API_KEY_SCRAPE: z.coerce.number().optional(),
-  RATE_LIMIT_TEST_API_KEY_CRAWL: z.coerce.number().optional(),
 
   // Testing
   TEST_API_KEY: z.string().optional(),
   TEST_API_URL: z.string().default("http://127.0.0.1:3002"),
-  TEST_TEAM_ID: z.string().optional(),
   TEST_SUITE_SELF_HOSTED: z.stringbool().optional(),
   TEST_SUITE_WEBSITE: z.string().default("http://127.0.0.1:4321"),
-  USE_DB_AUTHENTICATION: z.stringbool().optional(),
 
-  // Indexing
-  BACKGROUND_INDEX_TEAM_ID: z.string().optional(),
-  PRECRAWL_TEAM_ID: z.string().optional(),
-
-  // System
-  MAX_CPU: z.coerce.number().default(0.8),
-  MAX_RAM: z.coerce.number().default(0.8),
-  SYS_INFO_MAX_CACHE_DURATION: z.coerce.number().default(150),
+  // System & Observability
   USE_GO_MARKDOWN_PARSER: z.stringbool().optional(),
+  HTML_TO_MARKDOWN_LAYOUT_SPACING: z.stringbool().optional(),
 
-  // Sentry
-  SENTRY_DSN: z.string().optional(),
-  SENTRY_TRACE_SAMPLE_RATE: z.coerce.number().default(0.01),
-  SENTRY_ERROR_SAMPLE_RATE: z.coerce.number().default(0.05),
-  SENTRY_ENVIRONMENT: z.string().default("production"),
+  // OpenTelemetry. Tracing and exception log export stay off unless an OTLP
+  // endpoint is set; records are exported over http/protobuf and the SDK honors
+  // the standard OTEL_EXPORTER_OTLP_* / OTEL_BSP_* / OTEL_RESOURCE_ATTRIBUTES
+  // variables. Zero-data-retention spans are never exported (see otel-tracer)
+  // and ZDR exception logs are redacted (see otel-errors).
+  OTEL_EXPORTER_OTLP_ENDPOINT: emptyStringAsUndefined(z.string().url()),
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: emptyStringAsUndefined(z.string().url()),
+  OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: emptyStringAsUndefined(z.string().url()),
+  OTEL_SERVICE_NAME: emptyStringAsUndefined(z.string()),
+  OTEL_TRACES_SAMPLER: emptyStringAsUndefined(z.string()),
+  OTEL_TRACES_SAMPLER_ARG: emptyStringAsUndefined(z.string()),
   NUQ_POD_NAME: z.string().default("main"),
 
-  // Billing
-  AUTO_RECHARGE_ENABLED: z.stringbool().default(false),
-
   // Miscellaneous
-  IDMUX_URL: z.string().optional(),
-  GITHUB_RUN_NUMBER: z.string().optional(),
-  GITHUB_REF_NAME: z.string().optional(),
   RESTRICTED_COUNTRIES: delimitedList(",").optional(),
-  DISABLE_ENGPICKER: z.stringbool().optional(),
-  DISABLE_MONITORING: z.stringbool().default(false),
-
-  EXTRACT_V3_BETA_URL: z.string().optional(),
-  AGENT_INTEROP_SECRET: z.string().optional(),
 
   // Wikipedia Enterprise API
   WIKIPEDIA_ENTERPRISE_USERNAME: z.string().optional(),
   WIKIPEDIA_ENTERPRISE_PASSWORD: z.string().optional(),
 
-  // Browser Service
-  BROWSER_SERVICE_URL: z.string().optional(),
-  BROWSER_SERVICE_API_KEY: z.string().optional(),
-  BROWSER_SERVICE_WEBHOOK_SECRET: z.string().optional(),
-
-  // Audio (avgrab)
-  AVGRAB_SERVICE_URL: z.string().optional(),
-
-  // Product extraction (product-search Rust service)
-  PRODUCT_EXTRACTION_SERVICE_URL: z.string().optional(),
-
-  // Menu extraction (menu-search Rust service)
-  MENU_EXTRACTION_SERVICE_URL: z.string().optional(),
-
-  // PII Redaction (fire-privacy)
-  FIRE_PRIVACY_URL: z.string().optional(),
-  FIRE_PRIVACY_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
-
   NUQ_PREFETCH_WORKER_HEARTBEAT_URL: z.string().optional(),
-
-  ZDRCLEANER_HEARTBEAT_URL: z.string().optional(),
-
-  // Deterministic JSON extraction (reusable-json-mode)
-  EXTRACT_CODEGEN_MODEL: z.string().default("gemini-3.1-flash-lite"),
-  EXTRACT_ANCHOR_MODEL: z.string().default("openai/gpt-oss-120b"),
-  EXTRACT_LIGHT_MODEL: z.string().default("openai/gpt-oss-20b"),
-  CODE_SANDBOX_URL: z.string().default("ws://code-sandbox:3001"),
 });
 
-const validatedConfigSchema = configSchema.superRefine((value, context) => {
-  for (const error of getMcpActionLogConfigErrors(value)) {
-    context.addIssue({
-      code: "custom",
-      path: [error.path],
-      message: error.message,
-    });
-  }
-});
+// Docker Compose and the example Helm chart pass an empty OPENAI_BASE_URL when
+// the variable is not set, so an empty value counts as not set. @ai-sdk/openai
+// reads the variable from the environment itself, for the default provider it
+// creates when the package is loaded and in createOpenAI, and throws on an
+// empty value. It is therefore removed here, and lib/generic-ai.ts imports
+// this module before the package.
+if (process.env.OPENAI_BASE_URL?.trim() === "") {
+  delete process.env.OPENAI_BASE_URL;
+}
 
-export const config = validatedConfigSchema.parse(process.env);
+export const config = configSchema.parse(process.env);

@@ -1,36 +1,86 @@
 import koffi from "koffi";
+import type { IKoffiLib } from "koffi";
+import { z } from "zod";
 import { config } from "../config";
-import "../services/sentry";
-import * as Sentry from "@sentry/node";
 import { logger } from "./logger";
 import type { Logger } from "winston";
-import { stat } from "fs/promises";
+import { stat } from "node:fs/promises";
 import { HTML_TO_MARKDOWN_PATH } from "../natives";
 import { convertHTMLToMarkdownWithHttpService } from "./html-to-markdown-client";
 import { postProcessMarkdown } from "@mendable/firecrawl-rs";
+export { getInnerJson } from "@mendable/firecrawl-rs";
+
+type KoffiBoundFunction = ReturnType<IKoffiLib["func"]>;
+
+interface TurndownNode {
+  nodeName: string;
+  title?: string;
+  getAttribute(name: string): string | null;
+}
+
+interface TurndownOptions {
+  linkStyle?: string;
+}
+
+interface TurndownRule {
+  filter: (node: TurndownNode, options: TurndownOptions) => boolean;
+  replacement: (content: string, node: TurndownNode) => string;
+}
+
+type TurndownPlugin = (service: TurndownInstance) => void;
+
+interface TurndownInstance {
+  addRule(key: string, rule: TurndownRule): this;
+  use(plugin: TurndownPlugin): this;
+  turndown(html: string): string;
+}
+
+type TurndownConstructor = new () => TurndownInstance;
+
+const turndownConstructorSchema = z.custom<TurndownConstructor>(
+  value => typeof value === "function",
+);
+
+const turndownModuleSchema = z.union([
+  turndownConstructorSchema,
+  z.object({ default: turndownConstructorSchema }).transform(m => m.default),
+]);
+
+const turndownPluginSchema = z.custom<TurndownPlugin>(
+  value => typeof value === "function",
+);
+
+const gfmPluginModuleSchema = z.union([
+  z.object({ gfm: turndownPluginSchema }).transform(m => m.gfm),
+  z
+    .object({ default: z.object({ gfm: turndownPluginSchema }) })
+    .transform(m => m.default.gfm),
+]);
 
 // TODO: add a timeout to the Go parser
 
 class GoMarkdownConverter {
   private static instance: GoMarkdownConverter;
-  private convert: any;
-  private free: any;
+  private convertWithOptions: KoffiBoundFunction;
+  private free: KoffiBoundFunction;
 
   private constructor() {
     const lib = koffi.load(HTML_TO_MARKDOWN_PATH);
     this.free = lib.func("FreeCString", "void", ["string"]);
-    const cstn = "CString:" + crypto.randomUUID();
+    const cstn = "CString_" + crypto.randomUUID().replaceAll("-", "_");
     const freedResultString = koffi.disposable(cstn, "string", this.free);
-    this.convert = lib.func("ConvertHTMLToMarkdown", freedResultString, [
-      "string",
-    ]);
+    this.convertWithOptions = lib.func(
+      "ConvertHTMLToMarkdownWithOptions",
+      freedResultString,
+      ["string", "int"],
+    );
   }
 
   public static async getInstance(): Promise<GoMarkdownConverter> {
     if (!GoMarkdownConverter.instance) {
       try {
         await stat(HTML_TO_MARKDOWN_PATH);
-      } catch (_) {
+      } catch {
         throw Error("Go shared library not found");
       }
       GoMarkdownConverter.instance = new GoMarkdownConverter();
@@ -38,15 +88,22 @@ class GoMarkdownConverter {
     return GoMarkdownConverter.instance;
   }
 
-  public async convertHTMLToMarkdown(html: string): Promise<string> {
+  public async convertHTMLToMarkdown(
+    html: string,
+    layoutSpacing = false,
+  ): Promise<string> {
     return new Promise<string>((resolve, reject) => {
-      this.convert.async(html, (err: Error, res: string) => {
-        if (err) {
-          reject(err);
-        } else {
-          resolve(res);
-        }
-      });
+      this.convertWithOptions.async(
+        html,
+        layoutSpacing ? 1 : 0,
+        (err: Error | null, res: string) => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve(res);
+          }
+        },
+      );
     });
   }
 }
@@ -57,6 +114,7 @@ export async function parseMarkdown(
     logger?: Logger;
     requestId?: string;
     zeroDataRetention?: boolean;
+    layoutSpacing?: boolean;
   },
 ): Promise<string> {
   if (!html) {
@@ -66,6 +124,8 @@ export async function parseMarkdown(
   const contextLogger = context?.logger || logger;
   const requestId = context?.requestId;
   const zeroDataRetention = context?.zeroDataRetention === true;
+  const resolvedLayoutSpacing =
+    context?.layoutSpacing ?? config.HTML_TO_MARKDOWN_LAYOUT_SPACING;
 
   // Try HTTP service first if enabled
   if (config.HTML_TO_MARKDOWN_SERVICE_URL) {
@@ -74,43 +134,36 @@ export async function parseMarkdown(
         logger: contextLogger,
         requestId,
         zeroDataRetention,
+        layoutSpacing: resolvedLayoutSpacing,
       });
       markdownContent = await postProcessMarkdown(markdownContent);
       return markdownContent;
-    } catch (error) {
+    } catch (error: unknown) {
       contextLogger.error(
         "Error converting HTML to Markdown with HTTP service, falling back to original parser",
         { error },
       );
-      Sentry.captureException(error, {
-        tags: {
-          fallback: "original_parser",
-          ...(requestId && !zeroDataRetention ? { request_id: requestId } : {}),
-        },
-      });
     }
   }
 
   try {
     if (config.USE_GO_MARKDOWN_PARSER) {
       const converter = await GoMarkdownConverter.getInstance();
-      let markdownContent = await converter.convertHTMLToMarkdown(html);
+      let markdownContent = await converter.convertHTMLToMarkdown(
+        html,
+        resolvedLayoutSpacing === true,
+      );
       markdownContent = await postProcessMarkdown(markdownContent);
       return markdownContent;
     }
-  } catch (error) {
+  } catch (error: unknown) {
     if (
       !(error instanceof Error) ||
       error.message !== "Go shared library not found"
     ) {
-      Sentry.captureException(error, {
-        tags: {
-          ...(requestId && !zeroDataRetention ? { request_id: requestId } : {}),
-        },
+      contextLogger.error("Error converting HTML to Markdown with Go parser", {
+        error,
       });
-      contextLogger.error(
-        `Error converting HTML to Markdown with Go parser: ${error}`,
-      );
     } else {
       contextLogger.warn(
         "Tried to use Go parser, but it doesn't exist in the file system.",
@@ -120,66 +173,44 @@ export async function parseMarkdown(
   }
 
   // Fallback to TurndownService if Go parser fails or is not enabled
-  var TurndownService = require("turndown");
-  var turndownPluginGfm = require("joplin-turndown-plugin-gfm");
+  const turndownModule: unknown = await import("turndown");
+  const turndownPluginGfmModule: unknown =
+    await import("joplin-turndown-plugin-gfm");
+  const parsedTurndown = turndownModuleSchema.safeParse(turndownModule);
+  const parsedGfm = gfmPluginModuleSchema.safeParse(turndownPluginGfmModule);
+  if (!parsedTurndown.success || !parsedGfm.success) {
+    contextLogger.error(
+      "Error loading Turndown fallback for HTML to Markdown conversion",
+    );
+    return "";
+  }
+  const TurndownService = parsedTurndown.data;
+  const gfm = parsedGfm.data;
 
   const turndownService = new TurndownService();
   turndownService.addRule("inlineLink", {
-    filter: function (node, options) {
+    filter(node, options) {
       return (
         options.linkStyle === "inlined" &&
         node.nodeName === "A" &&
-        node.getAttribute("href")
+        Boolean(node.getAttribute("href"))
       );
     },
-    replacement: function (content, node) {
-      var href = node.getAttribute("href").trim();
-      var title = node.title ? ' "' + node.title + '"' : "";
+    replacement(content, node) {
+      const href = (node.getAttribute("href") ?? "").trim();
+      const title = node.title ? ' "' + node.title + '"' : "";
       return "[" + content.trim() + "](" + href + title + ")\n";
     },
   });
-  var gfm = turndownPluginGfm.gfm;
   turndownService.use(gfm);
 
   try {
-    let markdownContent = await turndownService.turndown(html);
+    let markdownContent = turndownService.turndown(html);
     markdownContent = await postProcessMarkdown(markdownContent);
 
     return markdownContent;
-  } catch (error) {
+  } catch (error: unknown) {
     contextLogger.error("Error converting HTML to Markdown", { error });
     return ""; // Optionally return an empty string or handle the error as needed
   }
-}
-
-function processMultiLineLinks(markdownContent: string): string {
-  let insideLinkContent = false;
-  let newMarkdownContent = "";
-  let linkOpenCount = 0;
-  for (let i = 0; i < markdownContent.length; i++) {
-    const char = markdownContent[i];
-
-    if (char == "[") {
-      linkOpenCount++;
-    } else if (char == "]") {
-      linkOpenCount = Math.max(0, linkOpenCount - 1);
-    }
-    insideLinkContent = linkOpenCount > 0;
-
-    if (insideLinkContent && char == "\n") {
-      newMarkdownContent += "\\" + "\n";
-    } else {
-      newMarkdownContent += char;
-    }
-  }
-  return newMarkdownContent;
-}
-
-function removeSkipToContentLinks(markdownContent: string): string {
-  // Remove [Skip to Content](#page) and [Skip to content](#skip)
-  const newMarkdownContent = markdownContent.replace(
-    /\[Skip to Content\]\(#[^\)]*\)/gi,
-    "",
-  );
-  return newMarkdownContent;
 }

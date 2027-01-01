@@ -5,9 +5,18 @@ use serde::{Deserialize, Serialize};
 use crate::client::Client;
 use crate::scrape::ScrapeOptions;
 use crate::types::{
-    Document, SearchCategory, SearchResultImage, SearchResultNews, SearchResultWeb, SearchSource,
+    DiscoveredTool, Document, Format, SearchCategory, SearchResultImage, SearchResultNews,
+    SearchResultWeb, SearchSource,
 };
 use crate::FirecrawlError;
+
+/// Search lane for `/v2/search`.
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchLane {
+    Instant,
+    Ultra,
+}
 
 /// Options for search requests.
 #[serde_with::skip_serializing_none]
@@ -17,10 +26,25 @@ pub struct SearchOptions {
     /// Maximum number of results to return. Default: 5, Max: 20.
     pub limit: Option<u32>,
 
-    /// Search sources to query (web, news, images).
+    /// Search sources to query (web, news, images, alexandria, skills).
     pub sources: Option<Vec<SearchSource>>,
 
-    /// Categories to filter results (github, research, pdf).
+    /// Search lane: `Instant` (default) is the standard rate; `Ultra` also calls paid
+    /// sources, up to 20 credits a search.
+    pub lane: Option<SearchLane>,
+
+    /// Deprecated: use `lane`.
+    #[deprecated(note = "use `lane`")]
+    pub enrichment: Option<bool>,
+
+    /// Enable Alexandria domain-tool discovery (send alongside `sources: ["alexandria"]`).
+    pub domain_tools: Option<bool>,
+
+    /// Discovery response detail; defaults to compact.
+    pub tool_detail: Option<crate::types::ToolDetail>,
+
+    /// Categories to filter results (research, pdf). `Github` was removed; use
+    /// `Client::developer_search` instead.
     pub categories: Option<Vec<SearchCategory>>,
 
     /// Domains to include in search results.
@@ -35,7 +59,11 @@ pub struct SearchOptions {
     /// Geographic location string for local search results.
     pub location: Option<String>,
 
+    /// Country code to geo-target search results (e.g., "de").
+    pub country: Option<String>,
+
     /// Whether to ignore invalid URLs in results.
+    #[serde(rename = "ignoreInvalidURLs")]
     pub ignore_invalid_urls: Option<bool>,
 
     /// Timeout in milliseconds.
@@ -74,6 +102,40 @@ pub struct SearchData {
     pub news: Option<Vec<SearchResultNews>>,
     /// Image search results.
     pub images: Option<Vec<SearchResultImage>>,
+    pub tools: Option<Vec<DiscoveredTool>>,
+    /// Short skill cards. Present when `skills` was requested.
+    pub skills: Option<Vec<SkillCard>>,
+    /// Supplemental structured enrichment records attached alongside web results.
+    pub additional_results: Option<Vec<SearchAdditionalResult>>,
+}
+
+/// Supplemental structured enrichment record returned in `data.additionalResults`.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchAdditionalResult {
+    #[serde(rename = "type")]
+    pub result_type: String,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    pub attribution: Option<String>,
+    pub as_of: Option<String>,
+    pub data: serde_json::Value,
+}
+
+/// Short skill card returned by the `skills` search source.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillCard {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// `official` or `provider`.
+    pub source: String,
+    pub provider: Option<String>,
+    pub similarity: Option<f64>,
 }
 
 /// A search result that may be a simple result or a full document.
@@ -103,7 +165,12 @@ impl<'de> serde::Deserialize<'de> for SearchResultOrDocument {
         let is_document = value.get("markdown").is_some()
             || value.get("html").is_some()
             || value.get("rawHtml").is_some()
-            || value.get("metadata").is_some();
+            || value.get("metadata").is_some()
+            || value.get("linksWithText").is_some()
+            || value.get("emails").is_some()
+            || value.get("phoneNumbers").is_some()
+            || value.get("parsed").is_some()
+            || value.get("network").is_some();
 
         if is_document {
             Document::deserialize(value)
@@ -179,7 +246,24 @@ impl Client {
         query: impl AsRef<str>,
         options: impl Into<Option<SearchOptions>>,
     ) -> Result<SearchResponse, FirecrawlError> {
+        if query.as_ref().trim().is_empty() {
+            return Err(FirecrawlError::Misuse("Query cannot be empty".into()));
+        }
         let mut options = options.into().unwrap_or_default();
+        if options
+            .scrape_options
+            .as_ref()
+            .and_then(|scrape| scrape.formats.as_ref())
+            .is_some_and(|formats| {
+                formats
+                    .iter()
+                    .any(|format| matches!(format, Format::Network(_)))
+            })
+        {
+            return Err(FirecrawlError::Misuse(
+                "The network format is not supported for search".into(),
+            ));
+        }
         if options.origin.is_none() {
             options.origin = Some(format!("rust-sdk@{}", env!("CARGO_PKG_VERSION")));
         }
@@ -281,6 +365,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn serializes_country_option() {
+        let options = SearchOptions {
+            country: Some("de".to_string()),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            serde_json::to_value(options).unwrap(),
+            json!({ "country": "de" })
+        );
+
+        let default_value = serde_json::to_value(SearchOptions::default()).unwrap();
+        assert!(default_value.get("country").is_none());
+    }
+
+    #[test]
+    fn serializes_ignore_invalid_urls_option() {
+        let options = SearchOptions {
+            ignore_invalid_urls: Some(true),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            serde_json::to_value(options).unwrap(),
+            json!({ "ignoreInvalidURLs": true })
+        );
+    }
+
     #[tokio::test]
     async fn test_search_with_mock() {
         let mut server = mockito::Server::new_async().await;
@@ -317,6 +430,25 @@ mod tests {
         assert!(response.success);
         let web_results = response.data.web.unwrap();
         assert_eq!(web_results.len(), 2);
+        mock.assert();
+    }
+
+    #[tokio::test]
+    async fn test_search_injects_sdk_origin() {
+        let mut server = mockito::Server::new_async().await;
+
+        let mock = server
+            .mock("POST", "/v2/search")
+            .match_body(mockito::Matcher::PartialJson(json!({
+                "origin": format!("rust-sdk@{}", env!("CARGO_PKG_VERSION"))
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(json!({ "success": true, "data": { "web": [] } }).to_string())
+            .create();
+
+        let client = Client::new_selfhosted(server.url(), Some("test_key")).unwrap();
+        client.search("test query", None).await.unwrap();
         mock.assert();
     }
 
@@ -415,14 +547,22 @@ mod tests {
             .with_body(
                 json!({
                     "success": false,
-                    "error": "Invalid query"
+                    "error": "Invalid limit"
                 })
                 .to_string(),
             )
             .create();
 
         let client = Client::new_selfhosted(server.url(), Some("test_key")).unwrap();
-        let result = client.search("", None).await;
+        let result = client
+            .search(
+                "test",
+                SearchOptions {
+                    limit: Some(0),
+                    ..Default::default()
+                },
+            )
+            .await;
 
         assert!(result.is_err());
         mock.assert();
@@ -491,5 +631,57 @@ mod tests {
         }
 
         mock.assert();
+    }
+
+    #[test]
+    fn test_search_result_with_parsed_contacts_or_links_with_text_is_document() {
+        let entry: SearchResultOrDocument = serde_json::from_value(json!({
+            "url": "https://example.com/contact",
+            "emails": ["team@example.com"],
+            "phoneNumbers": ["+1-555-0100"],
+            "linksWithText": [{ "url": "https://example.com/docs", "text": "Docs" }],
+            "parsed": { "heading": "Contact" }
+        }))
+        .unwrap();
+
+        match entry {
+            SearchResultOrDocument::Document(doc) => {
+                assert_eq!(doc.emails, Some(vec!["team@example.com".to_string()]));
+                assert_eq!(doc.phone_numbers, Some(vec!["+1-555-0100".to_string()]));
+                assert_eq!(
+                    doc.links_with_text,
+                    Some(vec![crate::LinkWithText {
+                        url: "https://example.com/docs".to_string(),
+                        text: "Docs".to_string(),
+                    }])
+                );
+                assert_eq!(doc.parsed, Some(json!({ "heading": "Contact" })));
+            }
+            SearchResultOrDocument::WebResult(_) => panic!("Expected Document, got WebResult"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_search_rejects_network_format_before_request() {
+        let client = Client::new_selfhosted("http://127.0.0.1:9", Some("test_key")).unwrap();
+        let result = client
+            .search(
+                "firecrawl",
+                SearchOptions {
+                    scrape_options: Some(ScrapeOptions {
+                        formats: Some(vec![Format::Network(crate::NetworkFormatOptions {
+                            urls: vec!["https://api.example.com/*".to_string()],
+                        })]),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+        assert!(
+            matches!(result, Err(FirecrawlError::Misuse(ref msg)) if msg.contains("network")),
+            "Expected FirecrawlError::Misuse for network format in search, got: {result:?}"
+        );
     }
 }

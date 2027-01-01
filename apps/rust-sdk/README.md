@@ -1,5 +1,8 @@
 # Firecrawl Rust SDK
-The Firecrawl Rust SDK is a library that lets you easily search, scrape, and interact with the web for AI agents — returning clean Markdown or structured data your agents can ship with. It provides a simple and intuitive interface for the Firecrawl API.
+
+Firecrawl is the knowledge infrastructure to make your agents smarter. It connects your agents to the web, and to Alexandria, our library of everything else. On the web, your agent can search, read any page and act on it. In Alexandria, it calls data providers for company filings, court records, research papers and more, and gets the answer from the source. It's one account and one key, and it works in the tools you already use.
+
+This is the Rust SDK. Use it to search, scrape, parse, crawl, map and interact with the web, run Agent and Monitor jobs, and call Firecrawl Alexandria, our library of everything else (see [Alexandria tools](#alexandria-tools) below).
 
 ## Installation
 
@@ -56,6 +59,20 @@ let doc = client
     .scrape("https://www.youtube.com/watch?v=dQw4w9WgXcQ", options)
     .await?;
 println!("{:?}", doc.video);
+```
+
+To cap the rendition height, set `video_options`. Leave it unset for best quality.
+
+```rust
+use firecrawl::{Format, ScrapeOptions, VideoMaxResolution, VideoOptions};
+
+let options = ScrapeOptions {
+    formats: Some(vec![Format::Video]),
+    video_options: Some(VideoOptions {
+        max_resolution: Some(VideoMaxResolution::P480),
+    }),
+    ..Default::default()
+};
 ```
 
 ### Product extraction
@@ -122,9 +139,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-### Scraping with Extract
+To list the upload formats `parse` accepts, call `get_parse_formats`. Each entry has `format`, `kind` (`Document` or `Image`), `extensions`, `mime_types`, and `available` (image formats are unavailable when image OCR is disabled on the deployment).
 
-With Extract, you can easily extract structured data from any URL. You need to specify your schema in the JSON Schema format, using the `serde_json::json!` macro.
+```rust
+let formats = client.get_parse_formats().await?;
+for f in formats.iter().filter(|f| f.available) {
+    println!("{} ({:?}): {:?}", f.format, f.kind, f.extensions);
+}
+```
+
+### Scraping with JSON extraction
+
+With the JSON format, you can easily extract structured data from any URL. You need to specify your schema in the JSON Schema format, using the `serde_json::json!` macro.
 
 ```rust
 let json_schema = json!({
@@ -151,20 +177,23 @@ let json_schema = json!({
 });
 
 let llm_extraction_options = ScrapeOptions {
-    formats: vec![ ScrapeFormats::Extract ].into(),
-    extract: ExtractOptions {
+    formats: vec![ Format::Json ].into(),
+    json_options: JsonOptions {
         schema: json_schema.into(),
         ..Default::default()
     }.into(),
     ..Default::default()
 };
 
-let llm_extraction_result = app
-    .scrape_url("https://news.ycombinator.com", llm_extraction_options)
+let llm_extraction_result = client
+    .scrape("https://news.ycombinator.com", llm_extraction_options)
     .await;
 
 match llm_extraction_result {
-    Ok(data) => println!("LLM Extraction Result:\n{:#?}", data.extract.unwrap()),
+    Ok(data) => match data.json {
+        Some(json) => println!("LLM Extraction Result:\n{:#?}", json),
+        None => eprintln!("LLM Extraction returned no JSON"),
+    },
     Err(e) => eprintln!("LLM Extraction failed: {}", e),
 }
 ```
@@ -180,7 +209,7 @@ let crawl_options = CrawlOptions {
 };
 
 let crawl_result = app
-    .crawl_url("https://mendable.ai", crawl_options)
+    .crawl_url("https://firecrawl.dev", crawl_options)
     .await;
 
 match crawl_result {
@@ -194,7 +223,7 @@ match crawl_result {
 To crawl without waiting for the result, use the `crawl_url_async` method. It takes the same parameters, but it returns a `CrawlAsyncRespone` struct, containing the crawl's ID. You can use that ID with the `check_crawl_status` method to check the status at any time. Do note that completed crawls are deleted after 24 hours.
 
 ```rust
-let crawl_id = app.crawl_url_async("https://mendable.ai", None).await?.id;
+let crawl_id = app.crawl_url_async("https://firecrawl.dev", None).await?.id;
 
 // ... later ...
 
@@ -219,6 +248,30 @@ let map_result = app
 match map_result {
     Ok(data) => println!("Mapped URLs: {:#?}", data),
     Err(e) => eprintln!("Map failed: {}", e),
+}
+```
+
+### Developer search
+
+Search public repositories, GitHub issues, merged pull requests, READMEs and code documentation. It replaces the research index GitHub search, which was removed after 2026-11-03.
+
+```rust
+use firecrawl::{Client, DeveloperSearchOptions};
+
+let client = Client::new("fc-YOUR-API-KEY")?;
+let response = client
+    .developer_search(
+        "retry an http request with exponential backoff",
+        DeveloperSearchOptions {
+            k: Some(5),
+            repos: Some(vec!["tokio-rs/tokio".to_string()]),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+for result in response.results {
+    println!("{} {}", result.title.unwrap_or_default(), result.url);
 }
 ```
 
@@ -271,3 +324,41 @@ Contributions to the Firecrawl Rust SDK are welcome! If you find any issues or h
 ## License
 
 The Firecrawl Rust SDK is open-source and released under the [MIT License](https://opensource.org/licenses/MIT).
+
+## Alexandria tools
+
+Requires the matching Alexandria API deployment and team access. Semantic discovery
+returns contracts alongside web results in `response.data.tools`:
+
+```rust
+use firecrawl::{SearchOptions, SearchSource, FindToolsOptions};
+
+let response = client.search("podcast conversations about AI agents", SearchOptions {
+    sources: Some(vec![SearchSource::Web, SearchSource::Alexandria]),
+    limit: Some(2),
+    ..Default::default()
+}).await?;
+println!("{:?}", response.data.tools);
+println!("{:?}", response.warning);
+
+let found = client.find_tools(FindToolsOptions {
+    providers: Some(vec!["particle".into()]),
+    limit: Some(2),
+    ..Default::default()
+}).await?;
+println!("{:?}", found.items);
+if let Some(next_page) = found.next {
+    let page = client.scrape_alexandria(vec![next_page], None).await?;
+    println!("{:?}", page.alexandria);
+}
+```
+
+Find Tools reveals providers, groups, and contracts without a search query.
+An item's `next` reveals more detail; top-level `next` requests another page.
+Both are Alexandria calls accepted by `scrape_alexandria`.
+
+`AlexandriaScrapeData` preserves per-tool errors and credit costs. Execution generates
+one request ID; reuse `AlexandriaOptions.request_id` for the identical payload after
+an uncertain outcome. Results and `FirecrawlError::AlexandriaExecution` carry that
+identity. Find Tools costs zero credits; executing a selected tool uses its
+published price. All execution goes through `/v2/scrape`.

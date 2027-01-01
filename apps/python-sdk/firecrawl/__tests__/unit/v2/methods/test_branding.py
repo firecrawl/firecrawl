@@ -212,3 +212,96 @@ class TestBrandingFormat:
         assert result.branding is not None
         assert result.branding.color_scheme == "dark"
         assert not hasattr(result.branding, "colorScheme")
+
+    def test_branding_extended_styleguide_and_identity_fields(self):
+        """Test branding format supports shadows, card, h3/h4, logos, socials, and links."""
+        mock_response = Mock()
+        mock_response.ok = True
+        mock_response.json.return_value = {
+            "success": True,
+            "data": {
+                "branding": {
+                    "colorScheme": "light",
+                    "logo": "https://example.com/logo-dark.svg",
+                    "typography": {
+                        "fontSizes": {
+                            "h1": "48px",
+                            "h2": "36px",
+                            "h3": "24px",
+                            "h4": "18px",
+                            "body": "16px",
+                        }
+                    },
+                    "shadows": {
+                        "sm": "0px 1px 2px rgba(0, 0, 0, 0.05)",
+                        "md": "0px 4px 6px -1px rgba(0, 0, 0, 0.1)",
+                        "inner": "inset 0px 2px 4px rgba(0, 0, 0, 0.06)",
+                    },
+                    "components": {
+                        "card": {
+                            "background": "#FFFFFF",
+                            "textColor": "#0F172A",
+                            "borderColor": "#E2E8F0",
+                            "borderWidth": "1px",
+                            "borderRadius": "12px",
+                            "padding": "24px",
+                            "shadow": "0px 4px 6px -1px rgba(0, 0, 0, 0.1)",
+                        }
+                    },
+                    "logos": [
+                        {
+                            "url": "https://example.com/logo-dark.svg",
+                            "type": "logo",
+                            "theme": "light",
+                            "width": 140,
+                            "height": 32,
+                            "alt": "Example",
+                            "href": "/",
+                        },
+                        {
+                            "url": "https://example.com/logo-white.svg",
+                            "type": "logo",
+                            "theme": "dark",
+                        },
+                        {
+                            "url": "https://example.com/apple-touch-icon.png",
+                            "type": "icon",
+                            "theme": "unknown",
+                            "width": 180,
+                            "height": 180,
+                        },
+                    ],
+                    "socials": {
+                        "x": "https://x.com/example",
+                        "github": "https://github.com/example",
+                    },
+                    "links": {
+                        "pricing": "https://example.com/pricing",
+                        "docs": "https://docs.example.com/",
+                        "privacy": "https://example.com/privacy",
+                        "terms": "https://example.com/terms",
+                    },
+                }
+            },
+        }
+
+        mock_client = Mock()
+        mock_client.post.return_value = mock_response
+
+        result = scrape(mock_client, "https://example.com", ScrapeOptions(formats=["branding"]))
+
+        assert result.branding is not None
+        assert {"shadows", "logos", "socials", "links"}.issubset(
+            type(result.branding).model_fields.keys()
+        )
+        assert result.branding.typography["fontSizes"]["h3"] == "24px"
+        assert result.branding.typography["fontSizes"]["h4"] == "18px"
+        assert result.branding.shadows["sm"] == "0px 1px 2px rgba(0, 0, 0, 0.05)"
+        assert result.branding.shadows["inner"] == "inset 0px 2px 4px rgba(0, 0, 0, 0.06)"
+        assert result.branding.components["card"]["padding"] == "24px"
+        assert len(result.branding.logos) == 3
+        assert result.branding.logos[1]["theme"] == "dark"
+        assert result.branding.logos[2]["type"] == "icon"
+        assert result.branding.socials["github"] == "https://github.com/example"
+        assert result.branding.links["pricing"] == "https://example.com/pricing"
+        assert result.branding.links["docs"] == "https://docs.example.com/"

@@ -16,9 +16,10 @@ ALTER SYSTEM SET bgwriter_lru_multiplier = 4.0;        -- More aggressive dirty 
 ALTER SYSTEM SET bgwriter_delay = '50ms';              -- Run twice as often (was 100ms)
 ALTER SYSTEM SET bgwriter_flush_after = '512kB';       -- Force OS flush after 512kB written
 
--- I/O concurrency for SSD/cloud storage (hyperdisk)
+-- I/O concurrency and memory for SSD/cloud storage and maintenance ops
 ALTER SYSTEM SET effective_io_concurrency = 200;       -- Parallel I/O operations for prefetch
 ALTER SYSTEM SET maintenance_io_concurrency = 100;     -- I/O concurrency for maintenance ops
+ALTER SYSTEM SET maintenance_work_mem = '256MB';       -- Larger sort buffer for concurrent REINDEX / VACUUM
 
 -- WAL settings for better write performance
 ALTER SYSTEM SET wal_buffers = '64MB';                 -- Larger WAL buffer (default is too small)
@@ -93,8 +94,9 @@ CREATE INDEX IF NOT EXISTS nuq_queue_scrape_group_owner_mode_idx ON nuq.queue_sc
 -- For getGroupNumericStats: query by group_id and data->>'mode', grouped by status
 CREATE INDEX IF NOT EXISTS nuq_queue_scrape_group_mode_status_idx ON nuq.queue_scrape (group_id, status) WHERE ((data->>'mode') = 'single_urls');
 
--- For getCrawlJobsForListing: query by group_id, status='completed', data->>'mode', ordered by finished_at, created_at
+-- For getGroupJobs: query terminal jobs by group_id and data->>'mode' in listing order
 CREATE INDEX IF NOT EXISTS nuq_queue_scrape_group_completed_listing_idx ON nuq.queue_scrape (group_id, finished_at ASC, created_at ASC) WHERE (status = 'completed'::nuq.job_status AND (data->>'mode') = 'single_urls');
+CREATE INDEX IF NOT EXISTS nuq_queue_scrape_group_failed_listing_idx ON nuq.queue_scrape (group_id, id ASC) WHERE (status = 'failed'::nuq.job_status AND (data->>'mode') = 'single_urls');
 
 -- For group finish cron
 CREATE INDEX IF NOT EXISTS idx_queue_scrape_group_status ON nuq.queue_scrape (group_id, status) WHERE status IN ('active', 'queued');
@@ -140,45 +142,116 @@ SELECT cron.schedule('nuq_queue_scrape_backlog_reaper', '* * * * *', $$
   WHERE nuq.queue_scrape_backlog.times_out_at < now();
 $$);
 
--- Per-index REINDEX CONCURRENTLY, spread across the global low-traffic window
--- (02:00-06:20 UTC). REINDEX INDEX takes a ShareUpdateExclusiveLock only on
--- the target index, not the whole table.
+-- Per-index REINDEX CONCURRENTLY for queue_scrape_backlog (05:00-06:20 UTC).
+-- REINDEX INDEX takes a ShareUpdateExclusiveLock only on the target index, not
+-- the whole table.
 --
 -- Note: REINDEX CONCURRENTLY cannot run inside a transaction block, and pg_cron
 -- wraps multi-statement commands in an implicit transaction. So each cron body
 -- must be a single REINDEX statement -- statement_timeout cannot be set
 -- inline. Stuck reindexes are caught by nuq_maintenance_watchdog below.
-SELECT cron.schedule('nuq_reindex_queue_scrape_pkey',                   '0 2 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.queue_scrape_pkey;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_active_locked_at',       '20 2 * * *', $$REINDEX INDEX CONCURRENTLY nuq.queue_scrape_active_locked_at_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_queued_optimal_2',       '40 2 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_queued_optimal_2_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_failed_created_at',      '0 3 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_failed_created_at_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_group_owner_mode',       '40 3 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_group_owner_mode_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_group_mode_status',      '0 4 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_group_mode_status_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_group_completed_listing','20 4 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_group_completed_listing_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_group_status',           '40 4 * * *', $$REINDEX INDEX CONCURRENTLY nuq.idx_queue_scrape_group_status;$$);
-
+-- queue_scrape indexes are reindexed by hand: on a large table the rebuild
+-- outlasts the watchdog cap.
 SELECT cron.schedule('nuq_reindex_queue_scrape_backlog_pkey',           '0 5 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.queue_scrape_backlog_pkey;$$);
 SELECT cron.schedule('nuq_reindex_queue_scrape_backlog_owner_id',       '20 5 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_backlog_owner_id_idx;$$);
 SELECT cron.schedule('nuq_reindex_queue_scrape_backlog_group_mode',     '40 5 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_backlog_group_mode_idx;$$);
 SELECT cron.schedule('nuq_reindex_queue_scrape_backlog_group_id',       '0 6 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.idx_queue_scrape_backlog_group_id;$$);
 SELECT cron.schedule('nuq_reindex_queue_scrape_backlog_times_out_at',   '20 6 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_backlog_times_out_at_idx;$$);
 
-SELECT cron.schedule('nuq_reindex_queue_scrape_completed_standalone',   '40 6 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_completed_standalone_created_at_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_failed_standalone',      '40 8 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_failed_standalone_created_at_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_group_id',               '40 9 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_group_id_idx;$$);
-
--- Watchdog: cancel any nuq REINDEX CONCURRENTLY that has been running > 18 min.
--- Acts as the safety net since statement_timeout cannot be set inline with
--- REINDEX CONCURRENTLY. Slots are 20 min apart, so the watchdog must run
--- frequently enough that a stuck job is killed before the next slot fires.
--- Cadence (1 min) + threshold (18 min) caps actual reindex runtime at ~19 min,
--- strictly under the 20 min cadence.
+-- Watchdog: cancel stuck nuq REINDEX CONCURRENTLY (> 18 min) or concurrent
+-- invalid-index drops (> 5 min). Acts as the safety net since
+-- statement_timeout cannot be set inline with CONCURRENTLY commands. Reindex
+-- slots are 20 min apart (:00/:20/:40), and drop workers only start up to
+-- :11/:31/:51, so the 5 min cap guarantees drops finish before the next slot.
 SELECT cron.schedule('nuq_maintenance_watchdog', '* * * * *', $$
   SELECT pg_cancel_backend(pid)
   FROM pg_stat_activity
-  WHERE backend_type = 'client backend'
-    AND query ILIKE 'REINDEX INDEX CONCURRENTLY nuq.%'
-    AND now() - query_start > interval '18 minutes';
+  WHERE pid <> pg_backend_pid()
+    AND state <> 'idle'
+    AND (backend_type = 'client backend' OR backend_type LIKE 'pg_cron%')
+    AND (
+      (
+        query ILIKE 'REINDEX INDEX CONCURRENTLY nuq.%'
+        AND now() - query_start > interval '18 minutes'
+      )
+      OR (
+        query ILIKE 'DROP INDEX CONCURRENTLY IF EXISTS nuq.%'
+        AND now() - query_start > interval '5 minutes'
+      )
+    );
+$$);
+
+-- Invalid index sweeper: a cancelled or failed REINDEX INDEX CONCURRENTLY
+-- leaves behind an invalid _ccnew/_ccold index; if cancelled after the build
+-- phase it stays indisready=true and incurs write and autovacuum overhead
+-- forever. Because DROP INDEX CONCURRENTLY cannot run inside a transaction or
+-- DO block, this even-minute sweeper schedules a single-statement worker job
+-- on odd minutes in :01-:11, :21-:31, and :41-:51 (bounded to 5 min by the
+-- watchdog so it always finishes before :20/:40/:00 reindex slots) to drop one
+-- invalid artifact at a time using ShareUpdateExclusiveLock only, then
+-- unschedules the worker once clean.
+SELECT cron.schedule('nuq_cleanup_invalid_indexes', '*/2 * * * *', $$
+  DO $cleanup$
+  DECLARE
+    v_idx record;
+    v_drop_cmd text;
+  BEGIN
+    IF EXISTS (
+      SELECT 1
+      FROM pg_stat_activity
+      WHERE pid <> pg_backend_pid()
+        AND state <> 'idle'
+        AND query ILIKE 'DROP INDEX CONCURRENTLY %nuq.%'
+    ) THEN
+      RETURN;
+    END IF;
+
+    IF EXISTS (
+      SELECT 1
+      FROM pg_stat_activity
+      WHERE pid <> pg_backend_pid()
+        AND state <> 'idle'
+        AND query ~* '^[[:space:]]*REINDEX[[:space:]]+.*("?nuq"?([.]|[[:space:]]*;?[[:space:]]*$))'
+    ) OR EXISTS (
+      SELECT 1
+      FROM pg_stat_progress_create_index p
+      JOIN pg_class tbl ON tbl.oid = p.relid
+      JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+      WHERE ns.nspname = 'nuq'
+    ) THEN
+      IF EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'nuq_drop_invalid_index_worker') THEN
+        PERFORM cron.unschedule('nuq_drop_invalid_index_worker');
+      END IF;
+      RETURN;
+    END IF;
+
+    SELECT n.nspname, c.relname
+    INTO v_idx
+    FROM pg_index i
+    JOIN pg_class c ON c.oid = i.indexrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'nuq'
+      AND NOT i.indisvalid
+      AND c.relname ~ '_cc(new|old)[0-9]*$'
+    ORDER BY i.indisready DESC, pg_relation_size(i.indexrelid) DESC, c.oid ASC
+    LIMIT 1;
+
+    IF FOUND THEN
+      v_drop_cmd := format('DROP INDEX CONCURRENTLY IF EXISTS %I.%I;', v_idx.nspname, v_idx.relname);
+      IF NOT EXISTS (
+        SELECT 1 FROM cron.job
+        WHERE jobname = 'nuq_drop_invalid_index_worker'
+          AND command = v_drop_cmd
+      ) THEN
+        PERFORM cron.schedule('nuq_drop_invalid_index_worker', '1-11/2,21-31/2,41-51/2 * * * *', v_drop_cmd);
+      END IF;
+    ELSE
+      IF EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'nuq_drop_invalid_index_worker') THEN
+        PERFORM cron.unschedule('nuq_drop_invalid_index_worker');
+      END IF;
+    END IF;
+  END
+  $cleanup$;
 $$);
 
 CREATE TABLE IF NOT EXISTS nuq.queue_crawl_finished (
@@ -267,12 +340,26 @@ CREATE INDEX IF NOT EXISTS nuq_group_crawl_completed_expires_at_idx ON nuq.group
 -- Index for backlog group_id lookups
 CREATE INDEX IF NOT EXISTS idx_queue_scrape_backlog_group_id ON nuq.queue_scrape_backlog (group_id);
 
+-- With stale stats the planner expects about one active group and picks nested
+-- loops that compare every active group with every unfinished job.
 SELECT cron.schedule('nuq_group_crawl_finished', '15 seconds', $$
+  SET enable_nestloop = off;
   WITH finished_groups AS (
     UPDATE nuq.group_crawl
     SET status = 'completed'::nuq.group_status,
         expires_at = now() + MAKE_INTERVAL(secs => nuq.group_crawl.ttl / 1000)
     WHERE status = 'active'::nuq.group_status
+      -- A new group has no jobs until its creator enqueues the first one. Jobs
+      -- enqueue their children before finishing, so a finished job means the
+      -- group really drained; only a group with none waits out the grace.
+      AND (
+        nuq.group_crawl.created_at < now() - interval '60 seconds'
+        OR EXISTS (
+          SELECT 1 FROM nuq.queue_scrape q
+          WHERE q.group_id = nuq.group_crawl.id
+            AND q.status IN ('completed', 'failed')
+        )
+      )
       AND NOT EXISTS (
         SELECT 1 FROM nuq.queue_scrape
         WHERE nuq.queue_scrape.status IN ('active', 'queued')

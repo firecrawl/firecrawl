@@ -1,116 +1,73 @@
+import type { RequestHandler } from "express";
 import express from "express";
 import { config } from "../config";
-import { redisHealthController } from "../controllers/v0/admin/redis-health";
-import { autumnHealthController } from "../controllers/v0/admin/autumn-health";
-import { authMiddleware, checkCreditsMiddleware, wrap } from "./shared";
-import { acucCacheClearController } from "../controllers/v0/admin/acuc-cache-clear";
-import { ipRestrictionCacheClearController } from "../controllers/v0/admin/ip-restriction-cache-clear";
-import { keyRestrictionCacheClearController } from "../controllers/v0/admin/key-restriction-cache-clear";
-import { checkFireEngine } from "../controllers/v0/admin/check-fire-engine";
-import { indexQueuePrometheus } from "../controllers/v0/admin/index-queue-prometheus";
-import { triggerPrecrawl } from "../controllers/v0/admin/precrawl";
+import { concurrencyQueueBackfillController } from "../controllers/admin/concurrency-queue-backfill";
 import {
   metricsController,
   nuqFdbMetricsController,
   nuqMetricsController,
-} from "../controllers/v0/admin/metrics";
-import { realtimeSearchController } from "../controllers/v2/f-search";
-import { concurrencyQueueBackfillController } from "../controllers/v0/admin/concurrency-queue-backfill";
-import { crawlMonitorController } from "../controllers/v0/admin/crawl-monitor";
-import {
-  handleIntegrationAdminCreateUserProxy,
-  handleIntegrationAdminRotateProxy,
-  handleIntegrationAdminValidateProxy,
-} from "../lib/admin-integration-integrations-proxy";
-import { RateLimiterMode } from "../types";
+} from "../controllers/admin/metrics";
+import { redisHealthController } from "../controllers/admin/redis-health";
+import { adminAuth, adminPathKeyAuth } from "../lib/admin-auth";
+import { wrap } from "./shared";
 
 export const adminRouter = express.Router();
 
+// Routes that take the admin key. Each is served under /admin/ops with the key
+// in the Authorization header and, while BULL_AUTH_KEY_PATH_ROUTES is on, under
+// /admin/<key>. Both forms go through the same key check in lib/admin-auth.
+const keyedRoutes: Array<{
+  method: "get" | "post";
+  path: string;
+  handler: RequestHandler;
+}> = [
+  { method: "get", path: "/redis-health", handler: redisHealthController },
+  {
+    method: "post",
+    path: "/concurrency-queue-backfill",
+    handler: wrap(concurrencyQueueBackfillController),
+  },
+  { method: "get", path: "/metrics", handler: wrap(metricsController) },
+  { method: "get", path: "/nuq-metrics", handler: wrap(nuqMetricsController) },
+  {
+    method: "get",
+    path: "/nuq-fdb-metrics",
+    handler: wrap(nuqFdbMetricsController),
+  },
+];
+
 if (config.BULL_AUTH_KEY) {
-  adminRouter.get(
-    `/admin/${config.BULL_AUTH_KEY}/redis-health`,
-    redisHealthController,
-  );
+  const opsRouter = express.Router();
+  opsRouter.use(adminAuth);
+  for (const route of keyedRoutes) {
+    opsRouter[route.method](route.path, route.handler);
+  }
 
-  adminRouter.get(
-    `/admin/${config.BULL_AUTH_KEY}/autumn-health`,
-    autumnHealthController,
-  );
-
-  adminRouter.post(
-    `/admin/${config.BULL_AUTH_KEY}/acuc-cache-clear`,
-    wrap(acucCacheClearController),
-  );
-
-  adminRouter.post(
-    `/admin/${config.BULL_AUTH_KEY}/ip-restriction-cache-clear`,
-    wrap(ipRestrictionCacheClearController),
-  );
-
-  adminRouter.post(
-    `/admin/${config.BULL_AUTH_KEY}/key-restriction-cache-clear`,
-    wrap(keyRestrictionCacheClearController),
-  );
-
-  adminRouter.get(
-    `/admin/${config.BULL_AUTH_KEY}/feng-check`,
-    wrap(checkFireEngine),
-  );
-
-  adminRouter.get(
-    `/admin/${config.BULL_AUTH_KEY}/index-queue-prometheus`,
-    wrap(indexQueuePrometheus),
-  );
-
-  adminRouter.get(
-    `/admin/${config.BULL_AUTH_KEY}/precrawl`,
-    wrap(triggerPrecrawl),
-  );
-
-  adminRouter.get(
-    `/admin/${config.BULL_AUTH_KEY}/metrics`,
-    wrap(metricsController),
-  );
-
-  adminRouter.get(
-    `/admin/${config.BULL_AUTH_KEY}/nuq-metrics`,
-    wrap(nuqMetricsController),
-  );
-
-  adminRouter.get(
-    `/admin/${config.BULL_AUTH_KEY}/nuq-fdb-metrics`,
-    wrap(nuqFdbMetricsController),
-  );
-
-  adminRouter.post(
-    `/admin/${config.BULL_AUTH_KEY}/fsearch`,
-    wrap(realtimeSearchController),
-  );
-
-  adminRouter.post(
-    `/admin/${config.BULL_AUTH_KEY}/concurrency-queue-backfill`,
-    wrap(concurrencyQueueBackfillController),
-  );
-
-  adminRouter.post(
-    `/admin/${config.BULL_AUTH_KEY}/crawl-monitor`,
-    authMiddleware(RateLimiterMode.Crawl),
-    checkCreditsMiddleware(2),
-    wrap(crawlMonitorController),
-  );
+  adminRouter.use("/admin/ops", opsRouter);
 }
 
-adminRouter.post(
-  `/admin/integration/create-user`,
-  wrap(handleIntegrationAdminCreateUserProxy),
-);
+// Registered after every other /admin route, since /admin/:adminKey matches any
+// first segment. Off with BULL_AUTH_KEY_PATH_ROUTES=false.
+if (config.BULL_AUTH_KEY && config.BULL_AUTH_KEY_PATH_ROUTES) {
+  const pathRouter = express.Router({ mergeParams: true });
+  pathRouter.use(adminPathKeyAuth());
+  for (const route of keyedRoutes) {
+    pathRouter[route.method](route.path, route.handler);
+  }
 
-adminRouter.post(
-  `/admin/integration/validate-api-key`,
-  wrap(handleIntegrationAdminValidateProxy),
-);
+  adminRouter.use("/admin/:adminKey", pathRouter);
+}
 
-adminRouter.post(
-  `/admin/integration/rotate-api-key`,
-  wrap(handleIntegrationAdminRotateProxy),
+/** Served only by the ADMIN_INTERNAL_PORT listener, without a key. */
+export const adminInternalRouter = express.Router();
+
+adminInternalRouter.get("/admin/redis-health", redisHealthController);
+
+adminInternalRouter.get("/admin/metrics", wrap(metricsController));
+
+adminInternalRouter.get("/admin/nuq-metrics", wrap(nuqMetricsController));
+
+adminInternalRouter.get(
+  "/admin/nuq-fdb-metrics",
+  wrap(nuqFdbMetricsController),
 );

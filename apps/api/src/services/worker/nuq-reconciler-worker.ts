@@ -1,11 +1,17 @@
 import "dotenv/config";
 import { config } from "../../config";
-import "../sentry";
-import { setSentryServiceTag } from "../sentry";
+import { shutdownLogs, shutdownTracing } from "../../otel";
+import { recordError } from "../../lib/otel-errors";
 import { logger as _logger } from "../../lib/logger";
 import { reconcileConcurrencyQueue } from "../../lib/concurrency-queue-reconciler";
+import { repairCrawlJobDoneMarkers } from "../../lib/crawl-redis";
 import { Counter, register } from "prom-client";
 import Express from "express";
+import { startNodeRuntimeMetrics } from "../../lib/node-runtime-metrics";
+import { getPrecrawlQueue } from "../queue-service";
+import { startBullmqQueueMetrics } from "../queue-metrics";
+import { startRole } from "../../main";
+import { runProcessStop } from "../../service/service";
 
 const RECONCILER_INTERVAL_MS = 60 * 1000;
 
@@ -24,18 +30,20 @@ const reconcilerJobsRecoveredTotal = new Counter({
   help: "Total drifted jobs recovered by the reconciler",
 });
 
-(async () => {
-  setSentryServiceTag("nuq-reconciler-worker");
-
+export async function start() {
   let isShuttingDown = false;
   let reconcilerInFlight = false;
 
   const app = Express();
+  startNodeRuntimeMetrics();
+  // Exported here because this deployment runs one replica, so each queue
+  // gets one series, not a copy per app pod.
+  startBullmqQueueMetrics([getPrecrawlQueue()]);
 
   app.get("/metrics", async (_, res) => {
     try {
       res.contentType("text/plain").send(await register.metrics());
-    } catch (error) {
+    } catch (error: unknown) {
       _logger.error("Failed to collect metrics", { error });
       res.status(500).send("Failed to collect metrics");
     }
@@ -62,29 +70,50 @@ const reconcilerJobsRecoveredTotal = new Counter({
   );
 
   async function shutdown() {
-    if (isShuttingDown) return;
+    if (isShuttingDown) {
+      return;
+    }
     isShuttingDown = true;
     _logger.info("NuQ reconciler worker shutting down");
 
     while (reconcilerInFlight) {
       _logger.info("Waiting for in-flight reconciliation to complete...");
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 1000);
+      });
     }
 
     server.close(() => {
-      _logger.info("NuQ reconciler worker shut down");
-      process.exit(0);
+      void (async () => {
+        await runProcessStop("nuq-reconciler-worker");
+        await Promise.all([shutdownTracing(), shutdownLogs()]);
+        _logger.info("NuQ reconciler worker shut down");
+        process.exit(0);
+      })();
     });
   }
 
-  if (require.main === module) {
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
-  }
+  process.on("SIGINT", () => {
+    void shutdown();
+  });
+  process.on("SIGTERM", () => {
+    void shutdown();
+  });
 
   while (!isShuttingDown) {
     if (!reconcilerInFlight) {
       reconcilerInFlight = true;
+
+      try {
+        await repairCrawlJobDoneMarkers(_logger);
+      } catch (error: unknown) {
+        recordError(error, {
+          source: "worker",
+          worker: "nuq-reconciler-worker",
+          zdr: true,
+        });
+        _logger.error("Crawl completion marker repair run failed", { error });
+      }
 
       try {
         const summary = await reconcileConcurrencyQueue({
@@ -97,14 +126,25 @@ const reconcilerJobsRecoveredTotal = new Counter({
         );
 
         _logger.info("Concurrency queue reconciler run complete", summary);
-      } catch (error) {
+      } catch (error: unknown) {
         reconcilerFailuresTotal.inc();
+        recordError(error, {
+          source: "worker",
+          worker: "nuq-reconciler-worker",
+          zdr: true,
+        });
         _logger.error("Concurrency queue reconciler run failed", { error });
       } finally {
         reconcilerInFlight = false;
       }
     }
 
-    await new Promise(resolve => setTimeout(resolve, RECONCILER_INTERVAL_MS));
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, RECONCILER_INTERVAL_MS);
+    });
   }
-})();
+}
+
+if (require.main === module) {
+  void startRole("nuq-reconciler-worker");
+}

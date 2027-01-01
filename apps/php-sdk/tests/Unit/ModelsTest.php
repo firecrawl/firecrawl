@@ -10,14 +10,17 @@ use Firecrawl\Models\MapData;
 use Firecrawl\Models\BatchScrapeJob;
 use Firecrawl\Models\CrawlJob;
 use Firecrawl\Models\HighlightsFormat;
+use Firecrawl\Models\JsonFormat;
 use Firecrawl\Models\AgentOptions;
 use Firecrawl\Models\AuditMetadata;
 use Firecrawl\Models\MapOptions;
 use Firecrawl\Models\ParseOptions;
+use Firecrawl\Models\PDFParser;
 use Firecrawl\Models\QueryFormat;
 use Firecrawl\Models\QuestionFormat;
 use Firecrawl\Models\ScrapeOptions;
 use Firecrawl\Models\SearchOptions;
+use Firecrawl\Models\VideoFormat;
 use Firecrawl\Models\Monitor;
 use Firecrawl\Models\MonitorCheck;
 
@@ -103,6 +106,48 @@ it('preserves null creditsUsed in CrawlJob', function (): void {
     expect($job->getCreditsUsed())->toBeNull();
 });
 
+it('hydrates PDF pages in Document', function (): void {
+    $doc = Document::fromArray([
+        'markdown' => '# Annual Report 2025',
+        'pages' => [
+            ['pageNumber' => 1, 'markdown' => '# Cover'],
+            ['pageNumber' => 2, 'markdown' => '## Intro'],
+        ],
+    ]);
+
+    expect($doc->getMarkdown())->toBe('# Annual Report 2025');
+    expect($doc->getPages())->toHaveCount(2);
+    expect($doc->getPages()[0]['pageNumber'])->toBe(1);
+    expect($doc->getPages()[0]['markdown'])->toBe('# Cover');
+});
+
+it('hydrates PDF blocks in Document', function (): void {
+    $doc = Document::fromArray([
+        'markdown' => '# Annual Report 2025',
+        'blocks' => [
+            [
+                'pageNumber' => 1,
+                'width' => 1700,
+                'height' => 2200,
+                'status' => 'ok',
+                'items' => [
+                    [
+                        'id' => 'p1.b0',
+                        'type' => 'title',
+                        'content' => '# Annual Report 2025',
+                        'readingOrder' => 0,
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    expect($doc->getMarkdown())->toBe('# Annual Report 2025');
+    expect($doc->getBlocks())->toHaveCount(1);
+    expect($doc->getBlocks()[0]['pageNumber'])->toBe(1);
+    expect($doc->getBlocks()[0]['items'][0]['type'])->toBe('title');
+});
+
 it('hydrates video URL in Document', function (): void {
     $doc = Document::fromArray([
         'markdown' => '# Video',
@@ -163,9 +208,48 @@ it('hydrates product into Product model in Document', function (): void {
     // Availability is always present, even when omitted from the payload.
     $v2 = $product->getVariants()[1];
     expect($v2['values'])->toBe(['color' => 'blue', 'size' => '42', 'limited' => true]);
-    expect($v2['availability'])->toBe(['inStock' => false]);
+    expect($v2['availability'])->toBe(['inStock' => null]);
     expect(array_key_exists('sale', $v2))->toBeFalse();
     expect(array_key_exists('price', $v2))->toBeFalse();
+});
+
+it('keeps unknown product inStock as null', function (array $availability, ?bool $expected): void {
+    $doc = Document::fromArray([
+        'product' => [
+            'title' => 'Widget',
+            'url' => 'https://example.com/widget',
+            'variants' => [['title' => 'Default', 'availability' => $availability]],
+        ],
+    ]);
+
+    expect($doc->getProduct()->getVariants()[0]['availability']['inStock'])->toBe($expected);
+})->with([
+    'true' => [['inStock' => true, 'text' => 'In stock'], true],
+    'false' => [['inStock' => false, 'text' => 'Sold out'], false],
+    'null' => [['inStock' => null], null],
+    'missing' => [['text' => 'Call for availability'], null],
+]);
+
+it('round-trips product variant identifiers and unknown stock', function (): void {
+    $fixture = [
+        'sku' => 'SKU-1',
+        'gtin' => '00012345678905',
+        'mpn' => 'MPN-1',
+        'condition' => 'refurbished',
+        'availability' => ['inStock' => null],
+    ];
+    $product = Product::fromArray([
+        'title' => 'Widget',
+        'url' => 'https://example.com/widget',
+        'variants' => [$fixture, ['condition' => 'open-box'], []],
+    ]);
+
+    [$variant, $unknown, $bare] = $product->getVariants();
+    expect($variant)->toBe($fixture);
+    expect($unknown['condition'])->toBe('open-box');
+    foreach (['gtin', 'mpn', 'condition'] as $key) {
+        expect(array_key_exists($key, $bare))->toBeFalse();
+    }
 });
 
 it('returns null product when absent in Document', function (): void {
@@ -319,6 +403,20 @@ it('preserves positional integration in ScrapeOptions::with', function (): void 
     ]);
 });
 
+it('serializes PDF parser pageMarkers in ScrapeOptions', function (): void {
+    $options = ScrapeOptions::with(
+        parsers: [PDFParser::with(mode: 'auto', pages: true, blocks: true, pageMarkers: true)],
+    );
+
+    expect($options->toArray()['parsers'][0])->toMatchArray([
+        'type' => 'pdf',
+        'mode' => 'auto',
+        'pages' => true,
+        'blocks' => true,
+        'pageMarkers' => true,
+    ]);
+});
+
 it('serializes lockdown in ScrapeOptions', function (): void {
     $options = ScrapeOptions::with(
         lockdown: true,
@@ -342,6 +440,29 @@ it('serializes redactPII in ScrapeOptions', function (): void {
         'redactPII' => true,
     ]);
     expect(array_key_exists('formats', $options->toArray()))->toBeFalse();
+});
+
+it('serializes top-level checkPromptInjection in ScrapeOptions', function (): void {
+    $options = ScrapeOptions::with(
+        formats: [JsonFormat::with(prompt: 'Extract the title')],
+        checkPromptInjection: true,
+    );
+
+    expect($options->getCheckPromptInjection())->toBeTrue();
+    expect($options->toArray())->toMatchArray([
+        'checkPromptInjection' => true,
+    ]);
+    expect(array_key_exists('checkPromptInjection', $options->toArray()['formats'][0]))->toBeFalse();
+    expect(array_key_exists('checkPromptInjection', ScrapeOptions::with()->toArray()))->toBeFalse();
+});
+
+it('still serializes the deprecated JsonFormat checkPromptInjection', function (): void {
+    expect(JsonFormat::with(prompt: 'Extract the title', checkPromptInjection: true)->toArray())
+        ->toBe([
+            'type' => 'json',
+            'prompt' => 'Extract the title',
+            'checkPromptInjection' => true,
+        ]);
 });
 
 it('serializes audit metadata across request options', function (): void {
@@ -391,6 +512,21 @@ it('serializes question and highlights formats in ScrapeOptions', function (): v
         ],
     ]);
 });
+
+it('serializes video format maxResolution in ScrapeOptions', function (): void {
+    $options = ScrapeOptions::with(
+        formats: [VideoFormat::with(VideoFormat::RESOLUTION_480P), VideoFormat::with()],
+    );
+
+    expect($options->toArray()['formats'])->toBe([
+        ['type' => 'video', 'maxResolution' => '480p'],
+        ['type' => 'video'],
+    ]);
+});
+
+it('rejects invalid video maxResolution', function (): void {
+    VideoFormat::with('500p');
+})->throws(InvalidArgumentException::class);
 
 it('rejects invalid query format mode', function (): void {
     QueryFormat::with('What is Firecrawl?', 'quoted');
