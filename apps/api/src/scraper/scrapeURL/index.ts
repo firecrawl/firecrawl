@@ -80,6 +80,7 @@ import {
   isFormatUnavailable,
   isTransportableError,
   ScrapeJobTimeoutError,
+  stopsCrawlRetry,
 } from "../../lib/error";
 import { htmlTransform } from "./lib/removeUnwantedElements";
 import { rewriteUrl } from "./lib/rewriteUrl";
@@ -1134,7 +1135,9 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
                   "engine.no_engines_left": true,
                   "engine.engines_attempted": enginesAttempted.join(","),
                 });
-                throw new NoEnginesLeftError(enginesAttempted);
+                throw new NoEnginesLeftError(enginesAttempted, {
+                  stopsCrawlRetry: stopsCrawlRetry(error.error),
+                });
               }
               const hooks = scrapeHooks();
               let nextPlan: EnginePlan | undefined;
