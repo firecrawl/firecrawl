@@ -6,6 +6,7 @@ import type {
   TeamFlags,
 } from "../controllers/v2/types";
 import { CostTracking } from "../lib/cost-tracking";
+import { isZdrForced } from "../lib/zdr-flags";
 import { resolveJobPriority } from "../lib/limits";
 import { service } from "../service";
 import type { NuQJob } from "../services/worker/nuq";
@@ -187,14 +188,13 @@ async function scrapeSearchResultDirect(
   }
 }
 
-const forcedScrapeZdrFlagsSchema = z.union([
-  z.object({ scrapeZDR: z.literal("forced") }),
-  z.object({ forceZDR: z.literal(true) }),
-  z.object({ allowZDR: z.literal("forced") }),
-]);
+const forcedAllowZdrFlagsSchema = z.object({ allowZDR: z.literal("forced") });
 
 function hasForcedScrapeZdr(flags: TeamFlags | null | undefined): boolean {
-  return forcedScrapeZdrFlagsSchema.safeParse(flags).success;
+  return (
+    isZdrForced(flags, "scrape") ||
+    forcedAllowZdrFlagsSchema.safeParse(flags).success
+  );
 }
 
 export async function getItemsToScrape(

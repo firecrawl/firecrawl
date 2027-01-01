@@ -1642,6 +1642,16 @@ export type TeamFlags = {
   // Forced scrape ZDR implies it. Exchange is told per call by header.
   alexandriaZDR?: "disabled" | "allowed" | "forced";
   searchZDR?: "disabled" | "allowed" | "forced" | "forced-zdr" | "forced-anon";
+  // Team-level zero data retention for every surface: "forced" or "allowed".
+  // A per-surface key above wins when present. Any other non-null value
+  // reads as "forced" (see lib/zdr-flags).
+  zdr?: unknown;
+  // Informational, for logging and admin display: surfaces whose per-surface
+  // key loosens a forced team-level setting. Enforcement reads the resolved
+  // per-surface keys, which already carry these exceptions.
+  zdrExceptions?: Array<string>;
+  // The stored team-level setting was not "forced", "allowed" or null.
+  zdrMalformed?: boolean;
   /** Scrape only: credits added per page scraped under zero data retention. Does not apply to search. */
   scrapeZdrCost?: number;
   /** How long an agent run's ZDR result is kept, in minutes. Unset is the default (24 hours). */

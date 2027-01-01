@@ -9,6 +9,7 @@ import type { AgentInteropStatus } from "../controllers/v2/types";
 import type { RateLimiterMode } from "../types";
 import { requestContext } from "../lib/request-context";
 import { logger } from "../lib/logger";
+import { isZdrForced } from "../lib/zdr-flags";
 import {
   httpRequestDurationSeconds,
   httpRequestErrorsTotal,
@@ -95,6 +96,7 @@ const blocklistFlagsSchema = z.object({
   scrapeZDR: z.unknown().optional(),
   forceZDR: z.unknown().optional(),
   allowZDR: z.unknown().optional(),
+  zdr: z.unknown().optional(),
   safeMode: z.unknown().optional(),
   safeModeConfig: z.unknown().optional(),
 });
@@ -310,9 +312,7 @@ export function blocklistMiddleware(
     const parsedFlags = blocklistFlagsSchema.safeParse(req.acuc?.flags);
     const flags = parsedFlags.success ? parsedFlags.data : null;
     const forcedZdr =
-      flags?.scrapeZDR === "forced" ||
-      flags?.forceZDR === true ||
-      flags?.allowZDR === "forced";
+      isZdrForced(flags, "scrape") || flags?.allowZDR === "forced";
     const parsedSafeModeConfig = safeModeConfigSchema.safeParse(
       flags?.safeModeConfig,
     );

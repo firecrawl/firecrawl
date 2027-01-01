@@ -191,6 +191,46 @@ describe("scrapeSearchResults", () => {
       }),
     );
   });
+  it("enforces scrape ZDR on child scrapes under a forced team-level setting", async () => {
+    await scrapeSearchResults(
+      [
+        {
+          url: "https://example.com",
+          title: "Example",
+          description: "Desc",
+        },
+      ],
+      {
+        teamId: "team-zdr",
+        orgId: "org-zdr",
+        origin: "api",
+        timeout: 60_000,
+        scrapeOptions: defaultScrapeOptions,
+        apiKeyId: 55,
+        zeroDataRetention: false,
+        billing: { endpoint: "search", jobId: "search-1" },
+        ctx: {
+          teamId: "team-zdr",
+          zeroDataRetention: false,
+          flags: { zdr: "forced" },
+          orgId: "org-zdr",
+          apiKeyId: 55,
+          billing: { endpoint: "search", jobId: "search-1" },
+        },
+      },
+      logger,
+      { zdr: "forced" },
+    );
+
+    expect(processJobInternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          zeroDataRetention: true,
+          internalOptions: expect.objectContaining({ zeroDataRetention: true }),
+        }),
+      }),
+    );
+  });
 });
 
 describe("getItemsToScrape", () => {

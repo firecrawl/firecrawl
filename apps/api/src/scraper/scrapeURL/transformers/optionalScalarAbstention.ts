@@ -69,6 +69,7 @@ const runtimeTeamFlagsSchema = z.object({
   scrapeZDR: z.string().optional(),
   searchZDR: z.string().optional(),
   alexandriaZDR: z.string().optional(),
+  zdr: z.unknown().optional(),
   dpaRestricted: z.boolean().optional(),
   trainingRestricted: z.boolean().optional(),
   processingRestricted: z.boolean().optional(),
@@ -188,6 +189,7 @@ function isRestrictedTeamFlags(flags: unknown): boolean {
     (f.scrapeZDR !== undefined && f.scrapeZDR !== "disabled") ||
     (f.searchZDR !== undefined && f.searchZDR !== "disabled") ||
     (f.alexandriaZDR !== undefined && f.alexandriaZDR !== "disabled") ||
+    hasNonNullValue(f.zdr) ||
     f.dpaRestricted === true ||
     f.trainingRestricted === true ||
     f.processingRestricted === true ||
