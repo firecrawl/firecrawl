@@ -1,0 +1,5 @@
+# One URL per line. Lines starting with # are ignored.
+# Copy to urls.txt and replace with pages that contain tables
+# you have the right to scrape.
+https://example.com/pricing
+https://example.com/features
