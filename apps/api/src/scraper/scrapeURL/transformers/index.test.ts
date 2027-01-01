@@ -126,6 +126,50 @@ describe("executeTransformers", () => {
     expect(document.rawHtml).toBe("<p>field: Sch</p>");
   });
 
+  it("passes a text/markdown body through untouched when no markdown is set", async () => {
+    // Index cache hits return only the stored raw body, with no markdown.
+    const rawBody =
+      "# Pricing\n\n### Free\n\n**Price**: $0\n\n- 500 credits\n- [Docs](https://docs.firecrawl.dev/some_path)\n";
+
+    const meta: Meta = {
+      id: "test-scrape-md-passthrough",
+      url: "https://www.firecrawl.dev/pricing.md",
+      ctx: { teamId: "test-team", zeroDataRetention: false },
+      state: {},
+      options: {
+        ...applyScrapeOptionsDefaults(scrapeOptions.parse({})),
+        formats: [{ type: "markdown" }],
+        onlyMainContent: true,
+      },
+      internalOptions: { teamId: "test-team", orgId: null },
+      logger: createLogger({ silent: true }),
+      abort: new AbortManager(),
+      featureFlags: new Set(),
+      mock: null,
+      imageOcrEnabled: async () => false,
+      pdfPrefetch: undefined,
+      documentPrefetch: undefined,
+      imagePrefetch: undefined,
+      fetchPrefetch: undefined,
+      costTracking: new CostTracking(),
+      threatDecisions: [],
+    };
+
+    const document = await executeTransformers(meta, {
+      rawHtml: rawBody,
+      metadata: {
+        sourceURL: "https://www.firecrawl.dev/pricing.md",
+        url: "https://www.firecrawl.dev/pricing.md",
+        statusCode: 200,
+        contentType: "text/markdown; charset=utf-8",
+        proxyUsed: "basic",
+      },
+    });
+
+    expect(document.markdown).toBe(rawBody);
+    expect(document.markdown).not.toContain("\\");
+  });
+
   it("runs deterministic CSS parse rules, contacts, and links with includeText", async () => {
     const html = `
       <html>
