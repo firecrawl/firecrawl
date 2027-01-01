@@ -17,6 +17,7 @@ import {
 } from "../../../lib/highlight-spans";
 import { aiTelemetry } from "../../../lib/ai-telemetry";
 import { isZeroDataRetentionActive } from "../../../lib/otel-tracer";
+import { encodeText } from "../../../lib/tokenizer";
 
 const PROMPT_TAGS = /(<\/?)(query|page|lines)([\s>])/gi;
 function escapePromptTags(text: string): string {
@@ -137,7 +138,7 @@ async function fitToTokens(
           end -= 1;
         }
       }
-      const tokens = encoder.encode(text.slice(start, end));
+      const tokens = encodeText(encoder, text.slice(start, end));
       if (used + tokens.length > maxTokens) {
         const kept = new TextDecoder().decode(
           encoder.decode(tokens.slice(0, maxTokens - used)),
