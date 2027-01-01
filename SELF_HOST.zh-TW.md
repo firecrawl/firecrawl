@@ -13,7 +13,7 @@
 | 評估是否適合自行架設，並完成第一次網頁擷取 | [公開的自行架設指南](https://docs.firecrawl.dev/contributing/self-host) |
 | 確認這個版本有哪些變數和服務 | [根目錄的 Compose 設定檔](./docker-compose.yaml) |
 | 調整 Kubernetes 部署 | [Kubernetes 資源清單](./examples/kubernetes/cluster-install/) 或 [Helm chart](./examples/kubernetes/firecrawl-helm/) |
-| 修改 Firecrawl 的產品程式碼 | 先閱讀[本機執行指南](https://docs.firecrawl.dev/contributing/guide)，再參閱[貢獻指南](./CONTRIBUTING.md) |
+| 修改 Firecrawl 的產品程式碼 | 先閱讀[本機執行指南](https://docs.firecrawl.dev/contributing/guide)，再參閱[貢獻指南](./CONTRIBUTING.zh-TW.md) |
 | 讓代理程式或終端機用戶端連上 Firecrawl | [本機 MCP](https://docs.firecrawl.dev/mcp-server/local) 或 [Firecrawl CLI](https://docs.firecrawl.dev/sdks/cli#connect-the-cli-to-self-hosted-firecrawl) |
 
 ## 首次執行時先採用基本設定
