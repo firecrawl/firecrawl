@@ -1,5 +1,5 @@
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel
 
 from ...types import (
@@ -15,6 +15,7 @@ from ...types import (
 )
 from ...utils.error_handler import FirecrawlError, handle_response_error
 from ...utils.http_client_async import AsyncHttpClient
+from ...utils.pagination import paginate_async
 from ...utils.validation import prepare_scrape_options
 
 
@@ -77,45 +78,40 @@ async def _monitor_check_data_or_error(response, action: str) -> Dict[str, Any]:
     return data
 
 
+async def _fetch_all_monitor_check_pages_with_next(
+    client: AsyncHttpClient,
+    next_url: str,
+    initial_pages: List[MonitorCheckPage],
+    pagination_config: Optional[PaginationConfig] = None,
+) -> Tuple[List[MonitorCheckPage], Optional[str]]:
+    async def parse_page(response: Any) -> Tuple[List[MonitorCheckPage], Optional[str]]:
+        data = await _monitor_check_data_or_error(response, "get monitor check page")
+        pages = [MonitorCheckPage(**page) for page in (data.get("pages") or [])]
+        return pages, data.get("next")
+
+    return await paginate_async(
+        client.get,
+        parse_page,
+        initial_pages,
+        next_url,
+        pagination_config,
+        monotonic=time.monotonic,
+        handled_errors=(Exception,),
+    )
+
+
 async def _fetch_all_monitor_check_pages(
     client: AsyncHttpClient,
     next_url: str,
     initial_pages: List[MonitorCheckPage],
     pagination_config: Optional[PaginationConfig] = None,
 ) -> List[MonitorCheckPage]:
-    pages = initial_pages.copy()
-    current_url = next_url
-    page_count = 0
-    max_pages = pagination_config.max_pages if pagination_config else None
-    max_results = pagination_config.max_results if pagination_config else None
-    max_wait_time = pagination_config.max_wait_time if pagination_config else None
-    start_time = time.monotonic()
-
-    while current_url:
-        if max_pages is not None and page_count >= max_pages:
-            break
-        if max_wait_time is not None and (time.monotonic() - start_time) > max_wait_time:
-            break
-
-        response = await client.get(current_url)
-        if response.status_code >= 400:
-            break
-        try:
-            data = await _monitor_check_data_or_error(response, "get monitor check page")
-        except Exception:
-            break
-
-        for page in data.get("pages") or []:
-            if max_results is not None and len(pages) >= max_results:
-                break
-            pages.append(MonitorCheckPage(**page))
-
-        if max_results is not None and len(pages) >= max_results:
-            break
-
-        current_url = data.get("next")
-        page_count += 1
-
+    pages, _ = await _fetch_all_monitor_check_pages_with_next(
+        client,
+        next_url,
+        initial_pages,
+        pagination_config,
+    )
     return pages
 
 
@@ -204,12 +200,13 @@ async def get_monitor_check(
         and pagination_config.max_results is not None
         and len(detail.pages) >= pagination_config.max_results
     ):
-        detail.pages = await _fetch_all_monitor_check_pages(
+        detail.pages, detail.next = await _fetch_all_monitor_check_pages_with_next(
             client,
             detail.next,
             detail.pages,
             pagination_config,
         )
+    elif auto_paginate:
         detail.next = None
 
     return detail
