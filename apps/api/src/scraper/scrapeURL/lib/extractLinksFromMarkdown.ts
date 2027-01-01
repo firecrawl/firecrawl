@@ -55,17 +55,33 @@ function skipWhitespace(text: string, index: number): number {
   return i;
 }
 
+function isAsciiPunctuation(char: string | undefined): boolean {
+  return char !== undefined && /[!-/:-@\[-`{-~]/.test(char);
+}
+
+/** Length of a backslash escape at `index` ("\\("), or 0 if there is none. */
+function escapeLength(text: string, index: number): number {
+  return text[index] === "\\" && isAsciiPunctuation(text[index + 1]) ? 2 : 0;
+}
+
+function unescapeMarkdown(text: string): string {
+  return text.replaceAll(/\\([!-/:-@\[-`{-~])/g, "$1");
+}
+
 /** Returns the index just past a quoted or parenthesised title, or null. */
 function parseLinkTitle(text: string, index: number): number | null {
   const opener = text[index];
   if (opener === '"' || opener === "'") {
-    const closing = text.indexOf(opener, index + 1);
-    return closing === -1 ? null : closing + 1;
+    let i = index + 1;
+    while (i < text.length && text[i] !== opener) {
+      i += escapeLength(text, i) || 1;
+    }
+    return i < text.length ? i + 1 : null;
   }
   if (opener === "(") {
     let i = index + 1;
     while (i < text.length && text[i] !== ")" && text[i] !== "(") {
-      i++;
+      i += escapeLength(text, i) || 1;
     }
     return text[i] === ")" ? i + 1 : null;
   }
@@ -102,12 +118,12 @@ function parseLinkDestination(
       text[closing] !== ">" &&
       text[closing] !== "\n"
     ) {
-      closing++;
+      closing += escapeLength(text, closing) || 1;
     }
     if (text[closing] !== ">") {
       return null;
     }
-    destination = text.slice(i, closing + 1);
+    destination = "<" + unescapeMarkdown(text.slice(i + 1, closing)) + ">";
     i = closing + 1;
   } else {
     const start = i;
@@ -116,6 +132,13 @@ function parseLinkDestination(
       const char = text[i];
       if (isWhitespace(char)) {
         break;
+      }
+      // An escaped delimiter ("\(", "\)") is part of the destination and
+      // does not change the parenthesis depth.
+      const escaped = escapeLength(text, i);
+      if (escaped > 0) {
+        i += escaped;
+        continue;
       }
       if (char === "(") {
         depth++;
@@ -133,7 +156,7 @@ function parseLinkDestination(
     if (depth !== 0) {
       return null;
     }
-    destination = text.slice(start, i);
+    destination = unescapeMarkdown(text.slice(start, i));
     if (destination === "" && !allowEmpty) {
       return null;
     }

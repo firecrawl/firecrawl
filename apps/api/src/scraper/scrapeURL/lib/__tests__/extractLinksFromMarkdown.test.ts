@@ -92,6 +92,33 @@ describe("extractLinksFromMarkdown balanced parentheses", () => {
     ).toEqual([]);
   });
 
+  it("treats escaped parentheses as part of the destination", () => {
+    expect(
+      extractLinksFromMarkdown(
+        String.raw`[x](https://example.com/a\(b)`,
+        baseUrl,
+      ),
+    ).toEqual(["https://example.com/a(b"]);
+    expect(
+      extractLinksFromMarkdown(
+        String.raw`[x](https://example.com/a\)b)`,
+        baseUrl,
+      ),
+    ).toEqual(["https://example.com/a)b"]);
+    expect(
+      extractLinksFromMarkdown(
+        String.raw`[x](https://example.com/a\(b\)c "ti\"tle")`,
+        baseUrl,
+      ),
+    ).toEqual(["https://example.com/a(b)c"]);
+    expect(
+      extractLinksFromMarkdown(
+        String.raw`[x](<https://example.com/a\(b>)`,
+        baseUrl,
+      ),
+    ).toEqual(["https://example.com/a(b"]);
+  });
+
   it("does not hang on an unclosed parenthesis after long text", () => {
     const longText = "a".repeat(100_000);
     const started = Date.now();
