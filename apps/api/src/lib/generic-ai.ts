@@ -1,5 +1,6 @@
-// Keep the config import first: it removes an empty OPENAI_BASE_URL from the
-// environment, and @ai-sdk/openai throws on one as soon as it is loaded.
+// Keep the config import first: it removes empty OPENAI_API_KEY and
+// OPENAI_BASE_URL values from the environment, and @ai-sdk/openai throws on
+// an empty base URL as soon as it is loaded.
 import { config } from "../config";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOllama } from "ollama-ai-provider-v2";

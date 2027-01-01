@@ -208,14 +208,18 @@ const configSchema = z.object({
   NUQ_PREFETCH_WORKER_HEARTBEAT_URL: z.string().optional(),
 });
 
-// Docker Compose and the example Helm chart pass an empty OPENAI_BASE_URL when
-// the variable is not set, so an empty value counts as not set. @ai-sdk/openai
-// reads the variable from the environment itself, for the default provider it
-// creates when the package is loaded and in createOpenAI, and throws on an
-// empty value. It is therefore removed here, and lib/generic-ai.ts imports
-// this module before the package.
-if (process.env.OPENAI_BASE_URL?.trim() === "") {
-  delete process.env.OPENAI_BASE_URL;
+// Docker Compose and the example Helm chart pass empty OPENAI_API_KEY and
+// OPENAI_BASE_URL values when the variables are not set, so an empty value
+// counts as not set. @ai-sdk/openai reads the variables from the environment
+// itself, for the default provider it creates when the package is loaded and
+// in createOpenAI, and throws on an empty base URL. An empty API key would
+// likewise be sent as the credential instead of counting as no key. Both are
+// therefore removed here, and lib/generic-ai.ts imports this module before
+// the package.
+for (const name of ["OPENAI_API_KEY", "OPENAI_BASE_URL"] as const) {
+  if (process.env[name]?.trim() === "") {
+    delete process.env[name];
+  }
 }
 
 export const config = configSchema.parse(process.env);
