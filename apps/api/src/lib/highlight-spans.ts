@@ -100,21 +100,14 @@ function extractInlineText(tokens: Array<Token>): string {
  * a blockId grouping spans from the same source block, and table/code metadata
  * so `assembleAnswer` can reconstruct structure from the selected spans.
  */
-export function parseMarkdownToSentences(markdown: string): Array<Sentence> {
+function parseWithMarked(markdown: string): Array<Sentence> {
   const result: Array<Sentence> = [];
   const tokens = lexer(markdown);
   let blockId = 0;
 
   function pushSentences(text: string, source: SentenceSource, bid: number) {
-    const trimmed = text.replaceAll(/\s+/g, " ").trim();
-    if (!trimmed) {
-      return;
-    }
-    for (const part of trimmed.split(/(?<=[.!?])\s+/)) {
-      const s = part.trim();
-      if (s) {
-        result.push({ text: s, source, blockId: bid });
-      }
+    for (const s of splitSentences(text)) {
+      result.push({ text: s, source, blockId: bid });
     }
   }
 
@@ -214,6 +207,39 @@ export function parseMarkdownToSentences(markdown: string): Array<Sentence> {
 
   walkBlocks(tokens);
   return result;
+}
+
+function splitSentences(text: string): Array<string> {
+  return text
+    .replaceAll(/\s+/g, " ")
+    .split(/(?<=[.!?])\s+/)
+    .map(part => part.trim())
+    .filter(Boolean);
+}
+
+// Each line becomes a text block. Backslash escapes and entities are decoded,
+// as marked would, and other markdown syntax stays in the text.
+function parsePlainLines(markdown: string): Array<Sentence> {
+  return markdown.split("\n").flatMap((line, blockId) => {
+    const text = line.replaceAll(/\\([!-/:-@[-`{-~])/g, "$1");
+    return splitSentences(decodeHtmlEntities(text)).map(
+      (sentence): Sentence => ({ text: sentence, source: "text", blockId }),
+    );
+  });
+}
+
+/** parseWithMarked for any page, including ones that marked cannot parse. */
+export function parseMarkdownToSentences(markdown: string): Array<Sentence> {
+  try {
+    return parseWithMarked(markdown);
+  } catch (error: unknown) {
+    // marked runs out of stack on a block of more than about 8 million
+    // characters, and on blocks nested thousands deep.
+    if (error instanceof RangeError) {
+      return parsePlainLines(markdown);
+    }
+    throw error;
+  }
 }
 
 /**
