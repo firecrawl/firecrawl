@@ -85,14 +85,12 @@ export function isSameDomain(url: string, baseUrl: string) {
     return false;
   }
 
-  const domain1 = cleanHostname(parsed1.urlObj.hostname)
-    .split(".")
-    .slice(-2)
-    .join(".");
-  const domain2 = cleanHostname(parsed2.urlObj.hostname)
-    .split(".")
-    .slice(-2)
-    .join(".");
+  const domain1 =
+    parseHostname(cleanHostname(parsed1.urlObj.hostname)).domain ??
+    cleanHostname(parsed1.urlObj.hostname);
+  const domain2 =
+    parseHostname(cleanHostname(parsed2.urlObj.hostname)).domain ??
+    cleanHostname(parsed2.urlObj.hostname);
 
   return domain1 === domain2;
 }
