@@ -374,16 +374,54 @@ fn code_language(pre: &NodeRef) -> Option<String> {
   None
 }
 
-/// Text of a `<pre>`, keeping line breaks written as `<br>`.
-fn pre_text(node: &NodeRef, out: &mut String) {
+/// Text of a `<pre>`, preserving explicit line breaks and block-level children.
+fn pre_text(node: &NodeRef, out: &mut String, pending_break: &mut bool) {
   for child in node.children() {
     if let Some(text) = child.as_text() {
-      out.push_str(&text.borrow());
+      let text = text.borrow();
+      let text: &str = &text;
+      // Ignore layout indentation between block wrappers, not code within them.
+      let text = if text
+        .bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+        && child
+          .previous_sibling()
+          .is_some_and(|s| tag_of(&s).is_some_and(is_block))
+        && child
+          .next_sibling()
+          .is_some_and(|s| tag_of(&s).is_some_and(is_block))
+      {
+        text.trim_matches([' ', '\t'])
+      } else {
+        text
+      };
+      if text.is_empty() {
+        continue;
+      }
+      if *pending_break && !text.starts_with('\n') && !text.starts_with("\r\n") {
+        out.push('\n');
+      }
+      *pending_break = false;
+      out.push_str(text);
     } else if let Some(name) = tag_of(&child) {
       if name == "br" {
         out.push('\n');
+        *pending_break = false;
       } else if !is_skipped(name) {
-        pre_text(&child, out);
+        let block = is_block(name);
+        if block {
+          if *pending_break || (!out.is_empty() && !out.ends_with('\n')) {
+            out.push('\n');
+          }
+          *pending_break = false;
+        }
+        let before = out.len();
+        pre_text(&child, out, pending_break);
+        if block {
+          // Defer the separator so a literal newline between line wrappers
+          // doesn't add an extra blank line. Empty wrappers still mark a line.
+          *pending_break |= out.len() == before || !out.ends_with('\n');
+        }
       }
     }
   }
@@ -391,7 +429,8 @@ fn pre_text(node: &NodeRef, out: &mut String) {
 
 fn code_block(pre: &NodeRef) -> String {
   let mut text = String::new();
-  pre_text(pre, &mut text);
+  let mut pending_break = false;
+  pre_text(pre, &mut text, &mut pending_break);
   let text = text.replace("\r\n", "\n");
   let text = text.trim_matches('\n').trim_end();
   if text.trim().is_empty() {
@@ -843,6 +882,58 @@ mod tests {
     assert_eq!(
       out,
       "```rust\nfn main() {\n\n\n    println!(\"hi\");\n}\n```"
+    );
+  }
+
+  #[test]
+  fn pre_code_block_children_keep_separate_lines() {
+    assert_eq!(
+      md("<pre><code><div>one</div><div>two</div></code></pre>"),
+      "```\none\ntwo\n```"
+    );
+    assert_eq!(
+      md("<pre><code><div><span>one</span></div><div></div><div>three</div></code></pre>"),
+      "```\none\n\nthree\n```"
+    );
+  }
+
+  #[test]
+  fn pre_code_explicit_newlines_and_inline_tokens_do_not_gain_lines() {
+    assert_eq!(
+      md("<pre><code><div>one</div>\n<div>two</div></code></pre>"),
+      "```\none\ntwo\n```"
+    );
+    assert_eq!(
+      md("<pre><code><span>one</span><span> two</span><br><span>three</span></code></pre>"),
+      "```\none two\nthree\n```"
+    );
+  }
+
+  #[test]
+  fn pre_code_indented_block_wrappers_keep_separate_lines() {
+    assert_eq!(
+      md("<pre><code><div>one</div>\n  <div>  two</div>\n\t<div>three</div></code></pre>"),
+      "```\none\n  two\nthree\n```"
+    );
+    assert_eq!(
+      md("<pre><code><div>one</div>  <div>two</div></code></pre>"),
+      "```\none\ntwo\n```"
+    );
+    assert_eq!(
+      md("<pre><code><div>one</div>\n\n  <div>two</div></code></pre>"),
+      "```\none\n\ntwo\n```"
+    );
+  }
+
+  #[test]
+  fn pre_code_literal_indentation_is_preserved() {
+    assert_eq!(
+      md("<pre><code>one\n  <span>two</span>\n    three</code></pre>"),
+      "```\none\n  two\n    three\n```"
+    );
+    assert_eq!(
+      md("<pre><code><div>one</div>\n  two</code></pre>"),
+      "```\none\n  two\n```"
     );
   }
 
