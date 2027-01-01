@@ -588,10 +588,8 @@ func normalizeDataTable(table *html.Node) {
 			cell.Data = cellTag
 			cell.DataAtom = 0
 			out = append(out, cell)
-			if col >= len(hasRealCol) {
-				grown := make([]bool, col+1)
-				copy(grown, hasRealCol)
-				hasRealCol = grown
+			for len(hasRealCol) <= col {
+				hasRealCol = append(hasRealCol, false)
 			}
 			hasRealCol[col] = true
 			for i := 1; i < colSpan; i++ {
@@ -599,10 +597,8 @@ func normalizeDataTable(table *html.Node) {
 			}
 			if rowSpan > 1 {
 				need := col + colSpan
-				if need > len(activeRowSpan) {
-					grown := make([]int, need)
-					copy(grown, activeRowSpan)
-					activeRowSpan = grown
+				for len(activeRowSpan) < need {
+					activeRowSpan = append(activeRowSpan, 0)
 				}
 				for c := col; c < need; c++ {
 					if rowSpan-1 > activeRowSpan[c] {
@@ -613,6 +609,11 @@ func normalizeDataTable(table *html.Node) {
 			col += colSpan
 		}
 		flushOccupied()
+		for c := col; c < len(activeRowSpan); c++ {
+			if activeRowSpan[c] > 0 {
+				activeRowSpan[c]--
+			}
+		}
 		if len(out) > maxCols {
 			maxCols = len(out)
 		}
@@ -685,6 +686,9 @@ func collectInlineCodeText(root *html.Node) string {
 		case html.TextNode:
 			b.WriteString(n.Data)
 		case html.ElementNode:
+			if class := strings.ToLower(attr(n, "class")); strings.Contains(class, "gutter") || strings.Contains(class, "line-numbers") {
+				return
+			}
 			tag := strings.ToLower(n.Data)
 			if tag == "br" {
 				b.WriteByte('\n')

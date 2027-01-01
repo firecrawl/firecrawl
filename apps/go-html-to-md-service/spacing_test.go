@@ -392,6 +392,16 @@ func TestLayoutSpacingTablesAndGFMFormatting(t *testing.T) {
 			html: `<table><thead><tr><th rowspan="2">A</th><th>B</th></tr></thead><tbody><tr></tr><tr><td>C</td><td>D</td></tr></tbody></table>`,
 			want: "| A | B |\n| --- | --- |\n| C | D |",
 		},
+		{
+			name: "short row expires trailing active rowspan so later rows stay aligned",
+			html: `<table><thead><tr><th>C1</th><th>C2</th><th>C3</th></tr></thead><tbody><tr><td>A</td><td>B</td><td rowspan="2">C</td></tr><tr><td>D</td></tr><tr><td>E</td><td>F</td><td>G</td></tr></tbody></table>`,
+			want: "| C1 | C2 | C3 |\n| --- | --- | --- |\n| A | B | C |\n| D |  |  |\n| E | F | G |",
+		},
+		{
+			name: "inline code skips syntax-highlighter gutter and line-numbers spans",
+			html: "<p><code><span class=\"line-numbers\">1</span>alpha\n<span class=\"code-gutter\">2</span>beta</code></p>",
+			want: "`alpha beta`",
+		},
 	}
 
 	for _, tc := range tests {
