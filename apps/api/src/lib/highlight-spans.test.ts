@@ -1,3 +1,4 @@
+import { lexer } from "marked";
 import { parseMarkdownToSentences, assembleAnswer } from "./highlight-spans";
 
 describe("parseMarkdownToSentences", () => {
@@ -53,5 +54,30 @@ describe("assembleAnswer", () => {
   it("ignores out-of-range indices", () => {
     const sentences = parseMarkdownToSentences("Alpha.");
     expect(assembleAnswer(sentences, [5, -1])).toBe("");
+  });
+});
+
+describe("parseMarkdownToSentences on pages marked cannot parse", () => {
+  it("falls back to plain lines when a block overflows marked's stack", () => {
+    const url = String.raw`https://example.com/a\_b2026-11-30`;
+    const text = `First one. Second &amp; third.\n${url.repeat(300_000)}`;
+    expect(() => lexer(text)).toThrow(RangeError);
+
+    const s = parseMarkdownToSentences(text);
+    expect(s).toHaveLength(3);
+    expect(s[0]).toEqual({ text: "First one.", source: "text", blockId: 0 });
+    expect(s[1]).toEqual({
+      text: "Second & third.",
+      source: "text",
+      blockId: 0,
+    });
+    expect(s[2].blockId).toBe(1);
+    expect(s[2].text === url.replace("\\", "").repeat(300_000)).toBe(true);
+  });
+
+  it("falls back to plain lines when blocks are nested too deep", () => {
+    const s = parseMarkdownToSentences(`Intro.\n\n${">".repeat(20_000)} deep`);
+    expect(s[0].text).toBe("Intro.");
+    expect(s.at(-1)?.text).toContain("deep");
   });
 });
