@@ -42,9 +42,9 @@ See [SELF_HOST.md](./SELF_HOST.md#admin-routes).
 ## 3. Database and persistent data
 
 - [ ] Do not expose database services outside the trusted application network.
-- [ ] Review `USE_DB_AUTHENTICATION`. The example value `false` is suitable
-      only for a trusted, isolated network; define the authentication design
-      required by your deployment.
+- [ ] Do not treat `USE_DB_AUTHENTICATION` as the API access-control mechanism.
+      Configure and verify an explicit authentication design for every exposed
+      endpoint, regardless of this example value.
 - [ ] Keep PostgreSQL credentials consistent between the database workload
       and the API connection URL. Do not leave credentials hardcoded in a
       ConfigMap or Deployment.
