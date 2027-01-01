@@ -173,6 +173,7 @@ export async function executeSearch(
   context: SearchContext,
   logger: Logger,
 ): Promise<SearchExecuteResult> {
+  const deadline = Date.now() + options.timeout;
   let { query, limit, sources } = options;
   const { categories, scrapeOptions } = options;
   const {
@@ -643,7 +644,7 @@ export async function executeSearch(
         teamId,
         orgId: orgId ?? null,
         origin,
-        timeout: options.timeout,
+        timeout: Math.max(0, deadline - Date.now()),
         scrapeOptions,
         bypassBilling: bypassBilling ?? false,
         apiKeyId,
