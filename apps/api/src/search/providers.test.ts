@@ -139,4 +139,37 @@ describe("coreSearchProviders", () => {
 
     expect(result).toBeNull();
   });
+
+  it("forwards the request timeout to SearXNG for v2 and legacy queries", async () => {
+    config.SEARXNG_ENDPOINT = "http://searxng.test";
+    mocks.searxngSearchV2.mockResolvedValue({
+      web: [{ url: "https://example.com", title: "Example", description: "" }],
+    });
+    mocks.searxngSearchLegacy.mockResolvedValue([
+      { url: "https://example.com", title: "Example", description: "" },
+    ]);
+
+    await byName("searxng").search({
+      query: "firecrawl",
+      numResults: 5,
+      logger,
+      timeout: 2500,
+    });
+    await byName("searxng").search({
+      query: "firecrawl",
+      numResults: 5,
+      logger,
+      timeout: 2500,
+      legacy: true,
+    });
+
+    expect(mocks.searxngSearchV2).toHaveBeenCalledWith(
+      "firecrawl",
+      expect.objectContaining({ timeout: 2500 }),
+    );
+    expect(mocks.searxngSearchLegacy).toHaveBeenCalledWith(
+      "firecrawl",
+      expect.objectContaining({ timeout: 2500 }),
+    );
+  });
 });
