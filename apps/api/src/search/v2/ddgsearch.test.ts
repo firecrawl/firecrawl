@@ -1,5 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  undiciFetch: vi.fn(),
+  getSecureDispatcher: vi.fn(),
+}));
+
+vi.mock("undici", () => ({
+  fetch: mocks.undiciFetch,
+}));
+
+vi.mock("../../scraper/scrapeURL/engines/utils/safeFetch", () => ({
+  getSecureDispatcher: mocks.getSecureDispatcher,
+}));
+
 import { ddgSearch, formatDdgDateFilter } from "./ddgsearch";
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
 
 describe("formatDdgDateFilter", () => {
   const fixedNow = new Date("2026-12-16T12:00:00.000Z");
@@ -64,5 +82,48 @@ describe("formatDdgDateFilter", () => {
       tbs: "cdr:1,cd_min:01/01/2999",
     });
     expect(result).toEqual({});
+    expect(mocks.undiciFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("ddgSearch", () => {
+  it("requests an HTTP/2-enabled secure dispatcher and parses search results", async () => {
+    const fakeDispatcher = Symbol("ddg-h2-dispatcher");
+    mocks.getSecureDispatcher.mockReturnValue(fakeDispatcher);
+    mocks.undiciFetch.mockResolvedValue({
+      status: 200,
+      statusText: "OK",
+      arrayBuffer: async () =>
+        Buffer.from(
+          `<html><body>
+            <div class="result web-result">
+              <a class="result__a" href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Ffirecrawl.dev%2F">Firecrawl</a>
+              <div class="result__snippet">Open source web crawler for AI.</div>
+            </div>
+          </body></html>`,
+          "utf8",
+        ),
+    });
+
+    const result = await ddgSearch("open source web crawler", 1);
+
+    expect(mocks.getSecureDispatcher).toHaveBeenCalledWith(false, {
+      allowH2: true,
+    });
+    expect(mocks.undiciFetch).toHaveBeenCalledWith(
+      expect.stringContaining("https://html.duckduckgo.com/html?"),
+      expect.objectContaining({
+        dispatcher: fakeDispatcher,
+      }),
+    );
+    expect(result).toEqual({
+      web: [
+        {
+          url: "https://firecrawl.dev/",
+          title: "Firecrawl",
+          description: "Open source web crawler for AI.",
+        },
+      ],
+    });
   });
 });
