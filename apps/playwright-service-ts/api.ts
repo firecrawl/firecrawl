@@ -1,7 +1,6 @@
 import express, { Request, Response } from 'express';
 import {
   chromium,
-  Browser,
   BrowserContext,
   Route,
   Request as PlaywrightRequest,
@@ -12,6 +11,7 @@ import UserAgent from 'user-agents';
 import { getError } from './helpers/get_error';
 import { Server } from 'proxy-chain';
 import { isInternalHost, ssrfPrepareRequest } from './helpers/ssrf';
+import { createBrowserManager } from './browser-manager';
 
 dotenv.config();
 
@@ -28,6 +28,26 @@ const MAX_CONCURRENT_PAGES = Math.max(
 );
 const ALLOW_LOCAL_WEBHOOKS =
   (process.env.ALLOW_LOCAL_WEBHOOKS || 'False').toUpperCase() === 'TRUE';
+
+// Upper bound on how long a page/context close is allowed to take before we
+// give up on it. A wedged Chromium renderer can make close() hang forever, and
+// the scrape handler must still be able to release its semaphore permit.
+const CLOSE_TIMEOUT_MS = Math.max(
+  1000,
+  Number.parseInt(process.env.CLOSE_TIMEOUT_MS ?? '10000', 10) || 10000,
+);
+
+// Having zero available permits is normal: callers routinely have more scrapes
+// in flight than MAX_CONCURRENT_PAGES, and requests queue. What is not normal
+// is every permit being held by a scrape that has outlived the time its caller
+// allowed for it. This is the grace period added to that allowance, covering
+// context setup, content extraction and cleanup -- saturation alone, however
+// long the requested timeouts are, must never be reported as unhealthy.
+const HEALTH_STALL_THRESHOLD_MS = Math.max(
+  1000,
+  Number.parseInt(process.env.HEALTH_STALL_THRESHOLD_MS ?? '180000', 10) ||
+    180000,
+);
 
 const PROXY_SERVER = process.env.PROXY_SERVER || null;
 const PROXY_USERNAME = process.env.PROXY_USERNAME || null;
@@ -96,16 +116,25 @@ type ContextSecurityState = {
 class Semaphore {
   private permits: number;
   private queue: (() => void)[] = [];
+  private lastPermitChangeAt: number;
 
   constructor(permits: number) {
     this.permits = permits;
+    // Seed at construction so a freshly started, idle service is never
+    // mistaken for a stalled one.
+    this.lastPermitChangeAt = Date.now();
   }
 
   async acquire(): Promise<void> {
     if (this.permits > 0) {
+      this.lastPermitChangeAt = Date.now();
       this.permits--;
       return Promise.resolve();
     }
+
+    // Deliberately not stamped when the caller parks in the queue: during a
+    // permit leak acquires keep arriving, they just never succeed. Only a
+    // permit actually changing hands counts as progress.
 
     return new Promise<void>((resolve) => {
       this.queue.push(resolve);
@@ -113,6 +142,7 @@ class Semaphore {
   }
 
   release(): void {
+    this.lastPermitChangeAt = Date.now();
     this.permits++;
     if (this.queue.length > 0) {
       const nextResolve = this.queue.shift();
@@ -130,8 +160,35 @@ class Semaphore {
   getQueueLength(): number {
     return this.queue.length;
   }
+
+  getLastPermitChangeAt(): number {
+    return this.lastPermitChangeAt;
+  }
 }
 const pageSemaphore = new Semaphore(MAX_CONCURRENT_PAGES);
+
+// Time by which each scrape holding a permit should have finished.
+const scrapeDeadlines = new Map<symbol, number>();
+
+const getScrapeDeadline = (
+  timeout: number,
+  waitAfterLoad: number,
+  checkSelector: string | undefined,
+): number => {
+  // Playwright treats a timeout of 0 as "wait forever", so such a scrape is
+  // never overdue.
+  if (!(timeout > 0)) return Infinity;
+  // Navigation and the selector wait each get the full timeout.
+  const allowance =
+    timeout * (checkSelector ? 2 : 1) + Math.max(0, waitAfterLoad || 0);
+  return Date.now() + allowance + HEALTH_STALL_THRESHOLD_MS;
+};
+
+const isStalled = (): boolean => {
+  if (pageSemaphore.getAvailablePermits() > 0) return false;
+  const now = Date.now();
+  return [...scrapeDeadlines.values()].every((deadline) => now > deadline);
+};
 
 const AD_SERVING_DOMAINS = [
   'doubleclick.net',
@@ -158,10 +215,8 @@ interface UrlModel {
   skip_tls_verification?: boolean;
 }
 
-let browser: Browser;
-
-const initializeBrowser = async () => {
-  browser = await chromium.launch({
+const browserManager = createBrowserManager(() =>
+  chromium.launch({
     headless: true,
     args: [
       '--no-sandbox',
@@ -172,8 +227,9 @@ const initializeBrowser = async () => {
       '--no-zygote',
       '--disable-gpu',
     ],
-  });
-};
+  }),
+);
+const initializeBrowser = () => browserManager.getBrowser();
 
 const createContext = async (
   skipTlsVerification: boolean = false,
@@ -199,6 +255,7 @@ const createContext = async (
     server: `http://127.0.0.1:${ssrfProxyPort}`,
   };
 
+  const browser = await initializeBrowser();
   const newContext = await browser.newContext(contextOptions);
 
   if (BLOCK_MEDIA) {
@@ -242,9 +299,48 @@ const createContext = async (
 };
 
 const shutdownBrowser = async () => {
-  if (browser) {
-    await browser.close();
+  await browserManager.closeBrowser();
+};
+
+// Close a page or context without ever propagating a failure or blocking
+// indefinitely. Both are cleanup-only operations, and a rejection or a hang
+// here must not stop the caller from releasing its semaphore permit. Resolves
+// to whether the close succeeded.
+const closeQuietly = async (
+  what: string,
+  closable: { close: () => Promise<void> } | null,
+): Promise<boolean> => {
+  if (!closable) return true;
+
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<void>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`Timed out after ${CLOSE_TIMEOUT_MS}ms`));
+    }, CLOSE_TIMEOUT_MS);
+  });
+
+  try {
+    await Promise.race([closable.close(), timedOut]);
+    return true;
+  } catch (error) {
+    console.warn('Failed to close Playwright resource', { what, error });
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
+};
+
+// Closed concurrently so a wedged renderer holds its permit for at most one
+// CLOSE_TIMEOUT_MS.
+const closePageAndContext = async (
+  page: Page | null,
+  context: BrowserContext | null,
+): Promise<boolean> => {
+  const closed = await Promise.all([
+    closeQuietly('page', page),
+    closeQuietly('browser context', context),
+  ]);
+  return closed.every(Boolean);
 };
 
 const isValidUrl = (urlString: string): boolean => {
@@ -336,21 +432,35 @@ const scrapePage = async (
 };
 
 app.get('/health', async (req: Request, res: Response) => {
+  const availablePermits = pageSemaphore.getAvailablePermits();
+  const msSinceLastPermitChange =
+    Date.now() - pageSemaphore.getLastPermitChangeAt();
+  const capacity = {
+    maxConcurrentPages: MAX_CONCURRENT_PAGES,
+    activePages: MAX_CONCURRENT_PAGES - availablePermits,
+    availablePermits,
+    queuedRequests: pageSemaphore.getQueueLength(),
+    msSinceLastPermitChange,
+  };
+
+  // Answer before probing: a wedged renderer could hang the probe as well.
+  if (isStalled()) {
+    return res.status(503).json({ status: 'stalled', ...capacity });
+  }
+
+  let testContext: BrowserContext | null = null;
+  let testPage: Page | null = null;
+  let closed = false;
   try {
-    if (!browser) {
-      await initializeBrowser();
+    try {
+      ({ context: testContext } = await createContext());
+      testPage = await testContext.newPage();
+    } finally {
+      closed = await closePageAndContext(testPage, testContext);
     }
+    if (!closed) throw new Error('Browser failed to close the health probe');
 
-    const { context: testContext } = await createContext();
-    const testPage = await testContext.newPage();
-    await testPage.close();
-    await testContext.close();
-
-    res.status(200).json({
-      status: 'healthy',
-      maxConcurrentPages: MAX_CONCURRENT_PAGES,
-      activePages: MAX_CONCURRENT_PAGES - pageSemaphore.getAvailablePermits(),
-    });
+    res.status(200).json({ status: 'healthy', ...capacity });
   } catch (error) {
     console.error('Health check failed:', error);
     res.status(503).json({
@@ -406,11 +516,14 @@ app.post('/scrape', async (req: Request, res: Response) => {
     );
   }
 
-  if (!browser) {
-    await initializeBrowser();
-  }
-
+  // createContext() launches or relaunches the browser inside the try below, so
+  // a failed launch gets the same JSON error as any other scrape failure.
   await pageSemaphore.acquire();
+  const scrapeId = Symbol('scrape');
+  scrapeDeadlines.set(
+    scrapeId,
+    getScrapeDeadline(timeout, wait_after_load, check_selector),
+  );
 
   let requestContext: BrowserContext | null = null;
   let securityState: ContextSecurityState | null = null;
@@ -545,8 +658,8 @@ app.post('/scrape', async (req: Request, res: Response) => {
       .status(500)
       .json({ error: 'An error occurred while fetching the page.' });
   } finally {
-    if (page) await page.close();
-    if (requestContext) await requestContext.close();
+    await closePageAndContext(page, requestContext);
+    scrapeDeadlines.delete(scrapeId);
     pageSemaphore.release();
   }
 });
