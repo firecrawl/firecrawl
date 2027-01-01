@@ -69,3 +69,35 @@ mavenPublishing {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Runnable examples  (apps/java-sdk/examples)
+//
+//   ./gradlew compileExamplesJava                                   # just compile
+//   ./gradlew runExample -Pexample=ScrapeExample -Pargs="https://example.com"
+//   ./gradlew runExample -Pexample=CrawlExample -Pargs="https://docs.firecrawl.dev"
+//
+// They live in their own source set so the published artifact never ships
+// them, and so `./gradlew build` keeps compiling them.
+// ---------------------------------------------------------------------------
+val examples by sourceSets.creating {
+    java.srcDir("examples/src/main/java")
+    compileClasspath += sourceSets["main"].output + configurations["runtimeClasspath"]
+    runtimeClasspath += output + compileClasspath
+}
+
+tasks.register<JavaExec>("runExample") {
+    group = "examples"
+    description = "Run a bundled example, e.g. -Pexample=ScrapeExample -Pargs=\"https://example.com\""
+    val exampleName = (findProperty("example") as String?) ?: "ScrapeExample"
+    mainClass.set("com.firecrawl.examples.$exampleName")
+    classpath = examples.runtimeClasspath
+    (findProperty("args") as String?)?.let { args = it.split(" ") }
+    // The documented non-environment setup: ./gradlew runExample -Pfirecrawl.apiKey=fc-...
+    // Gradle's -D does not reach a forked JVM, so forward it explicitly.
+    (findProperty("firecrawl.apiKey") as String?)?.let { systemProperty("firecrawl.apiKey", it) }
+}
+
+tasks.named("check") {
+    dependsOn("compileExamplesJava")
+}
