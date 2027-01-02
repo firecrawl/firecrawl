@@ -1044,6 +1044,69 @@ impl From<&str> for AgentWebhookConfig {
     }
 }
 
+/// A `<link rel="alternate">` entry reported in scrape metadata.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentAlternateLink {
+    /// Resolved absolute URL of the alternate document.
+    pub href: String,
+    pub hreflang: Option<String>,
+    #[serde(rename = "type")]
+    pub link_type: Option<String>,
+    pub title: Option<String>,
+}
+
+/// A heading extracted from the page, in document order.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentHeading {
+    /// Heading level (`1` for `h1` through `6` for `h6`).
+    pub level: u8,
+    pub text: String,
+}
+
+/// How the returned markdown was produced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MarkdownSource {
+    /// Converted from the page HTML.
+    HtmlConversion,
+    /// Served directly as `text/markdown`.
+    MarkdownDirect,
+    /// A source this SDK release does not know about.
+    ///
+    /// Keeps the raw wire value so reserializing a document does not replace an
+    /// unrecognized source with `"unknown"`.
+    Unknown(String),
+}
+
+impl Serialize for MarkdownSource {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            MarkdownSource::HtmlConversion => serializer.serialize_str("html-conversion"),
+            MarkdownSource::MarkdownDirect => serializer.serialize_str("markdown-direct"),
+            MarkdownSource::Unknown(source) => serializer.serialize_str(source),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MarkdownSource {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let source = String::deserialize(deserializer)?;
+        Ok(match source.as_str() {
+            "html-conversion" => MarkdownSource::HtmlConversion,
+            "markdown-direct" => MarkdownSource::MarkdownDirect,
+            _ => MarkdownSource::Unknown(source),
+        })
+    }
+}
+
 /// Document metadata returned from scrape operations.
 #[serde_with::skip_serializing_none]
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
@@ -1052,6 +1115,8 @@ pub struct DocumentMetadata {
     // Firecrawl specific
     #[serde(rename = "sourceURL")]
     pub source_url: Option<String>,
+    /// URL reported by the selected scrape engine.
+    pub url: Option<String>,
     pub status_code: Option<u16>,
     pub error: Option<String>,
 
@@ -1066,6 +1131,18 @@ pub struct DocumentMetadata {
     pub keywords: Option<String>,
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
     pub robots: Option<String>,
+    /// Resolved canonical URL from `<link rel="canonical">`.
+    pub canonical_url: Option<String>,
+    /// Author extracted from page metadata.
+    pub author: Option<String>,
+    /// `<link rel="alternate">` entries resolved to absolute URLs.
+    pub alternates: Option<Vec<DocumentAlternateLink>>,
+    /// Headings (`h1`–`h6`) extracted from the full page, in document order.
+    pub headings: Option<Vec<DocumentHeading>>,
+    /// Parsed `application/ld+json` blocks from the page.
+    pub json_ld: Option<Vec<Value>>,
+    /// How the returned markdown was produced.
+    pub markdown_source: Option<MarkdownSource>,
 
     // OpenGraph namespace
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
@@ -1120,12 +1197,19 @@ pub struct DocumentMetadata {
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
     pub dcterms_created: Option<String>,
 
+    // Site metadata
+    /// Favicon URL resolved from the page.
+    pub favicon: Option<String>,
+
     // Response metadata
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
     pub scrape_id: Option<String>,
     pub num_pages: Option<u32>,
+    pub total_pages: Option<u32>,
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
     pub content_type: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_string_or_array")]
+    pub etag: Option<String>,
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
     pub timezone: Option<String>,
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
@@ -1135,7 +1219,17 @@ pub struct DocumentMetadata {
     #[serde(default, deserialize_with = "deserialize_string_or_array")]
     pub cached_at: Option<String>,
     pub credits_used: Option<u32>,
+    /// Postprocessors that contributed to this result.
+    pub postprocessors_used: Option<Vec<String>>,
+    /// Identifier used to store the document in the index, when indexed.
+    pub index_id: Option<String>,
     pub concurrency_limited: Option<bool>,
+    /// Time spent queued for a concurrency slot, in milliseconds.
+    pub concurrency_queue_duration_ms: Option<u64>,
+    /// Whether the scrape returned a partial document after a timeout.
+    pub partial: Option<bool>,
+    /// Formats that timed out when the scrape returned a partial document.
+    pub timed_out_formats: Option<Vec<String>>,
     /// The third-party provider that served an Exchange scrape. `None` for
     /// any other scrape.
     #[serde(default, deserialize_with = "deserialize_or_none")]
