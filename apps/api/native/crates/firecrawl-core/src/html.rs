@@ -9,11 +9,12 @@
   clippy::unwrap_used
 )]
 
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use kuchikiki::{
-  ElementData, NodeDataRef, NodeRef, Selectors,
+  ElementData, Node, NodeDataRef, NodeRef, Selectors,
   iter::{NodeEdge, NodeIterator},
   parse_html,
   traits::TendrilSink,
@@ -707,6 +708,95 @@ const ALWAYS_NON_MAIN_CLASS_SELECTORS: [&str; 8] = [
 
 static ALWAYS_NON_MAIN_CLASS_SELECTOR_LIST: LazyLock<Option<Selectors>> =
   LazyLock::new(|| Selectors::compile(&ALWAYS_NON_MAIN_CLASS_SELECTORS.join(", ")).ok());
+
+/// Compiled `EXCLUDE_NON_MAIN_TAGS` (and misfire fallback) selectors for one
+/// `(class_rules, preserve_section_headers)` mode. `header` holds the
+/// `HEADER_NON_MAIN_SELECTORS` when section headers are preserved; `other`
+/// holds the rest.
+struct NonMainSelectorSet {
+  other: Selectors,
+  header: Selectors,
+}
+
+fn compile_non_main_selector_set(
+  class_rules: bool,
+  preserve_section_headers: bool,
+) -> NonMainSelectorSet {
+  let extra_excludes: &[&str] = if class_rules {
+    &[]
+  } else {
+    &MISFIRE_FALLBACK_EXCLUDES
+  };
+  let (mut other, mut header) = (Vec::new(), Vec::new());
+  for x in EXCLUDE_NON_MAIN_TAGS.iter().chain(extra_excludes.iter()) {
+    if !class_rules
+      && (x.starts_with('.') || x.starts_with('#'))
+      && !ALWAYS_NON_MAIN_CLASS_SELECTORS.contains(x)
+    {
+      continue;
+    }
+    if preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x) {
+      header.push(*x);
+    } else {
+      other.push(*x);
+    }
+  }
+  let compile = |list: Vec<&str>| {
+    // An empty list must match nothing; `:not(*)` is a valid selector that never matches.
+    let joined = if list.is_empty() {
+      ":not(*)".to_string()
+    } else {
+      list.join(",")
+    };
+    Selectors::compile(&joined).expect("EXCLUDE_NON_MAIN_TAGS are valid selectors")
+  };
+  NonMainSelectorSet {
+    other: compile(other),
+    header: compile(header),
+  }
+}
+
+/// Indexed by `class_rules as usize * 2 + preserve_section_headers as usize`.
+static NON_MAIN_SELECTOR_SETS: LazyLock<[NonMainSelectorSet; 4]> = LazyLock::new(|| {
+  [
+    compile_non_main_selector_set(false, false),
+    compile_non_main_selector_set(false, true),
+    compile_non_main_selector_set(true, false),
+    compile_non_main_selector_set(true, true),
+  ]
+});
+
+/// Cheap necessary condition for matching `EXCLUDE_NON_MAIN_TAGS` or
+/// `MISFIRE_FALLBACK_EXCLUDES`: every selector there names one of these
+/// elements or needs one of these attributes.
+fn could_be_non_main(el: &kuchikiki::NodeDataRef<kuchikiki::ElementData>) -> bool {
+  matches!(&*el.name.local, "header" | "footer" | "nav" | "aside") || {
+    let attrs = el.attributes.borrow();
+    attrs.contains("class")
+      || attrs.contains("id")
+      || attrs.contains("aria-label")
+      || attrs.contains("role")
+      || attrs.contains("data-original-tag")
+  }
+}
+
+/// Every force-included element and its ancestors: none of them can be removed.
+fn force_included_nodes(document: &NodeRef) -> HashSet<*const Node> {
+  let mut kept = HashSet::new();
+  for el in document.inclusive_descendants().elements() {
+    if FORCE_INCLUDE_SELECTORS
+      .as_ref()
+      .is_some_and(|s| s.matches(&el))
+    {
+      for node in el.as_node().inclusive_ancestors() {
+        if !kept.insert(std::ptr::from_ref::<Node>(&node)) {
+          break;
+        }
+      }
+    }
+  }
+  kept
+}
 
 #[derive(Debug)]
 pub struct TransformHtmlChecked {
@@ -2354,45 +2444,53 @@ fn transform_document_with(
   if opts.only_main_content {
     strip_chrome_and_hidden_dom(&document, class_rules);
 
-    let extra_excludes: &[&str] = if class_rules {
-      &[]
-    } else {
-      &MISFIRE_FALLBACK_EXCLUDES
-    };
-    for x in EXCLUDE_NON_MAIN_TAGS.iter().chain(extra_excludes.iter()) {
-      if !class_rules
-        && (x.starts_with('.') || x.starts_with('#'))
-        && !ALWAYS_NON_MAIN_CLASS_SELECTORS.contains(x)
-      {
-        continue;
+    // Every selector here is a single compound selector, so whether an element
+    // matches depends only on the element itself, and a removed subtree never
+    // holds a force-included element. One walk that drops each matching,
+    // non-force-included subtree therefore leaves the same tree as running the
+    // selectors one after another.
+    let sets = &NON_MAIN_SELECTOR_SETS
+      [usize::from(class_rules) * 2 + usize::from(opts.preserve_section_headers)];
+    let force_included = LazyCell::new(|| force_included_nodes(&document));
+    let mut to_detach: Vec<NodeRef> = Vec::new();
+    let mut next = document.first_child();
+    while let Some(node) = next {
+      let mut drop_subtree = false;
+      let mut in_main_root = false;
+      if let Some(el) = node.clone().into_element_ref() {
+        // Nothing inside a main content root is removed, and the root itself
+        // is force-included, so the walk skips the whole subtree.
+        in_main_root = MAIN_CONTENT_ROOT_SELECTORS
+          .as_ref()
+          .is_some_and(|s| s.matches(&el));
+        drop_subtree = !in_main_root
+          && could_be_non_main(&el)
+          && (sets.other.matches(&el)
+            || (sets.header.matches(&el)
+              && !has_ancestor_matching(&el, &HEADER_CONTENT_ANCESTORS)))
+          && !force_included.contains(&std::ptr::from_ref::<Node>(&node));
       }
-      let is_header_selector =
-        opts.preserve_section_headers && HEADER_NON_MAIN_SELECTORS.contains(x);
-      let matches: Vec<_> = document
-        .select(x)
-        .map_err(|_| "Failed to select tags")?
-        .collect();
-      for tag in matches {
-        if tag.as_node().ancestors().elements().any(|a| {
-          MAIN_CONTENT_ROOT_SELECTORS
-            .as_ref()
-            .is_some_and(|s| s.matches(&a))
-            || (is_header_selector
-              && HEADER_CONTENT_ANCESTORS
-                .as_ref()
-                .is_some_and(|s| s.matches(&a)))
-        }) {
-          continue;
-        }
-        if !FORCE_INCLUDE_MAIN_TAGS.iter().any(|x| {
-          tag
-            .as_node()
-            .select(x)
-            .is_ok_and(|mut x| x.next().is_some())
-        }) {
-          tag.as_node().detach();
+      next = if drop_subtree || in_main_root {
+        None
+      } else {
+        node.first_child()
+      };
+      let mut cur = node.clone();
+      while next.is_none() {
+        if let Some(sibling) = cur.next_sibling() {
+          next = Some(sibling);
+        } else if let Some(parent) = cur.parent() {
+          cur = parent;
+        } else {
+          break;
         }
       }
+      if drop_subtree {
+        to_detach.push(node);
+      }
+    }
+    for node in to_detach {
+      node.detach();
     }
 
     for x in EMPTY_NON_MAIN_FRAMES.iter() {
