@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -17,13 +18,15 @@ const (
 
 // Handler manages HTTP request handling
 type Handler struct {
-	converter *Converter
+	converter      *Converter
+	maxRequestSize int64
 }
 
 // NewHandler creates a new Handler instance
 func NewHandler(converter *Converter) *Handler {
 	return &Handler{
-		converter: converter,
+		converter:      converter,
+		maxRequestSize: maxRequestSize,
 	}
 }
 
@@ -114,11 +117,21 @@ func (h *Handler) ConvertHTML(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Limit request body size
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestSize)
+	limit := h.maxRequestSize
+	if limit <= 0 {
+		limit = maxRequestSize
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 
 	// Read and decode request body
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			logger.Warn().Err(err).Msg("Request body exceeds maximum size")
+			h.sendError(w, "Request body too large", err.Error(), http.StatusRequestEntityTooLarge)
+			return
+		}
 		logger.Error().Err(err).Msg("Failed to read request body")
 		h.sendError(w, "Failed to read request body", err.Error(), http.StatusBadRequest)
 		return

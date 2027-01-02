@@ -341,3 +341,27 @@ func TestConvertHTML_NonZDR_LogsRequestID(t *testing.T) {
 	}
 }
 
+
+func TestConvertHTML_PayloadTooLarge(t *testing.T) {
+	converter := NewConverter()
+	handler := NewHandler(converter)
+	handler.maxRequestSize = 32
+
+	router := mux.NewRouter()
+	handler.RegisterRoutes(router)
+
+	payload := `{"html":"<p>this payload definitely exceeds thirty-two bytes</p>"}`
+	req, err := http.NewRequest("POST", "/convert", bytes.NewBufferString(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+
+	if status := rr.Code; status != http.StatusRequestEntityTooLarge {
+		t.Errorf("handler returned wrong status code: got %v want %v",
+			status, http.StatusRequestEntityTooLarge)
+	}
+}
