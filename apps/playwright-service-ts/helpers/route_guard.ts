@@ -55,10 +55,10 @@ const extractMessage = (error: unknown): string => {
 
 export const sanitizeUrlForLog = (rawUrl: string): string => {
   let prefix = '';
-  let rest = rawUrl;
+  let rest = rawUrl.trim();
   for (let m: RegExpExecArray | null; (m = /^(blob:|view-source:)/i.exec(rest)); ) {
     if (prefix.length < MAX_LOG_LENGTH) prefix += m[1].toLowerCase();
-    rest = rest.slice(m[1].length);
+    rest = rest.slice(m[1].length).trimStart();
   }
   let cleaned: string;
   try {
@@ -72,7 +72,7 @@ export const sanitizeUrlForLog = (rawUrl: string): string => {
       cleaned = `${parsed.protocol}${parsed.pathname.split(/[?#]/, 1)[0]}`;
     }
   } catch {
-    cleaned = rest.split(/[?#]/, 1)[0].replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/]*@/, '$1') || '<invalid-url>';
+    cleaned = '<invalid-url>';
   }
   return truncate(`${prefix}${cleaned}`);
 };

@@ -148,8 +148,41 @@ test('sanitizeUrlForLog and redactUrlsInText redact nested credentials, queries,
     'view-source:blob:https://example.com/path',
   );
   assert.equal(
+    sanitizeUrlForLog(' https://user:p@ss@example.com/path?token=1 '),
+    'https://example.com/path',
+  );
+  assert.equal(
+    sanitizeUrlForLog(' blob:https://user:secret@example.com/path?token=1'),
+    'blob:https://example.com/path',
+  );
+  // Malformed URLs fail closed so raw or percent-encoded credentials cannot leak.
+  assert.equal(
     sanitizeUrlForLog('https://user:p@ss@bad host/path?token=1'),
-    'https://bad host/path',
+    '<invalid-url>',
+  );
+  assert.equal(
+    sanitizeUrlForLog('https://user%3Asecret%40example.com:99999/path'),
+    '<invalid-url>',
+  );
+  assert.equal(
+    sanitizeUrlForLog('https://user%3Asecret%40example.com/path?token=1'),
+    '<invalid-url>',
+  );
+  assert.equal(
+    sanitizeUrlForLog('https://user:secret@host:badport/path'),
+    '<invalid-url>',
+  );
+  assert.equal(
+    sanitizeUrlForLog('blob:https://user%3Apass%40bad:99999/id'),
+    'blob:<invalid-url>',
+  );
+  assert.equal(
+    sanitizeUrlForLog('view-source:https://user%3Apass%40bad:99999/path'),
+    'view-source:<invalid-url>',
+  );
+  assert.equal(
+    sanitizeUrlForLog('not a valid url with secret=123'),
+    '<invalid-url>',
   );
   const deepBlob = sanitizeUrlForLog(
     `${'blob:'.repeat(500)}https://user:secret@example.com/x?t=1`,
@@ -168,6 +201,18 @@ test('sanitizeUrlForLog and redactUrlsInText redact nested credentials, queries,
   assert.equal(
     redacted,
     'Failed fetching https://example.com/api/v1 in callback',
+  );
+  assert.equal(
+    redactUrlsInText(
+      'Failed fetching https://user%3Asecret%40example.com:99999/path?token=1 in callback',
+    ),
+    'Failed fetching <invalid-url> in callback',
+  );
+  assert.equal(
+    redactUrlsInText(
+      'Failed fetching blob:https://user%3Apass%40bad:99999/id in callback',
+    ),
+    'Failed fetching blob:<invalid-url> in callback',
   );
 });
 
@@ -370,24 +415,32 @@ test('installUnhandledRejectionGuard guards against double registration, survive
 test('closeBrowserContext does not deadlock when unrouteAll or page.close hangs on stalled CDP Fetch requests', async () => {
   const { logger, warnings, errors } = createMockLogger();
   let unrouteCalled = 0;
+  let unrouteOptions:
+    | { behavior?: 'wait' | 'ignoreErrors' | 'default' }
+    | undefined;
   let pageCloseOpts: { runBeforeUnload?: boolean } | undefined;
   let contextClosed = 0;
+  const calls: string[] = [];
 
   const neverSettles = new Promise<void>(() => {});
   await closeBrowserContext(
     {
-      unrouteAll: () => {
+      unrouteAll: (options) => {
         unrouteCalled += 1;
+        unrouteOptions = options;
+        calls.push('unrouteAll');
         return neverSettles;
       },
       close: async () => {
         contextClosed += 1;
+        calls.push('context.close');
       },
     },
     {
       page: {
         close: (opts) => {
           pageCloseOpts = opts;
+          calls.push('page.close');
           return neverSettles;
         },
       },
@@ -397,8 +450,10 @@ test('closeBrowserContext does not deadlock when unrouteAll or page.close hangs 
   );
 
   assert.equal(unrouteCalled, 1);
+  assert.deepEqual(unrouteOptions, { behavior: 'ignoreErrors' });
   assert.deepEqual(pageCloseOpts, { runBeforeUnload: false });
   assert.equal(contextClosed, 1);
+  assert.deepEqual(calls, ['unrouteAll', 'page.close', 'context.close']);
   assert.equal(warnings.length, 0);
   assert.equal(errors.length, 0);
 });
