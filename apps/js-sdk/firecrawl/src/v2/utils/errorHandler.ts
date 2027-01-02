@@ -63,6 +63,11 @@ export function isRetryableError(err: any): boolean {
   // If it's an SdkError with a status code, check if it's retryable
   if (err instanceof SdkError || (err && typeof err === 'object' && 'status' in err)) {
     const status = err.status;
+    // A 2xx with `success: false` is the API's answer, not a transient failure:
+    // the status of a crawl or batch scrape that failed during kickoff looks like this
+    if (status && status >= 200 && status < 300) {
+      return false;
+    }
     // 4xx errors are client errors and shouldn't be retried
     if (status && status >= 400 && status < 500) {
       return false; // Don't retry client errors (401, 404, etc.)
