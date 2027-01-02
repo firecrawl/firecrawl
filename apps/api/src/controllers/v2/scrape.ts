@@ -15,6 +15,7 @@ import { v7 as uuidv7 } from "uuid";
 import { hasFormatOfType } from "../../lib/format-utils";
 import {
   getErrorHttpResponse,
+  getSiteErrorDetails,
   getTimeoutProcessingDetails,
   isTransportableError,
 } from "../../lib/error";
@@ -469,12 +470,13 @@ export async function scrapeController(
           if (processing) {
             res.setHeader("Retry-After", String(processing.retryAfterSeconds));
           }
+          const details = processing ?? getSiteErrorDetails(error);
           return res.status(statusCode).json({
             success: false,
             code: error.code,
             error: error.message,
             ...jobIdField,
-            ...(processing && { details: processing }),
+            ...(details && { details }),
           });
         } else {
           const id = uuidv7();
