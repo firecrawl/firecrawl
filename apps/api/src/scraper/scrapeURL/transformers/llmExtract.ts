@@ -64,6 +64,7 @@ export type ModelPriceEntry = {
   max_input_tokens?: number;
   max_output_tokens?: number;
   input_cost_per_token?: number;
+  cache_read_input_token_cost?: number;
   output_cost_per_token?: number;
 };
 
@@ -545,6 +546,7 @@ export function calculateCost(
   model: string,
   inputTokens: number,
   outputTokens: number,
+  cacheReadTokens = 0,
 ) {
   let modelCost = lookupModelCost(model);
   //gemini-2.5-pro-exp-03-25 pricing
@@ -569,12 +571,23 @@ export function calculateCost(
     return 0;
   }
 
-  const totalCost =
-    (inputTokens * modelCost.input_cost +
-      outputTokens * modelCost.output_cost) /
-    1_000_000;
+  const cached =
+    Number.isSafeInteger(cacheReadTokens) && cacheReadTokens > 0
+      ? Math.min(cacheReadTokens, inputTokens)
+      : 0;
+  const price =
+    modelPriceByName.get(model) ??
+    modelPriceByName.get(model.slice(model.indexOf("/") + 1));
+  const cacheRate = price?.cache_read_input_token_cost;
+  const cachedCost =
+    cacheRate === undefined ? modelCost.input_cost : cacheRate * 1_000_000;
 
-  return totalCost;
+  return (
+    ((inputTokens - cached) * modelCost.input_cost +
+      cached * cachedCost +
+      outputTokens * modelCost.output_cost) /
+    1_000_000
+  );
 }
 
 export type GenerateCompletionsOptions = {
@@ -797,6 +810,7 @@ export async function generateCompletions({
             modelId,
             result.usage?.inputTokens ?? 0,
             result.usage?.outputTokens ?? 0,
+            result.usage?.inputTokenDetails?.cacheReadTokens,
           ),
           tokens: {
             input: result.usage?.inputTokens ?? 0,
@@ -881,6 +895,7 @@ export async function generateCompletions({
                 modelId,
                 result.usage?.inputTokens ?? 0,
                 result.usage?.outputTokens ?? 0,
+                result.usage?.inputTokenDetails?.cacheReadTokens,
               ),
               tokens: {
                 input: result.usage?.inputTokens ?? 0,
@@ -1034,6 +1049,7 @@ export async function generateCompletions({
             modelId,
             repairUsage?.inputTokens ?? 0,
             repairUsage?.outputTokens ?? 0,
+            repairUsage?.inputTokenDetails?.cacheReadTokens,
           ),
           model: modelId,
           tokens: {
@@ -1123,6 +1139,7 @@ export async function generateCompletions({
             inputTokens?: number;
             outputTokens?: number;
             totalTokens?: number;
+            inputTokenDetails?: { cacheReadTokens?: number };
           };
         }
       | undefined;
@@ -1144,6 +1161,7 @@ export async function generateCompletions({
           modelId,
           result.usage?.inputTokens ?? 0,
           result.usage?.outputTokens ?? 0,
+          result.usage?.inputTokenDetails?.cacheReadTokens,
         ),
       });
     } catch (error: unknown) {
@@ -1179,6 +1197,7 @@ export async function generateCompletions({
               modelId,
               result.usage?.inputTokens ?? 0,
               result.usage?.outputTokens ?? 0,
+              result.usage?.inputTokenDetails?.cacheReadTokens,
             ),
           });
         } catch (retryError: unknown) {

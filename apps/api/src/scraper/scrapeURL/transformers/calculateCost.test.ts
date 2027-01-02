@@ -48,6 +48,35 @@ describe("calculateCost", () => {
     );
   });
 
+  it("charges only cache reads at the published cache price", () => {
+    // 750k regular + 250k cached + 100k output, in USD.
+    expect(
+      calculateCost("openai/gpt-4o", 1_000_000, 100_000, 250_000),
+    ).toBeCloseTo(3.1875, 10);
+    expect(calculateCost("gpt-4.1-nano", 1_000_000, 0, 1_000_000)).toBeCloseTo(
+      0.025,
+      10,
+    );
+  });
+
+  it("caps cache reads at the total input and keeps the full output cost", () => {
+    expect(calculateCost("gpt-4o", 1_000_000, 100_000, 1_000_001)).toBeCloseTo(
+      2.25,
+      10,
+    );
+    expect(calculateCost("gpt-4o", 0, 100_000, 80)).toBeCloseTo(1, 10);
+  });
+
+  it("keeps the normal price without a cache rate or usable cache count", () => {
+    expect(calculateCost("gpt-4", 1_000_000, 0, 500_000)).toBeCloseTo(30, 10);
+    for (const invalid of [-1, Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
+      expect(calculateCost("gpt-4o", 1_000_000, 0, invalid)).toBeCloseTo(
+        2.5,
+        10,
+      );
+    }
+  });
+
   it("warns once and returns 0 for an unknown model", () => {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => logger);
 
