@@ -2858,6 +2858,7 @@ class ClickAction(BaseModel):
 
     type: Literal["click"] = "click"
     selector: str
+    all: Optional[bool] = None
 
 
 class WriteAction(BaseModel):
@@ -2878,8 +2879,15 @@ class ScrollAction(BaseModel):
     """Scroll action to perform during scraping."""
 
     type: Literal["scroll"] = "scroll"
-    direction: Literal["up", "down"]
+    # The API defaults an omitted scroll direction to "down".
+    direction: Optional[Literal["up", "down", "left", "right"]] = None
     selector: Optional[str] = None
+    amount: Optional[
+        Union[Annotated[int, Field(ge=1, le=100_000)], Literal["viewport", "max"]]
+    ] = None
+    max_scrolls: Optional[int] = Field(default=None, alias="maxScrolls", ge=1, le=50)
+
+    model_config = {"populate_by_name": True}
 
 
 class ScrapeAction(BaseModel):
