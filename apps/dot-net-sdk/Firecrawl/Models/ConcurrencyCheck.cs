@@ -7,9 +7,13 @@ namespace Firecrawl.Models;
 /// </summary>
 public class ConcurrencyCheck
 {
-    [JsonPropertyName("current")]
+    [JsonPropertyName("concurrency")]
     public int Current { get; set; }
 
-    [JsonPropertyName("max")]
-    public int MaxConcurrency { get; set; }
+    /// <summary>
+    /// Maximum allowed concurrency, or <see langword="null"/> when the team
+    /// has no concurrency limit (for example, self-hosted deployments).
+    /// </summary>
+    [JsonPropertyName("maxConcurrency")]
+    public int? MaxConcurrency { get; set; }
 }

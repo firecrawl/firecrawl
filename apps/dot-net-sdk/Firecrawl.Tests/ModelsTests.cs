@@ -641,6 +641,42 @@ public class ModelsTests
         Assert.Equal(1, result.JudgeCredits);
         Assert.Equal(5, result.ResultsJudged);
     }
+
+    [Fact]
+    public void ConcurrencyCheck_DeserializesApiResponse()
+    {
+        var json = """
+        {
+            "success": true,
+            "concurrency": 2,
+            "maxConcurrency": 10
+        }
+        """;
+
+        var response = JsonSerializer.Deserialize<ConcurrencyCheck>(json, JsonOptions);
+
+        Assert.NotNull(response);
+        Assert.Equal(2, response.Current);
+        Assert.Equal(10, response.MaxConcurrency);
+    }
+
+    [Fact]
+    public void ConcurrencyCheck_DeserializesNullMaxConcurrency()
+    {
+        var json = """
+        {
+            "success": true,
+            "concurrency": 2,
+            "maxConcurrency": null
+        }
+        """;
+
+        var response = JsonSerializer.Deserialize<ConcurrencyCheck>(json, JsonOptions);
+
+        Assert.NotNull(response);
+        Assert.Equal(2, response.Current);
+        Assert.Null(response.MaxConcurrency);
+    }
 }
 
 public class AgentListModelsTests
@@ -721,4 +757,5 @@ public class AgentListModelsTests
         Assert.NotNull(response.Agents);
         Assert.Empty(response.Agents);
     }
+
 }
