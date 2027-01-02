@@ -538,6 +538,7 @@ class Document(BaseModel):
     markdown: Optional[str] = None
     html: Optional[str] = None
     raw_html: Optional[str] = None
+    raw_base64: Optional[str] = Field(default=None, alias="rawBase64")
     json: Optional[Any] = None
     summary: Optional[str] = None
     metadata: Optional[DocumentMetadata] = None
@@ -703,6 +704,7 @@ FormatString = Literal[
     "markdown",
     "html",
     "rawHtml",
+    "rawBase64",
     "links",
     "images",
     "emails",
@@ -720,6 +722,7 @@ FormatString = Literal[
     "video",
     # snake_case versions (user-friendly)
     "raw_html",
+    "raw_base64",
     "change_tracking",
     "phone_numbers",
 ]

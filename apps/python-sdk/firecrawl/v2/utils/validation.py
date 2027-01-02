@@ -28,6 +28,7 @@ def _convert_format_string(format_str: str) -> str:
     """
     format_mapping = {
         "raw_html": "rawHtml",
+        "raw_base64": "rawBase64",
         "change_tracking": "changeTracking",
         "phone_numbers": "phoneNumbers",
         "screenshot_full_page": "screenshot@fullPage"
