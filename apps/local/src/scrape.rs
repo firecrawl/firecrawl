@@ -11,8 +11,14 @@ use crate::{
   fetch::{FetchError, FetchOptions, Fetcher},
   guard::NetworkPolicy,
   html::{self, TransformHtmlOptions},
-  markdown,
+  markdown, netguard,
 };
+
+/// How long a host gets to accept a connection before Chrome is not worth
+/// starting for it. Long enough for a lost first packet to be sent again. A
+/// request's shorter timeout does not lower it, since Chrome gets at least 10
+/// seconds whatever that timeout is.
+const REACH_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Format {
@@ -372,8 +378,13 @@ impl Engine {
         let fetched = match self.fetcher.fetch(&target, &fetch_opts).await {
           Ok(f) => f,
           // A plain fetch that fails at the network level (reset, protocol
-          // error, timeout) often works in a real browser.
-          Err(e @ (FetchError::Network(_) | FetchError::Timeout)) if can_render => {
+          // error, timeout) often works in a real browser. A host that takes
+          // no connection does not: Chrome would only wait out its timeout.
+          // This asks the address Chrome opens, not one that a redirect or a
+          // refresh led to: Chrome may show the first page, or go elsewhere.
+          Err(e @ (FetchError::Network(_) | FetchError::Timeout))
+            if can_render && netguard::can_connect(&parsed, self.policy(), REACH_LIMIT).await =>
+          {
             match self
               .render_document(&parsed, opts, &formats, wait_for, timeout, false)
               .await
@@ -1168,5 +1179,110 @@ mod tests {
       "https://example.com/a"
     );
     assert!(parse_url("http://").is_err());
+  }
+
+  /// Which failed fetches start Chrome. A script that leaves a file behind
+  /// stands in for it.
+  #[cfg(unix)]
+  mod chrome_start {
+    use std::os::unix::fs::PermissionsExt;
+
+    use base64::Engine as _;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// What a TLS 1.2 server says first when it leaves out the issuer of its
+    /// certificate. The client stops at the certificate, so no key is needed.
+    const INCOMPLETE_CHAIN: &str = "\
+      FgMDAbMCAAAtAwMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAKwAABf8BAAEACwABRgABQwABQDCC\
+      ATwwgeKgAwIBAgIBATAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5taXNzaW5nIGlzc3VlcjAgFw0yNjEyMjUwODA0\
+      NDBaGA8yMTI2MTIwMTA4MDQ0MFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcD\
+      QgAE/vPk8hqWGEvg3VljwiSmBkfR77W+FDF/WSZTWmF5HogQPb4VTNguA5M8rTRxU2jfUQEsLLWB1epuPTgiICOV\
+      JaMeMBwwCQYDVR0TBAIwADAPBgNVHREECDAGhwR/AAABMAoGCCqGSM49BAMCA0kAMEYCIQDv98P4icgxKDERaXzz\
+      +kActMaKZ51wrDvTyY20jVAixwIhAK89GYrPJGN0djPHvHeyUXYo1MX4Ch6t2quuUH9f1LwtDAAAMAMAHSAJAAAA\
+      AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQDAAgAAAAAAAAAAA4AAAA=";
+
+    /// A server that answers the first bytes of every connection with `reply`
+    /// and hangs up.
+    async fn server(reply: &[u8]) -> u16 {
+      let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+      let port = listener.local_addr().unwrap().port();
+      let reply = reply.to_vec();
+      tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+          let _ = stream.read(&mut [0u8; 4096]).await;
+          let _ = stream.write_all(&reply).await;
+        }
+      });
+      port
+    }
+
+    /// Whether scraping a URL that fails starts Chrome.
+    async fn starts_chrome(url: &str) -> bool {
+      let id = uuid::Uuid::new_v4().simple();
+      let chrome = std::env::temp_dir().join(format!("firecrawl-local-test-chrome-{id}"));
+      let started = chrome.with_extension("started");
+      std::fs::write(&chrome, "#!/bin/sh\n: > \"$0.started\"\nexit 1\n").unwrap();
+      std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+      let policy = NetworkPolicy::AllowPrivate;
+      let mut engine = Engine::new(EngineConfig {
+        policy,
+        user_agent: None,
+        browser: BrowserMode::Never,
+      })
+      .unwrap();
+      engine.browser_mode = BrowserMode::Auto;
+      engine.browser = Some(BrowserPool::with_chrome(chrome.clone(), policy, "test", 1));
+      let opts = ScrapeOptions {
+        timeout: Some(1_000),
+        ..ScrapeOptions::default()
+      };
+      let result = engine.scrape(url, &opts).await;
+      assert!(result.is_err(), "{url} should fail");
+
+      let was_started = started.exists();
+      let _ = std::fs::remove_file(&chrome);
+      let _ = std::fs::remove_file(&started);
+      was_started
+    }
+
+    #[tokio::test]
+    async fn a_failed_tls_handshake_still_gets_the_browser() {
+      let hangs_up = server(b"").await;
+      // A fatal handshake_failure alert, as for an unsupported cipher.
+      let refuses = server(b"\x15\x03\x03\x00\x02\x02\x28").await;
+      let reply = base64::engine::general_purpose::STANDARD
+        .decode(INCOMPLETE_CHAIN)
+        .unwrap();
+      let incomplete_chain = server(&reply).await;
+      // Connections to it succeed, and nobody ever answers them.
+      let stalls = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+      let stalled = stalls.local_addr().unwrap();
+      let redirects = server(
+        format!("HTTP/1.1 302 Found\r\nlocation: https://{stalled}/\r\ncontent-length: 0\r\n\r\n")
+          .as_bytes(),
+      )
+      .await;
+      for url in [
+        format!("https://127.0.0.1:{hangs_up}/"),
+        format!("https://127.0.0.1:{refuses}/"),
+        format!("https://127.0.0.1:{incomplete_chain}/"),
+        format!("http://127.0.0.1:{redirects}/"),
+      ] {
+        assert!(starts_chrome(&url).await, "{url}");
+      }
+    }
+
+    #[tokio::test]
+    async fn a_refused_connection_does_not_start_the_browser() {
+      let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+      let port = listener.local_addr().unwrap().port();
+      drop(listener);
+      assert!(!starts_chrome(&format!("http://127.0.0.1:{port}/")).await);
+    }
   }
 }
