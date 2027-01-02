@@ -17,6 +17,7 @@ from ...utils.validation import prepare_scrape_options
 from ...utils.http_client_async import AsyncHttpClient
 from ...utils.normalize import normalize_document_input
 from ..crawl import _job_id_from_next_url
+import re
 import time
 
 
@@ -373,7 +374,49 @@ async def crawl_params_preview(client: AsyncHttpClient, request: CrawlParamsRequ
     }
     for camel, snake in mapping.items():
         if camel in params_data:
-            converted[snake] = params_data[camel]
+            if camel == "scrapeOptions" and params_data[camel] is not None:
+                # Handle nested scrapeOptions conversion (camelCase -> snake_case),
+                # mirroring the sync implementation so Pydantic does not drop fields.
+                scrape_opts_data = params_data[camel]
+                converted_scrape_opts: Dict[str, Any] = {}
+                scrape_field_mappings = {
+                    "includeTags": "include_tags",
+                    "excludeTags": "exclude_tags",
+                    "onlyMainContent": "only_main_content",
+                    "waitFor": "wait_for",
+                    "skipTlsVerification": "skip_tls_verification",
+                    "removeBase64Images": "remove_base64_images",
+                }
+                for scrape_camel, scrape_snake in scrape_field_mappings.items():
+                    if scrape_camel in scrape_opts_data:
+                        converted_scrape_opts[scrape_snake] = scrape_opts_data[scrape_camel]
+                if "formats" in scrape_opts_data:
+                    formats_data = scrape_opts_data["formats"]
+                    if isinstance(formats_data, list):
+                        from ...types import ScrapeFormats
+                        # ScrapeFormats defaults markdown=True; keep the flag in
+                        # sync with the list so formats like ["html"] round-trip.
+                        has_markdown = any(
+                            isinstance(item, str) and item == "markdown"
+                            for item in formats_data
+                        )
+                        converted_scrape_opts["formats"] = ScrapeFormats(
+                            formats=formats_data, markdown=has_markdown
+                        )
+                    else:
+                        converted_scrape_opts["formats"] = formats_data
+                for key, value in scrape_opts_data.items():
+                    if key in scrape_field_mappings or key == "formats":
+                        continue
+                    snake_key = re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", key).lower()
+                    converted_scrape_opts[snake_key] = value
+                converted[snake] = converted_scrape_opts
+            else:
+                converted[snake] = params_data[camel]
+    # Fields that do not need renaming (limit, delay, integration, ...)
+    for key, value in params_data.items():
+        if key not in mapping:
+            converted[key] = value
     if "webhook" in params_data:
         wk = params_data["webhook"]
         converted["webhook"] = wk
