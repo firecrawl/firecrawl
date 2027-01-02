@@ -13,6 +13,7 @@ import { getError } from './helpers/get_error';
 import { Server } from 'proxy-chain';
 import { isInternalHost, ssrfPrepareRequest } from './helpers/ssrf';
 import {
+  closeBrowserContext,
   createRouteErrorGuard,
   installUnhandledRejectionGuard,
   sanitizeUrlForLog,
@@ -207,50 +208,55 @@ const createContext = async (
 
   const newContext = await browser.newContext(contextOptions);
 
-  if (BLOCK_MEDIA) {
+  try {
+    if (BLOCK_MEDIA) {
+      await newContext.route(
+        '**/*.{png,jpg,jpeg,gif,svg,mp3,mp4,avi,flac,ogg,wav,webm}',
+        routeErrorGuard.guardRouteHandler(
+          async (route: Route, _request: PlaywrightRequest) => {
+            await route.abort();
+          },
+        ),
+      );
+    }
+
+    // Intercept all requests to avoid loading ads
     await newContext.route(
-      '**/*.{png,jpg,jpeg,gif,svg,mp3,mp4,avi,flac,ogg,wav,webm}',
+      '**/*',
       routeErrorGuard.guardRouteHandler(
-        async (route: Route, _request: PlaywrightRequest) => {
-          await route.abort();
+        async (route: Route, request: PlaywrightRequest) => {
+          const requestUrlString = request.url();
+          try {
+            await assertSafeTargetUrl(requestUrlString);
+          } catch (error) {
+            if (error instanceof InsecureConnectionError) {
+              if (request.isNavigationRequest()) {
+                securityState.blockedNavigationRequestUrl = requestUrlString;
+              }
+              console.warn('Blocked insecure request', {
+                url: sanitizeUrlForLog(requestUrlString),
+              });
+              await route.abort('blockedbyclient');
+              return;
+            }
+            throw error;
+          }
+
+          const hostname = new URL(requestUrlString).hostname.toLowerCase();
+
+          if (AD_SERVING_DOMAINS.some((domain) => hostname.includes(domain))) {
+            console.log('Blocked ad domain request', { hostname });
+            await route.abort();
+            return;
+          }
+          await route.continue();
         },
       ),
     );
+  } catch (error) {
+    await closeBrowserContext(newContext);
+    throw error;
   }
-
-  // Intercept all requests to avoid loading ads
-  await newContext.route(
-    '**/*',
-    routeErrorGuard.guardRouteHandler(
-      async (route: Route, request: PlaywrightRequest) => {
-        const requestUrlString = request.url();
-        try {
-          await assertSafeTargetUrl(requestUrlString);
-        } catch (error) {
-          if (error instanceof InsecureConnectionError) {
-            if (request.isNavigationRequest()) {
-              securityState.blockedNavigationRequestUrl = requestUrlString;
-            }
-            console.warn('Blocked insecure request', {
-              url: sanitizeUrlForLog(requestUrlString),
-            });
-            await route.abort('blockedbyclient');
-            return;
-          }
-          throw error;
-        }
-
-        const hostname = new URL(requestUrlString).hostname.toLowerCase();
-
-        if (AD_SERVING_DOMAINS.some((domain) => hostname.includes(domain))) {
-          console.log('Blocked ad domain request', { hostname });
-          await route.abort();
-          return;
-        }
-        await route.continue();
-      },
-    ),
-  );
 
   return { context: newContext, securityState };
 };
@@ -356,10 +362,12 @@ app.get('/health', async (req: Request, res: Response) => {
     }
 
     const { context: testContext } = await createContext();
-    const testPage = await testContext.newPage();
-    await testContext.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
-    await testPage.close();
-    await testContext.close();
+    let testPage: Page | null = null;
+    try {
+      testPage = await testContext.newPage();
+    } finally {
+      await closeBrowserContext(testContext, { page: testPage });
+    }
 
     res.status(200).json({
       status: 'healthy',
@@ -560,13 +568,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
       .status(500)
       .json({ error: 'An error occurred while fetching the page.' });
   } finally {
-    if (requestContext) {
-      await requestContext
-        .unrouteAll({ behavior: 'ignoreErrors' })
-        .catch(() => {});
-    }
-    if (page) await page.close();
-    if (requestContext) await requestContext.close();
+    await closeBrowserContext(requestContext, { page });
     pageSemaphore.release();
   }
 });

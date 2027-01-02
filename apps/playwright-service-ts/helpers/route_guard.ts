@@ -5,9 +5,19 @@ type RejectionTarget = {
   on(event: 'unhandledRejection', listener: (reason: unknown) => void): unknown;
   off(event: 'unhandledRejection', listener: (reason: unknown) => void): unknown;
 };
+type ClosablePage = {
+  close(options?: { runBeforeUnload?: boolean }): Promise<void>;
+};
+type ClosableBrowserContext = {
+  unrouteAll?: (options?: {
+    behavior?: 'wait' | 'ignoreErrors' | 'default';
+  }) => Promise<void>;
+  close(): Promise<void>;
+};
 type TransientReason = 'collected' | 'already_handled' | 'fetch_protocol' | 'target_closed';
 
 const DEFAULT_LOG_INTERVAL_MS = 60_000;
+const DEFAULT_CONTEXT_CLOSE_TIMEOUT_MS = 5_000;
 const MAX_CLASSIFY_LENGTH = 2048;
 const MAX_LOG_LENGTH = 200;
 const MAX_STACK_LOG_LENGTH = 1000;
@@ -245,4 +255,81 @@ export const installUnhandledRejectionGuard = ({
   };
   activeGuards.set(target, dispose);
   return dispose;
+};
+
+export const closeBrowserContext = async (
+  context: ClosableBrowserContext | null | undefined,
+  {
+    page,
+    timeoutMs = DEFAULT_CONTEXT_CLOSE_TIMEOUT_MS,
+    logger = console as Logger,
+  }: {
+    page?: ClosablePage | null;
+    timeoutMs?: number;
+    logger?: Logger;
+  } = {},
+): Promise<void> => {
+  if (!context && !page) return;
+
+  // Trigger `unrouteAll({ behavior: 'ignoreErrors' })` without awaiting it:
+  // Playwright synchronously clears `context._routes` and marks active
+  // `RouteHandler` instances `_ignoreException = true` before its first
+  // `await`, whereas awaiting `setNetworkInterceptionPatterns(..., kNoTimeout)`
+  // can block indefinitely when an intercepted subresource is stalled in CDP
+  // `Fetch` until `context.close()` disposes the browser context.
+  if (context?.unrouteAll) {
+    void Promise.resolve()
+      .then(() => context.unrouteAll?.({ behavior: 'ignoreErrors' }))
+      .catch(() => {});
+  }
+
+  let timedOut = false;
+  const pageClose = page
+    ? Promise.resolve()
+        .then(() => page.close({ runBeforeUnload: false }))
+        .catch((error: unknown) => {
+          if (!timedOut && !isTransientRouteError(error)) {
+            logger.warn('Failed to close Playwright page', {
+              error: summarizeError(error),
+            });
+          }
+        })
+    : Promise.resolve();
+
+  const contextClose = context
+    ? Promise.resolve()
+        .then(() => context.close())
+        .catch((error: unknown) => {
+          if (!timedOut && !isTransientRouteError(error)) {
+            logger.warn('Failed to close Playwright browser context', {
+              error: summarizeError(error),
+            });
+          }
+        })
+    : pageClose;
+
+  const effectiveTimeoutMs = Math.max(1, timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve('timeout');
+    }, effectiveTimeoutMs);
+  });
+
+  try {
+    const outcome = await Promise.race([
+      contextClose.then(() => 'closed' as const),
+      timeoutPromise,
+    ]);
+    if (outcome === 'timeout') {
+      logger.warn('Timed out closing Playwright browser context', {
+        timeoutMs: effectiveTimeoutMs,
+      });
+    }
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 };

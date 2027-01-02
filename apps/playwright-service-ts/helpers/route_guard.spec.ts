@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import {
+  closeBrowserContext,
   createRouteErrorGuard,
   installUnhandledRejectionGuard,
   isRecoverablePlaywrightRejection,
@@ -364,4 +365,82 @@ test('installUnhandledRejectionGuard guards against double registration, survive
   }
 
   assert.equal(emitter.listenerCount('unhandledRejection'), 0);
+});
+
+test('closeBrowserContext does not deadlock when unrouteAll or page.close hangs on stalled CDP Fetch requests', async () => {
+  const { logger, warnings, errors } = createMockLogger();
+  let unrouteCalled = 0;
+  let pageCloseOpts: { runBeforeUnload?: boolean } | undefined;
+  let contextClosed = 0;
+
+  const neverSettles = new Promise<void>(() => {});
+  await closeBrowserContext(
+    {
+      unrouteAll: () => {
+        unrouteCalled += 1;
+        return neverSettles;
+      },
+      close: async () => {
+        contextClosed += 1;
+      },
+    },
+    {
+      page: {
+        close: (opts) => {
+          pageCloseOpts = opts;
+          return neverSettles;
+        },
+      },
+      timeoutMs: 250,
+      logger,
+    },
+  );
+
+  assert.equal(unrouteCalled, 1);
+  assert.deepEqual(pageCloseOpts, { runBeforeUnload: false });
+  assert.equal(contextClosed, 1);
+  assert.equal(warnings.length, 0);
+  assert.equal(errors.length, 0);
+});
+
+test('closeBrowserContext bounds wedged context.close with timeout and redacts non-transient close errors without throwing', async () => {
+  const { logger, warnings } = createMockLogger();
+
+  await closeBrowserContext(
+    {
+      close: () => new Promise<void>(() => {}),
+    },
+    { timeoutMs: 25, logger },
+  );
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0][0], 'Timed out closing Playwright browser context');
+  assert.deepEqual(warnings[0][1], { timeoutMs: 25 });
+
+  await closeBrowserContext(
+    {
+      close: async () => {
+        const closed = new Error(
+          'Target page, context or browser has been closed',
+        );
+        closed.name = 'TargetClosedError';
+        throw closed;
+      },
+    },
+    { timeoutMs: 250, logger },
+  );
+  assert.equal(warnings.length, 1);
+
+  await closeBrowserContext(
+    {
+      close: async () => {
+        throw new Error(
+          'IPC disconnect while closing https://user:secret@example.com/private?token=xyz',
+        );
+      },
+    },
+    { timeoutMs: 250, logger },
+  );
+  assert.equal(warnings.length, 2);
+  assert.equal(warnings[1][0], 'Failed to close Playwright browser context');
+  assert.doesNotMatch(JSON.stringify(warnings[1]), /secret|token=xyz/);
 });
