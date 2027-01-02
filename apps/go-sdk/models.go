@@ -868,6 +868,7 @@ type AlexandriaScrapeResult struct {
 	UpstreamStatus *int                   `json:"upstreamStatus,omitempty"`
 	RecordedAt     string                 `json:"recordedAt,omitempty"`
 	Error          *AlexandriaScrapeError `json:"error,omitempty"`
+	FeedbackToken  string                 `json:"feedbackToken,omitempty"`
 }
 
 func (r *AlexandriaScrapeResult) Failed() bool {
@@ -1254,8 +1255,9 @@ type FindToolsOptions struct {
 }
 
 type FindToolsData struct {
-	Level string                   `json:"level"`
-	Items []map[string]interface{} `json:"items"`
-	Total int                      `json:"total"`
-	Next  *AlexandriaCall          `json:"next"`
+	Level         string                   `json:"level"`
+	Items         []map[string]interface{} `json:"items"`
+	Total         int                      `json:"total"`
+	Next          *AlexandriaCall          `json:"next"`
+	FeedbackToken string                   `json:"feedbackToken,omitempty"`
 }

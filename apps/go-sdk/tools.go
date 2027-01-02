@@ -140,5 +140,6 @@ func (c *Client) FindTools(ctx context.Context, opts *FindToolsOptions) (*FindTo
 	if err := json.Unmarshal(raw, &data); err != nil {
 		return fail(err)
 	}
+	data.FeedbackToken = item.FeedbackToken
 	return &data, nil
 }
