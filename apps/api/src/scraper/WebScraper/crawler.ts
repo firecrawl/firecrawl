@@ -2,6 +2,7 @@ import { config } from "../../config";
 import { load } from "cheerio"; // rustified
 import { URL } from "node:url";
 import { getLinksFromSitemap } from "./sitemap";
+import { SitemapLoadQueue } from "./sitemap-load-queue";
 import robotsParser from "robots-parser";
 import { getURLDepth } from "./utils/maxDepthUtils";
 import { logger as _logger } from "../../lib/logger";
@@ -241,86 +242,26 @@ export class WebCrawler {
         allowSubdomains: this.allowSubdomains,
       });
 
-      const fancyDenialReasons = new Map<string, string>();
-      Object.entries(res.denialReasons).forEach(([key, value]) => {
-        // Generate dynamic context for specific denial reasons
-        let urlPath: string;
-        try {
-          urlPath = new URL(key).pathname;
-        } catch {
-          urlPath = key;
-        }
-        const excincPath = this.regexOnFullURL ? key : urlPath;
-
-        switch (value) {
-          case "DEPTH_LIMIT": {
-            const depth = getURLDepth(key);
-            fancyDenialReasons.set(
-              key,
-              `This URL exceeds the maximum crawl depth you configured. The URL's depth is ${depth}, but maxDepth is set to ${maxDepth}. To crawl this URL, increase the maxDepth value in your crawl request.`,
-            );
-            break;
-          }
-          case "EXCLUDE_PATTERN": {
-            const matchedIdx =
-              res.matchedExcludeIndices &&
-              Object.hasOwn(res.matchedExcludeIndices, key)
-                ? res.matchedExcludeIndices[key]
-                : undefined;
-            const matchingExclude =
-              matchedIdx !== undefined ? this.excludes[matchedIdx] : undefined;
-            fancyDenialReasons.set(
-              key,
-              `This URL's path ("${excincPath}") matches the exclude pattern "${matchingExclude ?? "(unknown)"}" you provided in the excludePaths parameter. URLs matching excludePaths are intentionally skipped during crawling. If this URL should be crawled, adjust your excludePaths patterns.`,
-            );
-            break;
-          }
-          case "INCLUDE_PATTERN":
-            fancyDenialReasons.set(
-              key,
-              `This URL's path ("${excincPath}") does not match any of the regex patterns you provided in the includePaths parameter: [${this.includes.map(p => `"${p}"`).join(", ")}]. When includePaths is specified, only URLs matching at least one pattern are crawled. If this URL should be crawled, add a matching pattern to includePaths or remove the includePaths restriction.`,
-            );
-            break;
-          case "BACKWARD_CRAWLING": {
-            const initialPath = describeCrawlScope(
-              getCrawlScope(this.initialUrl),
-            );
-            fancyDenialReasons.set(
-              key,
-              `This URL's path ("${urlPath}") is outside the initial URL's path hierarchy ("${initialPath}"), and backward crawling is disabled. By default, Firecrawl only crawls URLs that are 'below' or 'within' the starting URL path. To crawl this URL, either set allowBackwardCrawling: true or set crawlEntireDomain: true to crawl the entire domain.`,
-            );
-            break;
-          }
-          case "FILE_TYPE": {
-            const extension = key.split("?")[0].split(".").pop()?.toLowerCase();
-            fancyDenialReasons.set(
-              key,
-              `This URL points to a file with extension ".${extension}" that Firecrawl does not crawl. Firecrawl automatically skips non-document file extensions like .png, .jpg, .mp4, .zip, .css, .js, etc. to focus on web pages with textual content.`,
-            );
-            break;
-          }
-          default:
-            // Use the static enum message for other cases
-            fancyDenialReasons.set(
-              key,
-              DENIAL_REASON_BY_KEY.get(value) ?? value,
-            );
-        }
-      });
+      let explained: Map<string, string> | undefined;
+      const explain = () => (explained ??= this.explainDenials(res, maxDepth));
 
       if (config.FIRECRAWL_DEBUG_FILTER_LINKS) {
         for (const link of res.links) {
           this.logger.debug(`${link} OK`);
         }
 
-        for (const [link, reason] of fancyDenialReasons) {
+        for (const [link, reason] of explain()) {
           this.logger.debug(`${link} ${reason}`);
         }
       }
 
       return {
         links: res.links,
-        denialReasons: fancyDenialReasons,
+        // Built on first read: a large sitemap can have tens of thousands of
+        // rejected links, and most callers never look at the reasons.
+        get denialReasons() {
+          return explain();
+        },
         robotsBlocked: Object.keys(res.denialReasons).filter(
           link => res.denialReasons[link] === "ROBOTS_TXT",
         ),
@@ -523,6 +464,77 @@ export class WebCrawler {
     };
   }
 
+  private explainDenials(
+    res: Awaited<ReturnType<typeof filterLinks>>,
+    maxDepth: number,
+  ): Map<string, string> {
+    const fancyDenialReasons = new Map<string, string>();
+    Object.entries(res.denialReasons).forEach(([key, value]) => {
+      // Generate dynamic context for specific denial reasons
+      let urlPath: string;
+      try {
+        urlPath = new URL(key).pathname;
+      } catch {
+        urlPath = key;
+      }
+      const excincPath = this.regexOnFullURL ? key : urlPath;
+
+      switch (value) {
+        case "DEPTH_LIMIT": {
+          const depth = getURLDepth(key);
+          fancyDenialReasons.set(
+            key,
+            `This URL exceeds the maximum crawl depth you configured. The URL's depth is ${depth}, but maxDepth is set to ${maxDepth}. To crawl this URL, increase the maxDepth value in your crawl request.`,
+          );
+          break;
+        }
+        case "EXCLUDE_PATTERN": {
+          const matchedIdx =
+            res.matchedExcludeIndices &&
+            Object.hasOwn(res.matchedExcludeIndices, key)
+              ? res.matchedExcludeIndices[key]
+              : undefined;
+          const matchingExclude =
+            matchedIdx !== undefined ? this.excludes[matchedIdx] : undefined;
+          fancyDenialReasons.set(
+            key,
+            `This URL's path ("${excincPath}") matches the exclude pattern "${matchingExclude ?? "(unknown)"}" you provided in the excludePaths parameter. URLs matching excludePaths are intentionally skipped during crawling. If this URL should be crawled, adjust your excludePaths patterns.`,
+          );
+          break;
+        }
+        case "INCLUDE_PATTERN":
+          fancyDenialReasons.set(
+            key,
+            `This URL's path ("${excincPath}") does not match any of the regex patterns you provided in the includePaths parameter: [${this.includes.map(p => `"${p}"`).join(", ")}]. When includePaths is specified, only URLs matching at least one pattern are crawled. If this URL should be crawled, add a matching pattern to includePaths or remove the includePaths restriction.`,
+          );
+          break;
+        case "BACKWARD_CRAWLING": {
+          const initialPath = describeCrawlScope(
+            getCrawlScope(this.initialUrl),
+          );
+          fancyDenialReasons.set(
+            key,
+            `This URL's path ("${urlPath}") is outside the initial URL's path hierarchy ("${initialPath}"), and backward crawling is disabled. By default, Firecrawl only crawls URLs that are 'below' or 'within' the starting URL path. To crawl this URL, either set allowBackwardCrawling: true or set crawlEntireDomain: true to crawl the entire domain.`,
+          );
+          break;
+        }
+        case "FILE_TYPE": {
+          const extension = key.split("?")[0].split(".").pop()?.toLowerCase();
+          fancyDenialReasons.set(
+            key,
+            `This URL points to a file with extension ".${extension}" that Firecrawl does not crawl. Firecrawl automatically skips non-document file extensions like .png, .jpg, .mp4, .zip, .css, .js, etc. to focus on web pages with textual content.`,
+          );
+          break;
+        }
+        default:
+          // Use the static enum message for other cases
+          fancyDenialReasons.set(key, DENIAL_REASON_BY_KEY.get(value) ?? value);
+      }
+    });
+
+    return fancyDenialReasons;
+  }
+
   public async getRobotsTxt(
     skipTlsVerification = false,
     abort?: AbortSignal,
@@ -666,6 +678,10 @@ export class WebCrawler {
       }
     };
 
+    const loadQueue = new SitemapLoadQueue(
+      () => !(fromMap && onlySitemap) && leftOfLimit <= 0,
+    );
+
     let timeoutHandle: NodeJS.Timeout;
     const timeoutController = new AbortController();
     const timeoutPromise = new Promise<never>((_, reject) => {
@@ -713,6 +729,7 @@ export class WebCrawler {
                   mock,
                   maxAge,
                   urlTransform,
+                  loadQueue,
                 ),
               ),
           );
@@ -945,6 +962,7 @@ export class WebCrawler {
     mock?: string,
     maxAge?: number,
     urlTransform?: (url: string) => string,
+    loadQueue?: SitemapLoadQueue,
   ): Promise<number> {
     const isExplicitSitemap =
       url.toLowerCase().endsWith(".xml") ||
@@ -978,6 +996,7 @@ export class WebCrawler {
             usOnly: this.usOnly,
             dataPolicy: this.dataPolicy,
             headers: this.headers,
+            loadQueue,
           },
           this.logger,
           this.jobId,

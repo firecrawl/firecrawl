@@ -1,5 +1,6 @@
 import { parseStringPromise } from "xml2js";
 import { WebCrawler, SITEMAP_LIMIT } from "./crawler";
+import type { SitemapLoadQueue } from "./sitemap-load-queue";
 import { scrapeURL } from "../scrapeURL";
 import {
   getV2RequestSchemas,
@@ -98,6 +99,7 @@ export async function getLinksFromSitemap(
     dataPolicy,
     location,
     headers,
+    loadQueue,
   }: {
     sitemapUrl: string;
     urlsHandler: (urls: Array<string>) => void | Promise<void>;
@@ -108,6 +110,7 @@ export async function getLinksFromSitemap(
     dataPolicy?: DataPolicy;
     location?: ScrapeOptions["location"];
     headers?: Record<string, string>;
+    loadQueue?: SitemapLoadQueue;
   },
   logger: Logger,
   crawlId: string,
@@ -125,6 +128,11 @@ export async function getLinksFromSitemap(
   }
 
   sitemapsHit.add(sitemapUrl);
+
+  const releaseLoad = await loadQueue?.acquire(abort);
+  if (releaseLoad === null) {
+    return 0;
+  }
 
   try {
     let content = "";
@@ -210,6 +218,8 @@ export async function getLinksFromSitemap(
           response.document.metadata.statusCode < 300
         ) {
           content = response.document.rawHtml ?? "";
+          // The response stays referenced while child sitemaps load.
+          response.document.rawHtml = undefined;
         } else {
           if (
             response.success &&
@@ -276,6 +286,8 @@ export async function getLinksFromSitemap(
         parsed = parseXml2jsSitemap(await parseStringPromise(content));
       }
 
+      content = "";
+      releaseLoad?.();
       const root = parsed.urlset || parsed.sitemapindex;
       let count = 0;
 
@@ -297,6 +309,7 @@ export async function getLinksFromSitemap(
                 location,
                 headers,
                 maxAge,
+                loadQueue,
               },
               logger,
               crawlId,
@@ -332,6 +345,7 @@ export async function getLinksFromSitemap(
                 location,
                 headers,
                 maxAge,
+                loadQueue,
               },
               logger,
               crawlId,
@@ -370,6 +384,8 @@ export async function getLinksFromSitemap(
     let count = 0;
     for (const instruction of instructions.instructions) {
       if (instruction.action === "recurse") {
+        content = "";
+        releaseLoad?.();
         const sitemapPromises: Array<Promise<number>> = instruction.urls.map(
           sitemapUrl =>
             getLinksFromSitemap(
@@ -383,6 +399,7 @@ export async function getLinksFromSitemap(
                 location,
                 headers,
                 maxAge,
+                loadQueue,
               },
               logger,
               crawlId,
@@ -411,6 +428,8 @@ export async function getLinksFromSitemap(
       sitemapUrl,
       error,
     });
+  } finally {
+    releaseLoad?.();
   }
 
   return 0;
