@@ -12,6 +12,8 @@ def validate_api_url(api_url: Optional[str]) -> str:
     try:
         parsed = urlparse(api_url)
         host = parsed.hostname
+        # urllib.parse validates the port only when the property is read.
+        _ = parsed.port
     except ValueError:
         raise ValueError(error) from None
     if parsed.scheme not in ("http", "https") or not host:

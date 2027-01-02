@@ -24,7 +24,19 @@ def _close(client):
 @pytest.mark.parametrize("client_class", CLIENTS)
 @pytest.mark.parametrize(
     "api_url",
-    ["localhost:3002", "api.firecrawl.dev", "127.0.0.1:3002", "", "http://", "ftp://localhost:3002", "http://:3002", "http://[::1"],
+    [
+        "localhost:3002",
+        "api.firecrawl.dev",
+        "127.0.0.1:3002",
+        "",
+        "http://",
+        "ftp://localhost:3002",
+        "http://:3002",
+        "http://[::1",
+        "http://localhost:nope",
+        "http://localhost:65536",
+        "http://localhost:-1",
+    ],
 )
 def test_invalid_api_url_fails_at_construction(client_class, api_url):
     with pytest.raises(ValueError, match=r"api_url.*http:// or https://.*host"):
@@ -52,6 +64,8 @@ def test_none_api_url_uses_default(client_class):
     client = client_class(api_key="fc-test", api_url=None)
     try:
         assert _v2(client).http_client.api_url == "https://api.firecrawl.dev"
+        if isinstance(client, (AsyncFirecrawl, AsyncFirecrawlClient)):
+            assert _v2(client).async_http_client.api_url == "https://api.firecrawl.dev"
     finally:
         _close(client)
 
