@@ -60,6 +60,7 @@ from .types import (
     MonitorTarget,
     MonitorUpdateRequest,
 )
+from .utils.api_origin import validate_api_url
 from .utils.http_client import HttpClient
 from .utils.http_client_async import AsyncHttpClient
 from .utils.error_handler import CrawlJobTimeoutError
@@ -108,12 +109,13 @@ class AsyncFirecrawlClient:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        api_url: str = "https://api.firecrawl.dev",
+        api_url: Optional[str] = "https://api.firecrawl.dev",
         timeout: Optional[float] = None,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
         origin: Optional[str] = None,
     ):
+        api_url = validate_api_url(api_url)
         if api_key is None:
             api_key = os.getenv("FIRECRAWL_API_KEY")
         self.http_client = HttpClient(
