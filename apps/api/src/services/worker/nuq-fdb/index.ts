@@ -31,6 +31,8 @@ export const scrapeQueueFdb = new TypedNuQFdbQueue<
 
 export const crawlFinishedQueueFdb = new NuQFdbQueue("crawl_finished", {
   hasGroups: false,
+  // Losing this job loses the crawl's completed webhook, so it gets more retries.
+  maxStalls: 9,
 });
 
 if (!scrapeQueueFdb.groupOps) {

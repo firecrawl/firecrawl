@@ -32,7 +32,9 @@ export const MINUS_ONE = encodeI64(-1);
 export const EMPTY = Buffer.alloc(0);
 
 export const LEASE_MS = 90_000;
-export const MAX_STALLS = 9;
+// Retries after a lost worker: a page fails when its third worker is lost.
+// Keep in step with nuq_queue_scrape_lock_reaper in apps/nuq-postgres/nuq.sql.
+export const MAX_STALLS = 2;
 export const COMPLETED_STANDALONE_RETENTION_MS = 60 * 60 * 1000;
 export const FAILED_STANDALONE_RETENTION_MS = 6 * 60 * 60 * 1000;
 

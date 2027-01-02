@@ -53,6 +53,7 @@ type SweepableQueue = {
   readonly queueName: string;
   readonly ks: NuqFdbKeyspace;
   readonly groupOps: NuqFdbGroupOps | null;
+  readonly options: { maxStalls?: number };
 };
 
 const sweeperLockRecordSchema = z.object({
@@ -289,7 +290,7 @@ export class NuqFdbSweeper {
           }
           const entry = entryFromMeta(id, meta);
 
-          if (st.st < MAX_STALLS) {
+          if (st.st < (queue.options.maxStalls ?? MAX_STALLS)) {
             // requeue directly to ready -- the job retains its slots
             pushReady(tn, ks, entry, txc);
             setStatusQueued(tn, ks, id, st.st + 1);
