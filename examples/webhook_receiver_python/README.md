@@ -8,7 +8,12 @@ service.
 It covers the parts that usually break in webhook integrations:
 
 - **Idempotency** — every delivery is deduped on `webhookId` in SQLite, so
-  Firecrawl retries and duplicate deliveries never double-store a page.
+  Firecrawl retries and duplicate deliveries never double-store a page. The
+  delivery claim and its mutations commit in one `BEGIN IMMEDIATE` transaction,
+  so a crash mid-processing rolls back and the retry is processed normally.
+- **Signature verification** — when `WEBHOOK_SECRET` is configured, the
+  receiver verifies `X-Firecrawl-Signature: sha256=<hex>` (HMAC-SHA256 over the
+  raw body bytes, constant-time compare) before dispatching.
 - **Out-of-order safety** — a `crawl.page` that arrives after
   `crawl.completed` is still stored and flagged as `late`, not dropped.
 - **Truthful terminal summary** — `crawl.completed.success` (and
@@ -40,6 +45,8 @@ pip install -r requirements.txt
 
 ```bash
 python receiver.py --host 127.0.0.1 --port 8000 --db webhook_state.sqlite3
+# or enable signature verification:
+# python receiver.py --port 8000 --secret "$WEBHOOK_SECRET"
 ```
 
 It listens on `POST /webhook` (and `POST /`), exposes `GET /health`, and writes
@@ -51,11 +58,15 @@ environment:
 
 ```bash
 export FIRECRAWL_API_KEY=fc-...
+# Optional but recommended: verify X-Firecrawl-Signature (HMAC-SHA256).
+# Set it to the secret configured on your Firecrawl webhook sender.
+export WEBHOOK_SECRET=...
 ```
 
 If verification fails (missing key, network error), the delivery is still
 acknowledged with `200` and the summary says `verification FAILED (...)` — the
-job is never silently reported as successful.
+job is never silently reported as successful. If the API later becomes
+reachable, a retried terminal delivery resumes verification.
 
 ## Expose the receiver locally
 
@@ -72,6 +83,16 @@ cloudflared tunnel --url http://localhost:8000
 Self-hosted Firecrawl additionally blocks private webhook hosts unless
 `ALLOW_LOCAL_WEBHOOKS=true` is set on the API.
 
+## Signature verification
+
+Firecrawl signs deliveries with `X-Firecrawl-Signature: sha256=<hex>`, an
+HMAC-SHA256 of the exact JSON body string (see
+`apps/api/src/services/webhook/delivery.ts`). Start the receiver with
+`--secret` or `WEBHOOK_SECRET` to enforce it; requests with a missing or
+mismatched signature get `401` and are not recorded, so a signed retry still
+succeeds. If no secret is configured, verification is disabled and a warning
+is printed at startup (handy for local experiments, not for production).
+
 ## Start a crawl
 
 In a second terminal:
@@ -85,9 +106,14 @@ python start_crawl.py \
   --metadata example=webhook_receiver_python
 ```
 
-`start_crawl.py` sends a webhook config with the URL, optional metadata, and an
-event filter (`["started", "page", "completed"]`). Pass `--mode batch_scrape`
-and repeat `--url` to exercise the `batch_scrape.*` events instead.
+`--webhook-url` (or `WEBHOOK_URL`) is required and must be a publicly
+reachable HTTPS URL, because hosted Firecrawl delivers from the internet.
+For local/self-hosted runs with `ALLOW_LOCAL_WEBHOOKS=true`, pass
+`--allow-private-webhook` to permit `http://localhost:...` targets.
+`start_crawl.py` sends a webhook config with the URL, optional metadata, and
+an event filter (`["started", "page", "completed"]`). Pass
+`--mode batch_scrape` and repeat `--url` to exercise the `batch_scrape.*`
+events instead; crawl mode accepts a single URL and rejects extras.
 
 ## Events handled
 
@@ -98,18 +124,24 @@ and repeat `--url` to exercise the `batch_scrape.*` events instead.
 | `crawl.completed` / `batch_scrape.completed` | Marks the job terminal, stores any attached documents, then verifies the real status and errors via the REST API and prints a summary |
 
 Every payload must be a JSON object with `type`, `webhookId`, boolean `success`,
-a job id (`id`, or `jobId` for v0 payloads), and a list `data`. Page events
-must contain documents with a URL (`url`, `source`, or
-`metadata.sourceURL`). Malformed payloads are rejected with `400` and are not
-recorded, so Firecrawl's retry can still succeed.
+a `data` list (required, even for started/completed events), and a job id
+(`id`, or `jobId` for v0 payloads). Page events must contain documents with a
+URL (`url`, `source`, or `metadata.sourceURL`). Malformed payloads are rejected
+with `400` and are not recorded, so Firecrawl's retry can still succeed.
 
 Responses:
 
 - `200 {"status": "accepted", ...}` — processed
 - `200 {"status": "duplicate", ...}` — `webhookId` already seen; nothing re-applied
 - `400 {"error": "..."}` — malformed payload
+- `401 {"error": "..."}` — missing/invalid `X-Firecrawl-Signature` (when a secret is configured)
 - `404` — unknown path
 - `413` — body larger than 1 MiB
+- `500 {"error": "..."}` — unexpected failure; the transaction was rolled back so the retry is safe
+
+Each connection has a 10 second socket timeout (`WebhookHandler.timeout`), and
+the receiver's API calls use `Firecrawl(timeout=10)`, so a stalled peer cannot
+pin worker threads forever.
 
 ## The `crawl.completed` caveat
 
@@ -151,8 +183,9 @@ sqlite3 webhook_state.sqlite3 \
 
 The suite is fully offline — fixture payloads for every event type, duplicate
 delivery dedupe, out-of-order page-after-completed, malformed payload
-rejection, batch scrape routing, SQLite persistence, an HTTP round-trip, and
-terminal verification with the status/errors calls mocked.
+rejection, HMAC signature checks, atomic rollback, batch scrape routing,
+SQLite persistence, an HTTP round-trip (including 413/401 paths), start-script
+URL validation, and terminal verification with the status/errors calls mocked.
 
 ```bash
 cd examples/webhook_receiver_python

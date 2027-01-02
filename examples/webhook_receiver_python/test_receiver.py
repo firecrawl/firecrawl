@@ -6,6 +6,8 @@ status verification is exercised with a fake client/verifier.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import threading
 import urllib.error
@@ -14,12 +16,15 @@ from types import SimpleNamespace
 
 import pytest
 
+import start_crawl
 from receiver import (
+    MAX_BODY_BYTES,
     Store,
     WebhookServer,
     format_summary,
     handle_event,
     parse_event,
+    verify_signature,
     verify_terminal_status,
 )
 
@@ -353,6 +358,13 @@ def test_batch_scrape_events_use_batch_endpoints(store):
         {"type": "crawl.started", "webhookId": "wh-1", "id": JOB_ID},
         {"type": "crawl.started", "success": True, "webhookId": "wh-1", "id": JOB_ID, "data": {}},
         {"type": "crawl.started", "success": True, "webhookId": "wh-1", "data": []},
+        {"type": "crawl.started", "success": True, "webhookId": "wh-1", "id": JOB_ID},
+        {
+            "type": "crawl.page",
+            "success": True,
+            "webhookId": "wh-1",
+            "id": JOB_ID,
+        },
         {
             "type": "crawl.page",
             "success": True,
@@ -428,6 +440,75 @@ def test_state_persists_in_sqlite_file(tmp_path):
         reopened.close()
 
 
+def test_atomic_rollback_leaves_delivery_retryable(store, monkeypatch):
+    original_upsert = store.upsert_page
+
+    def boom(job_id, page, *, late=False):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(store, "upsert_page", boom)
+    with pytest.raises(RuntimeError, match="disk full"):
+        handle_event(page_payload(), store)
+
+    # Neither the delivery claim nor the page survived the failed transaction.
+    assert store.delivery_count() == 0
+    assert store.pages_for(JOB_ID) == []
+
+    monkeypatch.setattr(store, "upsert_page", original_upsert)
+    status, body = handle_event(page_payload(), store)
+    assert status == 200
+    assert body["status"] == "accepted"
+    assert [p["url"] for p in store.pages_for(JOB_ID)] == [
+        "https://example.com/hello"
+    ]
+
+
+def test_duplicate_terminal_delivery_resumes_failed_verification(store):
+    calls = {"n": 0}
+
+    def flaky_verifier(job_id, kind):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("API unreachable")
+        return {
+            "jobId": job_id,
+            "kind": kind,
+            "verified": True,
+            "status": "completed",
+            "completed": 1,
+            "total": 1,
+            "errors": [],
+            "robotsBlocked": [],
+        }
+
+    first_status, first = handle_event(
+        completed_payload(), store, flaky_verifier
+    )
+    retry_status, retry = handle_event(
+        completed_payload(), store, flaky_verifier
+    )
+
+    assert first_status == 200
+    assert first["verification"]["verified"] is False
+    assert retry_status == 200
+    assert retry["status"] == "duplicate"
+    assert retry["verification"]["verified"] is True
+    assert retry["verification"]["status"] == "completed"
+    assert calls["n"] == 2
+
+
+def test_verify_signature_matches_firecrawl_hmac():
+    secret = "test-hmac-secret"
+    body = json.dumps(page_payload()).encode("utf-8")
+    digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+    assert verify_signature(secret, body, f"sha256={digest}") is True
+    assert verify_signature(secret, body, None) is False
+    assert verify_signature(secret, body, "sha256=deadbeef") is False
+    assert verify_signature(secret, body, digest) is False
+    assert verify_signature(secret, body + b" ", f"sha256={digest}") is False
+
+
 def test_format_summary_handles_unverified():
     line = format_summary(
         {"jobId": "j1", "kind": "crawl", "verified": False, "error": "boom"},
@@ -437,6 +518,99 @@ def test_format_summary_handles_unverified():
     )
     assert "verification FAILED (boom)" in line
     assert "ok=1" in line
+
+
+def test_start_crawl_validates_webhook_url_and_args():
+    assert (
+        start_crawl.validate_webhook_url("https://abc.ngrok.app/webhook")
+        == "https://abc.ngrok.app/webhook"
+    )
+    for bad in (
+        "http://localhost:8000/webhook",
+        "http://abc.ngrok.app/webhook",
+        "https://localhost:8000/webhook",
+        "https://127.0.0.1:8000/webhook",
+        "https://10.0.0.5/webhook",
+        "https://printer.local/webhook",
+        "ftp://abc.ngrok.app/webhook",
+        "https:///webhook",
+    ):
+        with pytest.raises(ValueError):
+            start_crawl.validate_webhook_url(bad)
+
+    assert (
+        start_crawl.validate_webhook_url(
+            "http://localhost:8000/webhook", allow_private=True
+        )
+        == "http://localhost:8000/webhook"
+    )
+    assert start_crawl.build_webhook_config(
+        "https://abc.ngrok.app/webhook", start_crawl.parse_metadata(["a=b"])
+    ) == {
+        "url": "https://abc.ngrok.app/webhook",
+        "events": ["started", "page", "completed"],
+        "metadata": {"a": "b"},
+    }
+
+    # Missing webhook URL and multiple URLs in crawl mode fail clearly.
+    with pytest.raises(SystemExit):
+        start_crawl.main(["--url", "https://example.com"])
+    with pytest.raises(SystemExit):
+        start_crawl.main(
+            [
+                "--url",
+                "https://example.com",
+                "--url",
+                "https://example.org",
+                "--webhook-url",
+                "https://abc.ngrok.app/webhook",
+            ]
+        )
+
+
+def test_http_server_rejects_bad_signature(store):
+    server = WebhookServer(("127.0.0.1", 0), store, secret="top-secret")
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{port}"
+
+    def post(path, body, headers=None):
+        request = urllib.request.Request(
+            f"{base}{path}",
+            data=body,
+            headers={"Content-Type": "application/json", **(headers or {})},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    try:
+        body = json.dumps(page_payload()).encode("utf-8")
+        digest = hmac.new(b"top-secret", body, hashlib.sha256).hexdigest()
+
+        status, _ = post("/webhook", body)
+        assert status == 401
+        status, _ = post(
+            "/webhook", body, {"X-Firecrawl-Signature": "sha256=deadbeef"}
+        )
+        assert status == 401
+        # Rejected deliveries are not claimed, so the signed retry works.
+        assert store.delivery_count() == 0
+
+        status, response = post(
+            "/webhook", body, {"X-Firecrawl-Signature": f"sha256={digest}"}
+        )
+        assert status == 200
+        assert response["status"] == "accepted"
+        assert len(store.pages_for(JOB_ID)) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def test_http_server_roundtrip(store):
@@ -482,6 +656,9 @@ def test_http_server_roundtrip(store):
 
         status, body = post("/webhook", b"{not json")
         assert status == 400
+
+        status, body = post("/webhook", b"x" * (MAX_BODY_BYTES + 1))
+        assert status == 413
 
         status, body = post("/webhook", completed_payload())
         assert status == 200
