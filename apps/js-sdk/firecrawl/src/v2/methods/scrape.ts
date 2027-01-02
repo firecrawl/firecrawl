@@ -86,12 +86,11 @@ export async function scrape(
   if (!url || !url.trim()) {
     throw new Error("URL cannot be empty");
   }
-  if (options) ensureValidScrapeOptions(options);
 
   // autoResume is SDK behavior, never part of the wire payload.
   const { autoResume, domainTools, ...requestOptions } = options ?? {};
   const payload: Record<string, unknown> = { url: url.trim() };
-  Object.assign(payload, requestOptions);
+  Object.assign(payload, ensureValidScrapeOptions(requestOptions));
   // Default off: omit entirely rather than send `false`.
   if (domainTools) payload.domainTools = domainTools;
 

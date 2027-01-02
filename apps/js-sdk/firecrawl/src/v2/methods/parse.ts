@@ -54,10 +54,8 @@ export async function parse(
     throw new Error("file data cannot be empty");
   }
 
-  if (options) ensureValidParseOptions(options);
-
   const normalizedOptions: ParseOptions = {
-    ...(options ?? {}),
+    ...ensureValidParseOptions(options ?? {}),
     origin: options?.origin || http.getOrigin(),
   };
 

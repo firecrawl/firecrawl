@@ -39,8 +39,7 @@ export async function startBatchScrape(
     throw new Error("URLs list cannot be empty");
   const payload: Record<string, unknown> = { urls };
   if (options) {
-    ensureValidScrapeOptions(options);
-    Object.assign(payload, options);
+    Object.assign(payload, ensureValidScrapeOptions(options));
   }
   if (webhook != null) payload.webhook = webhook;
   if (appendToId != null) payload.appendToId = appendToId;
