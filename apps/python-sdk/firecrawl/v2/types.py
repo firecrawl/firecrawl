@@ -3224,6 +3224,8 @@ class SearchData(BaseModel):
     model_config = {"populate_by_name": True}
 
     agent_hints: Optional[List[str]] = None
+    id: Optional[str] = None
+    credits_used: Optional[Union[int, float]] = Field(default=None, alias="creditsUsed")
     warning: Optional[str] = None
     web: Optional[List[Union[SearchResultWeb, Document]]] = None
     news: Optional[List[Union[SearchResultNews, Document]]] = None
