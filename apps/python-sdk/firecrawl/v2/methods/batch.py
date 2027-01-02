@@ -323,10 +323,13 @@ def wait_for_batch_completion(
         TimeoutError: If timeout is reached
     """
     start_time = time.monotonic()
-    deadline = start_time + timeout if timeout else None
+    deadline = start_time + timeout if timeout is not None else None
 
     while True:
         status_job = get_batch_scrape_status(client, job_id)
+
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError(f"Batch scrape job {job_id} did not complete within {timeout} seconds")
 
         # Check if job is complete
         if status_job.status in ["completed", "failed", "cancelled"]:
