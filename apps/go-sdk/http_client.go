@@ -176,11 +176,13 @@ func (h *httpClient) postMultipart(
 		if h.apiKey != "" {
 			req.Header.Set("Authorization", "Bearer "+h.apiKey)
 		}
-		req.Header.Set("Content-Type", contentType)
 		req.Header.Set("User-Agent", "firecrawl-go/"+Version)
 		for k, v := range h.extraHeaders {
 			req.Header.Set(k, v)
 		}
+		// Content-Type must match the boundary of this generated multipart body,
+		// even when client headers specify a different value.
+		req.Header.Set("Content-Type", contentType)
 
 		resp, err := h.client.Do(req)
 		if err != nil {
