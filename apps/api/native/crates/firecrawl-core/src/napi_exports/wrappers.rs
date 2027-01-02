@@ -194,7 +194,7 @@ pub async fn filter_url(data: FilterUrlCall) -> Result<FilterUrlResult> {
 }
 
 pub async fn parse_sitemap_xml(xml_content: String) -> Result<ParsedSitemap> {
-  let res = task::spawn_blocking(move || crate::crawler::parse_sitemap_xml(&xml_content))
+  let res = task::spawn_blocking(move || crate::crawler::parse_sitemap_xml_lenient(xml_content))
     .await
     .map_err(|e| {
       Error::new(
@@ -707,7 +707,9 @@ macro_rules! export_oss_napi {
       })
     }
 
-    /// Parse XML sitemap content into structured data.
+    /// Parse XML sitemap content into structured data. Accepts up to eight
+    /// undeclared namespace prefixes and blank space before the XML
+    /// declaration, which `process_sitemap` rejects.
     #[napi_derive::napi]
     pub async fn parse_sitemap_xml(xml_content: String) -> napi::Result<ParsedSitemap> {
       let res = $crate::napi_exports::wrappers::parse_sitemap_xml(xml_content).await?;

@@ -6,7 +6,7 @@
   clippy::unwrap_used
 )]
 
-use crate::xml::exceeds_element_depth;
+use crate::xml::{exceeds_element_depth, root_name_end};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -732,8 +732,45 @@ pub fn filter_url(data: FilterUrlCall) -> Result<FilterUrlResult, String> {
 /// Sitemaps nest a handful of levels; anything deeper is malformed.
 const MAX_SITEMAP_DEPTH: usize = 32;
 
+/// Each undeclared prefix costs one more parse, so their number is bounded.
+const MAX_UNDECLARED_PREFIXES: usize = 8;
+
 /// Parse XML sitemap content into structured data.
 pub fn parse_sitemap_xml(xml_content: &str) -> Result<ParsedSitemap, String> {
+  check_sitemap_xml(xml_content)?;
+  let doc = parse_sitemap_document(xml_content).map_err(|e| format!("XML parsing error: {e}"))?;
+  read_sitemap(&doc)
+}
+
+/// Like `parse_sitemap_xml`, but accepts two faults that leave the URLs
+/// readable: blank space before the XML declaration, and namespace prefixes
+/// that are used without being declared.
+pub fn parse_sitemap_xml_lenient(mut xml: String) -> Result<ParsedSitemap, String> {
+  let content = xml.trim_start_matches('\u{feff}').trim_ascii_start();
+  let blank = xml.len() - content.len();
+  xml.drain(..blank);
+  check_sitemap_xml(&xml)?;
+
+  let mut declared = 0;
+  loop {
+    let error = match parse_sitemap_document(&xml) {
+      Ok(doc) => return read_sitemap(&doc),
+      Err(error) => error,
+    };
+    match (&error, root_name_end(&xml)) {
+      (roxmltree::Error::UnknownNamespace(prefix, _), Some(at))
+        if declared < MAX_UNDECLARED_PREFIXES =>
+      {
+        xml.insert_str(at, &format!(" xmlns:{prefix}=\"urn:undeclared\""));
+        declared += 1;
+      }
+      _ => return Err(format!("XML parsing error: {error}")),
+    }
+  }
+}
+
+/// Reject input that roxmltree cannot parse without risking the process.
+fn check_sitemap_xml(xml_content: &str) -> Result<(), String> {
   if exceeds_element_depth(xml_content, MAX_SITEMAP_DEPTH) {
     return Err(format!(
       "XML parsing error: elements nested deeper than {MAX_SITEMAP_DEPTH} levels"
@@ -743,15 +780,20 @@ pub fn parse_sitemap_xml(xml_content: &str) -> Result<ParsedSitemap, String> {
   if xml_content.contains("<!ENTITY") {
     return Err("XML parsing error: entity declarations are not supported".to_string());
   }
+  Ok(())
+}
 
-  let doc = roxmltree::Document::parse_with_options(
+fn parse_sitemap_document(xml_content: &str) -> Result<roxmltree::Document<'_>, roxmltree::Error> {
+  roxmltree::Document::parse_with_options(
     xml_content,
     roxmltree::ParsingOptions {
       allow_dtd: true,
       ..Default::default()
     },
   )
-  .map_err(|e| format!("XML parsing error: {e}"))?;
+}
+
+fn read_sitemap(doc: &roxmltree::Document<'_>) -> Result<ParsedSitemap, String> {
   let root = doc.root_element();
 
   match root.tag_name().name() {
@@ -1066,6 +1108,87 @@ mod tests {
     assert_eq!(urlset.url.len(), 2);
     assert_eq!(urlset.url[0].loc[0], "https://example.com/page1");
     assert_eq!(urlset.url[1].loc[0], "https://example.com/page2");
+  }
+
+  fn lenient_locs(xml_content: &str) -> Vec<String> {
+    let urlset = parse_sitemap_xml_lenient(xml_content.to_string())
+      .unwrap()
+      .urlset
+      .unwrap();
+    urlset.url.into_iter().flat_map(|url| url.loc).collect()
+  }
+
+  #[test]
+  fn test_lenient_sitemap_declares_missing_prefixes() {
+    let xml_content = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!-- <urlset> --><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xsi:schemaLocation="x">
+  <url>
+    <loc>https://example.com/?a=1&amp;b=2</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://example.com/de/1"/>
+    <image:image><image:loc>https://example.com/a.png</image:loc></image:image>
+  </url>
+  <url><loc><![CDATA[https://example.com/2]]></loc></url>
+</urlset>"#;
+
+    assert!(parse_sitemap_xml(xml_content).is_err());
+    assert_eq!(
+      lenient_locs(xml_content),
+      ["https://example.com/?a=1&b=2", "https://example.com/2"]
+    );
+  }
+
+  #[test]
+  fn test_lenient_sitemap_index_with_undeclared_prefix() {
+    let xml_content =
+      "<sitemapindex><sitemap><loc>https://example.com/a.xml</loc><x:y/></sitemap></sitemapindex>";
+    let index = parse_sitemap_xml_lenient(xml_content.to_string())
+      .unwrap()
+      .sitemapindex
+      .unwrap();
+    assert_eq!(index.sitemap[0].loc[0], "https://example.com/a.xml");
+  }
+
+  #[test]
+  fn test_lenient_sitemap_accepts_blank_space_before_the_declaration() {
+    for prefix in ["\n", "\u{feff}\r\n  "] {
+      let xml_content = format!(
+        r#"{prefix}<?xml version="1.0"?><urlset><url><loc>https://example.com/1</loc></url></urlset>"#
+      );
+      assert!(parse_sitemap_xml(&xml_content).is_err());
+      assert_eq!(lenient_locs(&xml_content), ["https://example.com/1"]);
+    }
+  }
+
+  #[test]
+  fn test_lenient_sitemap_limits_undeclared_prefixes() {
+    let with_prefixes = |count: usize| {
+      let tags: String = (0..count).map(|i| format!("<p{i}:a/>")).collect();
+      format!("<urlset><url><loc>https://example.com/1</loc>{tags}</url></urlset>")
+    };
+    assert_eq!(
+      lenient_locs(&with_prefixes(MAX_UNDECLARED_PREFIXES)).len(),
+      1
+    );
+    let error = parse_sitemap_xml_lenient(with_prefixes(MAX_UNDECLARED_PREFIXES + 1)).unwrap_err();
+    assert!(error.contains("unknown namespace prefix"));
+  }
+
+  #[test]
+  fn test_lenient_sitemap_still_rejects_unsafe_and_broken_xml() {
+    let nested = format!("<urlset>{}", "<x:url>".repeat(100_000));
+    assert!(
+      parse_sitemap_xml_lenient(nested)
+        .unwrap_err()
+        .contains("nested deeper than")
+    );
+    let entity = r#"<!DOCTYPE urlset [<!ENTITY e "x">]><urlset><x:a>&e;</x:a></urlset>"#;
+    assert!(
+      parse_sitemap_xml_lenient(entity.to_string())
+        .unwrap_err()
+        .contains("entity declarations")
+    );
+    assert!(parse_sitemap_xml_lenient("<urlset><x:a></urlset>".to_string()).is_err());
+    assert!(parse_sitemap_xml_lenient(String::new()).is_err());
   }
 
   #[test]
