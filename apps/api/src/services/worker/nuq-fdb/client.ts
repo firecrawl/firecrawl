@@ -94,9 +94,12 @@ export async function nuqFdbHealthCheck(timeoutMs = 1000): Promise<boolean> {
 
   try {
     await timeout(
-      getNuqFdbDatabase().doTn(async tn => {
-        await tn.getReadVersion();
-      }),
+      getNuqFdbDatabase().doTn(
+        async tn => {
+          await tn.getReadVersion();
+        },
+        { timeout: timeoutMs },
+      ),
       timeoutMs,
     );
     lastHealthCheck = { checkedAt: now, timeoutMs, ok: true };

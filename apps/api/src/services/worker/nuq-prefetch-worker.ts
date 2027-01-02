@@ -9,6 +9,7 @@ import {
   nuqShutdown,
   crawlFinishedQueue,
 } from "./nuq";
+import { createQueueHealthProbe } from "./nuq-health";
 import Express from "express";
 import { logger } from "../../lib/logger";
 import { startRole } from "../../main";
@@ -20,8 +21,12 @@ export async function start() {
   app.get("/metrics", (_, res) =>
     res.contentType("text/plain").send(nuqGetLocalMetrics()),
   );
+  const isHealthy = createQueueHealthProbe(
+    "nuq-prefetch-worker",
+    nuqHealthCheck,
+  );
   app.get("/health", async (_, res) => {
-    if (await nuqHealthCheck()) {
+    if (await isHealthy()) {
       res.status(200).send("OK");
     } else {
       res.status(500).send("Not OK");
