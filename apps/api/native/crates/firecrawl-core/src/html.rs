@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use kuchikiki::{
-  ElementData, NodeDataRef, NodeRef, Selectors,
+  ElementData, Node, NodeDataRef, NodeRef, Selectors,
   iter::{NodeEdge, NodeIterator},
   parse_html,
   traits::TendrilSink,
@@ -2314,13 +2314,24 @@ fn transform_document_with(
       .select_first("div")
       .map_err(|_| "Failed to select root element")?;
 
+    let mut matches: Vec<NodeRef> = Vec::new();
     for x in opts.include_tags.iter() {
-      let matching_nodes: Vec<_> = document
-        .select(x)
-        .map_err(|_| "Failed to include_tags tags")?
-        .collect();
-      for tag in matching_nodes {
-        root.as_node().append(tag.as_node().clone());
+      matches.extend(
+        document
+          .select(x)
+          .map_err(|_| "Failed to include_tags tags")?
+          .map(|tag| tag.as_node().clone()),
+      );
+    }
+
+    // `append` moves the node, so a match inside another match has to stay put.
+    let matched: HashSet<*const Node> = matches.iter().map(|n| &**n as *const _).collect();
+    for node in matches {
+      if !node
+        .ancestors()
+        .any(|a| matched.contains(&(&*a as *const _)))
+      {
+        root.as_node().append(node);
       }
     }
 
@@ -3115,6 +3126,44 @@ mod tests {
       preserve_section_headers,
       strip_permalinks_and_boilerplate,
     )
+  }
+
+  #[test]
+  fn include_tags_keeps_nested_matches_in_place() {
+    let include = |selectors: &[&str], html: &str, only_main_content: bool| {
+      transform_html(TransformHtmlOptions {
+        html: html.to_string(),
+        url: "https://example.com".to_string(),
+        include_tags: selectors.iter().map(|s| s.to_string()).collect(),
+        exclude_tags: Vec::new(),
+        only_main_content,
+        preserve_section_headers: false,
+        strip_permalinks_and_boilerplate: false,
+      })
+      .expect("transform_html should succeed")
+    };
+
+    let list = "<ul><li>One<ul><li>One A</li></ul> after</li><li>Two</li></ul>";
+    assert_eq!(
+      include(&["ul"], list, false),
+      format!("<html><body><div>{list}</div></body></html>")
+    );
+
+    let article = "<article><h2>Setup</h2><p>Install it.</p></article>";
+    for selectors in [["article", "h2"], ["h2", "article"]] {
+      assert_eq!(
+        include(&selectors, article, false),
+        format!("<html><body><div>{article}</div></body></html>")
+      );
+    }
+
+    // A nested match is removed together with a parent that is not main content,
+    // even when its selector comes first.
+    let sidebar = r#"<div class="sidebar"><p>Related posts</p></div>"#;
+    assert_eq!(
+      include(&["p", ".sidebar"], sidebar, true),
+      "<html><body><div></div></body></html>"
+    );
   }
 
   #[test]
