@@ -1,0 +1,22 @@
+{
+  "name": "firecrawl-job-listings-extractor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Extract job listings from a careers page into validated JSON with Firecrawl",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "dotenv": "^16.6.1",
+    "firecrawl": "^4.60.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}
