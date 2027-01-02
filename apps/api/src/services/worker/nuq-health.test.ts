@@ -1,0 +1,66 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../lib/logger", () => ({
+  logger: { warn: vi.fn() },
+}));
+
+import { createQueueHealthProbe } from "./nuq-health";
+
+const MINUTE = 60_000;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+async function runProbe(probe: () => Promise<boolean>): Promise<boolean> {
+  const result = probe();
+  await vi.advanceTimersByTimeAsync(1000);
+  return result;
+}
+
+describe("createQueueHealthProbe", () => {
+  it("stays healthy through a stall and sends one query for it", async () => {
+    const stall = Promise.withResolvers<boolean>();
+    const check = vi.fn(() => stall.promise);
+    const probe = createQueueHealthProbe("nuq-test", check);
+
+    for (let i = 0; i < 4; i++) {
+      expect(await runProbe(probe)).toBe(true);
+      await vi.advanceTimersByTimeAsync(MINUTE - 1000);
+    }
+    expect(check).toHaveBeenCalledTimes(1);
+
+    stall.resolve(true);
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(await runProbe(probe)).toBe(true);
+    expect(check).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports unhealthy after five minutes without an answer", async () => {
+    const probe = createQueueHealthProbe(
+      "nuq-test",
+      () => new Promise<boolean>(() => {}),
+    );
+
+    expect(await runProbe(probe)).toBe(true);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(await runProbe(probe)).toBe(false);
+  });
+
+  it("reports unhealthy after five minutes of errors, then recovers", async () => {
+    const check = vi.fn<() => Promise<boolean>>();
+    check.mockRejectedValue(new Error("connection refused"));
+    const probe = createQueueHealthProbe("nuq-test", check);
+
+    expect(await runProbe(probe)).toBe(true);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(await runProbe(probe)).toBe(false);
+
+    check.mockResolvedValue(true);
+    expect(await runProbe(probe)).toBe(true);
+  });
+});

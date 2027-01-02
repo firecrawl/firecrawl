@@ -9,6 +9,7 @@ import { jobDurationSeconds } from "../../lib/job-metrics";
 import { storedZeroDataRetention } from "../../lib/request-context";
 import { processJobInternal } from "./scrape-worker";
 import type { NuQJob } from "./nuq";
+import { createQueueHealthProbe } from "./nuq-health";
 import type { ScrapeJobData } from "../../types";
 import { register } from "prom-client";
 import Express from "express";
@@ -35,29 +36,6 @@ export type WorkerQueue = {
     logger?: Logger,
   ): Promise<boolean>;
 };
-
-async function withTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  label: string,
-): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
-          timeoutMs,
-        );
-      }),
-    ]);
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
-  }
-}
 
 export async function runNuqWorker(options: {
   serviceName: string;
@@ -99,18 +77,14 @@ export async function runNuqWorker(options: {
       .contentType("text/plain")
       .send(localMetrics + "\n" + (await register.metrics()));
   });
+  const isHealthy = createQueueHealthProbe(
+    options.serviceName,
+    options.healthCheck,
+  );
   app.get("/health", async (_, res) => {
-    try {
-      if (await withTimeout(options.healthCheck(), 1000, "NuQ health check")) {
-        res.status(200).send("OK");
-      } else {
-        res.status(500).send("Not OK");
-      }
-    } catch (error: unknown) {
-      _logger.warn("NuQ worker health check failed", {
-        module: options.serviceName,
-        error,
-      });
+    if (await isHealthy()) {
+      res.status(200).send("OK");
+    } else {
       res.status(500).send("Not OK");
     }
   });
