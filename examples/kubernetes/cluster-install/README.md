@@ -115,6 +115,9 @@ Before exposing the API, define:
 
 The example manifests do not make those decisions for you.
 
+Use the [Self-hosted security hardening checklist](../../../SELF_HOST_SECURITY_CHECKLIST.md)
+for a consolidated review before exposing your deployment.
+
 ## Remove the evaluation deployment
 
 Delete only the resources applied from this directory:

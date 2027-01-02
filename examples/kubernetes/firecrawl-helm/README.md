@@ -128,6 +128,9 @@ Before exposing the API, define and test:
 
 No values overlay makes these decisions automatically.
 
+Use the [Self-hosted security hardening checklist](../../../SELF_HOST_SECURITY_CHECKLIST.md)
+for a consolidated review before exposing your deployment.
+
 ## Build multi-architecture images
 
 Run from `examples/kubernetes/firecrawl-helm` only when you need ARM and x86 images that you control:
