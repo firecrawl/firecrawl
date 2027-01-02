@@ -41,6 +41,7 @@ type SearchResultItem =
 interface ScrapeItem {
   item: SearchResultItem;
   type: "web" | "news" | "image";
+  index: number;
   scrapeInput: ScrapeJobInput;
 }
 
@@ -213,10 +214,11 @@ export async function getItemsToScrape(
   const candidates: Array<ScrapeItem> = [];
 
   if (searchResponse.web) {
-    for (const item of searchResponse.web) {
+    for (const [index, item] of searchResponse.web.entries()) {
       candidates.push({
         item,
         type: "web",
+        index,
         scrapeInput: {
           url: item.url,
           title: item.title,
@@ -227,11 +229,12 @@ export async function getItemsToScrape(
   }
 
   if (searchResponse.news) {
-    for (const item of searchResponse.news) {
+    for (const [index, item] of searchResponse.news.entries()) {
       if (item.url) {
         candidates.push({
           item,
           type: "news",
+          index,
           scrapeInput: {
             url: item.url,
             title: item.title || "",
@@ -243,11 +246,12 @@ export async function getItemsToScrape(
   }
 
   if (searchResponse.images) {
-    for (const item of searchResponse.images) {
+    for (const [index, item] of searchResponse.images.entries()) {
       if (item.url) {
         candidates.push({
           item,
           type: "image",
+          index,
           scrapeInput: {
             url: item.url,
             title: item.title || "",
@@ -385,27 +389,37 @@ export function mergeScrapedContent(
   items: Array<ScrapeItem>,
   docs: Array<DocumentWithCostTracking>,
 ): void {
-  const resultsMap = new Map<string, Document>();
+  // Promise.all keeps documents in scrape-job input order. Match each document
+  // to the original source and position instead of the URL, which may be shared
+  // by more than one result (including results that were not scheduled).
+  const resultsMap = {
+    web: new Map<number, Document>(),
+    news: new Map<number, Document>(),
+    image: new Map<number, Document>(),
+  };
   items.forEach((item, index) => {
-    resultsMap.set(item.scrapeInput.url, docs[index].document);
+    const document = docs[index]?.document;
+    if (document) {
+      resultsMap[item.type].set(item.index, document);
+    }
   });
 
   if (searchResponse.web?.length) {
-    searchResponse.web = searchResponse.web.map(item => ({
+    searchResponse.web = searchResponse.web.map((item, index) => ({
       ...item,
-      ...resultsMap.get(item.url),
+      ...resultsMap.web.get(index),
     }));
   }
   if (searchResponse.news?.length) {
-    searchResponse.news = searchResponse.news.map(item => {
-      const scraped = item.url ? resultsMap.get(item.url) : undefined;
-      return scraped ? { ...item, ...scraped } : { ...item };
-    });
+    searchResponse.news = searchResponse.news.map((item, index) => ({
+      ...item,
+      ...resultsMap.news.get(index),
+    }));
   }
   if (searchResponse.images?.length) {
-    searchResponse.images = searchResponse.images.map(item => {
-      const scraped = item.url ? resultsMap.get(item.url) : undefined;
-      return scraped ? { ...item, ...scraped } : { ...item };
-    });
+    searchResponse.images = searchResponse.images.map((item, index) => ({
+      ...item,
+      ...resultsMap.image.get(index),
+    }));
   }
 }
