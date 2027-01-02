@@ -1,0 +1,60 @@
+{
+  "url": "https://example.com/help",
+  "links": [
+    "https://example.com/help/billing",
+    "https://example.com/help/account",
+    "https://example.com/help/logo.png",
+    "https://example.com/help/integrations",
+    "https://example.com/help/billing"
+  ],
+  "pages": {
+    "https://example.com/help/billing": {
+      "pairs": [
+        {
+          "question": "How do I update my payment method?",
+          "answer": "Open Settings > Billing, choose Update payment method, and save the new card."
+        },
+        {
+          "question": "How do I download an invoice?",
+          "answer": "Go to Settings > Billing > Invoices, pick the month, and choose Download PDF."
+        },
+        {
+          "question": "how do i update my payment method",
+          "answer": "This duplicate differs only in case and punctuation."
+        },
+        {
+          "question": "Help?",
+          "answer": "This answer is long enough to pass the minimum length check."
+        }
+      ]
+    },
+    "https://example.com/help/account": {
+      "pairs": [
+        {
+          "question": "How do I update my payment method?",
+          "answer": "This duplicate repeats the question found on the billing page."
+        },
+        {
+          "question": "How do I reset my password?",
+          "answer": "Choose Forgot password on the sign-in page and follow the email link."
+        },
+        {
+          "question": "How do I delete my account?",
+          "answer": "   "
+        }
+      ]
+    },
+    "https://example.com/help/integrations": {
+      "pairs": [
+        {
+          "question": "Which integrations are available?",
+          "answer": "Open Settings > Integrations to see Slack, GitHub, and webhook options."
+        },
+        {
+          "question": "which integrations are available",
+          "answer": "This duplicate repeats the question found earlier on the same page."
+        }
+      ]
+    }
+  }
+}
