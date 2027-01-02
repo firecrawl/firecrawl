@@ -468,7 +468,8 @@ mod tests {
                             {
                                 "url": "https://example.com",
                                 "title": "Test Result",
-                                "description": "A test result"
+                                "description": "A test result",
+                                "date": "2 days ago"
                             }
                         ],
                         "news": [
@@ -495,7 +496,12 @@ mod tests {
         let response = client.search("test", options).await.unwrap();
 
         assert!(response.success);
-        assert!(response.data.web.is_some());
+        match &response.data.web.as_ref().unwrap()[0] {
+            SearchResultOrDocument::WebResult(result) => {
+                assert_eq!(result.date.as_deref(), Some("2 days ago"));
+            }
+            SearchResultOrDocument::Document(_) => panic!("expected a web result"),
+        }
         assert!(response.data.news.is_some());
         mock.assert();
     }
