@@ -55,7 +55,7 @@ class AsyncWatcher:
     def _build_ws_url(self) -> str:
         if not self._api_url:
             raise ValueError("API URL is required for WebSocket watcher")
-        ws_base = self._api_url.replace("https://", "wss://").replace("http://", "ws://", 1)
+        ws_base = self._api_url.rstrip("/").replace("https://", "wss://").replace("http://", "ws://", 1)
         if self._kind == "crawl":
             return f"{ws_base}/v2/crawl/{self._job_id}"
         return f"{ws_base}/v2/batch/scrape/{self._job_id}"

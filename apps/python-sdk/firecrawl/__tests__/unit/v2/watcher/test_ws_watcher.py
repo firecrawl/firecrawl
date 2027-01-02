@@ -386,3 +386,47 @@ def test_ws_watcher_reports_error_when_polling_keeps_failing(monkeypatch):
 
     assert len(errors) == 1
     assert watcher._thread is not None and not watcher._thread.is_alive()
+
+
+@pytest.mark.parametrize(
+    ("api_url", "expected_base"),
+    [
+        ("http://localhost:3000/", "ws://localhost:3000"),
+        ("https://api.firecrawl.dev/", "wss://api.firecrawl.dev"),
+        ("http://localhost:3000", "ws://localhost:3000"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("kind", "expected_path"),
+    [("crawl", "/v2/crawl/jid"), ("batch", "/v2/batch/scrape/jid")],
+)
+def test_ws_watcher_strips_trailing_slash_from_api_url(api_url, expected_base, kind, expected_path):
+    # An api_url with a trailing slash is valid for HTTP calls; the WS URL must
+    # not end up with a doubled slash before the /v2/... path.
+    client = DummyClient()
+    client.http_client = DummyHttpClient(api_url=api_url)
+    watcher = Watcher(client, job_id="jid", kind=kind)
+
+    assert watcher._build_ws_url() == f"{expected_base}{expected_path}"
+
+
+@pytest.mark.parametrize(
+    ("api_url", "expected_base"),
+    [
+        ("http://localhost:3000/", "ws://localhost:3000"),
+        ("https://api.firecrawl.dev/", "wss://api.firecrawl.dev"),
+        ("http://localhost:3000", "ws://localhost:3000"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("kind", "expected_path"),
+    [("crawl", "/v2/crawl/jid"), ("batch", "/v2/batch/scrape/jid")],
+)
+def test_async_ws_watcher_strips_trailing_slash_from_api_url(api_url, expected_base, kind, expected_path):
+    from firecrawl.v2.watcher_async import AsyncWatcher
+
+    client = DummyClient()
+    client.http_client = DummyHttpClient(api_url=api_url)
+    watcher = AsyncWatcher(client, "jid", kind=kind)
+
+    assert watcher._build_ws_url() == f"{expected_base}{expected_path}"
