@@ -611,6 +611,7 @@ class SearchDocument(Document):
     image_url: Optional[str] = Field(default=None, alias="imageUrl")
     image_width: Optional[int] = Field(default=None, alias="imageWidth")
     image_height: Optional[int] = Field(default=None, alias="imageHeight")
+    attributes: Optional[List[Any]] = None
 
 
 # Webhook types

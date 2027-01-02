@@ -234,3 +234,27 @@ def test_plain_search_results_keep_source_specific_models():
         assert not isinstance(result.web[0], Document)
         assert result.web[0].url == "https://a.example"
         assert result.news[0].snippet == "s"
+
+
+def test_attributes_only_scraped_result_is_search_document_and_exported():
+    from firecrawl.types import SearchDocument as PublicSearchDocument
+
+    assert PublicSearchDocument is SearchDocument
+    body = _payload(
+        "web",
+        [
+            {
+                "url": "https://example.com/attrs",
+                "title": "Attrs",
+                "position": 1,
+                "attributes": [{"selector": "h1", "attribute": "text", "values": ["Hello"]}],
+            }
+        ],
+    )
+
+    for result in _both(body):
+        item = result.web[0]
+        assert isinstance(item, SearchDocument)
+        assert item.attributes == [
+            {"selector": "h1", "attribute": "text", "values": ["Hello"]}
+        ]
