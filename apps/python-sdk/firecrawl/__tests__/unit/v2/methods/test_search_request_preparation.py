@@ -144,16 +144,47 @@ class TestSearchRequestPreparation:
         assert path == "/v2/search"
         assert body["country"] == "de"
 
-    def test_domain_filters_are_mutually_exclusive(self):
-        """Test that include_domains and exclude_domains cannot both be set."""
+    def test_domain_filters_can_be_combined(self):
+        """Test that include_domains and exclude_domains can be sent together."""
+        request = SearchRequest(
+            query="test",
+            include_domains=["firecrawl.dev"],
+            exclude_domains=["docs.firecrawl.dev"],
+        )
+        data = _prepare_search_request(request)
+
+        assert data["includeDomains"] == ["firecrawl.dev"]
+        assert data["excludeDomains"] == ["docs.firecrawl.dev"]
+
+    def test_client_search_forwards_combined_domain_filters(self):
+        """Test that the sync client posts both domain filters."""
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {"success": True, "data": {}}
+
+        client = FirecrawlClient(api_key="fc-test")
+        client.http_client.post = Mock(return_value=response)
+
+        client.search(
+            "test",
+            include_domains=["firecrawl.dev"],
+            exclude_domains=["docs.firecrawl.dev"],
+        )
+
+        _, body = client.http_client.post.call_args[0]
+        assert body["includeDomains"] == ["firecrawl.dev"]
+        assert body["excludeDomains"] == ["docs.firecrawl.dev"]
+
+    def test_domain_filters_reject_the_same_domain_in_both_lists(self):
+        """Test that a domain cannot be both included and excluded."""
         with pytest.raises(
             ValueError,
-            match="include_domains and exclude_domains cannot both be specified",
+            match="include_domains and exclude_domains cannot contain the same domain",
         ):
             SearchRequest(
                 query="test",
-                include_domains=["firecrawl.dev"],
-                exclude_domains=["example.com"],
+                include_domains=["firecrawl.dev", "example.com"],
+                exclude_domains=[" Example.COM "],
             )
 
     def test_empty_scrape_options(self):

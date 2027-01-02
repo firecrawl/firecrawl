@@ -3,7 +3,7 @@ Search functionality for Firecrawl v2 API.
 """
 
 from typing import Dict, Any, Union, List, TypeVar, Type
-from ..types import SearchRequest, SearchData, SearchAdditionalResult, Document, SearchResultWeb, SearchResultNews, SearchResultImages, DiscoveredTool, SkillCard
+from ..types import SearchRequest, _has_overlapping_domains, SearchData, SearchAdditionalResult, Document, SearchResultWeb, SearchResultNews, SearchResultImages, DiscoveredTool, SkillCard
 from ..utils.agent_hints import agent_hint_metadata
 from ..utils.normalize import normalize_document_input, _map_search_result_keys
 from ..utils import HttpClient, handle_response_error, validate_scrape_options, prepare_scrape_options
@@ -160,9 +160,9 @@ def _validate_search_request(request: SearchRequest) -> SearchRequest:
                 if category.type not in valid_categories:
                     raise ValueError(f"Invalid category type: {category.type}. Valid types: {valid_categories}")
 
-    if request.include_domains and request.exclude_domains:
+    if _has_overlapping_domains(request.include_domains, request.exclude_domains):
         raise ValueError(
-            "include_domains and exclude_domains cannot both be specified"
+            "include_domains and exclude_domains cannot contain the same domain"
         )
     
     # Validate location (if provided)
