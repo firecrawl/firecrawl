@@ -11,6 +11,7 @@ import {
   getFdb,
 } from "../../services/worker/nuq-fdb/client";
 import { encodeI64, encodeJson } from "../../services/worker/nuq-fdb/keyspace";
+import { MAX_STALLS } from "../../services/worker/nuq-fdb/ops";
 import { installedService } from "../../service/service";
 
 // These tests exercise the FDB queue core directly against a real FoundationDB
@@ -436,7 +437,7 @@ describeIf("NuQ FDB core", () => {
     expect(await queue.jobFinish(id, job.lock, null)).toBe(false);
 
     // stall it to death
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < MAX_STALLS; i++) {
       const [again] = await takeAll(queue, 1);
       expect(again.id).toBe(id);
       await new Promise<void>(resolve => {

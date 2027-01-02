@@ -168,6 +168,8 @@ type NuQFdbBaseQueueOptions = {
   finishedQueueName?: string;
   // lease duration override, used by tests
   leaseMs?: number;
+  // retries after a lost worker, MAX_STALLS by default
+  maxStalls?: number;
 };
 
 type NuQFdbTypedQueueOptions<JobData, JobReturnValue> =

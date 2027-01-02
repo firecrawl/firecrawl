@@ -130,10 +130,26 @@ SELECT cron.schedule('nuq_queue_scrape_clean_failed', '*/5 * * * *', $$
   DELETE FROM nuq.queue_scrape WHERE nuq.queue_scrape.status = 'failed'::nuq.job_status AND nuq.queue_scrape.created_at < now() - interval '6 hours' AND group_id IS NULL;
 $$);
 
+-- A page fails when its third worker is lost. Keep the 2 in step with MAX_STALLS in
+-- apps/api/src/services/worker/nuq-fdb/ops.ts. When 20 or more locks expire in one
+-- run, the database or the worker fleet is at fault, so no stall is counted.
 SELECT cron.schedule('nuq_queue_scrape_lock_reaper', '15 seconds', $$
-  UPDATE nuq.queue_scrape SET status = 'queued'::nuq.job_status, lock = null, locked_at = null, stalls = COALESCE(stalls, 0) + 1 WHERE nuq.queue_scrape.locked_at <= now() - interval '1 minute' AND nuq.queue_scrape.status = 'active'::nuq.job_status AND COALESCE(nuq.queue_scrape.stalls, 0) < 9;
-  WITH stallfail AS (UPDATE nuq.queue_scrape SET status = 'failed'::nuq.job_status, lock = null, locked_at = null, stalls = COALESCE(stalls, 0) + 1 WHERE nuq.queue_scrape.locked_at <= now() - interval '1 minute' AND nuq.queue_scrape.status = 'active'::nuq.job_status AND COALESCE(nuq.queue_scrape.stalls, 0) >= 9 RETURNING id)
-  SELECT pg_notify('nuq.queue_scrape', (id::text || '|' || 'failed'::text)) FROM stallfail;
+  WITH expired AS MATERIALIZED (
+    SELECT id FROM nuq.queue_scrape WHERE nuq.queue_scrape.locked_at <= now() - interval '1 minute' AND nuq.queue_scrape.status = 'active'::nuq.job_status FOR UPDATE
+  ), run AS MATERIALIZED (
+    SELECT count(*) >= 20 AS mass_expiry FROM expired
+  ), reaped AS (
+    UPDATE nuq.queue_scrape q SET
+      status = CASE WHEN NOT run.mass_expiry AND COALESCE(q.stalls, 0) >= 2 THEN 'failed'::nuq.job_status ELSE 'queued'::nuq.job_status END,
+      lock = null,
+      locked_at = null,
+      stalls = CASE WHEN run.mass_expiry THEN q.stalls ELSE COALESCE(q.stalls, 0) + 1 END,
+      finished_at = CASE WHEN NOT run.mass_expiry AND COALESCE(q.stalls, 0) >= 2 THEN now() ELSE q.finished_at END,
+      failedreason = CASE WHEN NOT run.mass_expiry AND COALESCE(q.stalls, 0) >= 2 THEN 'Job stalled too many times' ELSE q.failedreason END
+    FROM expired, run WHERE q.id = expired.id
+    RETURNING q.id, q.status
+  )
+  SELECT pg_notify('nuq.queue_scrape', (id::text || '|' || 'failed'::text)) FROM reaped WHERE status = 'failed'::nuq.job_status;
 $$);
 
 SELECT cron.schedule('nuq_queue_scrape_backlog_reaper', '* * * * *', $$
@@ -302,7 +318,7 @@ $$);
 
 SELECT cron.schedule('nuq_queue_crawl_finished_lock_reaper', '15 seconds', $$
   UPDATE nuq.queue_crawl_finished SET status = 'queued'::nuq.job_status, lock = null, locked_at = null, stalls = COALESCE(stalls, 0) + 1 WHERE nuq.queue_crawl_finished.locked_at <= now() - interval '1 minute' AND nuq.queue_crawl_finished.status = 'active'::nuq.job_status AND COALESCE(nuq.queue_crawl_finished.stalls, 0) < 9;
-  WITH stallfail AS (UPDATE nuq.queue_crawl_finished SET status = 'failed'::nuq.job_status, lock = null, locked_at = null, stalls = COALESCE(stalls, 0) + 1 WHERE nuq.queue_crawl_finished.locked_at <= now() - interval '1 minute' AND nuq.queue_crawl_finished.status = 'active'::nuq.job_status AND COALESCE(nuq.queue_crawl_finished.stalls, 0) >= 9 RETURNING id)
+  WITH stallfail AS (UPDATE nuq.queue_crawl_finished SET status = 'failed'::nuq.job_status, lock = null, locked_at = null, stalls = COALESCE(stalls, 0) + 1, finished_at = now(), failedreason = 'Job stalled too many times' WHERE nuq.queue_crawl_finished.locked_at <= now() - interval '1 minute' AND nuq.queue_crawl_finished.status = 'active'::nuq.job_status AND COALESCE(nuq.queue_crawl_finished.stalls, 0) >= 9 RETURNING id)
   SELECT pg_notify('nuq.queue_crawl_finished', (id::text || '|' || 'failed'::text)) FROM stallfail;
 $$);
 
