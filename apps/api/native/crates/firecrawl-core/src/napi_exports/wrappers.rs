@@ -224,13 +224,38 @@ pub async fn process_sitemap(xml_content: String) -> Result<SitemapProcessingRes
   res.map_err(|e| Error::new(Status::GenericFailure, format!("Parse sitemap error: {e}")))
 }
 
+/// Returns memory that was freed but that glibc keeps in the process, which is
+/// hundreds of megabytes after a large spreadsheet. Does nothing with other C
+/// libraries.
+#[cfg_attr(all(target_os = "linux", target_env = "gnu"), allow(unsafe_code))]
+fn release_free_memory() {
+  #[cfg(all(target_os = "linux", target_env = "gnu"))]
+  {
+    unsafe extern "C" {
+      fn malloc_trim(pad: usize) -> std::ffi::c_int;
+    }
+    // SAFETY: malloc_trim takes the heap's own locks, can be called from any
+    // thread and only returns pages that hold no live allocation.
+    unsafe { malloc_trim(0) };
+  }
+}
+
 pub async fn convert_document_to_markdown(
   data: Uint8Array,
   extension_hint: Option<String>,
+  release_memory: Option<bool>,
 ) -> Result<String> {
+  const LARGE_MARKDOWN_BYTES: usize = 1024 * 1024;
+
   let bytes = data.to_vec();
   task::spawn_blocking(move || {
-    convert_document_bytes_to_markdown(&bytes, extension_hint).map_err(to_napi_err)
+    let markdown =
+      convert_document_bytes_to_markdown(&bytes, extension_hint).map_err(to_napi_err)?;
+    drop(bytes);
+    if release_memory == Some(true) && markdown.len() > LARGE_MARKDOWN_BYTES {
+      release_free_memory();
+    }
+    Ok(markdown)
   })
   .await
   .map_err(|e| {
@@ -756,12 +781,21 @@ macro_rules! export_oss_napi {
     ///
     /// Runs on tokio's blocking thread pool, like the PDF functions: conversion is
     /// CPU-bound and would otherwise hold the Node.js event loop for its duration.
+    ///
+    /// `release_memory` returns freed memory to the system after a large document.
+    /// Other threads that allocate wait for it, for 0.1 s or more in a large process.
     #[napi_derive::napi]
     pub async fn convert_document_to_markdown(
       data: napi::bindgen_prelude::Uint8Array,
       extension_hint: Option<String>,
+      release_memory: Option<bool>,
     ) -> napi::Result<String> {
-      $crate::napi_exports::wrappers::convert_document_to_markdown(data, extension_hint).await
+      $crate::napi_exports::wrappers::convert_document_to_markdown(
+        data,
+        extension_hint,
+        release_memory,
+      )
+      .await
     }
 
     /// Process a PDF file: detect type, extract text + markdown if text-based.

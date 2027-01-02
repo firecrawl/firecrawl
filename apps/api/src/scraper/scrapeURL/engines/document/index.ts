@@ -15,6 +15,7 @@ import {
   UnsupportedFileError,
 } from "../../error";
 import { hasFormatOfType } from "../../../../lib/format-utils";
+import { processRole } from "../../../../service/service";
 import {
   documentContentTypeFromExtension,
   documentExtensionFromContentType,
@@ -168,6 +169,12 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
 
 const UNSUPPORTED_DOCUMENT_PREFIX = "unsupported input:";
 
+/** Roles that run one scrape at a time, so a short pause holds up no other request. */
+const SINGLE_JOB_ROLES: ReadonlySet<string> = new Set([
+  "nuq-worker",
+  "nuq-fdb-worker",
+]);
+
 /**
  * Converts a document to markdown. When the file is known to be a document but
  * the converter cannot identify its format (e.g. HWPX), throws
@@ -183,6 +190,7 @@ export async function convertDocument(
     return await convertDocumentToMarkdown(
       new Uint8Array(buffer),
       extension ?? undefined,
+      SINGLE_JOB_ROLES.has(processRole() ?? ""),
     );
   } catch (error) {
     if (
