@@ -142,33 +142,21 @@ SELECT cron.schedule('nuq_queue_scrape_backlog_reaper', '* * * * *', $$
   WHERE nuq.queue_scrape_backlog.times_out_at < now();
 $$);
 
--- Per-index REINDEX CONCURRENTLY, spread across the global low-traffic window
--- (02:00-06:20 UTC). REINDEX INDEX takes a ShareUpdateExclusiveLock only on
--- the target index, not the whole table.
+-- Per-index REINDEX CONCURRENTLY for queue_scrape_backlog (05:00-06:20 UTC).
+-- REINDEX INDEX takes a ShareUpdateExclusiveLock only on the target index, not
+-- the whole table.
 --
 -- Note: REINDEX CONCURRENTLY cannot run inside a transaction block, and pg_cron
 -- wraps multi-statement commands in an implicit transaction. So each cron body
 -- must be a single REINDEX statement -- statement_timeout cannot be set
 -- inline. Stuck reindexes are caught by nuq_maintenance_watchdog below.
-SELECT cron.schedule('nuq_reindex_queue_scrape_pkey',                   '0 2 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.queue_scrape_pkey;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_active_locked_at',       '20 2 * * *', $$REINDEX INDEX CONCURRENTLY nuq.queue_scrape_active_locked_at_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_queued_optimal_2',       '40 2 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_queued_optimal_2_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_failed_created_at',      '0 3 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_failed_created_at_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_group_owner_mode',       '40 3 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_group_owner_mode_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_group_mode_status',      '0 4 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_group_mode_status_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_group_completed_listing','20 4 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_group_completed_listing_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_group_status',           '40 4 * * *', $$REINDEX INDEX CONCURRENTLY nuq.idx_queue_scrape_group_status;$$);
-
+-- queue_scrape indexes are reindexed by hand: on a large table the rebuild
+-- outlasts the watchdog cap.
 SELECT cron.schedule('nuq_reindex_queue_scrape_backlog_pkey',           '0 5 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.queue_scrape_backlog_pkey;$$);
 SELECT cron.schedule('nuq_reindex_queue_scrape_backlog_owner_id',       '20 5 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_backlog_owner_id_idx;$$);
 SELECT cron.schedule('nuq_reindex_queue_scrape_backlog_group_mode',     '40 5 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_backlog_group_mode_idx;$$);
 SELECT cron.schedule('nuq_reindex_queue_scrape_backlog_group_id',       '0 6 * * *',  $$REINDEX INDEX CONCURRENTLY nuq.idx_queue_scrape_backlog_group_id;$$);
 SELECT cron.schedule('nuq_reindex_queue_scrape_backlog_times_out_at',   '20 6 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_backlog_times_out_at_idx;$$);
-
-SELECT cron.schedule('nuq_reindex_queue_scrape_completed_standalone',   '40 6 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_completed_standalone_created_at_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_failed_standalone',      '40 8 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_failed_standalone_created_at_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_group_id',               '40 9 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_group_id_idx;$$);
-SELECT cron.schedule('nuq_reindex_queue_scrape_group_failed_listing',   '40 10 * * *', $$REINDEX INDEX CONCURRENTLY nuq.nuq_queue_scrape_group_failed_listing_idx;$$);
 
 -- Watchdog: cancel stuck nuq REINDEX CONCURRENTLY (> 18 min) or concurrent
 -- invalid-index drops (> 5 min). Acts as the safety net since
@@ -352,7 +340,10 @@ CREATE INDEX IF NOT EXISTS nuq_group_crawl_completed_expires_at_idx ON nuq.group
 -- Index for backlog group_id lookups
 CREATE INDEX IF NOT EXISTS idx_queue_scrape_backlog_group_id ON nuq.queue_scrape_backlog (group_id);
 
+-- With stale stats the planner expects about one active group and picks nested
+-- loops that compare every active group with every unfinished job.
 SELECT cron.schedule('nuq_group_crawl_finished', '15 seconds', $$
+  SET enable_nestloop = off;
   WITH finished_groups AS (
     UPDATE nuq.group_crawl
     SET status = 'completed'::nuq.group_status,

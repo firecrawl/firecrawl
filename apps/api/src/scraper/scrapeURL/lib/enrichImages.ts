@@ -62,6 +62,8 @@ declare module "../../../service/hooks" {
     enrichedImageAttemptedUrls?: Set<string>;
     /** Set to true by a downstream scrape.document.final file-hosting hook when it handled enrich: ["file"] (including ZDR/lockdown suppression), suppressing IMAGE_FILE_UNCONFIGURED_WARNING. */
     imageFileHostHandled?: boolean;
+    /** Set to true by a downstream file-hosting hook that stored enrich: ["file"] images in zero data retention storage; without it, fileUrl is stripped under ZDR. */
+    imageFileHostZdrHandled?: boolean;
   }
 }
 
@@ -88,6 +90,8 @@ export interface EnrichImagesOptions extends ImageFetchDeps {
   fetchTimeoutMs?: number;
   maxImageBytes?: number;
   uploadFile?: ImageFileUploader;
+  /** Under zeroDataRetention, buffer image bytes in memory for a downstream ZDR-aware file-host hook instead of dropping enrich: ["file"]. uploadFile is never used under ZDR. */
+  zdrFileBuffering?: boolean;
 }
 
 export interface EnrichImagesResult {
@@ -155,6 +159,7 @@ export async function enrichImages(
     lookupImpl,
     allowLocal,
     uploadFile,
+    zdrFileBuffering = false,
   } = options;
 
   const warnings: Array<string> = [];
@@ -168,8 +173,14 @@ export async function enrichImages(
     enrichSet.size > 0 ||
     (wantsVisualDedupe && format.detailed !== false);
 
+  const bufferForZdrFileHost =
+    wantsFileRequested &&
+    zeroDataRetention &&
+    zdrFileBuffering &&
+    enableFileBuffering &&
+    allowNetworkFetch;
   let wantsFile = wantsFileRequested;
-  if (wantsFileRequested && zeroDataRetention) {
+  if (wantsFileRequested && zeroDataRetention && !bufferForZdrFileHost) {
     wantsFile = false;
     warnings.push(IMAGE_FILE_ZDR_WARNING);
   }
@@ -184,14 +195,16 @@ export async function enrichImages(
   }));
 
   const canHostFiles =
-    wantsFile &&
-    !zeroDataRetention &&
-    (Boolean(uploadFile) || enableFileBuffering);
+    bufferForZdrFileHost ||
+    (wantsFile &&
+      !zeroDataRetention &&
+      (Boolean(uploadFile) || enableFileBuffering));
   // Hand off strictly in-memory buffers to downstream scrape.document.final hooks
   // (cleared in executeTransformers' finally block): all formats when file hosting
-  // is active (non-ZDR), or PNG/JPEG <= 4 MB for ZDR-safe downstream visual
-  // classification hooks when classification is requested.
-  const bufferForFileHost = canHostFiles && !uploadFile;
+  // is active (ZDR only with zdrFileBuffering), or PNG/JPEG <= 4 MB for ZDR-safe
+  // downstream visual classification hooks when classification is requested.
+  const bufferForFileHost =
+    bufferForZdrFileHost || (canHostFiles && !uploadFile);
   const bufferForVisualClassifier =
     !bufferForFileHost &&
     wantsClassification &&
@@ -300,7 +313,7 @@ export async function enrichImages(
   }
 
   let fetchedFiles: Map<string, FetchedImageFileBuffer> | undefined;
-  if (canHostFiles && uploadFile) {
+  if (canHostFiles && uploadFile && !zeroDataRetention) {
     await runWithConcurrency(kept, IMAGE_ENRICH_CONCURRENCY, async item => {
       if (!item.fetchedBuffer || signal?.aborted) {
         return;

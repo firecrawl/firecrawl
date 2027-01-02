@@ -84,6 +84,11 @@ func TestConvertHTMLToMarkdownSpacingAndSplitPrices(t *testing.T) {
 			html: `<pre><code class="language-ts"><span>const</span> price = "$19<sup>99</sup>";</code></pre><p><code>$19<sup>99</sup></code></p><table><tr><th>Plan</th><th>Price</th></tr><tr><td>Pro</td><td>$19<sup>99</sup></td></tr></table>`,
 			want: "```ts\nconst price = \"$1999\";\n```\n\n`$1999`\n\n| Plan | Price |\n| --- | --- |\n| Pro | $19.99 |",
 		},
+		{
+			name: "nested layout table, empty strike, multiline inline code, bracketed alt",
+			html: "<table><tr><td><table><tr><th>Key</th><th>Val</th></tr><tr><td>A</td><td>1</td></tr></table></td></tr></table><p><s> </s><a href=\"/d\"><code>\nfoo\n</code></a> <img src=\"/a.png\" alt=\"Box [1]\"></p>",
+			want: "| Key | Val |\n| --- | --- |\n| A | 1 |\n\n[`foo`](/d) ![Box \\[1\\]](/a.png)",
+		},
 	}
 
 	for _, tc := range tests {

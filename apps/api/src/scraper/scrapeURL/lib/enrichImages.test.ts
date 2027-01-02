@@ -161,7 +161,7 @@ describe("images format schema validation", () => {
     ]);
   });
 
-  it("rejects incompatible options, duplicate images formats, and ZDR + file hosting", () => {
+  it("rejects incompatible options and duplicate images formats, and accepts ZDR + file hosting", () => {
     expect(
       scrapeRequestSchema.safeParse({
         url: "https://example.com",
@@ -176,13 +176,14 @@ describe("images format schema validation", () => {
       }).success,
     ).toBe(false);
 
+    // enrich: ["file"] is accepted under ZDR; the file-host hook decides where it is stored
     expect(
       scrapeRequestSchema.safeParse({
         url: "https://example.com",
         zeroDataRetention: true,
         formats: [{ type: "images", enrich: ["file"] }],
       }).success,
-    ).toBe(false);
+    ).toBe(true);
 
     expect(
       batchScrapeRequestSchema.safeParse({
@@ -190,7 +191,7 @@ describe("images format schema validation", () => {
         zeroDataRetention: true,
         formats: [{ type: "images", enrich: ["dimensions", "file"] }],
       }).success,
-    ).toBe(false);
+    ).toBe(true);
 
     expect(
       crawlRequestSchema.safeParse({
@@ -200,7 +201,7 @@ describe("images format schema validation", () => {
           formats: [{ type: "images", enrich: ["file"] }],
         },
       }).success,
-    ).toBe(false);
+    ).toBe(true);
 
     expect(
       parseRequestSchema.safeParse({
@@ -208,9 +209,8 @@ describe("images format schema validation", () => {
         formats: [{ type: "images", enrich: ["file"] }],
         file: { buffer: Buffer.from("<html></html>"), filename: "test.html" },
       }).success,
-    ).toBe(false);
+    ).toBe(true);
 
-    // Non-file enrichments remain allowed under ZDR
     expect(
       scrapeRequestSchema.safeParse({
         url: "https://example.com",
@@ -408,6 +408,26 @@ describe("enrichImages", () => {
         height: 64,
       },
     ]);
+  });
+
+  it("buffers bytes for a ZDR file-host hook without calling uploadFile when zdrFileBuffering is set", async () => {
+    const logoPng = makePng(64, 64, () => [10, 20, 30, 255]);
+    const dataUri = `data:image/png;base64,${logoPng.toString("base64")}`;
+    const uploadSpy = vi.fn();
+
+    const res = await enrichImages({
+      html: `<img src="${dataUri}" alt="Inline" />`,
+      baseUrl: "https://example.com/page",
+      format: { type: "images", enrich: ["dimensions", "file"] },
+      zeroDataRetention: true,
+      zdrFileBuffering: true,
+      uploadFile: uploadSpy,
+    });
+
+    expect(uploadSpy).not.toHaveBeenCalled();
+    expect(res.warnings).not.toContain(IMAGE_FILE_ZDR_WARNING);
+    expect(res.fetchedFiles?.get(dataUri)?.bytes.equals(logoPng)).toBe(true);
+    expect(res.imageDetails?.[0]?.fileUrl).toBeUndefined();
   });
 });
 

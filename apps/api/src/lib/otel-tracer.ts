@@ -60,6 +60,7 @@ const ZERO_DATA_RETENTION_CONTEXT_KEY = createContextKey(
 // Tracks ZDR independently of the OTel context manager so isZeroDataRetentionActive
 // still works when log export is enabled without a registered TracerProvider.
 const zdrAsyncStorage = new AsyncLocalStorage<boolean>();
+const redactedExceptionStorage = new AsyncLocalStorage<boolean>();
 
 export function withZeroDataRetention<T>(
   zeroDataRetention: boolean | undefined,
@@ -354,6 +355,8 @@ interface SpanOptions {
    * nothing is recorded or exported.
    */
   zeroDataRetention?: boolean;
+  /** Omits free-form exception details on this span and its descendants. */
+  redactExceptionDetails?: boolean;
 }
 
 export async function withSpan<T>(
@@ -363,7 +366,7 @@ export async function withSpan<T>(
 ): Promise<T> {
   const tracer = trace.getTracer(TRACER_NAME);
 
-  return withZeroDataRetention(options?.zeroDataRetention, () =>
+  const startSpan = () =>
     tracer.startActiveSpan(
       name,
       { kind: options?.kind, attributes: cleanAttributes(options?.attributes) },
@@ -381,7 +384,12 @@ export async function withSpan<T>(
           span.end();
         }
       },
-    ),
+    );
+
+  return withZeroDataRetention(options?.zeroDataRetention, () =>
+    options?.redactExceptionDetails
+      ? redactedExceptionStorage.run(true, startSpan)
+      : startSpan(),
   );
 }
 
@@ -391,6 +399,11 @@ export async function withSpan<T>(
  */
 export function recordSpanException(span: Span, error: unknown): void {
   erroredSpans.add(span);
+  if (redactedExceptionStorage.getStore()) {
+    span.recordException({ name: "Error", message: "[redacted]" });
+    span.setStatus({ code: SpanStatusCode.ERROR });
+    return;
+  }
   span.recordException(error instanceof Error ? error : String(error));
   span.setStatus({
     code: SpanStatusCode.ERROR,

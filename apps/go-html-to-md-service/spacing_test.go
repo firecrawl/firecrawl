@@ -313,3 +313,61 @@ func TestLargeSiblingSpanList(t *testing.T) {
 		t.Fatalf("output mismatch for %d sibling pairs: got len=%d, want len=%d", count, len(out), len(want))
 	}
 }
+
+func TestLayoutSpacingTablesAndGFMFormatting(t *testing.T) {
+	converter := NewConverter()
+
+	tests := []struct {
+		name string
+		html string
+		want string
+	}{
+		{
+			name: "nested layout table unwraps outer shell and preserves inner data table",
+			html: `<table><tr><td><h2>Pricing</h2><table><thead><tr><th>Plan</th><th>Price</th></tr></thead><tbody><tr><td>Pro</td><td>$19</td></tr></tbody></table></td></tr></table>`,
+			want: "## Pricing\n\n| Plan | Price |\n| --- | --- |\n| Pro | $19 |",
+		},
+		{
+			name: "multi-level nested layout tables keep only innermost data table",
+			html: `<table><tr><td><table><tr><td><p>Intro</p><table><tr><th>Key</th><th>Val</th></tr><tr><td>A</td><td>1</td></tr></table></td></tr></table></td></tr></table>`,
+			want: "Intro\n\n| Key | Val |\n| --- | --- |\n| A | 1 |",
+		},
+		{
+			name: "aria presentation table without th unwraps while presentation table with th stays table",
+			html: `<table role="presentation"><tr><td>Left</td><td>Right</td></tr></table><table role="none"><tr><th>Col</th></tr><tr><td>Cell</td></tr></table>`,
+			want: "Left\n\nRight\n\n| Col |\n| --- |\n| Cell |",
+		},
+		{
+			name: "table inside pre stays untouched for code block extraction",
+			html: `<pre><code class="language-go"><table><tr><td class="gutter">1</td><td>fmt.Println("hi")</td></tr></table></code></pre>`,
+			want: "```go\nfmt.Println(\"hi\")\n```",
+		},
+		{
+			name: "empty strikethrough does not emit tilde fence",
+			html: `<p>Price: $20 <s>  </s> <del></del> <strike>old</strike></p>`,
+			want: "Price: $20 ~~old~~",
+		},
+		{
+			name: "inline code with newlines, br, gutters, and backticks stays valid",
+			html: "<p><a href=\"/docs\"><code>\n  alpha\n  beta\n</code></a> and <code>a<br>b</code> and <code class=\"line-numbers\"><span class=\"line-numbers\">1</span>x\n<span class=\"code-gutter\">2</span>y</code> and <code>`x`</code> and <code>a ``` b</code></p>",
+			want: "[`alpha beta`](/docs) and `a b` and `x y` and `` `x` `` and ````a ``` b````",
+		},
+		{
+			name: "image alt brackets are escaped cleanly",
+			html: `<a href="/item"><img src="/img.png" alt="Widget [v2]"></a>`,
+			want: `[![Widget \[v2\]](/img.png)](/item)`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := converter.ConvertHTMLToMarkdownWithOptions(tc.html, true)
+			if err != nil {
+				t.Fatalf("ConvertHTMLToMarkdownWithOptions returned error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}

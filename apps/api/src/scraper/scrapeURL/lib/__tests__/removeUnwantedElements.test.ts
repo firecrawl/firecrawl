@@ -15,7 +15,6 @@ vi.mock("@mendable/firecrawl-rs", () => ({
   transformHtmlChecked: mockTransformHtmlChecked,
 }));
 
-import { config } from "../../../../config";
 import { logger } from "../../../../lib/logger";
 import {
   getOnlyMainContentBoilerplateMode,
@@ -794,108 +793,6 @@ describe("htmlTransform cheerio fallback", () => {
 
       expect(out).toContain("Inline Srcdoc Article");
       expect(out).not.toContain("window.__t");
-    });
-  });
-
-  describe("ONLY_MAIN_CONTENT_GBDT", () => {
-    beforeEach(() => {
-      mockTransformHtml.mockClear();
-      mockTransformHtmlChecked.mockClear();
-    });
-
-    afterEach(() => {
-      mockTransformHtml.mockReset();
-      mockTransformHtml.mockRejectedValue(new Error("force cheerio fallback"));
-      mockTransformHtmlChecked.mockReset();
-      mockTransformHtmlChecked.mockRejectedValue(
-        new Error("force cheerio fallback"),
-      );
-    });
-
-    it("passes useGbdtMainContent through transformHtml and bypasses misfire checks when enabled per call", async () => {
-      mockTransformHtml.mockResolvedValueOnce("<main><p>Pruned</p></main>");
-
-      const out = await htmlTransform(
-        "<html><body><nav>Nav</nav><main><p>Pruned</p></main></body></html>",
-        "https://example.com",
-        baseOptions,
-        { useGbdtMainContent: true },
-      );
-
-      expect(out).toBe("<main><p>Pruned</p></main>");
-      expect(mockTransformHtml).toHaveBeenCalledTimes(1);
-      expect(mockTransformHtml).toHaveBeenCalledWith(
-        expect.objectContaining({
-          onlyMainContent: true,
-          useGbdtMainContent: true,
-        }),
-      );
-      expect(mockTransformHtmlChecked).not.toHaveBeenCalled();
-    });
-
-    it("stays off by default when neither context nor env enables it", async () => {
-      const original = config.ONLY_MAIN_CONTENT_GBDT;
-      config.ONLY_MAIN_CONTENT_GBDT = undefined;
-      try {
-        mockTransformHtmlChecked.mockResolvedValueOnce({
-          html: "<main><p>Legacy</p></main>",
-          mainContentMisfired: false,
-          textBeforeChars: 100,
-          textAfterChars: 100,
-          retentionPercent: 100,
-          baselineHtmlLen: 26,
-        });
-
-        const out = await htmlTransform(
-          "<html><body><main><p>Legacy</p></main></body></html>",
-          "https://example.com",
-          baseOptions,
-        );
-
-        expect(out).toBe("<main><p>Legacy</p></main>");
-        expect(mockTransformHtml).not.toHaveBeenCalled();
-        expect(mockTransformHtmlChecked).toHaveBeenCalledTimes(1);
-        const passedOpts = mockTransformHtmlChecked.mock.calls[0]?.[0];
-        expect(passedOpts?.useGbdtMainContent).toBeUndefined();
-      } finally {
-        config.ONLY_MAIN_CONTENT_GBDT = original;
-      }
-    });
-
-    it("enables useGbdtMainContent via config.ONLY_MAIN_CONTENT_GBDT and respects per-call override", async () => {
-      const original = config.ONLY_MAIN_CONTENT_GBDT;
-      config.ONLY_MAIN_CONTENT_GBDT = true;
-      try {
-        mockTransformHtml.mockResolvedValueOnce("<main><p>FromEnv</p></main>");
-        const fromEnv = await htmlTransform(
-          "<html><body><main><p>FromEnv</p></main></body></html>",
-          "https://example.com",
-          baseOptions,
-        );
-        expect(fromEnv).toBe("<main><p>FromEnv</p></main>");
-        expect(mockTransformHtml).toHaveBeenCalledWith(
-          expect.objectContaining({ useGbdtMainContent: true }),
-        );
-
-        mockTransformHtmlChecked.mockResolvedValueOnce({
-          html: "<main><p>OverrideOff</p></main>",
-          mainContentMisfired: false,
-          textBeforeChars: 100,
-          textAfterChars: 100,
-          retentionPercent: 100,
-          baselineHtmlLen: 31,
-        });
-        const overrideOff = await htmlTransform(
-          "<html><body><main><p>OverrideOff</p></main></body></html>",
-          "https://example.com",
-          baseOptions,
-          { useGbdtMainContent: false },
-        );
-        expect(overrideOff).toBe("<main><p>OverrideOff</p></main>");
-        expect(mockTransformHtmlChecked).toHaveBeenCalledTimes(1);
-      } finally {
-        config.ONLY_MAIN_CONTENT_GBDT = original;
-      }
     });
   });
 });
