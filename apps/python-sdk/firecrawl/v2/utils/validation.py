@@ -965,6 +965,8 @@ def prepare_scrape_options(options: Optional[ScrapeOptions]) -> Optional[Dict[st
                         converted_formats.append("summary")
                     if original_formats.links:
                         converted_formats.append("links")
+                    if original_formats.images:
+                        converted_formats.append("images")
                     if original_formats.emails:
                         converted_formats.append("emails")
                     if original_formats.phone_numbers:
