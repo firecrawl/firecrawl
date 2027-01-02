@@ -1,4 +1,4 @@
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from ...types import ScrapeOptions, WebhookConfig, Document, BatchScrapeResponse, BatchScrapeJob, PaginationConfig
 from ...utils.http_client_async import AsyncHttpClient
 from ...utils.validation import prepare_scrape_options
@@ -98,8 +98,9 @@ async def get_batch_scrape_status(
     
     # Handle pagination if requested
     auto_paginate = pagination_config.auto_paginate if pagination_config else True
+    next_url = payload["next"] if not auto_paginate else None
     if auto_paginate and payload["next"] and (docs or payload["status"] == "completed"):
-        docs = await _fetch_all_batch_pages_async(
+        docs, next_url = await _fetch_all_batch_pages_async(
             client, 
             payload["next"], 
             docs, 
@@ -112,7 +113,7 @@ async def get_batch_scrape_status(
         total=payload["total"],
         credits_used=payload["credits_used"],
         expires_at=payload["expires_at"],
-        next=payload["next"] if not auto_paginate else None,
+        next=next_url,
         data=docs,
     )
 
@@ -158,7 +159,7 @@ async def _fetch_all_batch_pages_async(
     next_url: str,
     initial_documents: List[Document],
     pagination_config: Optional[PaginationConfig] = None
-) -> List[Document]:
+) -> Tuple[List[Document], Optional[str]]:
     """
     Fetch all pages of batch scrape results asynchronously.
     
@@ -169,7 +170,7 @@ async def _fetch_all_batch_pages_async(
         pagination_config: Optional configuration for pagination limits
         
     Returns:
-        List of all documents from all pages
+        Collected documents and the URL of a failed page, if one could not be fetched.
     """
     documents = initial_documents.copy()
     current_url = next_url
@@ -198,7 +199,7 @@ async def _fetch_all_batch_pages_async(
             import logging
             logger = logging.getLogger("firecrawl")
             logger.warning(f"Failed to fetch next page: {response.status_code}")
-            break
+            return documents, current_url
         
         page_data = response.json()
         # An API-reported page error keeps the partial results, like an HTTP failure; a page that
@@ -208,7 +209,7 @@ async def _fetch_all_batch_pages_async(
         except FirecrawlError as error:
             import logging
             logging.getLogger("firecrawl").warning("Failed to fetch next page", extra={"error": str(error)})
-            break
+            return documents, current_url
         
         # Add documents from this page
         for document in page_payload["data"]:
@@ -227,7 +228,7 @@ async def _fetch_all_batch_pages_async(
         current_url = page_payload["next"]
         page_count += 1
     
-    return documents
+    return documents, None
 
 
 async def cancel_batch_scrape(client: AsyncHttpClient, job_id: str) -> bool:

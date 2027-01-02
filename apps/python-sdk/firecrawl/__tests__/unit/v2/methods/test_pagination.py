@@ -501,7 +501,7 @@ class TestBatchScrapePagination:
         
         # Test with max_pages=2, max_results=4 (total docs we want)
         pagination_config = PaginationConfig(max_pages=2, max_results=4)
-        result = _fetch_all_batch_pages(
+        documents, next_url = _fetch_all_batch_pages(
             self.mock_client, 
             "https://api.firecrawl.dev/v2/batch/scrape/test-batch-123?page=2", 
             [Document(**self.sample_doc)],  # 1 initial doc
@@ -509,7 +509,8 @@ class TestBatchScrapePagination:
         )
         
         # Should have 1 initial + 3 from pages (limited by max_results=4)
-        assert len(result) == 4
+        assert len(documents) == 4
+        assert next_url is None
         assert self.mock_client.get.call_count == 2  # Should fetch 2 pages
 
 
@@ -999,6 +1000,38 @@ class TestRunningJobPagination:
 
         assert client.get.call_count == 3
         assert len(result.data) == 1
+
+
+class TestBatchPaginationFailedLaterPage:
+    job_id = "batch-page-retry"
+    next_url = f"https://api.firecrawl.dev/v2/batch/scrape/{job_id}?skip=1"
+
+    @pytest.mark.parametrize("status_code", [200, 503])
+    @pytest.mark.asyncio
+    async def test_preserves_retry_cursor(self, status_code):
+        first = Mock(ok=True, status_code=200)
+        first.json.return_value = {
+            "success": True,
+            "status": "completed",
+            "completed": 2,
+            "total": 2,
+            "next": self.next_url,
+            "data": [{"markdown": "Invoice 00001"}],
+        }
+        failure = Mock(ok=status_code == 200, status_code=status_code)
+        failure.json.return_value = {"success": False, "error": "Page temporarily unavailable"}
+        sync_client = Mock()
+        async_client = AsyncMock()
+        sync_client.get.side_effect = [first, failure]
+        async_client.get.side_effect = [first, failure]
+
+        sync_result = get_batch_scrape_status(sync_client, self.job_id)
+        async_result = await get_batch_scrape_status_async(async_client, self.job_id)
+
+        for result in (sync_result, async_result):
+            assert result.status == "completed"
+            assert [doc.markdown for doc in result.data] == ["Invoice 00001"]
+            assert result.next == self.next_url
 
 
 class TestPaginationInvalidLaterPage:
