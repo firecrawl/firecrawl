@@ -70,6 +70,11 @@ class Watcher:
 
     # v1-like events API
     def add_event_listener(self, event_type: str, handler: Callable[[Dict[str, Any]], None]) -> None:
+        """Register a document, done, or error handler.
+
+        Error events include the server's reason in detail["error"], or None
+        when a failed job has no reason to report.
+        """
         if event_type in self._event_handlers:
             self._event_handlers[event_type].append(handler)
 
@@ -80,6 +85,16 @@ class Watcher:
                     handler(detail)
                 except Exception:
                     pass
+
+    def _dispatch_job_error(self, data: List[Dict[str, Any]], error: Optional[str] = None) -> None:
+        self.status = "failed"
+        self.dispatch_event("error", {
+            "status": self.status,
+            "data": data,
+            "error": error,
+            "id": self._job_id,
+        })
+        self._sent_error = True
 
     def _build_ws_url(self) -> str:
         if not self._api_url:
@@ -128,14 +143,7 @@ class Watcher:
                     # v1-style typed event handling
                     msg_type = body.get("type")
                     if msg_type == "error":
-                        self.status = "failed"
-                        self.dispatch_event("error", {
-                            "status": self.status,
-                            "data": self.data,
-                            "error": body.get("error"),
-                            "id": self._job_id,
-                        })
-                        self._sent_error = True
+                        self._dispatch_job_error(self.data, body.get("error"))
                         # Emit a final failed snapshot for listeners
                         if self._kind == "crawl":
                             job = CrawlJob(status="failed", completed=0, total=0, credits_used=0, expires_at=None, next=None, data=[])
@@ -218,16 +226,6 @@ class Watcher:
                             next=payload.get("next"),
                             data=docs,
                         )
-                        self._emit(job)
-                        if status_str in ("completed", "failed", "cancelled"):
-                            # Ensure done/error dispatched even if server didn't send explicit event type
-                            if status_str == "completed" and not self._sent_done:
-                                self.dispatch_event("done", {"status": status_str, "data": self.data, "id": self._job_id})
-                                self._sent_done = True
-                            if status_str == "failed" and not self._sent_error:
-                                self.dispatch_event("error", {"status": status_str, "data": self.data, "id": self._job_id})
-                                self._sent_error = True
-                            break
                     else:
                         docs = []
                         for doc in payload.get("data", []):
@@ -243,15 +241,14 @@ class Watcher:
                             next=payload.get("next"),
                             data=docs,
                         )
-                        self._emit(job)
-                        if status_str in ("completed", "failed", "cancelled"):
-                            if status_str == "completed" and not self._sent_done:
-                                self.dispatch_event("done", {"status": status_str, "data": self.data, "id": self._job_id})
-                                self._sent_done = True
-                            if status_str == "failed" and not self._sent_error:
-                                self.dispatch_event("error", {"status": status_str, "data": self.data, "id": self._job_id})
-                                self._sent_error = True
-                            break
+                    self._emit(job)
+                    if status_str in ("completed", "failed", "cancelled"):
+                        if status_str == "completed" and not self._sent_done:
+                            self.dispatch_event("done", {"status": status_str, "data": self.data, "id": self._job_id})
+                            self._sent_done = True
+                        if status_str == "failed" and not self._sent_error:
+                            self._dispatch_job_error(self.data, payload.get("error", body.get("error")))
+                        break
         except Exception:
             # websockets < 14 (all of Python 3.8) rejects additional_headers, and proxies can block
             # WebSockets; either way keep reporting progress over HTTP.
@@ -303,8 +300,7 @@ class Watcher:
                 self.dispatch_event("done", {"status": job.status, "data": [d.model_dump() for d in job.data], "id": self._job_id})
                 self._sent_done = True
             if job.status == "failed" and not self._sent_error:
-                self.dispatch_event("error", {"status": job.status, "data": [d.model_dump() for d in job.data], "id": self._job_id})
-                self._sent_error = True
+                self._dispatch_job_error([d.model_dump() for d in job.data])
             return True
         return False
 
