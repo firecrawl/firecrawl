@@ -67,6 +67,7 @@ from .types import (
     MonitorTarget,
     MonitorUpdateRequest,
 )
+from .utils.api_origin import validate_api_url
 from .utils.http_client import HttpClient
 from .utils.error_handler import FirecrawlError
 from .utils.v1_compat import call_v1
@@ -149,6 +150,8 @@ class FirecrawlClient:
         """
         if api_key is None:
             api_key = os.getenv("FIRECRAWL_API_KEY")
+
+        api_url = validate_api_url(api_url)
 
         # No API key is allowed: scrape, search, and interact fall back to the
         # keyless free tier (rate-limited per IP). The HTTP client only sends an
