@@ -341,13 +341,15 @@ def spreadsheet_cell(value: str) -> str:
     return value
 
 
-def write_table_csv(path: str, table: Table) -> None:
-    """Write one normalized table to a tidy CSV file."""
+def write_table_csv(path: str, table: Table) -> list[str]:
+    """Write a CSV and return the actual, unique names used for its columns."""
+    headers = _unique_headers([spreadsheet_cell(name) for name in table.headers])
     with open(path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
-        writer.writerow(map(spreadsheet_cell, table.headers))
+        writer.writerow(headers)
         for row in table.rows:
             writer.writerow(map(spreadsheet_cell, row))
+    return headers
 
 
 def process_urls(
@@ -386,7 +388,7 @@ def process_urls(
         for idx, table in enumerate(tables):
             csv_name = f"{slug}_table_{idx + 1}.csv"
             csv_path = os.path.join(out_dir, csv_name)
-            write_table_csv(csv_path, table)
+            headers = write_table_csv(csv_path, table)
             manifest["tables"].append(
                 {
                     "url": url,
@@ -394,8 +396,8 @@ def process_urls(
                     "csv_file": csv_name,
                     "row_count": len(table.rows),
                     "column_count": len(table.headers),
-                    "headers": table.headers,
-                    "column_types": infer_schema(table.headers, table.rows),
+                    "headers": headers,
+                    "column_types": infer_schema(headers, table.rows),
                     "scraped_at": scraped_at,
                 }
             )

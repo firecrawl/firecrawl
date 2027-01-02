@@ -6,6 +6,7 @@ Markdown fixtures. Run with::
     python -m unittest discover -s tests -v
 """
 
+import csv
 import json
 import os
 import shutil
@@ -182,21 +183,34 @@ class TestProcessUrls(unittest.TestCase):
             with open(os.path.join(folder, entry["csv_file"]), encoding="utf-8") as fh:
                 self.assertEqual(fh.read().splitlines()[1], "'=A1," + entry["url"][-1])
 
+    def test_exported_schema_matches_formula_safe_headers(self):
+        result, folder = self._run(lambda url: "|=A1|'=A1|\n|---|---|\n|3|text|", ["https://example.com"])
+        entry = result["tables"][0]
+        with open(os.path.join(folder, entry["csv_file"]), encoding="utf-8") as fh:
+            headers = next(csv.reader(fh))
+        self.assertEqual(len(set(headers)), 2)
+        self.assertEqual(entry["headers"], headers)
+        self.assertEqual(list(entry["column_types"]), headers)
+
     def test_cli_with_sdk_document(self):
         from types import SimpleNamespace
         from unittest.mock import patch
+
+        calls = []
 
         class Client:
             def __init__(self, api_key):
                 self.key = api_key
 
             def scrape(self, url, formats):
+                calls.append((url, formats))
                 return SimpleNamespace(markdown="| A |\n|---|\n| example |")
 
         with tempfile.TemporaryDirectory() as folder:
             with patch.dict(sys.modules, {"firecrawl": SimpleNamespace(Firecrawl=Client)}):
                 result = tx.main(["https://example.com/", "--api-key", "test", "--out-dir", folder])
             self.assertEqual(result, 0)
+            self.assertEqual(calls, [("https://example.com/", ["markdown"])])
             with open(os.path.join(folder, "manifest.json"), encoding="utf-8") as fh:
                 self.assertEqual(json.load(fh)["tables"][0]["row_count"], 1)
 
