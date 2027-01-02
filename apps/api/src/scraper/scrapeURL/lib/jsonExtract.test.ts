@@ -137,3 +137,135 @@ describe("extractData", () => {
     });
   });
 });
+
+describe("local $defs JSON Pointer resolution", () => {
+  async function verifySentSchema(
+    schema: JsonObject,
+    expected: JsonObject,
+  ): Promise<void> {
+    mockExtract({ target: "example" });
+    await runExtract(schema);
+    expect(sentSchema()).toEqual(expected);
+  }
+
+  it("resolves nested pointers instead of matching an unrelated top-level name", async () => {
+    const schema = {
+      type: "object",
+      properties: { target: { $ref: "#/$defs/outer/properties/inner" } },
+      $defs: {
+        outer: { type: "object", properties: { inner: { type: "string" } } },
+        inner: { type: "integer" },
+      },
+    };
+    await verifySentSchema(schema, {
+      type: "object",
+      properties: { target: { type: "string" } },
+    });
+  });
+
+  it.each([
+    ["#/$defs/a~1b", "a/b", "a~1b"],
+    ["#/$defs/a~0b", "a~b", "a~0b"],
+    ["#/$defs/space%20name", "space name", "space%20name"],
+  ])("decodes URI fragment and JSON Pointer escapes: %s", async (ref, correct, wrong) => {
+    const schema = {
+      type: "object",
+      properties: { target: { $ref: ref } },
+      $defs: { [correct]: { type: "string" }, [wrong]: { type: "boolean" } },
+    };
+    await verifySentSchema(schema, {
+      type: "object",
+      properties: { target: { type: "string" } },
+    });
+  });
+
+  it("follows an array index inside a definition", async () => {
+    const schema = {
+      type: "object",
+      properties: { target: { $ref: "#/$defs/choice/anyOf/1" } },
+      $defs: {
+        choice: { anyOf: [{ type: "string" }, { type: "integer" }] },
+        "1": { type: "boolean" },
+      },
+    };
+    await verifySentSchema(schema, {
+      type: "object",
+      properties: { target: { type: "integer" } },
+    });
+  });
+
+  it.each([
+    "#/$defs/outer/properties/missing",
+    "#/$defs/choice/anyOf/01",
+    "#/$defs/bad~2",
+    "#/$defs/__proto__",
+    "#/$defs/bad%ZZ",
+    "https://example.invalid/schema#/$defs/top",
+    "#/definitions/top",
+  ])("preserves a schema when a pointer cannot be resolved: %s", async ref => {
+    const schema = {
+      type: "object",
+      properties: { target: { $ref: ref } },
+      $defs: {
+        top: { type: "string" },
+        outer: { type: "object", properties: {} },
+        missing: { type: "integer" },
+        choice: { anyOf: [{ type: "string" }, { type: "integer" }] },
+        "01": { type: "integer" },
+        "bad~2": { type: "integer" },
+        "bad%ZZ": { type: "integer" },
+      },
+    };
+    await verifySentSchema(schema, schema);
+  });
+
+  it("preserves a nested cyclic pointer instead of inlining a different definition", async () => {
+    const ref = "#/$defs/outer/properties/inner";
+    const schema = {
+      type: "object",
+      properties: { target: { $ref: ref } },
+      $defs: {
+        outer: { type: "object", properties: { inner: { $ref: ref } } },
+        inner: { type: "number" },
+      },
+    };
+    await verifySentSchema(schema, schema);
+  });
+
+  it("preserves sibling keywords rather than discarding them during inlining", async () => {
+    const schema = {
+      type: "object",
+      properties: {
+        target: { $ref: "#/$defs/top", description: "Explicit field annotation" },
+      },
+      $defs: { top: { type: "string" } },
+    };
+    await verifySentSchema(schema, schema);
+  });
+
+  it("resolves a literal ~1 key after decoding ~01 in that order", async () => {
+    await verifySentSchema(
+      {
+        type: "object",
+        properties: { target: { $ref: "#/$defs/~01" } },
+        $defs: {
+          "~1": { type: "string" },
+          "/": { type: "integer" },
+          "~01": { type: "boolean" },
+        },
+      },
+      { type: "object", properties: { target: { type: "string" } } },
+    );
+  });
+
+  it("retains the existing direct local definition resolution", async () => {
+    await verifySentSchema(
+      {
+        type: "object",
+        properties: { target: { $ref: "#/$defs/top" } },
+        $defs: { top: { type: "string" } },
+      },
+      { type: "object", properties: { target: { type: "string" } } },
+    );
+  });
+});

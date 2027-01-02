@@ -54,6 +54,51 @@ function toStrictJsonValue(value: unknown): StrictJsonValue | undefined {
   }
 }
 
+/** Resolve a local URI-fragment JSON Pointer under the root $defs only. */
+function resolveDefinitionPointer(
+  reference: string,
+  defs: JsonObject,
+): { pointer: string; target: JsonObject } | undefined {
+  if (!reference.startsWith("#")) {
+    return undefined;
+  }
+
+  let pointer: string;
+  try {
+    pointer = decodeURIComponent(reference.slice(1));
+  } catch {
+    return undefined;
+  }
+  const segments = pointer.split("/");
+  if (segments[0] !== "" || segments[1] !== "$defs" || segments.length < 3) {
+    return undefined;
+  }
+
+  let target: JsonValue | undefined = defs;
+  for (const segment of segments.slice(2)) {
+    if (/~(?:[^01]|$)/.test(segment)) {
+      return undefined;
+    }
+    // JSON Pointer decodes ~1 before ~0; ~01 means a literal ~1.
+    const key = segment.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (isJsonArray(target)) {
+      if (!/^(?:0|[1-9]\d*)$/.test(key)) {
+        return undefined;
+      }
+      const index = Number(key);
+      if (!Number.isSafeInteger(index) || !Object.hasOwn(target, index)) {
+        return undefined;
+      }
+      target = target[index];
+    } else if (isJsonObjectRecord(target) && Object.hasOwn(target, key)) {
+      target = target[key];
+    } else {
+      return undefined;
+    }
+  }
+  return isJsonObjectRecord(target) ? { pointer, target } : undefined;
+}
+
 // Resolve all $defs references in the schema
 const resolveRefs = (
   obj: JsonValue | undefined,
@@ -93,36 +138,35 @@ const resolveRefs = (
     }
 
     if (typeof obj.$ref === "string") {
-      const refPath = obj.$ref.split("/");
-      if (refPath[0] === "#" && refPath[1] === "$defs") {
-        const defName = refPath.at(-1);
-        if (defName !== undefined) {
-          if (resolvingDefs.has(defName)) {
-            logger.warn(
-              "resolveRefs: Detected circular reference, aborting to prevent infinite recursion",
-            );
-            return obj;
-          }
-          const defTarget = defs[defName];
-          if (isJsonObjectRecord(defTarget)) {
-            resolvingDefs.add(defName);
-            try {
-              return resolveRefs(
-                defTarget,
-                defs,
-                logger,
-                visited,
-                resolvingDefs,
-                budget,
-                depth + 1,
-              );
-            } finally {
-              resolvingDefs.delete(defName);
-            }
-          }
-        }
+      // A $ref can carry sibling constraints or annotations. Inlining only its
+      // target would silently discard those; leave the original graph intact.
+      if (Object.keys(obj).length !== 1) {
+        return obj;
       }
-      return obj; // Return original if ref can't be resolved
+      const resolved = resolveDefinitionPointer(obj.$ref, defs);
+      if (!resolved) {
+        return obj;
+      }
+      if (resolvingDefs.has(resolved.pointer)) {
+        logger.warn(
+          "resolveRefs: Detected circular reference, aborting to prevent infinite recursion",
+        );
+        return obj;
+      }
+      resolvingDefs.add(resolved.pointer);
+      try {
+        return resolveRefs(
+          resolved.target,
+          defs,
+          logger,
+          visited,
+          resolvingDefs,
+          budget,
+          depth + 1,
+        );
+      } finally {
+        resolvingDefs.delete(resolved.pointer);
+      }
     }
 
     const resolved: JsonObject = {};
