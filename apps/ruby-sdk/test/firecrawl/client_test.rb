@@ -496,6 +496,35 @@ class ClientTest < Minitest::Test
     assert job.done?
   end
 
+  def test_crawl_status_and_crawl_keep_the_job_id
+    stub_request(:post, "#{BASE_URL}/v2/crawl")
+      .to_return(status: 200, body: JSON.generate(id: "crawl-id"), headers: { "Content-Type" => "application/json" })
+    # Like the API, the status response carries no id.
+    stub_request(:get, "#{BASE_URL}/v2/crawl/crawl-id")
+      .to_return(
+        status: 200,
+        body: JSON.generate(success: true, status: "completed", total: 1, completed: 1, data: [{ markdown: "# Page" }]),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    assert_equal "crawl-id", @client.get_crawl_status("crawl-id").id
+    assert_equal "crawl-id", @client.crawl("https://example.com", nil, poll_interval: 0, timeout: 10).id
+  end
+
+  def test_batch_scrape_status_and_batch_scrape_keep_the_job_id
+    stub_request(:post, "#{BASE_URL}/v2/batch/scrape")
+      .to_return(status: 200, body: JSON.generate(id: "batch-id"), headers: { "Content-Type" => "application/json" })
+    stub_request(:get, "#{BASE_URL}/v2/batch/scrape/batch-id")
+      .to_return(
+        status: 200,
+        body: JSON.generate(success: true, status: "completed", total: 1, completed: 1, data: [{ markdown: "# Page" }]),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    assert_equal "batch-id", @client.get_batch_scrape_status("batch-id").id
+    assert_equal "batch-id", @client.batch_scrape(["https://example.com"], nil, poll_interval: 0, timeout: 10).id
+  end
+
   def test_crawl_with_polling
     # First call: start crawl
     stub_request(:post, "#{BASE_URL}/v2/crawl")
