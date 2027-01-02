@@ -16,7 +16,9 @@ function toUploadBlob(input: ParseFile["data"], contentType?: string): Blob {
   }
 
   if (typeof Buffer !== "undefined" && Buffer.isBuffer(input)) {
-    return new Blob([input], { type: contentType });
+    // Node Buffer/Uint8Array are valid BlobParts at runtime; the DOM typings only
+    // reject them because their backing buffer may be a SharedArrayBuffer.
+    return new Blob([input as unknown as BlobPart], { type: contentType });
   }
 
   if (input instanceof ArrayBuffer) {
@@ -24,7 +26,7 @@ function toUploadBlob(input: ParseFile["data"], contentType?: string): Blob {
   }
 
   if (ArrayBuffer.isView(input)) {
-    return new Blob([input], { type: contentType });
+    return new Blob([input as unknown as BlobPart], { type: contentType });
   }
 
   if (typeof input === "string") {

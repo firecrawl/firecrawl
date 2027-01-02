@@ -57,7 +57,7 @@ function prepareSearchPayload(req: SearchRequest): Record<string, unknown> {
       Array.isArray(rawFormats) &&
       rawFormats.some(
         fmt =>
-          (typeof fmt === "string" && fmt === "network") ||
+          (typeof fmt === "string" && (fmt as string) === "network") ||
           (typeof fmt === "object" && fmt !== null && (fmt as { type?: unknown }).type === "network"),
       )
     ) {
