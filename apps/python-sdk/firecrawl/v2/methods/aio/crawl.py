@@ -17,6 +17,7 @@ from ...utils.validation import prepare_scrape_options
 from ...utils.http_client_async import AsyncHttpClient
 from ...utils.normalize import normalize_document_input
 from ..crawl import _job_id_from_next_url
+import re
 import time
 
 
@@ -393,12 +394,22 @@ async def crawl_params_preview(client: AsyncHttpClient, request: CrawlParamsRequ
                     formats_data = scrape_opts_data["formats"]
                     if isinstance(formats_data, list):
                         from ...types import ScrapeFormats
-                        converted_scrape_opts["formats"] = ScrapeFormats(formats=formats_data)
+                        # ScrapeFormats defaults markdown=True; keep the flag in
+                        # sync with the list so formats like ["html"] round-trip.
+                        has_markdown = any(
+                            isinstance(item, str) and item == "markdown"
+                            for item in formats_data
+                        )
+                        converted_scrape_opts["formats"] = ScrapeFormats(
+                            formats=formats_data, markdown=has_markdown
+                        )
                     else:
                         converted_scrape_opts["formats"] = formats_data
                 for key, value in scrape_opts_data.items():
-                    if key not in scrape_field_mappings and key != "formats":
-                        converted_scrape_opts[key] = value
+                    if key in scrape_field_mappings or key == "formats":
+                        continue
+                    snake_key = re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", key).lower()
+                    converted_scrape_opts[snake_key] = value
                 converted[snake] = converted_scrape_opts
             else:
                 converted[snake] = params_data[camel]

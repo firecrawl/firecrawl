@@ -108,4 +108,6 @@ def test_sync_crawl_params_preview_converts_nested_scrape_options(monkeypatch):
     assert opts.wait_for == 250
     assert opts.skip_tls_verification is False
     assert opts.remove_base64_images is True
+    assert opts.formats is not None
+    assert opts.formats.formats[0].type == "markdown"
     assert opts.headers == {"x-test": "1"}
