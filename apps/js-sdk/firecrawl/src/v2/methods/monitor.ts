@@ -21,6 +21,8 @@ type ApiResponse<T> = {
   data?: T;
   id?: string;
   error?: string;
+  /** Continuation cursor returned alongside paginated payloads. */
+  next?: string | null;
 };
 
 function queryString(params?: Record<string, unknown>): string {

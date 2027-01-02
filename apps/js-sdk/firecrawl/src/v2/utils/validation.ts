@@ -569,25 +569,28 @@ export function ensureValidParseFormats(formats?: ParseFormatOption[]): void {
   let parseFormatCount = 0;
   for (const fmt of formats) {
     if (typeof fmt === "string") {
-      if (fmt === "json") {
+      // Parse-only string formats; compare as a plain string so runtime checks
+      // for formats excluded from ParseFormatString stay valid.
+      const fmtName: string = fmt;
+      if (fmtName === "json") {
         throw new Error("json format must be an object with { type: 'json', prompt, schema }");
       }
-      if ((fmt as string) === "parse") {
+      if (fmtName === "parse") {
         throw new Error("parse format must be an object with { type: 'parse', rules }");
       }
-      if (fmt === "screenshot") {
+      if (fmtName === "screenshot") {
         throw new Error("parse does not support screenshot format");
       }
-      if (fmt === "changeTracking") {
+      if (fmtName === "changeTracking") {
         throw new Error("parse does not support changeTracking format");
       }
-      if (fmt === "branding") {
+      if (fmtName === "branding") {
         throw new Error("parse does not support branding format");
       }
-      if (fmt === "audio" || fmt === "video") {
-        throw new Error(`parse does not support ${fmt} format`);
+      if (fmtName === "audio" || fmtName === "video") {
+        throw new Error(`parse does not support ${fmtName} format`);
       }
-      if ((fmt as string) === "network") {
+      if (fmtName === "network") {
         throw new Error("parse does not support network format");
       }
       continue;
