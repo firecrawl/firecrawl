@@ -58,6 +58,7 @@ from .types import (
     AgentOptions,
     AuditMetadata,
     ThreatProtectionOptions,
+    RedactPIIOptions,
     Monitor,
     MonitorCheck,
     MonitorCheckDetail,
@@ -1498,11 +1499,16 @@ class FirecrawlClient:
         block_ads: Optional[bool] = None,
         proxy: Optional[str] = None,
         max_age: Optional[int] = None,
+        min_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
         web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
+        redact_pii: Optional[Union[bool, RedactPIIOptions]] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
+        profile: Optional[Dict[str, Any]] = None,
+        domain_tools: Optional[bool] = None,
+        tool_detail: Optional[Literal["compact", "summary", "full"]] = None,
         audit_metadata: Optional[AuditMetadata] = None,
         webhook: Optional[Union[str, WebhookConfig]] = None,
         append_to_id: Optional[str] = None,
@@ -1539,10 +1545,15 @@ class FirecrawlClient:
             block_ads: Block ads during scraping
             proxy: Proxy setting
             max_age: Cache max age
+            min_age: Minimum age, in milliseconds, of content before it may be reused
             store_in_cache: Whether to store results in cache
             lockdown: Serve only previously cached results; never make outbound requests.
             check_prompt_injection: Scan the page content for prompt injection with any format except rawBase64, before LLM-backed formats run. A detection fails the scrape. Adds 4 credits when the check scans the whole page.
+            redact_pii: Redact personally identifiable information from the output
             threat_protection: Enterprise per-request override of the team's threat protection policy
+            profile: Browser profile for persistent state (convenience kwarg)
+            domain_tools: Enable Alexandria domain-tool discovery/execution for this scrape
+            tool_detail: "compact" returns provider, capability and description; "summary" (default) adds metadata; "full" includes contracts when domain discovery is enabled.
             audit_metadata: Metadata to include in SIEM logging events
             webhook: Webhook configuration
             append_to_id: Append to an existing batch job
@@ -1580,13 +1591,18 @@ class FirecrawlClient:
                 block_ads=block_ads,
                 proxy=proxy,
                 max_age=max_age,
+                min_age=min_age,
                 store_in_cache=store_in_cache,
                 lockdown=lockdown,
                 web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
+                redact_pii=redact_pii,
                 threat_protection=threat_protection,
+                profile=profile,
+                domain_tools=domain_tools,
+                tool_detail=tool_detail,
             ).items() if v is not None}
-        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, web_bot_auth, check_prompt_injection, threat_protection]) else None
+        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, min_age, store_in_cache, lockdown, web_bot_auth, check_prompt_injection, redact_pii, threat_protection, profile, domain_tools, tool_detail]) else None
 
         return batch_module.start_batch_scrape(
             self.http_client,
@@ -2056,11 +2072,16 @@ class FirecrawlClient:
         block_ads: Optional[bool] = None,
         proxy: Optional[str] = None,
         max_age: Optional[int] = None,
+        min_age: Optional[int] = None,
         store_in_cache: Optional[bool] = None,
         lockdown: Optional[bool] = None,
         web_bot_auth: Optional[bool] = None,
         check_prompt_injection: Optional[bool] = None,
+        redact_pii: Optional[Union[bool, RedactPIIOptions]] = None,
         threat_protection: Optional[ThreatProtectionOptions] = None,
+        profile: Optional[Dict[str, Any]] = None,
+        domain_tools: Optional[bool] = None,
+        tool_detail: Optional[Literal["compact", "summary", "full"]] = None,
         audit_metadata: Optional[AuditMetadata] = None,
         webhook: Optional[Union[str, WebhookConfig]] = None,
         append_to_id: Optional[str] = None,
@@ -2100,13 +2121,18 @@ class FirecrawlClient:
                 block_ads=block_ads,
                 proxy=proxy,
                 max_age=max_age,
+                min_age=min_age,
                 store_in_cache=store_in_cache,
                 lockdown=lockdown,
                 web_bot_auth=web_bot_auth,
                 check_prompt_injection=check_prompt_injection,
+                redact_pii=redact_pii,
                 threat_protection=threat_protection,
+                profile=profile,
+                domain_tools=domain_tools,
+                tool_detail=tool_detail,
             ).items() if v is not None}
-        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, store_in_cache, lockdown, web_bot_auth, check_prompt_injection, threat_protection]) else None
+        ) if any(v is not None for v in [formats, headers, include_tags, exclude_tags, only_main_content, timeout, wait_for, mobile, viewport, color_scheme, dismiss_cookies, dismiss_popups, include_frames, parsers, actions, location, skip_tls_verification, remove_base64_images, fast_mode, use_mock, block_ads, proxy, max_age, min_age, store_in_cache, lockdown, web_bot_auth, check_prompt_injection, redact_pii, threat_protection, profile, domain_tools, tool_detail]) else None
 
         return batch_module.batch_scrape(
             self.http_client,
