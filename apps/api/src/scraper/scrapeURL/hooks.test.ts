@@ -844,6 +844,50 @@ describe("scrape pipeline hook points", () => {
     });
   });
 
+  it("counts writeWaitMs down across scrape.finished handlers", async () => {
+    let nowMs = 1000;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => nowMs);
+    const seen: Array<number | undefined> = [];
+    const slowHandler = async (event: ScrapeFinished) => {
+      seen.push(event.writeWaitMs);
+      nowMs += 60;
+    };
+    installTestService(
+      [],
+      [
+        { name: "first", hooks: { "scrape.finished": slowHandler } },
+        { name: "second", hooks: { "scrape.finished": slowHandler } },
+        { name: "third", hooks: { "scrape.finished": slowHandler } },
+      ],
+    );
+
+    const emit = createScrapeFinishedEmitter({
+      jobId: "job-wait",
+      kind: "scrape",
+      ctx: requestContext({
+        teamId: "team-finished",
+        zeroDataRetention: false,
+        orgId: null,
+      }),
+      url: "https://example.com",
+      options: scrapeOptions.parse({ formats: ["markdown"] }),
+      skipNuq: true,
+      getState: () => undefined,
+    });
+    try {
+      await emit({
+        document: null,
+        charged: 0,
+        timeTakenMs: 1,
+        writeWaitMs: 100,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+
+    expect(seen).toEqual([100, 40, 0]);
+  });
+
   it("allows executeTransformers and scrape.finished emitter to run without an installed service", async () => {
     replaceService(undefined);
     const log = createLogger({ silent: true });

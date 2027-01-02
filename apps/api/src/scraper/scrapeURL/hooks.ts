@@ -65,6 +65,7 @@ export interface ScrapeFinishedOutcome {
   timeTakenMs: number;
   startedAt?: number;
   completedAt?: number;
+  writeWaitMs?: number;
   costTracking?: JsonObject;
   metadata?: ScrapeFinishedMetadata;
 }
@@ -102,6 +103,15 @@ export function createScrapeFinishedEmitter(job: ScrapeFinishedJobInfo) {
     }
     if (outcome.completedAt !== undefined) {
       payload.completedAt = outcome.completedAt;
+    }
+    if (outcome.writeWaitMs !== undefined) {
+      // Handlers run one after another, so each reads what the ones before it
+      // left.
+      const waitUntil = performance.now() + outcome.writeWaitMs;
+      Object.defineProperty(payload, "writeWaitMs", {
+        enumerable: true,
+        get: () => Math.max(0, Math.floor(waitUntil - performance.now())),
+      });
     }
     if (job.origin !== undefined) {
       payload.origin = job.origin;

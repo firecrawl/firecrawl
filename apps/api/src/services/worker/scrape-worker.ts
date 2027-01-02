@@ -92,6 +92,7 @@ import { createScrapeFinishedEmitter } from "../../scraper/scrapeURL/hooks";
 import type { ScrapeFinishedOutcome } from "../../scraper/scrapeURL/hooks";
 import type { JobKind } from "../../service/hooks";
 import { summarizeWebhookForLog } from "../webhook/log";
+import { WriteWaitBudget } from "./write-wait-budget";
 
 configDotenv();
 
@@ -402,6 +403,8 @@ async function processJob(
   let hasFailureCleanupError = false;
   let successBilled = false;
   let successBilledCredits: number | undefined;
+  // Sync scrapes answer inline. Queued jobs wait for every write in full.
+  const writeWait = job.data.skipNuq ? new WriteWaitBudget() : undefined;
 
   try {
     if (remainingTime !== undefined && remainingTime < 0) {
@@ -562,7 +565,8 @@ async function processJob(
     // carry a logRequestPromise.
     if (job.data.logRequestPromise) {
       const start = Date.now();
-      await job.data.logRequestPromise;
+      await (writeWait?.waitFully(job.data.logRequestPromise) ??
+        job.data.logRequestPromise);
       const waited = Date.now() - start;
       if (waited > 0) {
         logger.warn("Had to wait for log request promise to complete", {
@@ -995,11 +999,12 @@ async function processJob(
           timeTakenSeconds: timeTakenInSeconds,
           skipNuq: job.data.skipNuq ?? false,
           isParse: Boolean(job.data.internalOptions?.isParse),
+          writeWaitMs: writeWait?.remainingMs,
         },
         { state: "completed", document: doc },
       );
 
-      if (job.data.skipNuq) {
+      if (writeWait) {
         const recordOutcomePromise = recordPromise
           .then(() => true)
           .catch((error: unknown) => {
@@ -1008,24 +1013,10 @@ async function processJob(
             });
             return false;
           });
-        const SCRAPE_STATE_BARRIER_MS = 2000;
-        let barrierTimer: ReturnType<typeof setTimeout> | undefined;
-        let recorded = false;
-        try {
-          recorded = await Promise.race([
-            recordOutcomePromise,
-            new Promise<false>(resolve => {
-              barrierTimer = setTimeout(
-                () => resolve(false),
-                SCRAPE_STATE_BARRIER_MS,
-              );
-            }),
-          ]);
-        } finally {
-          if (barrierTimer !== undefined) {
-            clearTimeout(barrierTimer);
-          }
-        }
+        const recorded = await writeWait.waitWithin(
+          recordOutcomePromise,
+          false,
+        );
         if (!recorded) {
           logger.warn(
             "Sync scrape answered without a readable terminal state",
@@ -1053,6 +1044,7 @@ async function processJob(
         timeTakenMs: end - start,
         startedAt: start,
         completedAt: Date.now(),
+        writeWaitMs: writeWait?.remainingMs,
         costTracking: costTracking.toJSON(),
         metadata: {
           jobData: job.data,
@@ -1155,7 +1147,8 @@ async function processJob(
         // carry a logRequestPromise.
         if (job.data.logRequestPromise) {
           const start = Date.now();
-          await job.data.logRequestPromise;
+          await (writeWait?.waitFully(job.data.logRequestPromise) ??
+            job.data.logRequestPromise);
           const waited = Date.now() - start;
           if (waited > 0) {
             logger.warn("Had to wait for log request promise to complete", {
@@ -1235,27 +1228,32 @@ async function processJob(
               ? parsedError.data.message
               : "Something went wrong... Contact help@mendable.ai";
 
-      try {
-        await service.modules.jobStore.record(
-          {
-            id: job.id,
-            kind: "scrape",
-            ctx,
-            requestId,
-            url: job.data.url,
-            options: job.data.scrapeOptions,
-            creditsBilled: credits_billed ?? 0,
-            timeTakenSeconds: timeTakenInSeconds,
-            skipNuq: job.data.skipNuq ?? false,
-            isParse: Boolean(job.data.internalOptions?.isParse),
-          },
-          { state: "failed", error: errorMessage },
-        );
-      } catch (recordError: unknown) {
-        logger.error("Failed to record failed scrape in job store", {
-          error: recordError,
-        });
-      }
+      const recordFailure = async () => {
+        try {
+          await service.modules.jobStore.record(
+            {
+              id: job.id,
+              kind: "scrape",
+              ctx,
+              requestId,
+              url: job.data.url,
+              options: job.data.scrapeOptions,
+              creditsBilled: credits_billed ?? 0,
+              timeTakenSeconds: timeTakenInSeconds,
+              skipNuq: job.data.skipNuq ?? false,
+              isParse: Boolean(job.data.internalOptions?.isParse),
+              writeWaitMs: writeWait?.remainingMs,
+            },
+            { state: "failed", error: errorMessage },
+          );
+        } catch (recordError: unknown) {
+          logger.error("Failed to record failed scrape in job store", {
+            error: recordError,
+          });
+        }
+      };
+      await (writeWait?.waitWithin(recordFailure(), undefined) ??
+        recordFailure());
 
       resultData = data;
     } catch (cleanupError: unknown) {
@@ -1270,6 +1268,7 @@ async function processJob(
         timeTakenMs: completedAt - start,
         startedAt: start,
         completedAt,
+        writeWaitMs: writeWait?.remainingMs,
         costTracking: costTracking.toJSON(),
         metadata: {
           jobData: job.data,
