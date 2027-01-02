@@ -163,10 +163,11 @@ def flag_duplicate_titles(results: list[PageResult]) -> None:
 
 
 def normalize_url(url: str) -> str:
-    """Strip the trailing slash (except for a bare root) so URLs that differ
-    only by that slash compare equal."""
-    normalized = urldefrag(url).url.rstrip("/")
-    return normalized if normalized else url
+    """Match host and scheme case-insensitively and retain the query verbatim."""
+    parsed = urlparse(urldefrag(url).url)
+    return parsed._replace(
+        scheme=parsed.scheme.lower(), netloc=parsed.netloc.lower(), path=parsed.path.rstrip("/")
+    ).geturl() or url
 
 
 def extract_internal_links(markdown: str, base_url: str, site_url: str | None = None) -> set[str]:

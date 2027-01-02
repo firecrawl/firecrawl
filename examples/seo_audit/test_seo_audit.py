@@ -233,7 +233,7 @@ class TestInternalLinks(unittest.TestCase):
 
     def test_crawled_error_costs_no_additional_checks(self):
         gone = dict(GOOD_PAGE, url=self.BASE + "gone", status_code=404)
-        pages = [dict(GOOD_PAGE, markdown="[bad](/gone)"), gone]
+        pages = [dict(GOOD_PAGE, markdown="[bad](https://EXAMPLE.COM/gone)"), gone]
         links = collect_internal_links([audit_page(p, AuditConfig()) for p in pages],
                                        {p["url"]: p for p in pages}, self.BASE)
         broken = find_broken_links(links, self.fail, 0, {gone["url"]: 404})
