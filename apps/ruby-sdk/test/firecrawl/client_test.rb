@@ -1914,4 +1914,65 @@ class ClientTest < Minitest::Test
     assert_in_delta 0.5, result.judge_credits
     assert_equal 8, result.results_judged
   end
+
+  # ================================================================
+  # MONITOR - CHECK PAGINATION
+  # ================================================================
+
+  def test_paginate_monitor_check_collects_all_pages
+    stub_request(:get, "#{BASE_URL}/v2/monitor/mon_1/checks/chk_1")
+      .to_return(
+        status: 200,
+        body: JSON.generate(
+          success: true,
+          data: { id: "chk_1", monitorId: "mon_1", pages: [{ "id" => "p1" }] },
+          next: "#{BASE_URL}/v2/monitor/mon_1/checks/chk_1?skip=1"
+        ),
+        headers: { "Content-Type" => "application/json" }
+      )
+    stub_request(:get, "#{BASE_URL}/v2/monitor/mon_1/checks/chk_1?skip=1")
+      .to_return(
+        status: 200,
+        body: JSON.generate(
+          success: true,
+          data: { id: "chk_1", monitorId: "mon_1", pages: [{ "id" => "p2" }] }
+        ),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    detail = @client.get_monitor_check("mon_1", "chk_1")
+
+    assert_equal [{ "id" => "p1" }, { "id" => "p2" }], detail.pages
+    assert_nil detail.next_url
+  end
+
+  def test_paginate_monitor_check_stops_on_repeated_next_url
+    next_url = "#{BASE_URL}/v2/monitor/mon_1/checks/chk_1?skip=1"
+    stub_request(:get, "#{BASE_URL}/v2/monitor/mon_1/checks/chk_1")
+      .to_return(
+        status: 200,
+        body: JSON.generate(
+          success: true,
+          data: { id: "chk_1", monitorId: "mon_1", pages: [{ "id" => "p1" }] },
+          next: next_url
+        ),
+        headers: { "Content-Type" => "application/json" }
+      )
+    second_page = stub_request(:get, next_url)
+      .to_return(
+        status: 200,
+        body: JSON.generate(
+          success: true,
+          data: { id: "chk_1", monitorId: "mon_1", pages: [{ "id" => "p2" }] },
+          next: next_url
+        ),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    detail = @client.get_monitor_check("mon_1", "chk_1")
+
+    assert_equal [{ "id" => "p1" }, { "id" => "p2" }], detail.pages
+    assert_nil detail.next_url
+    assert_requested second_page, times: 1
+  end
 end

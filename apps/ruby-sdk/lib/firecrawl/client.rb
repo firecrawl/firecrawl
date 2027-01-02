@@ -666,7 +666,11 @@ module Firecrawl
     def paginate_monitor_check(check)
       check.pages ||= []
       current = check
+      seen_next_urls = {}
       while current.next_url && !current.next_url.empty?
+        break if seen_next_urls[current.next_url]
+
+        seen_next_urls[current.next_url] = true
         raw = @http.get_absolute(current.next_url)
         data = raw["data"] || raw
         data["next"] = raw["next"] if raw["next"]
