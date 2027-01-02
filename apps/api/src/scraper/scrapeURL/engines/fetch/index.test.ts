@@ -1,10 +1,11 @@
 import { createLogger } from "winston";
-import { beforeEach, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { fetch as undiciFetchFn } from "undici";
 
 vi.mock("undici", async importOriginal => {
   const actual = await importOriginal<{
     fetch: typeof undiciFetchFn;
+    Headers: typeof Headers;
     Response: typeof Response;
   }>();
   return {
@@ -13,9 +14,14 @@ vi.mock("undici", async importOriginal => {
   };
 });
 
-import { fetch as undiciFetch, Response as UndiciResponse } from "undici";
+import {
+  fetch as undiciFetch,
+  Headers as UndiciHeaders,
+  Response as UndiciResponse,
+} from "undici";
 import {
   decodeHtmlBuffer,
+  FETCH_MAX_RESPONSE_BYTES,
   META_CHARSET_PRESCAN_BYTES,
   scrapeURLWithFetch,
 } from "./index";
@@ -26,7 +32,7 @@ import {
 import type { Meta } from "../..";
 import { AbortManager } from "../../lib/abortManager";
 import { CostTracking } from "../../../../lib/cost-tracking";
-import { UnsupportedFileError } from "../../error";
+import { AddFeatureError, UnsupportedFileError } from "../../error";
 import { PDF_DOWNLOAD_MAX_FILE_SIZE } from "../pdf/types";
 
 describe("decodeHtmlBuffer", () => {
@@ -266,10 +272,11 @@ function makeFetchMeta(
   formats: Meta["options"]["formats"],
   bodyBuffer?: Buffer,
   contentType?: string,
+  url: string = "https://example.com/doc",
 ): Meta {
   return {
     id: "fetch-test",
-    url: "https://example.com/doc",
+    url,
     ctx: { teamId: "test", zeroDataRetention: false },
     state: {},
     options: {
@@ -288,7 +295,7 @@ function makeFetchMeta(
     fetchPrefetch:
       bodyBuffer !== undefined
         ? {
-            url: "https://example.com/doc",
+            url,
             status: 200,
             contentType: contentType ?? "text/html",
             bodyBuffer,
@@ -298,6 +305,46 @@ function makeFetchMeta(
     costTracking: new CostTracking(),
     threatDecisions: [],
   };
+}
+
+function makeStreamingResponse(opts: {
+  url?: string;
+  status?: number;
+  headers: Record<string, string>;
+  firstChunk: Uint8Array;
+  onNextPull?: () => Uint8Array | never;
+  onCancel?: () => void;
+}): UndiciResponse {
+  let pulled = 0;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        pulled += 1;
+        if (pulled === 1) {
+          controller.enqueue(opts.firstChunk);
+          if (!opts.onNextPull) {
+            controller.close();
+          }
+          return;
+        }
+        const next = opts.onNextPull!();
+        controller.enqueue(next);
+      },
+      cancel() {
+        opts.onCancel?.();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+
+  const res = new UndiciResponse(body, {
+    status: opts.status ?? 200,
+    headers: new UndiciHeaders(opts.headers),
+  });
+  Object.defineProperty(res, "url", {
+    value: opts.url ?? "https://example.com/download",
+  });
+  return res;
 }
 
 describe("scrapeURLWithFetch markdown-direct and rawBase64", () => {
@@ -368,6 +415,24 @@ describe("scrapeURLWithFetch markdown-direct and rawBase64", () => {
       makeFetchMeta([{ type: "rawBase64" }], zipBytes, "application/zip"),
     );
     expect(res.rawBase64).toBe(zipBytes.toString("base64"));
+    expect(res.html).toBe("");
+  });
+
+  it("allows binary network responses when rawBase64 is requested alone", async () => {
+    const exeBytes = Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00]);
+    const fakeResponse = new UndiciResponse(exeBytes, {
+      status: 200,
+      headers: { "content-type": "application/octet-stream" },
+    });
+    Object.defineProperty(fakeResponse, "url", {
+      value: "https://example.com/tool.exe",
+    });
+    mockedFetch.mockResolvedValueOnce(fakeResponse);
+
+    const res = await scrapeURLWithFetch(
+      makeFetchMeta([{ type: "rawBase64" }]),
+    );
+    expect(res.rawBase64).toBe(exeBytes.toString("base64"));
     expect(res.html).toBe("");
   });
 
@@ -451,6 +516,372 @@ describe("scrapeURLWithFetch markdown-direct and rawBase64", () => {
     ).rejects.toBeInstanceOf(UnsupportedFileError);
     expect(pulls).toBeGreaterThanOrEqual(3);
     expect(cancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("scrapeURLWithFetch binary and size guards", () => {
+  const mockedFetch = vi.mocked(undiciFetch);
+
+  beforeEach(() => {
+    mockedFetch.mockReset();
+  });
+
+  it("cancels binary installer downloads on the first chunk without buffering the body", async () => {
+    let cancelled = false;
+    let secondChunkRead = false;
+    const exeHeader = Buffer.concat([
+      Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00]),
+      Buffer.alloc(1024, 0xaa),
+    ]);
+
+    mockedFetch.mockResolvedValueOnce(
+      makeStreamingResponse({
+        url: "https://release-assets.example.com/DesktopApp-Setup-1.0.0-x64.exe",
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-disposition":
+            "attachment; filename=DesktopApp-Setup-1.0.0-x64.exe",
+          "content-length": "121134000",
+        },
+        firstChunk: exeHeader,
+        onNextPull: () => {
+          secondChunkRead = true;
+          throw new Error("should not pull remaining 120MB installer chunks");
+        },
+        onCancel: () => {
+          cancelled = true;
+        },
+      }),
+    );
+
+    await expect(
+      scrapeURLWithFetch(
+        makeFetchMeta(
+          [{ type: "markdown" }],
+          undefined,
+          undefined,
+          "https://example.com/download/windows",
+        ),
+      ),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
+
+    expect(cancelled).toBe(true);
+    expect(secondChunkRead).toBe(false);
+  });
+
+  it("hands off PDFs served as application/octet-stream on the first chunk without buffering the full PDF", async () => {
+    let cancelled = false;
+    let secondChunkRead = false;
+    const pdfPrefix = Buffer.concat([
+      Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\n"),
+      Buffer.alloc(1024, 0x20),
+    ]);
+
+    mockedFetch.mockImplementation(() =>
+      Promise.resolve(
+        makeStreamingResponse({
+          url: "https://example.com/filing?download=1",
+          headers: {
+            "content-type": "application/octet-stream",
+            "content-length": String(FETCH_MAX_RESPONSE_BYTES + 10_000_000),
+          },
+          firstChunk: pdfPrefix,
+          onNextPull: () => {
+            secondChunkRead = true;
+            throw new Error(
+              "should hand off to pdf engine before pulling rest",
+            );
+          },
+          onCancel: () => {
+            cancelled = true;
+          },
+        }),
+      ),
+    );
+
+    const meta = makeFetchMeta(
+      [{ type: "markdown" }],
+      undefined,
+      undefined,
+      "https://example.com/filing?download=1",
+    );
+    await expect(scrapeURLWithFetch(meta)).rejects.toMatchObject({
+      featureFlags: ["pdf"],
+    });
+    await expect(scrapeURLWithFetch(meta)).rejects.toBeInstanceOf(
+      AddFeatureError,
+    );
+
+    expect(cancelled).toBe(true);
+    expect(secondChunkRead).toBe(false);
+  });
+
+  it("aborts oversized HTML responses via Content-Length or streamed byte count", async () => {
+    let cancelled = false;
+    mockedFetch.mockResolvedValueOnce(
+      makeStreamingResponse({
+        url: "https://example.com/huge.html",
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "content-length": String(FETCH_MAX_RESPONSE_BYTES + 1),
+        },
+        firstChunk: Buffer.from("<!DOCTYPE html><html><body>".padEnd(600, "x")),
+        onNextPull: () => {
+          throw new Error("should stop after Content-Length check");
+        },
+        onCancel: () => {
+          cancelled = true;
+        },
+      }),
+    );
+
+    await expect(
+      scrapeURLWithFetch(
+        makeFetchMeta(
+          [{ type: "markdown" }],
+          undefined,
+          undefined,
+          "https://example.com/huge.html",
+        ),
+      ),
+    ).rejects.toMatchObject({
+      httpStatus: 422,
+      message: expect.stringContaining("File exceeds size limit of 50 MiB"),
+    });
+    expect(cancelled).toBe(true);
+
+    // Chunked response without Content-Length that exceeds FETCH_MAX_RESPONSE_BYTES
+    let streamCancelled = false;
+    const chunk = Buffer.alloc(16 * 1024 * 1024, 0x61);
+    mockedFetch.mockResolvedValueOnce(
+      makeStreamingResponse({
+        url: "https://example.com/chunked-huge.html",
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+        },
+        firstChunk: chunk,
+        onNextPull: () => chunk,
+        onCancel: () => {
+          streamCancelled = true;
+        },
+      }),
+    );
+
+    await expect(
+      scrapeURLWithFetch(
+        makeFetchMeta(
+          [{ type: "markdown" }],
+          undefined,
+          undefined,
+          "https://example.com/chunked-huge.html",
+        ),
+      ),
+    ).rejects.toMatchObject({
+      httpStatus: 422,
+      message: expect.stringContaining("File exceeds size limit of 50 MiB"),
+    });
+    expect(streamCancelled).toBe(true);
+  });
+
+  it("scrapes normal HTML responses within the size limit", async () => {
+    const html = "<!DOCTYPE html><html><body><h1>Hello</h1></body></html>";
+    mockedFetch.mockResolvedValueOnce(
+      makeStreamingResponse({
+        url: "https://example.com/",
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "content-length": String(Buffer.byteLength(html)),
+        },
+        firstChunk: Buffer.from(html),
+      }),
+    );
+
+    const res = await scrapeURLWithFetch(
+      makeFetchMeta(
+        [{ type: "markdown" }],
+        undefined,
+        undefined,
+        "https://example.com/",
+      ),
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.html).toBe(html);
+    expect(res.contentType).toBe("text/html; charset=utf-8");
+  });
+
+  it("cancels .msi OLE2 installers and explicit installer MIME responses on the first chunk while returning UTF-8 text served as application/octet-stream", async () => {
+    let msiCancelled = false;
+    const msiPrefix = Buffer.concat([
+      Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
+      Buffer.alloc(1024, 0x00),
+    ]);
+    mockedFetch.mockResolvedValueOnce(
+      makeStreamingResponse({
+        url: "https://cdn.example.com/AgentInstaller-2.4.0.msi",
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-length": "180000000",
+        },
+        firstChunk: msiPrefix,
+        onNextPull: () => {
+          throw new Error("should not pull remaining MSI chunks");
+        },
+        onCancel: () => {
+          msiCancelled = true;
+        },
+      }),
+    );
+    await expect(
+      scrapeURLWithFetch(
+        makeFetchMeta(
+          [{ type: "markdown" }],
+          undefined,
+          undefined,
+          "https://example.com/download-msi",
+        ),
+      ),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
+    expect(msiCancelled).toBe(true);
+
+    let mimeOnlyCancelled = false;
+    mockedFetch.mockResolvedValueOnce(
+      makeStreamingResponse({
+        url: "https://cdn.example.com/download",
+        headers: {
+          "content-type": "application/x-msdownload",
+        },
+        firstChunk: Buffer.from("#!/bin/sh\necho installer\n".padEnd(600, "a")),
+        onNextPull: () => {
+          throw new Error("should cancel based on installer MIME type alone");
+        },
+        onCancel: () => {
+          mimeOnlyCancelled = true;
+        },
+      }),
+    );
+    await expect(
+      scrapeURLWithFetch(
+        makeFetchMeta(
+          [{ type: "markdown" }],
+          undefined,
+          undefined,
+          "https://cdn.example.com/download",
+        ),
+      ),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
+    expect(mimeOnlyCancelled).toBe(true);
+
+    const s3Text =
+      '<?xml version="1.0" encoding="UTF-8"?>\n<urlset><url><loc>https://example.com/blog</loc></url></urlset>';
+    mockedFetch.mockResolvedValueOnce(
+      makeStreamingResponse({
+        url: "https://s3.example.com/sitemap.xml",
+        headers: {
+          "content-type": "application/octet-stream",
+        },
+        firstChunk: Buffer.from(s3Text, "utf8"),
+      }),
+    );
+    const ok = await scrapeURLWithFetch(
+      makeFetchMeta(
+        [{ type: "markdown" }],
+        undefined,
+        undefined,
+        "https://s3.example.com/sitemap.xml",
+      ),
+    );
+    expect(ok.statusCode).toBe(200);
+    expect(ok.html).toBe(s3Text);
+  });
+
+  it("allows empty HTTP 204 responses with application/octet-stream while still rejecting bodyless HTTP 200 octet-stream responses", async () => {
+    const bodyless204 = new UndiciResponse(null, {
+      status: 204,
+      headers: { "content-type": "application/octet-stream" },
+    });
+    Object.defineProperty(bodyless204, "url", {
+      value: "https://example.com/empty-204",
+    });
+    mockedFetch.mockResolvedValueOnce(bodyless204);
+
+    const res204 = await scrapeURLWithFetch(
+      makeFetchMeta(
+        [{ type: "rawBase64" }, { type: "markdown" }],
+        undefined,
+        undefined,
+        "https://example.com/empty-204",
+      ),
+    );
+    expect(res204.statusCode).toBe(204);
+    expect(res204.rawBase64).toBe("");
+    expect(res204.html).toBe("");
+
+    const prefetch204Meta = makeFetchMeta(
+      [{ type: "rawBase64" }, { type: "markdown" }],
+      Buffer.alloc(0),
+      "application/octet-stream",
+      "https://example.com/prefetch-204",
+    );
+    prefetch204Meta.fetchPrefetch!.status = 204;
+
+    const resPrefetch204 = await scrapeURLWithFetch(prefetch204Meta);
+    expect(resPrefetch204.statusCode).toBe(204);
+    expect(resPrefetch204.rawBase64).toBe("");
+    expect(resPrefetch204.html).toBe("");
+
+    const bodyless200 = new UndiciResponse(null, {
+      status: 200,
+      headers: { "content-type": "application/octet-stream" },
+    });
+    Object.defineProperty(bodyless200, "url", {
+      value: "https://example.com/empty-200",
+    });
+    mockedFetch.mockResolvedValueOnce(bodyless200);
+
+    await expect(
+      scrapeURLWithFetch(
+        makeFetchMeta(
+          [{ type: "rawBase64" }, { type: "markdown" }],
+          undefined,
+          undefined,
+          "https://example.com/empty-200",
+        ),
+      ),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
+  });
+
+  it("cancels streamed binary/octet-stream image responses on the first chunk as unsupported", async () => {
+    let cancelled = false;
+    const pngHeader = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(1024, 0x00),
+    ]);
+    mockedFetch.mockResolvedValueOnce(
+      makeStreamingResponse({
+        url: "https://example.com/photo",
+        headers: { "content-type": "binary/octet-stream" },
+        firstChunk: pngHeader,
+        onNextPull: () => {
+          throw new Error("should cancel streamed image before pulling rest");
+        },
+        onCancel: () => {
+          cancelled = true;
+        },
+      }),
+    );
+
+    const meta = makeFetchMeta(
+      [{ type: "markdown" }],
+      undefined,
+      undefined,
+      "https://example.com/photo",
+    );
+    meta.imageOcrEnabled = async () => true;
+
+    await expect(scrapeURLWithFetch(meta)).rejects.toBeInstanceOf(
+      UnsupportedFileError,
+    );
+    expect(cancelled).toBe(true);
   });
 });
 
