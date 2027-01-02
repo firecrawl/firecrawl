@@ -312,13 +312,16 @@ for _, r := range resp.Results {
 
 ### Agent
 
-Run an AI-powered agent to extract structured data.
+Run an AI-powered agent to extract structured data. Optionally set `Location` to
+proxy scrapes and browser sessions through a country and localize search results
+to that country.
 
 ```go
 // Auto-polling
 status, err := client.Agent(ctx, &firecrawl.AgentOptions{
-	Prompt: "Find all pricing plans and their features",
-	URLs:   []string{"https://example.com/pricing"},
+	Prompt:   "Find all pricing plans and their features",
+	URLs:     []string{"https://example.com/pricing"},
+	Location: &firecrawl.AgentLocation{Country: "DE"},
 	Schema: map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{

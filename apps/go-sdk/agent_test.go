@@ -520,16 +520,24 @@ func TestStartAgentSendsExchangeThreadAndMode(t *testing.T) {
 	}
 }
 
-func TestStartAgentOmitsUnsetExchangeFields(t *testing.T) {
+func TestStartAgentOptionalFields(t *testing.T) {
 	tests := []struct {
 		name string
 		opts *AgentOptions
 		want string
 	}{
 		{
-			name: "no exchange",
+			name: "prompt only",
 			opts: &AgentOptions{Prompt: "find pricing"},
 			want: `{"prompt":"find pricing"}`,
+		},
+		{
+			name: "location",
+			opts: &AgentOptions{
+				Prompt:   "find pricing",
+				Location: &AgentLocation{Country: "DE"},
+			},
+			want: `{"prompt":"find pricing","location":{"country":"DE"}}`,
 		},
 		{
 			name: "partial exchange",
