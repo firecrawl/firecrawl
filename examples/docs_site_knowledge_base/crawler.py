@@ -43,8 +43,17 @@ class CrawlResult:
 
 
 def _same_origin(url: str, base_url: str) -> bool:
-    a, b = urlsplit(url), urlsplit(base_url)
-    return a.scheme == b.scheme and (a.hostname or "") == (b.hostname or "")
+    def origin(value):
+        parts = urlsplit(value)
+        port = parts.port
+        if not parts.hostname or parts.scheme not in ("http", "https") or parts.username is not None:
+            raise ValueError("Expected an HTTP(S) URL without credentials")
+        return parts.scheme, parts.hostname, port if port is not None else (443 if parts.scheme == "https" else 80)
+
+    try:
+        return origin(url) == origin(base_url)
+    except ValueError:
+        return False
 
 
 def map_site(fc, site_url: str, limit: int = 500) -> list:
@@ -53,6 +62,8 @@ def map_site(fc, site_url: str, limit: int = 500) -> list:
     Each element is a dict with ``url`` plus any metadata Firecrawl returned
     (``title``, ``description`` when available).
     """
+    if limit < 1:
+        raise ValueError("limit must be positive")
     result = fc.map(site_url, limit=limit)
     links = getattr(result, "links", None) or []
     urls, seen = [], set()
@@ -71,6 +82,8 @@ def map_site(fc, site_url: str, limit: int = 500) -> list:
             continue
         seen.add(url)
         urls.append({"url": url, "title": meta.get("title", "")})
+        if len(urls) == limit:
+            break
     return urls
 
 

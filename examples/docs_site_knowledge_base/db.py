@@ -71,8 +71,8 @@ def upsert_page(
     Returns one of :data:`INSERTED`, :data:`UPDATED` or :data:`UNCHANGED`.
     """
     digest = content_hash(markdown)
-    row = conn.execute("SELECT content_hash FROM pages WHERE url = ?", (url,)).fetchone()
-    if row is not None and row["content_hash"] == digest:
+    row = conn.execute("SELECT title, content_hash FROM pages WHERE url = ?", (url,)).fetchone()
+    if row is not None and row["title"] == title and row["content_hash"] == digest:
         return UNCHANGED
 
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -123,6 +123,8 @@ def search(
     matching text with ``[``/``]`` markers around the hits), ordered by
     SQLite's bm25 ranking.
     """
+    if limit < 1:
+        raise ValueError("limit must be positive")
     match = build_match_query(query)
     if not match:
         return []
@@ -131,7 +133,7 @@ def search(
         SELECT
             f.url                                  AS url,
             p.title                                AS title,
-            snippet(pages_fts, 2, '[', ']', ' ... ', 24) AS snippet,
+            snippet(pages_fts, -1, '[', ']', ' ... ', 24) AS snippet,
             bm25(pages_fts)                        AS rank
         FROM pages_fts AS f
         JOIN pages AS p ON p.url = f.url

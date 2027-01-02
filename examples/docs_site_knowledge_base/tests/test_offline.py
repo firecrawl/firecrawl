@@ -104,15 +104,22 @@ class DbTests(unittest.TestCase):
             page["content_hash"], db.content_hash("hello world again")
         )
 
+    def test_title_only_updates_refresh_search_and_snippet(self):
+        db.upsert_page(self.conn, "https://x/a", "Before", "same")
+        self.assertEqual(db.upsert_page(self.conn, "https://x/a", "After", "same"), db.UPDATED)
+        self.assertEqual(db.search(self.conn, "Before"), [])
+        self.assertIn("[After]", db.search(self.conn, "After")[0]["snippet"])
+        with self.assertRaises(ValueError):
+            db.search(self.conn, "After", -1)
+
     def test_search_returns_ranked_citations_with_snippets(self):
-        db.upsert_page(self.conn, "https://x/a", "A", "python authentication guide")
+        db.upsert_page(self.conn, "https://x/a", "A", "authentication authentication authentication")
         db.upsert_page(self.conn, "https://x/b", "B", "authentication and authorization")
         db.upsert_page(self.conn, "https://x/c", "C", "nothing relevant here")
 
         results = db.search(self.conn, "authentication", limit=5)
         urls = [r["url"] for r in results]
-        self.assertIn("https://x/a", urls)
-        self.assertIn("https://x/b", urls)
+        self.assertEqual(urls, ["https://x/a", "https://x/b"])
         self.assertNotIn("https://x/c", urls)
         for row in results:
             self.assertIn("[", row["snippet"])  # highlight marker present
@@ -187,6 +194,14 @@ class CrawlerTests(unittest.TestCase):
         self.assertEqual(result.failed, 1)
         self.assertEqual(len(result.errors), 1)
         self.assertIn("simulated failure", result.errors[0])
+
+    def test_port_and_local_limit(self):
+        class UnboundedMap:
+            def map(self, url, limit):
+                return FakeMapResult([{"url": url + path} for path in (":9443/private", ":443/public", "/extra")])
+
+        pages = crawler.map_site(UnboundedMap(), "https://docs.example.com", limit=1)
+        self.assertEqual([page["url"] for page in pages], ["https://docs.example.com:443/public"])
 
     def test_offsite_links_are_ignored(self):
         pages = SAMPLE_PAGES + [

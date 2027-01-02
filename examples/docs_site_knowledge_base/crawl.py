@@ -53,9 +53,12 @@ def main(argv=None) -> int:
         help="maximum pages to map (default: 500)",
     )
     args = parser.parse_args(argv)
+    if args.limit < 1:
+        parser.error("--limit must be positive")
 
     load_env_file(Path(__file__).resolve().parent / ".env")
-    if not os.environ.get("FIRECRAWL_API_KEY"):
+    api_key = os.environ.get("FIRECRAWL_API_KEY", "").strip()
+    if not api_key or api_key == "fc-your-key-here":
         print(
             "error: FIRECRAWL_API_KEY is not set.\n"
             "Copy .env.example to .env and fill in your key, or export it.",
@@ -66,16 +69,20 @@ def main(argv=None) -> int:
     # Imported lazily so --help works without the SDK installed.
     from firecrawl import Firecrawl
 
-    fc = Firecrawl()
+    fc = Firecrawl(api_key=api_key)
     print(f"Crawling {args.url} (limit {args.limit}) into {args.db} ...")
     result = crawl_site(fc, args.url, args.db, limit=args.limit)
     print(result.summary())
     for error in result.errors:
         print(f"  failed: {error}", file=sys.stderr)
-    s = stats(connect(args.db))
+    conn = connect(args.db)
+    try:
+        s = stats(conn)
+    finally:
+        conn.close()
     print(f"Knowledge base now holds {s['pages']} pages (last crawl: {s['last_crawled_at']}).")
     print(f'Search it with:  python search.py --db {args.db} "your query"')
-    return 0
+    return 1 if result.failed or not result.mapped else 0
 
 
 if __name__ == "__main__":

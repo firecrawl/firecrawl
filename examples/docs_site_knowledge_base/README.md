@@ -74,7 +74,7 @@ python -m unittest discover -s tests -t . -v
 All tests run against a stubbed Firecrawl client and a temporary SQLite file — no network, no credentials:
 
 ```
-Ran 9 tests in 0.015s
+Ran 11 tests
 
 OK
 ```
@@ -83,11 +83,11 @@ OK
 
 - **Robots.txt**: Firecrawl's `map` and `scrape` endpoints respect robots.txt by default, so the crawl behaves like a well-mannered crawler. Check the target site's robots.txt if a page is unexpectedly missing.
 - **Terms of use**: before republishing or embedding crawled content anywhere beyond this local index, confirm the documentation site's terms allow it (many docs sites are CC-licensed; some are not). This example keeps the content in a local SQLite file for your own search use.
-- **Rate limits / cost**: each mapped page costs one scrape credit on re-crawl. The `--limit` flag caps how many pages are mapped, and the content-hash check means unchanged pages cost storage but nothing else — consider `--limit` and crawl frequency for large doc sites.
+- **Cost** — Every run maps the site and scrapes up to `--limit` pages, even when nothing changed. Deduplication saves database writes after scraping. Check your plan before scheduling runs. The CLI returns a failure status if any scrape fails or the map returns no eligible pages.
 
 ## How it works
 
 1. `fc.map(site_url, limit=...)` returns the site's page URLs; links outside the site's origin are filtered out.
 2. Each URL is scraped with `fc.scrape(url, formats=["markdown"], only_main_content=True)`.
-3. Markdown is SHA-256 hashed and compared with the stored hash. New or changed pages replace their row in `pages` and their entry in the `pages_fts` FTS5 table inside one transaction; unchanged pages are not touched.
+3. The title and SHA-256 hash of the Markdown are compared with the stored values. New or changed pages replace their row in `pages` and their entry in the `pages_fts` FTS5 table inside one transaction; unchanged pages are not touched.
 4. `search.py` runs an FTS5 `MATCH` query (user input is tokenized and quoted so it can't break the query syntax), orders by `bm25()`, and prints `snippet()` output with `[...]` markers around the hits plus the source URL.

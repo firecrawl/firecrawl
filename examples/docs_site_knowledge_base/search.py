@@ -26,6 +26,8 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--limit", type=int, default=10, help="max results (default: 10)")
     args = parser.parse_args(argv)
+    if args.limit < 1:
+        parser.error("--limit must be positive")
 
     conn = connect(args.db)
     try:
