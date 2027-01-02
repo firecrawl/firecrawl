@@ -21,6 +21,8 @@
   </a>
 </div>
 
+<p align="center"><strong>English</strong> · <a href="README.es.md">Español</a></p>
+
 <div>
   <p align="center">
     <a href="https://twitter.com/firecrawl">
