@@ -188,9 +188,9 @@ class TestProcessUrls(unittest.TestCase):
         entry = result["tables"][0]
         with open(os.path.join(folder, entry["csv_file"]), encoding="utf-8") as fh:
             headers = next(csv.reader(fh))
-        self.assertEqual(len(set(headers)), 2)
+        self.assertEqual(headers, ["'=A1", "'=A1_2"])
         self.assertEqual(entry["headers"], headers)
-        self.assertEqual(list(entry["column_types"]), headers)
+        self.assertEqual(entry["column_types"], {"'=A1": "integer", "'=A1_2": "string"})
 
     def test_cli_with_sdk_document(self):
         from types import SimpleNamespace
