@@ -792,14 +792,15 @@ public class FirecrawlClient {
             throw new FirecrawlException("Agent start did not return a job ID");
         }
         long deadline = System.currentTimeMillis() + (timeoutSec * 1000L);
-        while (System.currentTimeMillis() < deadline) {
+        while (true) {
             AgentStatusResponse status = getAgentStatus(start.getId());
             if (status.isDone()) {
                 return status;
             }
-            sleep(pollIntervalSec);
+            if (!sleepUntilNextPoll(pollIntervalSec, deadline)) {
+                throw new JobTimeoutException(start.getId(), timeoutSec, "Agent");
+            }
         }
-        throw new JobTimeoutException(start.getId(), timeoutSec, "Agent");
     }
 
     /**
@@ -1484,26 +1485,28 @@ public class FirecrawlClient {
 
     private CrawlJob pollCrawl(String jobId, int pollIntervalSec, int timeoutSec) {
         long deadline = System.currentTimeMillis() + (timeoutSec * 1000L);
-        while (System.currentTimeMillis() < deadline) {
+        while (true) {
             CrawlJob job = getCrawlStatus(jobId);
             if (job.isDone()) {
                 return paginateCrawl(job);
             }
-            sleep(pollIntervalSec);
+            if (!sleepUntilNextPoll(pollIntervalSec, deadline)) {
+                throw new JobTimeoutException(jobId, timeoutSec, "Crawl");
+            }
         }
-        throw new JobTimeoutException(jobId, timeoutSec, "Crawl");
     }
 
     private BatchScrapeJob pollBatchScrape(String jobId, int pollIntervalSec, int timeoutSec) {
         long deadline = System.currentTimeMillis() + (timeoutSec * 1000L);
-        while (System.currentTimeMillis() < deadline) {
+        while (true) {
             BatchScrapeJob job = getBatchScrapeStatus(jobId);
             if (job.isDone()) {
                 return paginateBatchScrape(job);
             }
-            sleep(pollIntervalSec);
+            if (!sleepUntilNextPoll(pollIntervalSec, deadline)) {
+                throw new JobTimeoutException(jobId, timeoutSec, "Batch scrape");
+            }
         }
-        throw new JobTimeoutException(jobId, timeoutSec, "Batch scrape");
     }
 
     /**
@@ -1640,13 +1643,24 @@ public class FirecrawlClient {
         body.putAll(optionsMap);
     }
 
-    private void sleep(int seconds) {
+    /**
+     * Sleeps for the poll interval, or until the deadline if that is sooner, so the caller
+     * can check the job one last time when the timeout is reached.
+     *
+     * @return false without sleeping if the deadline has passed
+     */
+    private boolean sleepUntilNextPoll(int pollIntervalSec, long deadline) {
+        long remainingMs = deadline - System.currentTimeMillis();
+        if (remainingMs <= 0) {
+            return false;
+        }
         try {
-            Thread.sleep(seconds * 1000L);
+            Thread.sleep(Math.min(pollIntervalSec * 1000L, remainingMs));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new FirecrawlException("Polling interrupted", e);
         }
+        return true;
     }
 
     // ================================================================
