@@ -176,7 +176,8 @@ class TestAuditPage(unittest.TestCase):
         config = AuditConfig(max_description_length=10, min_word_count=5)
         result = audit_page(GOOD_PAGE, config)
         types = " ".join(result.issues)
-        self.assertNotIn("missing title", types)
+        self.assertIn("meta description too long", types)
+        self.assertNotIn("thin content", types)
 
 
 class TestDuplicateTitles(unittest.TestCase):
@@ -223,6 +224,22 @@ class TestInternalLinks(unittest.TestCase):
         markdown = "[Dup](https://example.com/about/) and [Dup2](https://example.com/about)"
         links = extract_internal_links(markdown, self.BASE)
         self.assertEqual(links, {"https://example.com/about"})
+
+    def test_nested_links_ignore_images_and_fragments(self):
+        page = dict(GOOD_PAGE, url=self.BASE + "docs/start",
+                    markdown="[next](other#part) [here](start#top) ![photo](photo.png)")
+        links = collect_internal_links([audit_page(page, AuditConfig())], {page["url"]: page}, self.BASE)
+        self.assertEqual(links[page["url"]], [self.BASE + "docs/other"])
+
+    def test_crawled_error_costs_no_additional_checks(self):
+        gone = dict(GOOD_PAGE, url=self.BASE + "gone", status_code=404)
+        pages = [dict(GOOD_PAGE, markdown="[bad](/gone)"), gone]
+        links = collect_internal_links([audit_page(p, AuditConfig()) for p in pages],
+                                       {p["url"]: p for p in pages}, self.BASE)
+        broken = find_broken_links(links, self.fail, 0, {gone["url"]: 404})
+        self.assertEqual(broken, [{"url": gone["url"], "status": 404, "found_on": [self.BASE]}])
+        with self.assertRaises(ValueError):
+            find_broken_links(links, self.fail, -1)
 
     def test_collect_skips_crawled_pages_and_records_origin(self):
         pages = [
@@ -307,7 +324,7 @@ class TestReports(unittest.TestCase):
     def test_markdown_report_groups_by_issue_type(self):
         report, _ = build_reports(self.results, self.broken, "https://example.com", self.config)
         self.assertIn("## Issues by type", report)
-        self.assertIn("missing title", report)
+        self.assertIn("| missing title | 1 |", report)
         self.assertIn("## Broken internal links", report)
         self.assertIn("https://example.com/gone", report)
         self.assertIn("404", report)

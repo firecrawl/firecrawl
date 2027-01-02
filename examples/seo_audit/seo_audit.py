@@ -34,9 +34,7 @@ import re
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlparse
-
-from firecrawl import Firecrawl
+from urllib.parse import urljoin, urlparse, urldefrag
 
 DEFAULT_PAGE_LIMIT = 20
 DEFAULT_MAX_DESCRIPTION_LENGTH = 160
@@ -167,26 +165,26 @@ def flag_duplicate_titles(results: list[PageResult]) -> None:
 def normalize_url(url: str) -> str:
     """Strip the trailing slash (except for a bare root) so URLs that differ
     only by that slash compare equal."""
-    normalized = url.rstrip("/")
+    normalized = urldefrag(url).url.rstrip("/")
     return normalized if normalized else url
 
 
-def extract_internal_links(markdown: str, base_url: str) -> set[str]:
+def extract_internal_links(markdown: str, base_url: str, site_url: str | None = None) -> set[str]:
     """Absolute internal link URLs found in a markdown document.
 
     Relative links are resolved against ``base_url``; anchors, mailto:,
     tel:, javascript: and off-site links are dropped.
     """
     internal: set[str] = set()
-    base_netloc = urlparse(base_url).netloc
-    for target in re.findall(r"\[[^\]]*\]\(([^)\s]+)", markdown or ""):
+    base_netloc = urlparse(site_url or base_url).netloc.lower()
+    for target in re.findall(r"(?<!!)\[[^\]]*\]\(([^)\s]+)", markdown or ""):
         if target.startswith(("#", "mailto:", "tel:", "javascript:")):
             continue
         absolute = urljoin(base_url, target)
         parsed = urlparse(absolute)
         if parsed.scheme not in ("http", "https"):
             continue
-        if parsed.netloc != base_netloc:
+        if parsed.netloc.lower() != base_netloc:
             continue
         internal.add(normalize_url(absolute))
     return internal
@@ -201,11 +199,13 @@ def collect_internal_links(
     known from the crawl itself).
     """
     crawled = {normalize_url(r.url) for r in results}
+    failed = {normalize_url(url) for url, page in pages_by_url.items()
+              if page.get("status_code") not in (None, 200)}
     found_on: dict[str, list[str]] = defaultdict(list)
     for result in results:
         page = pages_by_url.get(result.url, {})
-        for link in extract_internal_links(page.get("markdown", ""), base_url):
-            if link in crawled:
+        for link in sorted(extract_internal_links(page.get("markdown", ""), result.url, base_url)):
+            if link in crawled and link not in failed:
                 continue
             if link not in found_on[result.url]:
                 found_on[result.url].append(link)
@@ -216,21 +216,31 @@ def find_broken_links(
     found_on: dict[str, list[str]],
     check_status,
     max_checks: int = DEFAULT_MAX_LINK_CHECKS,
+    known_statuses: dict[str, int] | None = None,
 ) -> list[dict]:
     """Check uncrawled internal links and return the broken ones.
 
     ``check_status(url)`` returns an HTTP status code (or raises). A link is
     reported as broken when the status is not 200 or the check errored;
-    errors are marked with status ``"error"``. Only the first ``max_checks``
-    distinct links are checked, to bound API credit usage.
+    errors are marked with status ``"error"``. Known statuses are reused. At most ``max_checks`` additional scrapes run.
     """
     distinct = sorted({link for links in found_on.values() for link in links})
     broken: list[dict] = []
-    for link in distinct[:max_checks]:
-        try:
-            status = check_status(link)
-        except Exception:
-            status = "error"
+    if max_checks < 0:
+        raise ValueError("max_checks must be non-negative")
+    known = known_statuses or {}
+    checked = 0
+    for link in distinct:
+        if link in known:
+            status = known[link]
+        elif checked < max_checks:
+            checked += 1
+            try:
+                status = check_status(link)
+            except Exception:
+                status = "error"
+        else:
+            continue
         if status != 200:
             broken.append(
                 {
@@ -352,6 +362,7 @@ def pages_from_crawl(job) -> list[dict]:
         pages.append(
             {
                 "url": url,
+                "status_code": getattr(metadata, "status_code", None),
                 "title": getattr(doc, "title", None)
                 or getattr(metadata, "title", None),
                 "description": getattr(doc, "description", None)
@@ -396,6 +407,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if args.limit < 1 or args.max_link_checks < 0:
+        parser.error("--limit must be positive and --max-link-checks must be non-negative")
     api_key = os.environ.get("FIRECRAWL_API_KEY")
     if not api_key:
         print("Error: set the FIRECRAWL_API_KEY environment variable (see .env.example).")
@@ -405,6 +418,8 @@ def main() -> int:
         max_description_length=args.max_description_length,
         min_word_count=args.min_words,
     )
+    from firecrawl import Firecrawl
+
     app = Firecrawl(api_key=api_key)
 
     print(f"Crawling {args.url} (limit {args.limit} pages)...")
@@ -422,12 +437,14 @@ def main() -> int:
     print("Checking uncrawled internal links...")
     found_on = collect_internal_links(results, pages_by_url, args.url)
 
-    def check_status(url: str) -> int:
+    def check_status(url: str) -> int | str:
         doc = app.scrape(url, formats=["markdown"])
         status = getattr(getattr(doc, "metadata", None), "status_code", None)
         return int(status) if status is not None else "error"
 
-    broken_links = find_broken_links(found_on, check_status, args.max_link_checks)
+    known = {normalize_url(page["url"]): page["status_code"] for page in pages
+             if page["status_code"] is not None}
+    broken_links = find_broken_links(found_on, check_status, args.max_link_checks, known)
 
     markdown_report, csv_rows = build_reports(results, broken_links, args.url, config)
     os.makedirs(args.output_dir, exist_ok=True)

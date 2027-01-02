@@ -14,6 +14,8 @@ Outputs:
 - `seo_report.csv` — one row per page with its issues
 - a console summary
 
+Already-crawled error statuses appear in the broken link report without extra scrapes. Set `--max-link-checks 0` to skip additional link requests. Negative limits are rejected.
+
 ## Setup
 
 1. Install dependencies (Python 3.10+):
