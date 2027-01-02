@@ -59,3 +59,4 @@ apps/api/src/lib/scrape-interact/*.md
 vitest.out
 
 tmp/
+.aider*
