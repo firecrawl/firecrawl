@@ -494,7 +494,7 @@ if catalogue.items and catalogue.items[0].get("next"):
 ```
 
 Use `scrape(alexandria={"provider": ..., "capability": ..., "options": ...})` to
-execute a selected tool, or pass a list of up to ten calls. Check each item's
+execute a selected tool, or pass a list of up to 20 calls. Check each item's
 `error` before using `data`. Results and execution exceptions expose `request_id`;
 reuse it with the identical payload when retrying. Automatic retries retain it.
 The same methods are available with `await` on `AsyncFirecrawl`.

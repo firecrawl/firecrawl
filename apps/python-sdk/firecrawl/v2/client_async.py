@@ -163,7 +163,7 @@ class AsyncFirecrawlClient:
         integration: Optional[str] = None,
         request_id: Optional[str] = None,
     ) -> AlexandriaScrapeData:
-        """Execute up to 10 Alexandria capabilities in one request."""
+        """Execute up to 20 Alexandria capabilities in one request."""
         return await async_scrape.scrape_alexandria(
             self.async_http_client, calls, timeout=timeout, integration=integration, request_id=request_id
         )
