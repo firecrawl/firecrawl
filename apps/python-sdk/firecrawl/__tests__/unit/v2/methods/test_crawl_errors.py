@@ -82,3 +82,22 @@ def test_async_batch_scrape_errors_parses_plain_errors_payload():
     assert result.errors[0].requires_action == REQUIRES_ACTION
     assert result.errors[1].requires_action is None
     assert result.robots_blocked == []
+
+
+def test_async_batch_scrape_errors_normalizes_non_empty_robots_blocked():
+    import asyncio
+
+    from firecrawl.v2.methods.aio import batch as aio_batch
+
+    payload = dict(ERRORS)
+    payload["robotsBlocked"] = ["https://blocked.example/"]
+    response = Mock(status_code=200)
+    response.json.return_value = payload
+
+    class FakeAsyncClient:
+        async def get(self, url):
+            return response
+
+    result = asyncio.run(aio_batch.get_batch_scrape_errors(FakeAsyncClient(), "batch-1"))
+
+    assert result.robots_blocked == ["https://blocked.example/"]

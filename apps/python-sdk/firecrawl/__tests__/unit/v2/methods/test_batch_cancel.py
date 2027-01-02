@@ -53,3 +53,22 @@ def test_async_cancel_batch_scrape_returns_true_when_cancelled():
             return response
 
     assert asyncio.run(aio_batch.cancel_batch_scrape(FakeAsyncClient(), "batch-1")) is True
+
+
+def test_async_cancel_batch_scrape_raises_on_other_errors():
+    import asyncio
+
+    import pytest
+
+    from firecrawl.v2.utils.error_handler import FirecrawlError
+
+    response = Mock(status_code=500)
+    response.json.return_value = {"error": "boom"}
+
+    class FakeAsyncClient:
+        async def delete(self, url):
+            assert url == "/v2/batch/scrape/batch-1"
+            return response
+
+    with pytest.raises(FirecrawlError):
+        asyncio.run(aio_batch.cancel_batch_scrape(FakeAsyncClient(), "batch-1"))
