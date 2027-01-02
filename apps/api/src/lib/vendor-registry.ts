@@ -41,6 +41,12 @@ export const VENDORS = {
     hostedBy: "operator",
     regions: "any",
   },
+  nace: {
+    id: "nace",
+    name: "Nace Drex",
+    hostedBy: "third-party",
+    regions: [],
+  },
 } as const satisfies Record<string, Vendor>;
 
 export type VendorId = keyof typeof VENDORS;

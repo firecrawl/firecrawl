@@ -115,6 +115,7 @@ export const HOSTS = {
   "example.com": ["not a vendor", "placeholder result URL"],
   "firecrawl.dev": ["not a vendor", "Firecrawl link in user-facing messages"],
   "html.duckduckgo.com": ["duckduckgo", "default search provider"],
+  "console.nace.ai": ["nace", "optional goal-directed crawl link filtering"],
   "parse.firecrawl.dev": [
     "not a vendor",
     "synthetic URL naming an uploaded file, never fetched",
@@ -151,6 +152,7 @@ export const ENV_KEYS = {
     "operator's own health check",
   ],
   NUQ_RABBITMQ_URL: ["not a vendor", "operator's RabbitMQ"],
+  NACE_API_KEY: ["nace", "credential for optional goal-directed crawl link filtering"],
   OLLAMA_BASE_URL: ["ollama", "operator-hosted Ollama"],
   OPENAI_API_KEY: ["openai", "key for the OpenAI-compatible model API"],
   OPENAI_BASE_URL: ["openai", "base URL for the OpenAI-compatible model API"],
