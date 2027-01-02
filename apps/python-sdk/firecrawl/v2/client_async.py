@@ -801,13 +801,24 @@ class AsyncFirecrawlClient:
 
     async def wait_batch_scrape(self, job_id: str, poll_interval: int = 2, timeout: Optional[int] = None) -> Any:
         start = asyncio.get_event_loop().time()
+        deadline = start + timeout if timeout is not None else None
         while True:
             status = await async_batch.get_batch_scrape_status(self.async_http_client, job_id)
+            if deadline is not None and asyncio.get_event_loop().time() >= deadline:
+                raise TimeoutError("Batch wait timed out")
             if status.status in ["completed", "failed", "cancelled"]:
                 return status
-            if timeout and (asyncio.get_event_loop().time() - start) > timeout:
-                raise TimeoutError("Batch wait timed out")
-            await asyncio.sleep(poll_interval)
+            if deadline is not None:
+                # Cap the sleep at the remaining time and time out at the
+                # deadline without issuing another status request.
+                remaining = deadline - asyncio.get_event_loop().time()
+                if remaining <= 0:
+                    raise TimeoutError("Batch wait timed out")
+                await asyncio.sleep(min(poll_interval, remaining))
+                if asyncio.get_event_loop().time() >= deadline:
+                    raise TimeoutError("Batch wait timed out")
+            else:
+                await asyncio.sleep(poll_interval)
 
     async def batch_scrape(self, urls: List[str], **kwargs) -> Any:
         # waiter wrapper
