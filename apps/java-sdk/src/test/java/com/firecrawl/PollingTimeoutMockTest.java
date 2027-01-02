@@ -38,27 +38,27 @@ class PollingTimeoutMockTest {
     enum Job {
         CRAWL {
             @Override
-            String waitFor(FirecrawlClient client) {
+            String waitFor(FirecrawlClient client, int timeoutSec) {
                 return client.crawl("https://example.com", CrawlOptions.builder().build(),
-                        POLL_INTERVAL_SEC, TIMEOUT_SEC).getStatus();
+                        POLL_INTERVAL_SEC, timeoutSec).getStatus();
             }
         },
         BATCH_SCRAPE {
             @Override
-            String waitFor(FirecrawlClient client) {
+            String waitFor(FirecrawlClient client, int timeoutSec) {
                 return client.batchScrape(Collections.singletonList("https://example.com"),
-                        BatchScrapeOptions.builder().build(), POLL_INTERVAL_SEC, TIMEOUT_SEC).getStatus();
+                        BatchScrapeOptions.builder().build(), POLL_INTERVAL_SEC, timeoutSec).getStatus();
             }
         },
         AGENT {
             @Override
-            String waitFor(FirecrawlClient client) {
+            String waitFor(FirecrawlClient client, int timeoutSec) {
                 return client.agent(AgentOptions.builder().prompt("test").build(),
-                        POLL_INTERVAL_SEC, TIMEOUT_SEC).getStatus();
+                        POLL_INTERVAL_SEC, timeoutSec).getStatus();
             }
         };
 
-        abstract String waitFor(FirecrawlClient client);
+        abstract String waitFor(FirecrawlClient client, int timeoutSec);
     }
 
     @BeforeEach
@@ -78,7 +78,7 @@ class PollingTimeoutMockTest {
     void returnsJobThatFinishesBeforeTheTimeout(Job job) {
         doneAtCheck = 2;
 
-        String status = assertTimeoutPreemptively(LIMIT, () -> job.waitFor(client()));
+        String status = assertTimeoutPreemptively(LIMIT, () -> job.waitFor(client(), TIMEOUT_SEC));
 
         assertEquals("completed", status);
         assertEquals(2, statusChecks.get());
@@ -90,10 +90,21 @@ class PollingTimeoutMockTest {
         doneAtCheck = Integer.MAX_VALUE;
 
         JobTimeoutException error = assertTimeoutPreemptively(LIMIT,
-                () -> assertThrows(JobTimeoutException.class, () -> job.waitFor(client())));
+                () -> assertThrows(JobTimeoutException.class, () -> job.waitFor(client(), TIMEOUT_SEC)));
 
         assertEquals("job-1", error.getJobId());
         assertEquals(TIMEOUT_SEC, error.getTimeoutSeconds());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Job.class)
+    void checksTheJobOnceWhenTheTimeoutIsZero(Job job) {
+        doneAtCheck = 1;
+
+        String status = assertTimeoutPreemptively(LIMIT, () -> job.waitFor(client(), 0));
+
+        assertEquals("completed", status);
+        assertEquals(1, statusChecks.get());
     }
 
     private FirecrawlClient client() {
