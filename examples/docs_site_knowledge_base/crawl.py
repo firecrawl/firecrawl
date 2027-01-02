@@ -16,7 +16,7 @@ import os
 import sys
 from pathlib import Path
 
-from crawler import crawl_site
+from crawler import MAX_MAP_LIMIT, crawl_site
 from db import connect, stats
 
 
@@ -50,11 +50,11 @@ def main(argv=None) -> int:
         "--limit",
         type=int,
         default=500,
-        help="maximum pages to map (default: 500)",
+        help=f"maximum pages to map (1 to {MAX_MAP_LIMIT}, default: 500)",
     )
     args = parser.parse_args(argv)
-    if args.limit < 1:
-        parser.error("--limit must be positive")
+    if not 1 <= args.limit <= MAX_MAP_LIMIT:
+        parser.error(f"--limit must be between 1 and {MAX_MAP_LIMIT}")
 
     load_env_file(Path(__file__).resolve().parent / ".env")
     api_key = os.environ.get("FIRECRAWL_API_KEY", "").strip()

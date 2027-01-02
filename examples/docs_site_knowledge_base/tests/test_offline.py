@@ -195,6 +195,24 @@ class CrawlerTests(unittest.TestCase):
         self.assertEqual(len(result.errors), 1)
         self.assertIn("simulated failure", result.errors[0])
 
+    def test_limits_checked_before_client_use(self):
+        import contextlib
+        import io
+        import crawl
+
+        for limit in (0, -1, 100_001):
+            with self.assertRaises(ValueError):
+                crawler.map_site(None, "https://docs.example.com", limit)
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                crawl.main(["--url", "https://docs.example.com", "--limit", str(limit)])
+            self.assertEqual(error.exception.code, 2)
+        self.assertEqual(crawler.map_site(FakeFirecrawl([]), "https://docs.example.com", 100_000), [])
+
+    def test_missing_titles_do_not_block_indexing(self):
+        page = dict(SAMPLE_PAGES[0], title=None)
+        result = crawler.crawl_site(FakeFirecrawl([page]), "https://docs.example.com", self.db_path)
+        self.assertEqual(result.inserted, 1)
+
     def test_port_and_local_limit(self):
         class UnboundedMap:
             def map(self, url, limit):

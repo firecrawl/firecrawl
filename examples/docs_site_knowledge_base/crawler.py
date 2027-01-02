@@ -19,6 +19,9 @@ from urllib.parse import urlsplit
 from db import INSERTED, UPDATED, UNCHANGED, connect, upsert_page
 
 
+MAX_MAP_LIMIT = 100_000
+
+
 @dataclass
 class CrawlResult:
     """Summary of one crawl run."""
@@ -59,11 +62,10 @@ def _same_origin(url: str, base_url: str) -> bool:
 def map_site(fc, site_url: str, limit: int = 500) -> list:
     """Return same-origin page URLs discovered by ``fc.map()``.
 
-    Each element is a dict with ``url`` plus any metadata Firecrawl returned
-    (``title``, ``description`` when available).
+    Each element contains a URL and a title (empty if unavailable).
     """
-    if limit < 1:
-        raise ValueError("limit must be positive")
+    if not 1 <= limit <= MAX_MAP_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_MAP_LIMIT}")
     result = fc.map(site_url, limit=limit)
     links = getattr(result, "links", None) or []
     urls, seen = [], set()
@@ -81,7 +83,7 @@ def map_site(fc, site_url: str, limit: int = 500) -> list:
         if not url or url in seen or not _same_origin(url, site_url):
             continue
         seen.add(url)
-        urls.append({"url": url, "title": meta.get("title", "")})
+        urls.append({"url": url, "title": meta.get("title") or ""})
         if len(urls) == limit:
             break
     return urls
