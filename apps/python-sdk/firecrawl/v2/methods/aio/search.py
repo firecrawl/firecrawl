@@ -6,6 +6,7 @@ from ...types import (
     SearchRequest,
     SearchData,
     Document,
+    SearchDocument,
     SearchResultWeb,
     SearchResultNews,
     SearchResultImages,
@@ -17,6 +18,49 @@ from ...utils.normalize import normalize_document_input
 from ...utils.validation import validate_scrape_options, prepare_scrape_options
 
 T = TypeVar("T")
+
+# Keys that only appear on a scraped Document merged into a search result.
+_SCRAPED_DOCUMENT_KEYS = (
+    "markdown",
+    "html",
+    "rawHtml",
+    "json",
+    "summary",
+    "links",
+    "linksWithText",
+    "images",
+    "emails",
+    "phoneNumbers",
+    "parsed",
+    "screenshot",
+    "changeTracking",
+    "answer",
+    "highlights",
+    "audio",
+    "video",
+    "attributes",
+    "actions",
+    "branding",
+    "product",
+    "menu",
+    "network",
+    "pages",
+    "blocks",
+    "tools",
+)
+
+
+def _is_scraped_search_result(item: Dict[str, Any]) -> bool:
+    """Whether a search item carries scraped document content.
+
+    Scraped results always include ``metadata`` (even when the scrape failed,
+    with status/error information), while plain search results never do.
+    Content fields such as ``answer`` or ``images`` also identify a scraped
+    result even without any of the older formats.
+    """
+    if isinstance(item.get("metadata"), dict):
+        return True
+    return any(key in item for key in _SCRAPED_DOCUMENT_KEYS)
 
 async def search(
     client: AsyncHttpClient,
@@ -69,28 +113,15 @@ async def search(
 def _transform_array(arr: List[Any], result_type: Type[T]) -> List[Union[T, Document]]:
     """
     Transforms an array of items into a list of result_type or Document.
-    If the item dict contains any of the special keys, it is treated as a Document.
+    If the item dict contains scraped document fields, it is treated as a Document.
     Otherwise, it is treated as result_type.
     If the item is not a dict, it is wrapped as result_type with url=item.
     """
     results: List[Union[T, Document]] = []
     for item in arr:
         if item and isinstance(item, dict):
-            if (
-                "markdown" in item or
-                "html" in item or
-                "rawHtml" in item or
-                "links" in item or
-                "linksWithText" in item or
-                "emails" in item or
-                "phoneNumbers" in item or
-                "parsed" in item or
-                "screenshot" in item or
-                "changeTracking" in item or
-                "summary" in item or
-                "json" in item
-            ):
-                results.append(Document(**normalize_document_input(item)))
+            if _is_scraped_search_result(item):
+                results.append(SearchDocument(**normalize_document_input(item)))
             else:
                 results.append(result_type(**item))
         else:

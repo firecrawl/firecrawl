@@ -3,9 +3,53 @@ Search functionality for Firecrawl v2 API.
 """
 
 from typing import Dict, Any, Union, List, TypeVar, Type
-from ..types import SearchRequest, SearchData, SearchAdditionalResult, Document, SearchResultWeb, SearchResultNews, SearchResultImages, DiscoveredTool, SkillCard
+from ..types import SearchRequest, SearchData, SearchAdditionalResult, Document, SearchDocument, SearchResultWeb, SearchResultNews, SearchResultImages, DiscoveredTool, SkillCard
 from ..utils.agent_hints import agent_hint_metadata
 from ..utils.normalize import normalize_document_input, _map_search_result_keys
+
+
+# Keys that only appear on a scraped Document merged into a search result.
+_SCRAPED_DOCUMENT_KEYS = (
+    "markdown",
+    "html",
+    "rawHtml",
+    "json",
+    "summary",
+    "links",
+    "linksWithText",
+    "images",
+    "emails",
+    "phoneNumbers",
+    "parsed",
+    "screenshot",
+    "changeTracking",
+    "answer",
+    "highlights",
+    "audio",
+    "video",
+    "attributes",
+    "actions",
+    "branding",
+    "product",
+    "menu",
+    "network",
+    "pages",
+    "blocks",
+    "tools",
+)
+
+
+def _is_scraped_search_result(item: Dict[str, Any]) -> bool:
+    """Whether a search item carries scraped document content.
+
+    Scraped results always include ``metadata`` (even when the scrape failed,
+    with status/error information), while plain search results never do.
+    Content fields such as ``answer`` or ``images`` also identify a scraped
+    result even without any of the older formats.
+    """
+    if isinstance(item.get("metadata"), dict):
+        return True
+    return any(key in item for key in _SCRAPED_DOCUMENT_KEYS)
 from ..utils import HttpClient, handle_response_error, validate_scrape_options, prepare_scrape_options
 
 T = TypeVar("T")
@@ -68,21 +112,8 @@ def _transform_array(arr: List[Any], result_type: Type[T]) -> List[Union[T, 'Doc
     results: List[Union[T, 'Document']] = []
     for item in arr:
         if item and isinstance(item, dict):
-            if (
-                "markdown" in item or
-                "html" in item or
-                "rawHtml" in item or
-                "links" in item or
-                "linksWithText" in item or
-                "emails" in item or
-                "phoneNumbers" in item or
-                "parsed" in item or
-                "screenshot" in item or
-                "changeTracking" in item or
-                "summary" in item or
-                "json" in item
-            ):
-                results.append(Document(**normalize_document_input(item)))
+            if _is_scraped_search_result(item):
+                results.append(SearchDocument(**normalize_document_input(item)))
             else:
                 result_type_name = None
                 if result_type == SearchResultImages:
