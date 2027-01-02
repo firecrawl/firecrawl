@@ -193,16 +193,28 @@ pub struct MonitorPageSnapshot {
     pub json: Option<Value>,
 }
 
+/// A single goal-relevant change selected by the monitor judge.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorMeaningfulChange {
+    #[serde(rename = "type")]
+    pub change_type: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub reason: String,
+}
+
 /// Judge's verdict on whether a page change is meaningful. Populated on
 /// monitor check pages when the monitor has a `goal` set and judging is
 /// enabled.
-#[derive(Deserialize, Serialize, Debug, Clone)]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MonitorPageJudgment {
     pub meaningful: bool,
     pub confidence: String,
     pub reason: String,
-    pub fields: Vec<String>,
+    #[serde(default)]
+    pub meaningful_changes: Vec<MonitorMeaningfulChange>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -563,6 +575,77 @@ mod tests {
         assert_eq!(json["type"], "search");
         assert_eq!(json["targetId"], "t1");
         assert_eq!(json["searchCredits"], 2.5);
+    }
+
+    #[test]
+    fn monitor_check_detail_deserializes_page_judgments_with_meaningful_changes() {
+        let raw = serde_json::json!({
+            "id": "check-1",
+            "monitorId": "mon-1",
+            "status": "completed",
+            "trigger": "manual",
+            "billingStatus": "billed",
+            "summary": {
+                "totalPages": 1,
+                "same": 0,
+                "changed": 1,
+                "new": 0,
+                "removed": 0,
+                "error": 0
+            },
+            "createdAt": "2026-12-20T00:00:00Z",
+            "updatedAt": "2026-12-20T00:00:00Z",
+            "pages": [{
+                "id": "p1",
+                "targetId": "t1",
+                "url": "https://example.com",
+                "status": "changed",
+                "createdAt": "2026-12-20T00:00:00Z",
+                "judgment": {
+                    "meaningful": true,
+                    "confidence": "high",
+                    "reason": "The tracked price changed.",
+                    "meaningfulChanges": [
+                        {
+                            "type": "changed",
+                            "before": "$20",
+                            "after": "$15",
+                            "reason": "The tracked value changed."
+                        },
+                        {
+                            "type": "added",
+                            "before": null,
+                            "after": "Free shipping",
+                            "reason": "A new shipping offer appeared."
+                        }
+                    ]
+                }
+            }],
+            "next": null
+        });
+
+        let detail: MonitorCheckDetail = serde_json::from_value(raw).unwrap();
+        let judgment = detail.pages[0].judgment.as_ref().unwrap();
+        assert!(judgment.meaningful);
+        assert_eq!(judgment.confidence, "high");
+        assert_eq!(judgment.reason, "The tracked price changed.");
+        assert_eq!(judgment.meaningful_changes.len(), 2);
+        assert_eq!(judgment.meaningful_changes[0].change_type, "changed");
+        assert_eq!(
+            judgment.meaningful_changes[0].before.as_deref(),
+            Some("$20")
+        );
+        assert_eq!(judgment.meaningful_changes[0].after.as_deref(), Some("$15"));
+        assert_eq!(
+            judgment.meaningful_changes[0].reason,
+            "The tracked value changed."
+        );
+        assert_eq!(judgment.meaningful_changes[1].change_type, "added");
+        assert_eq!(judgment.meaningful_changes[1].before, None);
+        assert_eq!(
+            judgment.meaningful_changes[1].after.as_deref(),
+            Some("Free shipping")
+        );
     }
 
     #[tokio::test]
