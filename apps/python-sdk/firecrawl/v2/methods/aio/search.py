@@ -88,7 +88,8 @@ def _transform_array(arr: List[Any], result_type: Type[T]) -> List[Union[T, Docu
                 "screenshot" in item or
                 "changeTracking" in item or
                 "summary" in item or
-                "json" in item
+                "json" in item or
+                "attributes" in item
             ):
                 results.append(Document(**normalize_document_input(item)))
             else:
