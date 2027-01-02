@@ -353,6 +353,21 @@ status, err = client.Agent(ctx, &firecrawl.AgentOptions{
 })
 ```
 
+Use the `ThreadID` returned by `StartAgent` or `GetAgentStatus` to read all
+turns in order. Pass `true` to include extracted data as `json.RawMessage`.
+
+```go
+history, err := client.GetAgentThread(ctx, resp.ThreadID, false)
+if err != nil {
+	log.Fatal(err)
+}
+if history.Thread != nil {
+	for _, run := range history.Thread.Runs {
+		fmt.Println(run.Turn, run.Status, run.Prompt)
+	}
+}
+```
+
 ### Browser
 
 Create and manage standalone browser sessions.

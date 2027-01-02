@@ -342,6 +342,94 @@ func TestGetAgentSnapshotRequiresIDs(t *testing.T) {
 	}
 }
 
+func TestGetAgentThread(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("method = %s, want GET", r.Method)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.RequestURI {
+		case "/v2/agent/threads/thread-1":
+			io.WriteString(w, `{"success":true,"thread":{"id":"thread-1","status":"running","runs":[
+				{"id":"job-1","turn":1,"mode":"chat","status":"succeeded","message":"Two plans","creditsUsed":0},
+				{"id":"job-2","turn":2,"mode":"extract","status":"processing","finishedAt":null,"creditsUsed":null,"message":null}
+			]}}`)
+		case "/v2/agent/threads/thread-2?includeData=true":
+			io.WriteString(w, `{"success":true,"thread":{"id":"thread-2","status":"idle","runs":[
+				{"turn":1,"mode":"extract","status":"succeeded","data":{"id":9007199254740993}},
+				{"turn":2,"status":"credit_limit_reached","partial":[1],"partialSchemaValid":false,"stopReason":"credit_limit_reached"}
+			]}}`)
+		default:
+			t.Errorf("unexpected request: %s", r.RequestURI)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client, err := NewClient(option.WithAPIKey("fc-test"), option.WithAPIURL(server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := client.GetAgentThread(context.Background(), "thread-1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Success || resp.Thread == nil || resp.Thread.ID != "thread-1" || resp.Thread.Status != "running" || len(resp.Thread.Runs) != 2 {
+		t.Fatalf("unexpected thread: %+v", resp.Thread)
+	}
+	first, second := resp.Thread.Runs[0], resp.Thread.Runs[1]
+	if first.Turn != 1 || first.Message == nil || *first.Message != "Two plans" || first.CreditsUsed == nil || *first.CreditsUsed != 0 {
+		t.Errorf("unexpected chat turn: %+v", first)
+	}
+	if second.Turn != 2 || second.CreditsUsed != nil || second.FinishedAt != nil || second.Message != nil || second.Data != nil {
+		t.Errorf("unexpected in-progress turn: %+v", second)
+	}
+
+	full, err := client.GetAgentThread(context.Background(), "thread-2", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Thread == nil || len(full.Thread.Runs) != 2 || string(full.Thread.Runs[0].Data) != `{"id":9007199254740993}` {
+		t.Fatalf("unexpected thread data: %+v", full.Thread)
+	}
+	run := full.Thread.Runs[1]
+	if string(run.Partial) != "[1]" || run.PartialSchemaValid == nil || *run.PartialSchemaValid || run.StopReason != "credit_limit_reached" {
+		t.Errorf("unexpected partial result: %+v", run)
+	}
+}
+
+func TestGetAgentThreadErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/agent/threads/missing":
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"error":"thread not found"}`)
+		case "/v2/agent/threads/broken":
+			io.WriteString(w, `{"thread":`)
+		default:
+			t.Errorf("unexpected request: %s", r.RequestURI)
+		}
+	}))
+	defer server.Close()
+	client, err := NewClient(option.WithAPIKey("fc-test"), option.WithAPIURL(server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, message string
+		status      int
+	}{
+		{"", "thread ID is required", 0},
+		{"missing", "thread not found", http.StatusNotFound},
+		{"broken", "failed to decode response", 0},
+	} {
+		resp, err := client.GetAgentThread(context.Background(), tc.id, false)
+		if fe, ok := err.(*FirecrawlError); resp != nil || !ok || fe.StatusCode != tc.status || !strings.Contains(fe.Message, tc.message) {
+			t.Errorf("GetAgentThread(%q) = (%+v, %v), want status %d and %q", tc.id, resp, err, tc.status, tc.message)
+		}
+	}
+}
+
 func TestListAgentsParsesResponse(t *testing.T) {
 	captured := make(chan capturedRequest, 1)
 
