@@ -89,6 +89,8 @@ pub struct BatchScrapeJob {
     pub expires_at: Option<String>,
     /// URL for the next page of results.
     pub next: Option<String>,
+    /// Advisory warning, such as robots.txt-blocked pages or a small result count.
+    pub warning: Option<String>,
     /// Scraped documents.
     pub data: Vec<Document>,
 }
@@ -695,5 +697,35 @@ mod tests {
             page.assert_async().await;
         }
         foreign.assert_async().await;
+    }
+
+    #[test]
+    fn test_batch_scrape_job_deserializes_warning() {
+        let job: BatchScrapeJob = serde_json::from_value(json!({
+            "status": "completed",
+            "total": 1,
+            "completed": 1,
+            "warning": "Only 1 result(s) found. For broader coverage, try crawling with crawlEntireDomain=true.",
+            "data": []
+        }))
+        .unwrap();
+
+        assert_eq!(
+            job.warning.as_deref(),
+            Some("Only 1 result(s) found. For broader coverage, try crawling with crawlEntireDomain=true.")
+        );
+    }
+
+    #[test]
+    fn test_batch_scrape_job_without_warning_is_none() {
+        let job: BatchScrapeJob = serde_json::from_value(json!({
+            "status": "completed",
+            "total": 1,
+            "completed": 1,
+            "data": []
+        }))
+        .unwrap();
+
+        assert_eq!(job.warning, None);
     }
 }

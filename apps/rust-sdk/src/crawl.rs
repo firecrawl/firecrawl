@@ -111,6 +111,8 @@ pub struct CrawlJob {
     pub expires_at: Option<String>,
     /// URL for the next page of results.
     pub next: Option<String>,
+    /// Advisory warning, such as robots.txt-blocked pages or a small result count.
+    pub warning: Option<String>,
     /// Crawled documents.
     pub data: Vec<Document>,
 }
@@ -765,5 +767,35 @@ mod tests {
             page.assert_async().await;
         }
         foreign.assert_async().await;
+    }
+
+    #[test]
+    fn test_crawl_job_deserializes_warning() {
+        let job: CrawlJob = serde_json::from_value(json!({
+            "status": "completed",
+            "total": 1,
+            "completed": 1,
+            "warning": "One or more pages could not be crawled because the site's robots.txt disallows them.",
+            "data": []
+        }))
+        .unwrap();
+
+        assert_eq!(
+            job.warning.as_deref(),
+            Some("One or more pages could not be crawled because the site's robots.txt disallows them.")
+        );
+    }
+
+    #[test]
+    fn test_crawl_job_without_warning_is_none() {
+        let job: CrawlJob = serde_json::from_value(json!({
+            "status": "completed",
+            "total": 1,
+            "completed": 1,
+            "data": []
+        }))
+        .unwrap();
+
+        assert_eq!(job.warning, None);
     }
 }
