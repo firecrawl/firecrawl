@@ -60,6 +60,7 @@ from .types import (
     MonitorTarget,
     MonitorUpdateRequest,
 )
+from .utils.api_origin import validate_api_url
 from .utils.http_client import HttpClient
 from .utils.http_client_async import AsyncHttpClient
 from .utils.error_handler import CrawlJobTimeoutError
@@ -116,6 +117,7 @@ class AsyncFirecrawlClient:
     ):
         if api_key is None:
             api_key = os.getenv("FIRECRAWL_API_KEY")
+        api_url = validate_api_url(api_url)
         self.http_client = HttpClient(
             api_key,
             api_url,

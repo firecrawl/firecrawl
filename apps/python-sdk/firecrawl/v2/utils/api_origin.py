@@ -1,4 +1,32 @@
+from typing import Optional
 from urllib.parse import urlparse, urlunparse
+
+
+def validate_api_url(api_url: Optional[str]) -> str:
+    """Validate that ``api_url`` is an absolute http(s) URL with a host.
+
+    Returns the URL unchanged so callers can write ``self.api_url = validate_api_url(api_url)``.
+    Raises ValueError with an actionable message instead of letting a later HTTP
+    request fail with a transport-level error such as ``MissingSchema``.
+    """
+    example = "e.g. 'http://localhost:3002' or 'https://api.firecrawl.dev'"
+    if not isinstance(api_url, str) or not api_url.strip():
+        raise ValueError(f"api_url must be a non-empty absolute http(s) URL, {example}")
+    if any(ch.isspace() for ch in api_url):
+        raise ValueError(f"api_url must not contain whitespace, got {api_url!r}")
+    try:
+        parsed = urlparse(api_url)
+        hostname = parsed.hostname
+        parsed.port
+    except ValueError:
+        raise ValueError(
+            f"api_url must be an absolute http(s) URL with a scheme and host, got {api_url!r}; {example}"
+        ) from None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc or not hostname:
+        raise ValueError(
+            f"api_url must be an absolute http(s) URL with a scheme and host, got {api_url!r}; {example}"
+        )
+    return api_url
 
 
 def pin_to_api_origin(api_url: str, url: str) -> str:
