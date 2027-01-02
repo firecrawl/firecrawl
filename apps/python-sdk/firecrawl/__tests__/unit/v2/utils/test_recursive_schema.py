@@ -1251,6 +1251,66 @@ class TestResolveRefsAnnotations(unittest.TestCase):
         )
 
 
+    def test_resolve_refs_preserves_target_constraints_when_sibling_redefines_structural_keyword(self):
+        schema = {
+            "$defs": {
+                "Product": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string"}},
+                    "required": ["name"],
+                }
+            },
+            "properties": {
+                "product": {
+                    "$ref": "#/$defs/Product",
+                    "required": ["sku"],
+                    "properties": {"sku": {"type": "string"}},
+                }
+            },
+        }
+
+        result = resolve_refs(schema, schema["$defs"])
+
+        self.assertIn("allOf", result["properties"]["product"])
+        self.assertEqual(
+            result["properties"]["product"]["allOf"][0]["required"], ["name"]
+        )
+        self.assertEqual(
+            result["properties"]["product"]["allOf"][1]["required"], ["sku"]
+        )
+
+    def test_resolve_refs_rejects_non_rfc6901_array_indexes(self):
+        schema = {
+            "$defs": {
+                "Item": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string"}},
+                },
+                "list": {"anyOf": [{"$ref": "#/$defs/Item"}, {"type": "string"}]},
+            },
+            "properties": {
+                "leadingZero": {"$ref": "#/$defs/list/anyOf/01"},
+                "unicodeDigit": {"$ref": "#/$defs/list/anyOf/١"},
+                "valid": {"$ref": "#/$defs/list/anyOf/0"},
+            },
+        }
+
+        result = resolve_refs(schema, schema["$defs"])
+
+        self.assertEqual(result["properties"]["leadingZero"], {"$ref": "#/$defs/list/anyOf/01"})
+        self.assertEqual(result["properties"]["unicodeDigit"], {"$ref": "#/$defs/list/anyOf/١"})
+        self.assertEqual(result["properties"]["valid"]["properties"], {"name": {"type": "string"}})
+
+    def test_resolve_refs_percent_decodes_uri_fragment_pointer(self):
+        schema = {
+            "$defs": {"a/b": {"type": "string", "title": "slash"}},
+            "properties": {"slash": {"$ref": "#/%24defs/a~1b"}},
+        }
+
+        result = resolve_refs(schema, schema["$defs"])
+
+        self.assertEqual(result["properties"]["slash"], {"type": "string", "title": "slash"})
+
+
 if __name__ == '__main__':
     unittest.main()
-

@@ -258,7 +258,12 @@ def _resolve_local_defs_pointer(defs: Dict[str, Any], ref: str) -> Any:
     Returns the referenced value, or ``_JSON_POINTER_MISSING`` when the pointer
     is not a ``$defs`` pointer or any segment cannot be resolved.
     """
-    if not isinstance(ref, str) or not ref.startswith("#/$defs/"):
+    if not isinstance(ref, str):
+        return _JSON_POINTER_MISSING
+    from urllib.parse import unquote
+
+    ref = unquote(ref)
+    if not ref.startswith("#/$defs/"):
         return _JSON_POINTER_MISSING
 
     segments = ref[len("#/$defs/"):].split("/")
@@ -270,7 +275,8 @@ def _resolve_local_defs_pointer(defs: Dict[str, Any], ref: str) -> Any:
                 return _JSON_POINTER_MISSING
             current = current[segment]
         elif isinstance(current, list):
-            if not segment.isdigit():
+            # RFC 6901 array indexes are "0" or ASCII digits without a leading zero.
+            if segment != "0" and not (segment.isascii() and segment.isdigit() and not segment.startswith("0")):
                 return _JSON_POINTER_MISSING
             index = int(segment)
             if index >= len(current):
@@ -320,7 +326,22 @@ def resolve_refs(obj: Any, defs: Dict[str, Any], visited: Optional[set] = None, 
                 }
                 if isinstance(resolved_target, dict):
                     # Sibling keywords such as description/title apply alongside
-                    # the referenced schema and must not be dropped.
+                    # the referenced schema and must not be dropped. If a sibling
+                    # redefines a structural keyword the target already uses
+                    # (e.g. required/properties), dictionary merging would delete
+                    # the target's constraints, so keep both schemas with allOf.
+                    annotation_keywords = {
+                        "title", "description", "default", "examples", "example",
+                        "deprecated", "readOnly", "writeOnly", "$comment", "$id",
+                        "$schema", "$anchor", "$dynamicAnchor", "contentEncoding",
+                        "contentMediaType",
+                    }
+                    conflicting = [
+                        key for key in siblings
+                        if key in resolved_target and key not in annotation_keywords
+                    ]
+                    if conflicting:
+                        return {"allOf": [resolved_target, siblings]}
                     return {**resolved_target, **siblings}
                 if siblings:
                     # Cannot merge annotations into a non-object target; keep the
