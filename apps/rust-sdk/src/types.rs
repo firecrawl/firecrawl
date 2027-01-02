@@ -876,7 +876,11 @@ pub enum Action {
     },
     /// Take a screenshot.
     Screenshot {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "fullPage",
+            alias = "full_page",
+            skip_serializing_if = "Option::is_none"
+        )]
         full_page: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         quality: Option<u8>,

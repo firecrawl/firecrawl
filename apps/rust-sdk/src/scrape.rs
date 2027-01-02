@@ -680,6 +680,76 @@ mod tests {
     use crate::{HighlightsFormat, QueryFormat, QueryFormatMode, QuestionFormat};
     use serde_json::json;
 
+    #[tokio::test]
+    async fn test_scrape_screenshot_action_full_page_wire_name() {
+        let mut server = mockito::Server::new_async().await;
+        let client = Client::new_selfhosted(server.url(), Some("test_key")).unwrap();
+        for (full_page, expected) in [
+            (Some(true), json!({"type": "screenshot", "fullPage": true})),
+            (
+                Some(false),
+                json!({"type": "screenshot", "fullPage": false}),
+            ),
+            (None, json!({"type": "screenshot"})),
+        ] {
+            let mock = server
+                .mock("POST", "/v2/scrape")
+                .match_body(mockito::Matcher::Json(json!({
+                    "url": "https://example.com",
+                    "origin": format!("rust-sdk@{}", env!("CARGO_PKG_VERSION")),
+                    "actions": [expected]
+                })))
+                .with_status(200)
+                .with_header("content-type", "application/json")
+                .with_body(json!({"success": true, "data": {"markdown": "# ok"}}).to_string())
+                .create();
+            let doc = client
+                .scrape(
+                    "https://example.com",
+                    ScrapeOptions {
+                        actions: Some(vec![crate::types::Action::Screenshot {
+                            full_page,
+                            quality: None,
+                            viewport: None,
+                            selector: None,
+                            clip: None,
+                            format: None,
+                            settle_animations: None,
+                        }]),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(doc.markdown.as_deref(), Some("# ok"));
+            mock.assert();
+        }
+    }
+
+    #[test]
+    fn test_screenshot_action_accepts_canonical_and_legacy_full_page() {
+        for (key, value) in [
+            ("fullPage", true),
+            ("full_page", true),
+            ("fullPage", false),
+            ("full_page", false),
+        ] {
+            let mut payload = json!({"type": "screenshot"});
+            payload[key] = json!(value);
+            let action: crate::types::Action = serde_json::from_value(payload).unwrap();
+            assert_eq!(
+                serde_json::to_value(action).unwrap(),
+                json!({"type": "screenshot", "fullPage": value})
+            );
+        }
+        let action: crate::types::Action =
+            serde_json::from_value(json!({"type":"screenshot"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(action).unwrap(),
+            json!({"type":"screenshot"})
+        );
+    }
+
     #[test]
     fn test_alexandria_transport_timeout() {
         for (timeout, expected_secs) in [
