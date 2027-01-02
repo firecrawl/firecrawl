@@ -2,7 +2,8 @@
 
 These patterns describe when to use each endpoint. For request/response
 schemas, parameters, and SDK examples, read the source-of-truth page for
-your project language at https://docs.firecrawl.dev/agent-source-of-truth/
+your project language at `https://docs.firecrawl.dev/agent-source-of-truth/<language>`
+(`node`, `python`, `rust`, `java`, `elixir` or `curl`; see [sdk-installation.md](sdk-installation.md)).
 
 Firecrawl integrations usually fall into one of these shapes:
 
