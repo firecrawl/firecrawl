@@ -58,6 +58,7 @@ python table_extractor.py --urls-file urls.txt
 
 # With no arguments, ./urls.txt is used if it exists
 cp urls.example.txt urls.txt
+# Edit urls.txt and add at least one uncommented page URL before running.
 python table_extractor.py
 
 # Choose an output directory (default: ./output)
@@ -81,6 +82,8 @@ Suppose that page contains:
 | Gadget | $49 | 2023-11-15 |
 ```
 
+CSV filenames include a digest of the full URL so different queries stay separate. Formula-like text receives a leading apostrophe for spreadsheet use. Remove it only if you trust the source.
+
 ## Sample output
 
 ```
@@ -88,13 +91,13 @@ Summary
 ==============================================================================
 URL                              TABLE    ROWS  COLS  CSV
 ------------------------------------------------------------------------------
-https://example.com/pricing      1           2     3  example.com_pricing_table_1.csv
+https://example.com/pricing      1           2     3  example.com_pricing_23a538fde85c5907_table_1.csv
                                             types: Product:string, Price:float, Released:iso_date
 ------------------------------------------------------------------------------
 1 table(s) written to output (manifest: manifest.json)
 ```
 
-`output/example.com_pricing_table_1.csv`:
+`output/example.com_pricing_23a538fde85c5907_table_1.csv`:
 
 ```csv
 Product,Price,Released
@@ -111,7 +114,7 @@ Gadget,$49,2023-11-15
     {
       "url": "https://example.com/pricing",
       "table_index": 1,
-      "csv_file": "example.com_pricing_table_1.csv",
+      "csv_file": "example.com_pricing_23a538fde85c5907_table_1.csv",
       "row_count": 2,
       "column_count": 3,
       "headers": ["Product", "Price", "Released"],

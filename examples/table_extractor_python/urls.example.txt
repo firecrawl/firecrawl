@@ -1,3 +1,3 @@
 # One URL per line. Lines starting with # (and trailing comments) are ignored.
-# Example:
+# Replace the commented example with an active URL. Start comments with a space before #.
 # https://example.com/pricing

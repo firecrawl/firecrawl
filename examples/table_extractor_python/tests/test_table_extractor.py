@@ -42,6 +42,11 @@ FIXTURE_NO_TABLES = "# Hello\n\nJust prose, no tables here.\n"
 
 
 class TestParseMarkdownTables(unittest.TestCase):
+    def test_skip_fenced_samples_and_mismatched_delimiters(self):
+        text = "```md\nA | B\n--- | ---\nx | y\n```\nA | B\n|---|\n"
+        self.assertEqual(tx.parse_markdown_tables(text), [])
+        self.assertEqual(tx.split_row(r"| end\\| start |"), ["end\\", "start"])
+
     def test_finds_all_tables(self):
         tables = tx.parse_markdown_tables(FIXTURE_PRICING)
         self.assertEqual(len(tables), 3)
@@ -169,6 +174,32 @@ class TestProcessUrls(unittest.TestCase):
         manifest = tx.process_urls(urls, scrape_fn, out_dir)
         return manifest, out_dir
 
+    def test_distinct_queries_and_spreadsheet_text(self):
+        urls = ["https://example.com/list?page=1", "https://example.com/list?page=2"]
+        result, folder = self._run(lambda url: "|Name|Page|\n|---|---|\n|=A1|" + url[-1] + "|", urls)
+        self.assertEqual(len(result["tables"]), 2)
+        for entry in result["tables"]:
+            with open(os.path.join(folder, entry["csv_file"]), encoding="utf-8") as fh:
+                self.assertEqual(fh.read().splitlines()[1], "'=A1," + entry["url"][-1])
+
+    def test_cli_with_sdk_document(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class Client:
+            def __init__(self, api_key):
+                self.key = api_key
+
+            def scrape(self, url, formats):
+                return SimpleNamespace(markdown="| A |\n|---|\n| example |")
+
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(sys.modules, {"firecrawl": SimpleNamespace(Firecrawl=Client)}):
+                result = tx.main(["https://example.com/", "--api-key", "test", "--out-dir", folder])
+            self.assertEqual(result, 0)
+            with open(os.path.join(folder, "manifest.json"), encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["tables"][0]["row_count"], 1)
+
     def test_csv_and_manifest_written(self):
         def scrape(url):
             return FIXTURE_PRICING
@@ -263,6 +294,17 @@ class TestExtractMarkdown(unittest.TestCase):
 
 
 class TestUrlsFile(unittest.TestCase):
+    def test_preserve_fragments_and_reject_empty_input(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "urls.txt")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("# placeholder\n")
+            with self.assertRaises(SystemExit):
+                tx.collect_urls([], path)
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write("https://example.com/#section # comment\n")
+            self.assertEqual(tx.collect_urls([], path), ["https://example.com/#section"])
+
     def test_reads_urls_and_skips_comments(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "urls.txt")

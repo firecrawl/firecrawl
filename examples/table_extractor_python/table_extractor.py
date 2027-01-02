@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -67,11 +68,22 @@ def split_row(line: str) -> list[str]:
     stripped = line.strip()
     if stripped.startswith("|"):
         stripped = stripped[1:]
-    if stripped.endswith("|") and not stripped.endswith("\\|"):
-        stripped = stripped[:-1]
-    # Split on unescaped pipes only.
-    cells = re.split(r"(?<!\\)\|", stripped)
-    return [cell.replace("\\|", "|").strip() for cell in cells]
+    cells, cell = [], []
+    i = 0
+    while i < len(stripped):
+        char = stripped[i]
+        if char == "\\" and i + 1 < len(stripped) and stripped[i + 1] in "\\|":
+            i += 1
+            cell.append(stripped[i])
+        elif char == "|":
+            cells.append("".join(cell).strip())
+            cell = []
+        else:
+            cell.append(char)
+        i += 1
+    if cell or not stripped.endswith("|"):
+        cells.append("".join(cell).strip())
+    return cells
 
 
 def _is_delimiter_row(line: str) -> bool:
@@ -91,7 +103,20 @@ def parse_markdown_tables(markdown: str) -> list[list[list[str]]]:
     line. Returns a list of tables; each table is a list of rows and each
     row a list of cell strings (already trimmed, escapes resolved).
     """
-    lines = markdown.splitlines()
+    # Keep blank boundaries so examples cannot merge with real tables.
+    lines = []
+    fence = ""
+    for line in markdown.splitlines():
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            if match and match[1].startswith(fence) and not match[2].strip():
+                fence = ""
+            lines.append("")
+        elif match:
+            fence = match[1]
+            lines.append("")
+        else:
+            lines.append(line)
     tables: list[list[list[str]]] = []
     i = 0
     n = len(lines)
@@ -100,7 +125,7 @@ def parse_markdown_tables(markdown: str) -> list[list[list[str]]]:
         nxt = lines[i + 1]
         if "|" in line and _is_delimiter_row(nxt):
             header = split_row(line)
-            if not any(header):
+            if len(header) != len(split_row(nxt)):
                 i += 1
                 continue
             body: list[list[str]] = []
@@ -303,18 +328,26 @@ def infer_schema(headers: list[str], rows: list[list[str]]) -> dict[str, str]:
 def url_slug(url: str) -> str:
     """Filesystem-safe slug for a URL, used to name output CSVs."""
     parsed = urlparse(url)
-    host = parsed.netloc or parsed.path
-    path = re.sub(r"[^\w.-]+", "_", parsed.path.strip("/")) or "index"
-    slug = f"{host}_{path}"
-    return re.sub(r"_+", "_", slug).strip("_")[:80] or "page"
+    label = re.sub(r"[^\w.-]+", "_", (parsed.hostname or "") + "_" + (parsed.path.strip("/") or "index"))
+    digest = hashlib.sha256(url.encode()).hexdigest()[:16]
+    return f"{label.strip('_')[:72] or 'page'}_{digest}"
+
+
+def spreadsheet_cell(value: str) -> str:
+    """Keep ordinary signed numbers numeric and quote formula-like cells."""
+    text = value.lstrip()
+    if text.startswith(("=", "+", "-", "@")) and not re.fullmatch(r"[+-]\d+(?:\.\d+)?", text):
+        return "'" + value
+    return value
 
 
 def write_table_csv(path: str, table: Table) -> None:
     """Write one normalized table to a tidy CSV file."""
     with open(path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
-        writer.writerow(table.headers)
-        writer.writerows(table.rows)
+        writer.writerow(map(spreadsheet_cell, table.headers))
+        for row in table.rows:
+            writer.writerow(map(spreadsheet_cell, row))
 
 
 def process_urls(
@@ -333,7 +366,7 @@ def process_urls(
     os.makedirs(out_dir, exist_ok=True)
     manifest: dict = {"generated_at": _utc_now_iso(), "out_dir": out_dir, "tables": [], "errors": []}
 
-    for url in urls:
+    for url in dict.fromkeys(urls):
         try:
             markdown = scrape_fn(url)
             scraped_at = _utc_now_iso()
@@ -445,7 +478,7 @@ def read_urls_file(path: str) -> list[str]:
     urls: list[str] = []
     with open(path, encoding="utf-8") as fh:
         for line in fh:
-            line = line.split("#", 1)[0].strip()
+            line = re.split(r"(?:^|\s+)#", line, maxsplit=1)[0].strip()
             if line:
                 urls.append(line)
     return urls
@@ -478,7 +511,10 @@ def collect_urls(argv_urls: list[str], urls_file: str | None) -> list[str]:
         return argv_urls
     path = urls_file or DEFAULT_URLS_FILE
     if os.path.isfile(path):
-        return read_urls_file(path)
+        urls = read_urls_file(path)
+        if not urls:
+            raise SystemExit(f"error: {path} has no active URLs")
+        return urls
     raise SystemExit(
         "error: no URLs given. Pass URLs as arguments, use --urls-file, "
         f"or create a {DEFAULT_URLS_FILE} file."
