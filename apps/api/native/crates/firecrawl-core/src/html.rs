@@ -1428,6 +1428,20 @@ fn select_all(node: &NodeRef, selector: &str) -> Vec<NodeDataRef<ElementData>> {
   node.select(selector).into_iter().flatten().collect()
 }
 
+/// Detaches every match of `selector`. Removing a node can change what a
+/// positional or sibling selector matches next, so those search again each time.
+fn detach_all(document: &NodeRef, selector: &str) {
+  if selector.contains([':', '+', '~']) {
+    while let Ok(el) = document.select_first(selector) {
+      el.as_node().detach();
+    }
+    return;
+  }
+  for el in select_all(document, selector) {
+    el.as_node().detach();
+  }
+}
+
 fn has_ancestor_tag(node: &NodeRef, tag_name: &str) -> bool {
   node
     .ancestors()
@@ -2327,26 +2341,14 @@ fn transform_document_with(
     document = new_document;
   }
 
-  while let Ok(x) = document.select_first("head") {
-    x.as_node().detach();
-  }
-  while let Ok(x) = document.select_first("meta") {
-    x.as_node().detach();
-  }
-  while let Ok(x) = document.select_first("noscript") {
-    x.as_node().detach();
-  }
-  while let Ok(x) = document.select_first("style") {
-    x.as_node().detach();
-  }
-  while let Ok(x) = document.select_first("script") {
-    x.as_node().detach();
-  }
+  detach_all(&document, "head");
+  detach_all(&document, "meta");
+  detach_all(&document, "noscript");
+  detach_all(&document, "style");
+  detach_all(&document, "script");
 
   for x in opts.exclude_tags.iter() {
-    while let Ok(x) = document.select_first(x) {
-      x.as_node().detach();
-    }
+    detach_all(&document, x);
   }
 
   let viewer_pres = normalize_code_blocks(&document, &url);
@@ -3130,6 +3132,34 @@ mod tests {
 
     assert!(out.contains("<div></div><div></div>"));
     assert!(out.contains("<p>first</p><p>second</p>"));
+  }
+
+  #[test]
+  fn exclude_tags_removes_nested_matches_and_rechecks_positional_ones() {
+    let exclude = |html: &str, selectors: &[&str]| {
+      transform_html(TransformHtmlOptions {
+        html: html.to_string(),
+        url: "https://example.com".to_string(),
+        include_tags: Vec::new(),
+        exclude_tags: selectors.iter().map(|s| (*s).to_string()).collect(),
+        only_main_content: false,
+        preserve_section_headers: false,
+        strip_permalinks_and_boilerplate: false,
+      })
+      .expect("transform_html should succeed")
+    };
+
+    let nested = r#"<div class="ad">a<div class="ad">b</div></div><p>kept</p><i class="ad">c</i>"#;
+    assert_eq!(
+      exclude(nested, &[".ad"]),
+      "<html><body><p>kept</p></body></html>"
+    );
+
+    let list = "<ul><li>1</li><li>2</li><li>3</li></ul><h2>t</h2><p>1</p><p>2</p>";
+    assert_eq!(
+      exclude(list, &["li:first-child", "h2 + p"]),
+      "<html><body><ul></ul><h2>t</h2></body></html>"
+    );
   }
 
   #[test]
