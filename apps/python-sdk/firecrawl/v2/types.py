@@ -3029,6 +3029,8 @@ class DeveloperSearchSourceStatus(BaseModel):
 class DeveloperSearchResponse(BaseModel):
     success: bool
     results: List[DeveloperSearchResult]
+    coverage: Optional[Dict[str, str]] = None
+    reranked: Optional[bool] = None
     repos: Optional[List[DeveloperSearchRepoStatus]] = None
     sources: Optional[List[DeveloperSearchSourceStatus]] = None
 
