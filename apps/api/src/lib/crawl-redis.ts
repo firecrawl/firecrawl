@@ -27,6 +27,7 @@ export type StoredCrawlerOptions = JobCrawlerOptions & {
   excludes?: Array<string>;
   maxCrawledLinks?: number;
   maxDepth?: number;
+  sitemapMaxFiles?: number;
   generateImgAltText?: boolean;
   allowBackwardCrawling?: boolean;
   allowExternalContentLinks?: boolean;
@@ -1164,6 +1165,7 @@ export function crawlToCrawler(
       sc.crawlerOptions?.maxDepth ?? 10,
     ),
     limit: sc.crawlerOptions?.limit ?? 10_000,
+    sitemapMaxFiles: sc.crawlerOptions?.sitemapMaxFiles,
     allowBackwardCrawling: sc.crawlerOptions?.allowBackwardCrawling ?? false,
     allowExternalContentLinks:
       sc.crawlerOptions?.allowExternalContentLinks ?? false,
