@@ -594,6 +594,25 @@ class Document(BaseModel):
         return {}
 
 
+class SearchDocument(Document):
+    """A search result that includes scraped document content.
+
+    When a search request includes ``scrape_options``, the API merges the
+    scraped document into the original search result, so the item keeps its
+    source-specific fields (``position``, ``snippet``, ``date``, image
+    metadata) in addition to the Document payload (``markdown``, ``answer``,
+    ``images``, ``metadata``, ...).
+    """
+
+    position: Optional[int] = None
+    category: Optional[str] = None
+    snippet: Optional[str] = None
+    date: Optional[str] = None
+    image_url: Optional[str] = Field(default=None, alias="imageUrl")
+    image_width: Optional[int] = Field(default=None, alias="imageWidth")
+    image_height: Optional[int] = Field(default=None, alias="imageHeight")
+
+
 # Webhook types
 class WebhookConfig(BaseModel):
     """Configuration for webhooks."""
