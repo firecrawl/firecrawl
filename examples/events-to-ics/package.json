@@ -1,0 +1,21 @@
+{
+  "name": "events-to-ics",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Turn an events page into a subscribable .ics calendar with Firecrawl.",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "test": "tsx --test src/ics.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@mendable/firecrawl-js": "^4.61.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}
