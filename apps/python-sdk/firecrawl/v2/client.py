@@ -67,6 +67,7 @@ from .types import (
     MonitorTarget,
     MonitorUpdateRequest,
 )
+from .utils.api_origin import validate_api_url
 from .utils.http_client import HttpClient
 from .utils.error_handler import FirecrawlError
 from .utils.v1_compat import call_v1
@@ -126,7 +127,7 @@ class FirecrawlClient:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        api_url: str = "https://api.firecrawl.dev",
+        api_url: Optional[str] = "https://api.firecrawl.dev",
         timeout: Optional[float] = None,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
@@ -137,7 +138,7 @@ class FirecrawlClient:
 
         Args:
             api_key: Firecrawl API key (or set FIRECRAWL_API_KEY env var)
-            api_url: Base URL for the Firecrawl API
+            api_url: Absolute HTTP(S) base URL for the Firecrawl API (defaults to production when None)
             timeout: Request timeout in seconds
             max_retries: Maximum number of retries for failed requests
             backoff_factor: Exponential backoff factor for retries (e.g. 0.5 means wait 0.5s, then 1s, then 2s between retries)
@@ -147,6 +148,7 @@ class FirecrawlClient:
                 creates the client; set FIRECRAWL_DISABLE_CALLER_ORIGIN=1 to
                 keep the plain default)
         """
+        api_url = validate_api_url(api_url)
         if api_key is None:
             api_key = os.getenv("FIRECRAWL_API_KEY")
 
