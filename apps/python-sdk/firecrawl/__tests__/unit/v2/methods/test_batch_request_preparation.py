@@ -85,6 +85,28 @@ class TestBatchScrapeRequestPreparation:
         assert data["zeroDataRetention"] is True
         assert data["integration"] == "_unit-test"
 
+    def test_empty_integration_is_omitted(self):
+        for integration in ("", "   "):
+            data = prepare_batch_scrape_request(
+                ["https://example.com"], integration=integration
+            )
+            assert "integration" not in data
+
+    @pytest.mark.parametrize("integration", ["", "   "])
+    def test_empty_scrape_option_integration_is_omitted(self, integration):
+        data = prepare_batch_scrape_request(
+            ["https://example.com"], options=ScrapeOptions(integration=integration)
+        )
+        assert "integration" not in data
+
+    def test_batch_integration_overrides_scrape_options_only_when_nonempty(self):
+        opts = ScrapeOptions(integration=" _from-options ")
+        urls = ["https://example.com"]
+        data = prepare_batch_scrape_request(urls, options=opts, integration=" ")
+        assert data["integration"] == "_from-options"
+        data = prepare_batch_scrape_request(urls, options=opts, integration=" _explicit ")
+        assert data["integration"] == "_explicit"
+
     def test_string_webhook_is_passed_verbatim(self):
         data = prepare_batch_scrape_request(["https://example.com"], webhook="https://hook.simple")
         assert data["webhook"] == "https://hook.simple"

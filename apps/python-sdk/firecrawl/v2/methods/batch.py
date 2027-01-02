@@ -473,7 +473,9 @@ def prepare_batch_scrape_request(
     if zero_data_retention is not None:
         request_data["zeroDataRetention"] = zero_data_retention
     if integration is not None:
-        request_data["integration"] = str(integration).strip()
+        trimmed_integration = str(integration).strip()
+        if trimmed_integration:
+            request_data["integration"] = trimmed_integration
 
     return request_data
 
