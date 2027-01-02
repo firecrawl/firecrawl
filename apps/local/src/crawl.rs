@@ -1,8 +1,8 @@
-//! Crawl and map, in one process: a frontier, a visited set and a concurrency
-//! limit. No queue, no database.
+//! Crawl and map, in one process: a frontier, a visited set, the final URLs
+//! already saved, and a concurrency limit. No queue, no database.
 
 use std::{
-  collections::{HashSet, VecDeque},
+  collections::{HashMap, HashSet, VecDeque},
   sync::Arc,
   time::Duration,
 };
@@ -98,6 +98,20 @@ pub fn canonical(url: &Url) -> String {
     s.pop();
   }
   s
+}
+
+/// Key a scraped document is saved under. A redirect's document carries the
+/// final URL in `metadata.url`. An empty or unparseable value falls back to
+/// the URL that was requested, so the page is still kept.
+fn document_url_key(doc: &Value, requested: &Url) -> String {
+  doc
+    .pointer("/metadata/url")
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .filter(|u| !u.is_empty())
+    .and_then(|u| Url::parse(u).ok())
+    .map(|u| canonical(&u))
+    .unwrap_or_else(|| canonical(requested))
 }
 
 fn has_skipped_extension(url: &Url) -> bool {
@@ -334,6 +348,15 @@ where
 
   let mut frontier: VecDeque<(Url, u32)> = VecDeque::new();
   let mut visited: HashSet<String> = HashSet::new();
+  // Final URLs already returned. `visited` holds every URL queued for
+  // fetch, and `enqueue` inserts a key before the page is scraped, so a
+  // non-redirected page is already in `visited` when its document arrives.
+  // Skipping a save because the key is in `visited` would drop every page.
+  let mut saved: HashSet<String> = HashSet::new();
+  // Shallowest depth at which each final URL has had its links considered.
+  // The same page can be fetched again (a redirect alias that was also
+  // queued) from a shallower depth, and those links still need expanding.
+  let mut expanded_depth: HashMap<String, u32> = HashMap::new();
   let mut robots_blocked = Vec::new();
 
   let enqueue = |url: Url,
@@ -402,19 +425,39 @@ where
     };
     match res {
       Ok((doc, links)) => {
-        on_page(&doc);
-        pages.push(doc);
-        if depth < max_depth && opts.sitemap != "only" {
-          for link in links {
-            if let Ok(parsed) = Url::parse(&link) {
-              if scope.allows(&parsed) {
-                enqueue(
-                  parsed,
-                  depth + 1,
-                  &mut frontier,
-                  &mut visited,
-                  &mut robots_blocked,
-                );
+        // A redirect's document URL can already be queued on its own: the
+        // seed `https://x/` answers 308 to `/introduction`, and that page
+        // links to itself. Dedup on the final URL. A duplicate does not
+        // count toward `limit` or progress. Its links are still followed
+        // when this fetch is shallower than the one that considered them
+        // before, so a deep sitemap hit cannot hide children that the seed
+        // would have discovered under `max_discovery_depth`.
+        let final_key = document_url_key(&doc, &url);
+        let duplicate = !saved.insert(final_key.clone());
+        let shallower = match expanded_depth.get(&final_key) {
+          Some(&prev) => depth < prev,
+          None => true,
+        };
+        if duplicate {
+          started -= 1;
+        } else {
+          on_page(&doc);
+          pages.push(doc);
+        }
+        if shallower {
+          expanded_depth.insert(final_key, depth);
+          if depth < max_depth && opts.sitemap != "only" {
+            for link in links {
+              if let Ok(parsed) = Url::parse(&link) {
+                if scope.allows(&parsed) {
+                  enqueue(
+                    parsed,
+                    depth + 1,
+                    &mut frontier,
+                    &mut visited,
+                    &mut robots_blocked,
+                  );
+                }
               }
             }
           }
@@ -583,7 +626,248 @@ pub async fn write_pages(dir: &std::path::Path, pages: &[Value]) -> Result<Vec<S
 
 #[cfg(test)]
 mod tests {
+  use std::{sync::Arc, time::Duration};
+
+  use serde_json::Value;
+
   use super::*;
+  use crate::{
+    guard::NetworkPolicy,
+    scrape::{BrowserMode, Engine, EngineConfig},
+  };
+
+  fn test_engine() -> Arc<Engine> {
+    Arc::new(
+      Engine::new(EngineConfig {
+        policy: NetworkPolicy::AllowPrivate,
+        user_agent: None,
+        browser: BrowserMode::Never,
+      })
+      .unwrap(),
+    )
+  }
+
+  fn page_urls(pages: &[Value]) -> Vec<String> {
+    pages
+      .iter()
+      .filter_map(|p| {
+        p.pointer("/metadata/url")
+          .and_then(Value::as_str)
+          .map(str::to_string)
+      })
+      .collect()
+  }
+
+  fn html(title: &str, body: &str) -> String {
+    format!("<html><head><title>{title}</title></head><body>{body}</body></html>")
+  }
+
+  #[tokio::test]
+  async fn redirect_to_self_linking_page_is_saved_once() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = axum::Router::new()
+      .route(
+        "/",
+        axum::routing::get(|| async {
+          (
+            axum::http::StatusCode::PERMANENT_REDIRECT,
+            [(axum::http::header::LOCATION, "/introduction")],
+          )
+        }),
+      )
+      .route(
+        "/introduction",
+        axum::routing::get(|| async {
+          axum::response::Html(html(
+            "Intro",
+            "<p>Intro</p><a href=\"/introduction\">self</a><a href=\"/\">home</a>",
+          ))
+        }),
+      );
+    tokio::spawn(async move {
+      axum::serve(listener, app).await.unwrap();
+    });
+
+    let opts = CrawlOptions {
+      limit: 20,
+      include_paths: vec!["^/introduction".into()],
+      sitemap: "skip".into(),
+      ignore_robots_txt: true,
+      ..Default::default()
+    };
+    let mut reported = 0usize;
+    let outcome = crawl(
+      test_engine(),
+      &format!("http://127.0.0.1:{port}/"),
+      &opts,
+      |_| {
+        reported += 1;
+      },
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.errors.len(), 0, "{:?}", outcome.errors);
+    assert_eq!(outcome.pages.len(), 1, "{:?}", page_urls(&outcome.pages));
+    assert_eq!(reported, 1);
+    assert_eq!(
+      outcome.pages[0]
+        .pointer("/metadata/url")
+        .and_then(Value::as_str),
+      Some(format!("http://127.0.0.1:{port}/introduction").as_str())
+    );
+  }
+
+  #[tokio::test]
+  async fn non_redirected_pages_are_saved() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = axum::Router::new()
+      .route(
+        "/a",
+        axum::routing::get(|| async {
+          axum::response::Html(html("A", "<p>A</p><a href=\"/b\">b</a>"))
+        }),
+      )
+      .route(
+        "/b",
+        axum::routing::get(|| async { axum::response::Html(html("B", "<p>B</p>")) }),
+      );
+    tokio::spawn(async move {
+      axum::serve(listener, app).await.unwrap();
+    });
+
+    let opts = CrawlOptions {
+      limit: 20,
+      crawl_entire_domain: true,
+      sitemap: "skip".into(),
+      ignore_robots_txt: true,
+      ..Default::default()
+    };
+    let mut reported = 0usize;
+    let outcome = crawl(
+      test_engine(),
+      &format!("http://127.0.0.1:{port}/a"),
+      &opts,
+      |_| {
+        reported += 1;
+      },
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.errors.len(), 0, "{:?}", outcome.errors);
+    let urls = page_urls(&outcome.pages);
+    assert_eq!(urls.len(), 2, "{urls:?}");
+    assert_eq!(reported, urls.len());
+    assert!(
+      urls.contains(&format!("http://127.0.0.1:{port}/a")),
+      "{urls:?}"
+    );
+    assert!(
+      urls.contains(&format!("http://127.0.0.1:{port}/b")),
+      "{urls:?}"
+    );
+  }
+
+  #[tokio::test]
+  async fn shallower_duplicate_final_url_still_expands_links() {
+    use std::sync::Mutex;
+    use tokio::sync::oneshot;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let origin = format!("http://127.0.0.1:{port}");
+
+    // The sitemap copy of /introduction is saved at depth 1 before the seed
+    // redirect (depth 0) is allowed to finish. max_discovery_depth is 1, so
+    // that first save does not enqueue /deeper. The seed is the same final
+    // URL at a shallower depth and must discover it without a second save.
+    // limit is 2 with both of those fetches already in flight: the duplicate
+    // must not consume a slot, or /deeper is never fetched.
+    let (release_tx, release_rx) = oneshot::channel::<()>();
+    let release_tx = Arc::new(Mutex::new(Some(release_tx)));
+    let release_rx = Arc::new(tokio::sync::Mutex::new(Some(release_rx)));
+    let wait_for_saved = release_rx.clone();
+    let sitemap = format!(
+      r#"<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>{origin}/introduction</loc></url>
+</urlset>"#
+    );
+    let app = axum::Router::new()
+      .route(
+        "/",
+        axum::routing::get(move || {
+          let wait_for_saved = wait_for_saved.clone();
+          async move {
+            if let Some(rx) = wait_for_saved.lock().await.take() {
+              let _ = rx.await;
+            }
+            (
+              axum::http::StatusCode::PERMANENT_REDIRECT,
+              [(axum::http::header::LOCATION, "/introduction")],
+            )
+          }
+        }),
+      )
+      .route(
+        "/introduction",
+        axum::routing::get(|| async {
+          axum::response::Html(html("Intro", "<p>Intro</p><a href=\"/deeper\">deeper</a>"))
+        }),
+      )
+      .route(
+        "/deeper",
+        axum::routing::get(|| async { axum::response::Html(html("Deeper", "<p>Deeper</p>")) }),
+      )
+      .route(
+        "/sitemap.xml",
+        axum::routing::get(move || {
+          let sitemap = sitemap.clone();
+          async move { sitemap }
+        }),
+      );
+    tokio::spawn(async move {
+      axum::serve(listener, app).await.unwrap();
+    });
+
+    let opts = CrawlOptions {
+      limit: 2,
+      max_discovery_depth: Some(1),
+      sitemap: "include".into(),
+      ignore_robots_txt: true,
+      max_concurrency: Some(2),
+      ..Default::default()
+    };
+    let notify = release_tx;
+    let mut reported = 0usize;
+    let start = format!("{origin}/");
+    let crawled = crawl(test_engine(), &start, &opts, |page| {
+      reported += 1;
+      let url = page
+        .pointer("/metadata/url")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+      if url.ends_with("/introduction") {
+        if let Some(tx) = notify.lock().unwrap().take() {
+          let _ = tx.send(());
+        }
+      }
+    });
+    let outcome = tokio::time::timeout(Duration::from_secs(15), crawled)
+      .await
+      .expect("crawl timed out")
+      .unwrap();
+    assert_eq!(outcome.errors.len(), 0, "{:?}", outcome.errors);
+    assert_eq!(reported, outcome.pages.len());
+    let urls = page_urls(&outcome.pages);
+    assert_eq!(urls.len(), 2, "{urls:?}");
+    assert!(
+      urls.iter().any(|u| u.ends_with("/introduction")),
+      "{urls:?}"
+    );
+    assert!(urls.iter().any(|u| u.ends_with("/deeper")), "{urls:?}");
+  }
 
   fn scope(seed: &str, opts: CrawlOptions) -> Scope {
     Scope::new(&Url::parse(seed).unwrap(), &opts).unwrap()
@@ -669,5 +953,32 @@ mod tests {
   fn canonical_drops_fragment_and_trailing_slash() {
     assert_eq!(canonical(&u("https://a.dev/x/#top")), "https://a.dev/x");
     assert_eq!(canonical(&u("https://a.dev/")), "https://a.dev/");
+  }
+
+  #[test]
+  fn missing_final_url_falls_back_to_the_requested_url() {
+    let requested = u("https://example.com/a");
+    let missing = serde_json::json!({ "markdown": "x" });
+    assert_eq!(
+      document_url_key(&missing, &requested),
+      "https://example.com/a"
+    );
+    let empty = serde_json::json!({ "metadata": { "url": "  " } });
+    assert_eq!(
+      document_url_key(&empty, &requested),
+      "https://example.com/a"
+    );
+    let unparseable = serde_json::json!({ "metadata": { "url": "not a url" } });
+    assert_eq!(
+      document_url_key(&unparseable, &requested),
+      "https://example.com/a"
+    );
+    let redirected = serde_json::json!({
+      "metadata": { "url": "https://example.com/introduction/" }
+    });
+    assert_eq!(
+      document_url_key(&redirected, &requested),
+      "https://example.com/introduction"
+    );
   }
 }
