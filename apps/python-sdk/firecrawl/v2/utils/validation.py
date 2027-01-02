@@ -734,7 +734,7 @@ def _convert_format_item(fmt: Any) -> Any:
         return fmt
     if hasattr(fmt, 'type'):
         if fmt.type == 'json':
-            return _validate_json_format(fmt.model_dump())
+            return _validate_json_format(fmt.model_dump(exclude_none=True))
         if fmt.type == 'question':
             return _validate_question_format(fmt.model_dump(exclude_none=True))
         if fmt.type == 'highlights':
