@@ -97,12 +97,13 @@ async def async_example():
     
     # Manual async crawl with pagination
     crawl_job = await async_client.start_crawl("https://example.com", limit=50)
-    pagination_config = PaginationConfig(max_pages=2)
+    # Manual mode keeps the next URL available for the second request.
+    pagination_config = PaginationConfig(auto_paginate=False)
     status = await async_client.get_crawl_status(
         crawl_job.id, 
         pagination_config=pagination_config
     )
-    print(f"Async crawl with pagination: {len(status.data)}")
+    print(f"Async crawl first page: {len(status.data)}")
     if status.next:
         next_page = await async_client.get_crawl_status_page(status.next)
         print(f"Async crawl next page documents: {len(next_page.data)}")
