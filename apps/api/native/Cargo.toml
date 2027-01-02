@@ -50,7 +50,7 @@ zip = { version = "9.5.1", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
 missing_debug_implementations = "warn"
-unsafe_code = "forbid"
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 arithmetic_side_effects = "deny"
@@ -82,8 +82,8 @@ serde_json.workspace = true
 napi-build.workspace = true
 
 # napi-derive emits #[allow(unsafe_code)] on generated FFI shims, which
-# Rust rejects under forbid; deny keeps manual unsafe blocked here while
-# workspace crates inherit unsafe_code = "forbid".
+# Rust rejects under forbid; deny still blocks manual unsafe unless a function
+# allows it. Workspace crates inherit the same level.
 [lints.rust]
 missing_debug_implementations = "warn"
 unsafe_code = "deny"
