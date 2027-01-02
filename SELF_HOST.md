@@ -1,5 +1,7 @@
 # Self-hosting Firecrawl
 
+> English | [简体中文](./SELF_HOST.zh-CN.md)
+
 Want to get Firecrawl running? Start with the
 [Firecrawl self-hosting guide](https://docs.firecrawl.dev/contributing/self-host).
 It takes you from checkout to a successful scrape with Docker Compose.
