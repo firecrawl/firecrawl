@@ -472,6 +472,10 @@ type DeveloperSearchResponse struct {
 type CrawlResponse struct {
 	ID  string `json:"id"`
 	URL string `json:"url,omitempty"`
+	// PromptGeneratedOptions contains the settings inferred from the crawl prompt.
+	PromptGeneratedOptions *map[string]any `json:"promptGeneratedOptions,omitempty"`
+	// FinalCrawlerOptions contains the settings applied after overrides and credit limits.
+	FinalCrawlerOptions *map[string]any `json:"finalCrawlerOptions,omitempty"`
 }
 
 // CrawlJob represents the status and results of a crawl job.

@@ -218,6 +218,8 @@ _, err = client.CancelCrawl(ctx, resp.ID)
 errors, err := client.GetCrawlErrors(ctx, resp.ID)
 ```
 
+For a crawl started with `CrawlOptions.Prompt`, compare `resp.PromptGeneratedOptions` with `resp.FinalCrawlerOptions` to see how explicit settings and available credits affected the crawl. Both are optional. For example, `(*resp.FinalCrawlerOptions)["limit"]` gives the effective page limit when `resp.FinalCrawlerOptions != nil`.
+
 ### Batch Scrape
 
 Scrape multiple URLs in a single batch job.
