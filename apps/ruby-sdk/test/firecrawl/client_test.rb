@@ -539,6 +539,35 @@ class ClientTest < Minitest::Test
     assert_equal "completed", job.status
   end
 
+  def test_crawl_options_to_h_includes_robot_fields
+    options = Firecrawl::Models::CrawlOptions.new(ignore_robots_txt: true, robots_user_agent: "MyBot/1.0")
+
+    assert_equal true, options.to_h["ignoreRobotsTxt"]
+    assert_equal "MyBot/1.0", options.to_h["robotsUserAgent"]
+  end
+
+  def test_crawl_options_omit_robot_fields_when_unset
+    options = Firecrawl::Models::CrawlOptions.new(limit: 5)
+
+    refute options.to_h.key?("ignoreRobotsTxt")
+    refute options.to_h.key?("robotsUserAgent")
+  end
+
+  def test_start_crawl_forwards_robot_fields
+    stub_request(:post, "#{BASE_URL}/v2/crawl")
+      .with(body: hash_including("ignoreRobotsTxt" => true, "robotsUserAgent" => "MyBot/1.0"))
+      .to_return(
+        status: 200,
+        body: JSON.generate(id: "crawl-robots", url: "https://api.firecrawl.dev/v2/crawl/crawl-robots"),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    options = Firecrawl::Models::CrawlOptions.new(ignore_robots_txt: true, robots_user_agent: "MyBot/1.0")
+    response = @client.start_crawl("https://example.com", options)
+
+    assert_equal "crawl-robots", response.id
+  end
+
   def test_cancel_crawl
     stub_request(:delete, "#{BASE_URL}/v2/crawl/crawl-cancel")
       .to_return(
