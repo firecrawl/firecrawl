@@ -552,6 +552,67 @@ class ClientTest < Minitest::Test
   end
 
   # ================================================================
+  # PAGINATION ORIGIN
+  # ================================================================
+
+  def test_crawl_pagination_follows_next_from_a_proxied_self_hosted_api
+    # Behind a TLS-terminating proxy the API sees plain HTTP on another port
+    # and builds next URLs from that.
+    client = Firecrawl::Client.new(api_key: API_KEY, api_url: "https://firecrawl.internal.example")
+    stub_request(:post, "https://firecrawl.internal.example/v2/crawl")
+      .to_return(status: 200, body: JSON.generate(id: "crawl-proxy"), headers: { "Content-Type" => "application/json" })
+    stub_request(:get, "https://firecrawl.internal.example/v2/crawl/crawl-proxy")
+      .to_return(
+        status: 200,
+        body: JSON.generate(status: "completed", total: 2, completed: 2,
+                            next: "http://firecrawl.internal.example:3002/v2/crawl/crawl-proxy?skip=1",
+                            data: [{ markdown: "# One" }]),
+        headers: { "Content-Type" => "application/json" }
+      )
+    page_two = stub_request(:get, "https://firecrawl.internal.example/v2/crawl/crawl-proxy?skip=1")
+               .with(headers: { "Authorization" => "Bearer #{API_KEY}" })
+               .to_return(
+                 status: 200,
+                 body: JSON.generate(status: "completed", total: 2, completed: 2, data: [{ markdown: "# Two" }]),
+                 headers: { "Content-Type" => "application/json" }
+               )
+
+    job = client.crawl("https://example.com", nil, poll_interval: 0, timeout: 10)
+    assert_equal ["# One", "# Two"], job.data.map(&:markdown)
+    assert_requested page_two, times: 1
+  end
+
+  def test_pagination_never_sends_the_api_key_to_another_host
+    stub_request(:post, "#{BASE_URL}/v2/batch/scrape")
+      .to_return(status: 200, body: JSON.generate(id: "batch-pin"), headers: { "Content-Type" => "application/json" })
+    stub_request(:get, "#{BASE_URL}/v2/batch/scrape/batch-pin")
+      .to_return(
+        status: 200,
+        body: JSON.generate(status: "completed", total: 3, completed: 3,
+                            next: "https://attacker.example/v2/batch/scrape/batch-pin?skip=1#frag",
+                            data: [{ markdown: "# One" }]),
+        headers: { "Content-Type" => "application/json" }
+      )
+    stub_request(:get, "#{BASE_URL}/v2/batch/scrape/batch-pin?skip=1")
+      .to_return(
+        status: 200,
+        body: JSON.generate(status: "completed", total: 3, completed: 3,
+                            next: "/v2/batch/scrape/batch-pin?skip=2", data: [{ markdown: "# Two" }]),
+        headers: { "Content-Type" => "application/json" }
+      )
+    stub_request(:get, "#{BASE_URL}/v2/batch/scrape/batch-pin?skip=2")
+      .to_return(
+        status: 200,
+        body: JSON.generate(status: "completed", total: 3, completed: 3, data: [{ markdown: "# Three" }]),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    job = @client.batch_scrape(["https://example.com"], nil, poll_interval: 0, timeout: 10)
+    assert_equal ["# One", "# Two", "# Three"], job.data.map(&:markdown)
+    assert_not_requested :any, /attacker\.example/
+  end
+
+  # ================================================================
   # BATCH SCRAPE
   # ================================================================
 
@@ -1699,7 +1760,7 @@ class ClientTest < Minitest::Test
     assert_equal "# Page 2", job.data[1].markdown
   end
 
-  def test_crawl_pagination_rejects_third_party_url
+  def test_crawl_pagination_keeps_a_third_party_url_on_the_api_origin
     stub_request(:post, "#{BASE_URL}/v2/crawl")
       .to_return(
         status: 200,
@@ -1718,9 +1779,17 @@ class ClientTest < Minitest::Test
         headers: { "Content-Type" => "application/json" }
       )
 
-    assert_raises(Firecrawl::FirecrawlError) do
-      @client.crawl("https://example.com", nil, poll_interval: 0, timeout: 10)
-    end
+    pinned = stub_request(:get, "#{BASE_URL}/steal?token=yes")
+             .to_return(
+               status: 200,
+               body: JSON.generate(status: "completed", total: 1, completed: 1, data: []),
+               headers: { "Content-Type" => "application/json" }
+             )
+
+    job = @client.crawl("https://example.com", nil, poll_interval: 0, timeout: 10)
+    assert_equal ["# Page 1"], job.data.map(&:markdown)
+    assert_requested pinned, times: 1
+    assert_not_requested :any, /evil\.example\.com/
   end
 
   # ================================================================
