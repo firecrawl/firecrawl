@@ -577,7 +577,7 @@ Il [README di Firecrawl Local](apps/local) copre ogni comando e opzione, i defau
 | [Alexandria](#alexandria) | Attraverso Firecrawl Cloud dopo `firecrawl-local login` | ✅ |
 | [Interact](#interact), [Agent](#agent) e [Monitor](https://docs.firecrawl.dev/features/monitoring) | | ✅ |
 
-Scrape, crawl e map girano sulla tua macchina. Per default, uno scrape a pagina singola che non si carica lì viene invece recuperato da Firecrawl Cloud e marcato `"source": "firecrawl-cloud"` nel risultato. quelle chiamate Cloud funzionano senza account a una velocità limitata, e `firecrawl-local login` le associa al tuo account Firecrawl. Imposta `FIRECRAWL_CLOUD=off` per tenere tutto sulla tua macchina.
+Scrape, crawl e map girano sulla tua macchina. Per default, uno scrape a pagina singola che non si carica lì viene invece recuperato da Firecrawl Cloud e marcato `"source": "firecrawl-cloud"` nel risultato. Quelle chiamate Cloud funzionano senza account a una velocità limitata, e `firecrawl-local login` le associa al tuo account Firecrawl. Imposta `FIRECRAWL_CLOUD=off` per tenere tutto sulla tua macchina.
 
 ---
 
@@ -589,7 +589,7 @@ Scrape, crawl e map girano sulla tua macchina. Per default, uno scrape a pagina 
 
 Il server si esegue con Docker Compose insieme a Redis, PostgreSQL e un servizio browser, e la [guida al self-hosting](https://docs.firecrawl.dev/contributing/self-host) ti accompagna dal checkout al tuo primo scrape.
 
-[SELF_HOST.md](SELF_HOST.md) elenca i servizi e le impostazioni per la revisione che hai scaricato, e per distribuzioni più grandi si possono usare i [manifest Kubernetes](examples/kubernetes/cluster-install) o la [chart Helm](examples/kubernetes/firecrawl-helm). Alexandria gira su Firecrawl Cloud, quindi il server self-hosted non la include.
+[SELF_HOST.md](SELF_HOST.md) elenca i servizi e le impostazioni per la versione del repository in uso, e per distribuzioni più grandi si possono usare i [manifest Kubernetes](examples/kubernetes/cluster-install) o la [chart Helm](examples/kubernetes/firecrawl-helm). Alexandria gira su Firecrawl Cloud, quindi il server self-hosted non la include.
 
 ---
 
@@ -607,11 +607,11 @@ Firecrawl è open source perché l'infrastruttura da cui dipendono gli agenti do
 
 ## Licenza
 
-Questo progetto è concesso in licenza principalmente sotto GNU Affero General Public License v3.0 (AGPL-3.0). Gli SDK e alcuni componenti dell'interfaccia sono concesso in licenza sotto la MIT License. Vedi i file LICENSE nelle directory specifiche per i dettagli.
+Questo progetto è concesso in licenza principalmente sotto GNU Affero General Public License v3.0 (AGPL-3.0). Gli SDK e alcuni componenti dell'interfaccia sono concessi in licenza sotto la MIT License. Vedi i file LICENSE nelle directory specifiche per i dettagli.
 
 ---
 
-**È responsabilità esclusiva degli utenti finali rispettare le policy dei siti web durante lo scrape.** Gli utenti devono adherersi alle privacy policy e ai termini d'uso applicabili. Per default, Firecrawl respecta le direttive robots.txt. Usando Firecrawl, accetti di rispettare queste condizioni.
+**È responsabilità esclusiva degli utenti finali rispettare le policy dei siti web durante lo scrape.** Gli utenti dovrebbero attenersi alle informative sulla privacy e ai termini d'uso applicabili. Per default, Firecrawl rispetta le direttive robots.txt. Usando Firecrawl, accetti di rispettare queste condizioni.
 
 <p align="right" style="font-size: 14px; color: #555; margin-top: 20px;">
   <a href="#readme-top" style="text-decoration: none; color: #007bff; font-weight: bold;">
