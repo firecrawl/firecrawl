@@ -1,0 +1,167 @@
+namespace firecrawl
+
+/// What to search and how. An unset field leaves the choice to the API.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct SearchOptions {
+    /// Where to look. Empty searches the web.
+    @std.Json(omit_empty) pub sources: Vec<SearchSource> = [],
+    /// Keeps only these kinds of web results.
+    @std.Json(omit_empty) pub categories: Vec<SearchCategory> = [],
+    /// Keeps only these domains. It can't be combined with `exclude_domains`.
+    @std.Json(omit_empty) pub include_domains: Vec<str> = [],
+    @std.Json(omit_empty) pub exclude_domains: Vec<str> = [],
+    /// The most results per source.
+    @std.Json(omit_empty) pub limit: Option<u64> = .None,
+    /// A time range in Google's `tbs` form, such as `qdr:d` for the past day.
+    @std.Json(omit_empty) pub tbs: Option<str> = .None,
+    /// It can't be combined with `tbs`.
+    @std.Json(omit_empty) pub date: Option<DateRange> = .None,
+    /// Leaves out explicit content.
+    @std.Json(omit_empty) pub safe: Option<bool> = .None,
+    /// Where to search from, such as `Berlin,Germany`.
+    @std.Json(omit_empty) pub location: Option<str> = .None,
+    /// An ISO 3166-1 alpha-2 code, such as `US`.
+    @std.Json(omit_empty) pub country: Option<str> = .None,
+    /// Leaves out results that can't be scraped.
+    @std.Json(omit_empty, rename: "ignoreInvalidURLs") pub ignore_invalid_urls: Option<bool> = .None,
+    /// How long the search may take, in milliseconds.
+    @std.Json(omit_empty) pub timeout: Option<u64> = .None,
+    /// Replaces each description with the passages that match the query.
+    @std.Json(omit_empty) pub highlights: Option<bool> = .None,
+    /// `.Ultra` also asks paid sources and costs more credits.
+    @std.Json(omit_empty) pub lane: Option<SearchLane> = .None,
+    /// Adds the Alexandria tools that cover the sites found.
+    @std.Json(omit_empty) pub domain_tools: Option<bool> = .None,
+    @std.Json(omit_empty) pub tool_detail: Option<ToolDetail> = .None,
+    /// How to handle the query under zero data retention. Your team needs to have it enabled.
+    @std.Json(omit_empty) pub enterprise: Vec<SearchRetention> = [],
+    /// Scrapes every result this way and fills its `document`.
+    @std.Json(omit_empty) pub scrape_options: Option<ScrapeOptions> = .None,
+}
+
+/// Days as `YYYY-MM-DD`, both included. Set one or both.
+@derive(std.Json, std.Eq, std.Show)
+pub struct DateRange {
+    @std.Json(omit_empty) pub from: Option<str> = .None,
+    @std.Json(omit_empty) pub to: Option<str> = .None,
+}
+
+/// `.Zdr` is zero data retention from end to end. `.Anon` anonymizes the search and costs less.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum SearchRetention { Anon, Zdr }
+
+/// How much of each [[Tool]] to return. `.Full` includes what it takes and gives.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum ToolDetail { Compact, Summary, Full }
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum SearchSource { Web, News, Images, Alexandria, Skills }
+
+/// `.Research` keeps the web results on academic sites. To search papers, use
+/// [[Client.search_papers]]. `.Developer` can't be combined with other categories.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum SearchCategory { Research, Pdf, Developer, Gov }
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "lowercase")
+pub enum SearchLane { Instant, Ultra }
+
+/// What a search found, by source.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct SearchResults {
+    @std.Json(default: true) pub web: Vec<WebResult>,
+    @std.Json(default: true) pub news: Vec<NewsResult>,
+    @std.Json(default: true) pub images: Vec<ImageResult>,
+    @std.Json(default: true) pub tools: Vec<Tool>,
+    @std.Json(default: true) pub skills: Vec<Skill>,
+    /// Records that answer the query directly, such as a company or a stock.
+    @std.Json(default: true) pub additional_results: Vec<AnswerRecord>,
+    pub warning: Option<str>,
+}
+
+@derive(std.Json, std.Eq)
+pub struct WebResult {
+    pub url: str,
+    pub title: Option<str>,
+    pub description: Option<str>,
+    pub position: Option<u64>,
+    pub category: Option<str>,
+    /// The scraped page, when the search had `scrape_options`.
+    @std.Json(flatten) pub document: Document,
+}
+
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct NewsResult {
+    pub url: Option<str>,
+    pub title: Option<str>,
+    pub snippet: Option<str>,
+    pub date: Option<str>,
+    pub image_url: Option<str>,
+    pub position: Option<u64>,
+    pub category: Option<str>,
+    /// The scraped page, when the search had `scrape_options`.
+    @std.Json(flatten) pub document: Document,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct ImageResult {
+    /// The page the image is on.
+    pub url: Option<str>,
+    pub title: Option<str>,
+    pub image_url: Option<str>,
+    pub image_width: Option<u64>,
+    pub image_height: Option<u64>,
+    pub position: Option<u64>,
+}
+
+/// An agent skill.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Skill {
+    pub id: str,
+    pub name: str,
+    pub description: Option<str>,
+    /// `official` or `provider`.
+    pub source: Option<str>,
+    pub provider: Option<str>,
+    pub similarity: Option<f64>,
+}
+
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct AnswerRecord {
+    /// `person`, `company`, `stock`, `jobs`, `paper` or `vertical`.
+    @std.Json(rename: "type") pub kind: str,
+    pub url: Option<str>,
+    pub title: Option<str>,
+    pub summary: Option<str>,
+    pub attribution: Option<str>,
+    pub as_of: Option<str>,
+    pub data: Option<std.json.Value>,
+}
+
+@derive(std.Json)
+priv struct SearchRequest {
+    query: str,
+    @std.Json(flatten) caller: Caller,
+    @std.Json(flatten) options: SearchOptions,
+}
+
+@derive(std.Json)
+priv struct SearchWarning { warning: Option<str> }
+
+/// Searches the web, and with `scrape_options` scrapes what it finds.
+pub fn Client.search(c: Client, query: str, options: SearchOptions = SearchOptions {}) -> SearchResults needs { http.Client, std.sys.Clock } fails { Error } {
+    require("query", query)?
+    let body = api_post(outlasting(c, options.timeout), "/v2/search", SearchRequest { query: query.clone(), caller: caller(c), options: options.clone() }, [])?
+    let results = read_data<SearchResults>(body)?
+    results.warning = read_body<SearchWarning>(body)?.warning
+    results
+}

@@ -1,0 +1,268 @@
+/// A scraped page.
+namespace firecrawl
+
+/// What a scrape returned. Only the formats you asked for are set.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Document {
+    pub markdown: Option<str>,
+    pub html: Option<str>,
+    pub raw_html: Option<str>,
+    pub raw_base64: Option<str>,
+    pub summary: Option<str>,
+    /// The extracted data. [[Document.json_as]] reads it as your own type.
+    pub json: Option<std.json.Value>,
+    pub parsed: Option<std.json.Value>,
+    pub links: Option<Vec<str>>,
+    pub links_with_text: Option<Vec<LinkWithText>>,
+    pub images: Option<Vec<str>>,
+    pub image_details: Option<Vec<ImageDetails>>,
+    pub emails: Option<Vec<str>>,
+    pub phone_numbers: Option<Vec<str>>,
+    /// A link to the image. It expires, so download it if you need to keep it.
+    pub screenshot: Option<str>,
+    pub audio: Option<str>,
+    pub video: Option<str>,
+    pub attributes: Option<Vec<AttributeValues>>,
+    pub actions: Option<ActionResults>,
+    pub answer: Option<str>,
+    pub highlights: Option<str>,
+    pub network: Option<Vec<NetworkResponse>>,
+    pub change_tracking: Option<std.json.Value>,
+    pub branding: Option<std.json.Value>,
+    pub product: Option<Product>,
+    pub menu: Option<Menu>,
+    pub pages: Option<Vec<PdfPage>>,
+    pub blocks: Option<Vec<PdfPageBlocks>>,
+    pub tools: Option<Vec<Tool>>,
+    pub warning: Option<str>,
+    pub metadata: Option<Metadata>,
+}
+
+/// The `json` output as a `T`, such as a struct with `@derive(std.Json)` that matches the schema you
+/// sent. Fails [[Error.Decode]] if there is no JSON or it has another shape.
+pub fn Document.json_as<T: std.Json>(d: Document) -> T fails { Error } {
+    let .Some(value) = d.json else { fail .Decode { detail: "the document has no JSON output" } }
+    read_report<T>(std.json.encode(value))?
+}
+
+/// What is known about a page. Every field a page can carry is in `fields`; the ones used most have
+/// a method.
+@derive(std.Json, std.Eq)
+@std.Json(transparent)
+pub struct Metadata { pub fields: std.json.Value }
+
+/// The text of field `name`, if the page has it as a single string.
+pub fn Metadata.text(m: Metadata, name: str) -> Option<str> {
+    if m.fields.get_view(name) is .Some(v) { v.as_str() } else { .None }
+}
+
+pub fn Metadata.title(m: Metadata) -> Option<str> { m.text("title") }
+
+pub fn Metadata.description(m: Metadata) -> Option<str> { m.text("description") }
+
+pub fn Metadata.language(m: Metadata) -> Option<str> { m.text("language") }
+
+/// The URL you asked for.
+pub fn Metadata.source_url(m: Metadata) -> Option<str> { m.text("sourceURL") }
+
+/// The URL that answered, after redirects.
+pub fn Metadata.url(m: Metadata) -> Option<str> { m.text("url") }
+
+/// The scrape's id, for [[Client.interact]].
+pub fn Metadata.scrape_id(m: Metadata) -> Option<str> { m.text("scrapeId") }
+
+/// Why the page couldn't be read normally, such as `Not Found`.
+pub fn Metadata.error(m: Metadata) -> Option<str> { m.text("error") }
+
+/// The HTTP status the page answered with.
+pub fn Metadata.status_code(m: Metadata) -> Option<u64> {
+    if m.fields.get_view("statusCode") is .Some(v) { v.as_u64() } else { .None }
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct AttributeValues { pub selector: str, pub attribute: str, pub values: Vec<str> }
+
+/// What the actions produced, each list in the order the actions ran.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct ActionResults {
+    @std.Json(default: true) pub screenshots: Vec<str>,
+    @std.Json(default: true) pub scrapes: Vec<ActionScrape>,
+    @std.Json(default: true) pub javascript_returns: Vec<JavascriptReturn>,
+    @std.Json(default: true) pub pdfs: Vec<str>,
+    /// How each action went, in the order you listed them.
+    @std.Json(default: true) pub outcomes: Vec<ActionOutcome>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct ActionOutcome {
+    /// The action's place in the list, from 0.
+    pub index: u64,
+    @std.Json(rename: "type") pub kind: str,
+    /// `applied`, `failed` or `skipped`.
+    pub status: str,
+    pub duration_ms: Option<f64>,
+    pub error: Option<str>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct LinkWithText { pub url: str, pub text: str }
+
+/// An image of the page. The size, kind and copy are there if [[Format.Images]] asked for them.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct ImageDetails {
+    pub url: str,
+    pub alt: Option<str>,
+    pub width: Option<u64>,
+    pub height: Option<u64>,
+    /// What it shows, such as `photography`, `logo` or `icon`.
+    pub classification: Option<str>,
+    /// A link to a stored copy that works for 24 hours.
+    pub file_url: Option<str>,
+}
+
+/// A response the page loaded in the background.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct NetworkResponse {
+    pub url: str,
+    pub status: u16,
+    pub content_type: Option<str>,
+    pub body: str,
+    /// `utf8`, or `base64` when `body` isn't text.
+    pub encoding: str,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ActionScrape { pub url: str, pub html: str }
+
+@derive(std.Json, std.Eq)
+pub struct JavascriptReturn {
+    @std.Json(rename: "type") pub kind: str,
+    pub value: Option<std.json.Value>,
+}
+
+/// One page of a PDF.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct PdfPage { pub page_number: u64, pub markdown: str }
+
+/// The layout of one page of a PDF.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct PdfPageBlocks {
+    pub page_number: u64,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub status: str,
+    @std.Json(default: true) pub items: Vec<PdfBlock>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct PdfBlock {
+    pub id: str,
+    @std.Json(rename: "type") pub kind: str,
+    pub label: Option<str>,
+    /// Left, top, right and bottom.
+    pub bbox: Option<Vec<f64>>,
+    pub content: str,
+    /// Where the block starts and ends in the page's Markdown.
+    pub markdown_span: Option<Vec<u64>>,
+    pub reading_order: u64,
+    pub source: Option<str>,
+    pub confidence: Option<PdfConfidence>,
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub struct PdfConfidence { pub layout: Option<f64>, pub ocr: Option<f64> }
+
+/// A product page.
+@derive(std.Json, std.Eq)
+pub struct Product {
+    pub title: Option<str>,
+    pub brand: Option<str>,
+    pub category: Option<str>,
+    pub url: Option<str>,
+    pub description: Option<str>,
+    @std.Json(default: true) pub variants: Vec<ProductVariant>,
+}
+
+@derive(std.Json, std.Eq)
+pub struct ProductVariant {
+    pub id: Option<str>,
+    pub sku: Option<str>,
+    pub gtin: Option<str>,
+    pub mpn: Option<str>,
+    /// `new`, `used`, `refurbished` or `damaged`.
+    pub condition: Option<str>,
+    pub title: Option<str>,
+    /// What sets this variant apart, such as its size and color.
+    pub values: Option<std.json.Value>,
+    pub price: Option<Price>,
+    pub sale: Option<Sale>,
+    pub availability: Option<Availability>,
+    @std.Json(default: true) pub images: Vec<Image>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Price { pub amount: f64, pub currency: Option<str>, pub formatted: Option<str> }
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Sale { pub original_price: Option<Price> }
+
+/// `in_stock` is `.None` when the page doesn't say.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Availability { pub in_stock: Option<bool>, pub text: Option<str> }
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Image { pub url: str, pub alt: Option<str> }
+
+/// A restaurant's or shop's menu.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Menu {
+    pub is_menu: bool,
+    pub confidence: Option<f64>,
+    pub merchant: Option<Merchant>,
+    pub currency: Option<str>,
+    @std.Json(default: true) pub sections: Vec<MenuSection>,
+    pub source_url: Option<str>,
+}
+
+@derive(std.Json, std.Eq)
+pub struct Merchant {
+    pub name: Option<str>,
+    @std.Json(rename: "type") pub kind: Option<str>,
+    pub location: Option<std.json.Value>,
+}
+
+@derive(std.Json, std.Eq)
+pub struct MenuSection {
+    pub id: Option<str>,
+    pub name: Option<str>,
+    pub description: Option<str>,
+    @std.Json(default: true) pub items: Vec<MenuItem>,
+}
+
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct MenuItem {
+    pub id: Option<str>,
+    pub name: Option<str>,
+    pub description: Option<str>,
+    @std.Json(default: true) pub images: Vec<Image>,
+    pub price: Option<Price>,
+    pub availability: Option<Availability>,
+    @std.Json(default: true) pub dietary: Vec<str>,
+    pub calories: Option<f64>,
+    pub option_groups: Option<std.json.Value>,
+    pub identifiers: Option<std.json.Value>,
+    pub url: Option<str>,
+    pub source_url: Option<str>,
+}

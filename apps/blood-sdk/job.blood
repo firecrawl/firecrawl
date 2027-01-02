@@ -1,0 +1,108 @@
+/// Jobs that scrape many pages: crawls and batch scrapes.
+namespace firecrawl
+
+/// A crawl or batch scrape and the pages it has scraped so far.
+@derive(std.Json, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Job {
+    @std.Json(default: true) pub id: str,
+    /// `scraping`, `completed`, `failed` or `cancelled`.
+    pub status: str,
+    @std.Json(default: true) pub total: u64,
+    @std.Json(default: true) pub completed: u64,
+    /// `-1` when the API can't tell.
+    pub credits_used: Option<i64>,
+    /// When the results are deleted, as an RFC 3339 time.
+    pub expires_at: Option<str>,
+    /// A link to more pages. Calls that wait for a job follow it for you.
+    pub next: Option<str>,
+    @std.Json(default: true, rename: "data") pub documents: Vec<Document>,
+    /// Why the job failed.
+    pub error: Option<str>,
+    pub warning: Option<str>,
+    /// The URLs that couldn't be scraped. Set by calls that wait for a job. A page that answered with
+    /// an error such as 404 is in `documents` instead, with that status in its metadata.
+    @std.Json(default: true) pub errors: Vec<PageError>,
+    /// The URLs that robots.txt disallows. Set by calls that wait for a job.
+    @std.Json(default: true) pub robots_blocked: Vec<str>,
+}
+
+/// Whether the job has stopped, for better or worse.
+pub fn Job.is_done(j: Job) -> bool { j.is_completed() || j.status == "failed" || j.status == "cancelled" }
+
+pub fn Job.is_completed(j: Job) -> bool { j.status == "completed" }
+
+/// A job that was started.
+@derive(std.Json, std.Eq, std.Show)
+pub struct JobStarted {
+    pub id: str,
+    /// The job's status endpoint.
+    pub url: Option<str>,
+    /// The URLs left out of a batch scrape started with `ignore_invalid_urls`.
+    @std.Json(default: true, rename: "invalidURLs") pub invalid_urls: Vec<str>,
+}
+
+/// The URLs a job couldn't scrape.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct JobErrors {
+    @std.Json(default: true) pub errors: Vec<PageError>,
+    /// The URLs that robots.txt disallows.
+    @std.Json(default: true) pub robots_blocked: Vec<str>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct PageError {
+    pub id: str,
+    pub timestamp: Option<str>,
+    pub url: str,
+    /// A stable code, such as `SCRAPE_DNS_RESOLUTION_ERROR`.
+    pub code: Option<str>,
+    pub error: str,
+    pub requires_action: Option<RequiredAction>,
+}
+
+/// The first page of the job at `path`.
+priv fn get_job(c: Client, path: str, id: str) -> Job needs { http.Client, std.sys.Clock } fails { Error } {
+    let body = api_get(c, path)?
+    let job = read_job(body)?
+    if job.id.is_empty() { job.id = id.clone() }
+    job
+}
+
+/// A failed job says `"success": false` too, but it still has a status.
+priv fn read_job(body: str) -> Job fails { Error } {
+    let has_status = try { std.json.Cursor.new(body).opt_field("status")? is .Some(_) } catch { bad => fail .Decode { detail: bad.format() } }
+    if !has_status { ensure_success(body)? }
+    read_report<Job>(body)?
+}
+
+/// Polls the job at `path` until it stops, then gathers all its pages and errors.
+priv fn wait_for_job(c: Client, path: str, id: str, poll: PollOptions) -> Job needs { http.Client, std.sys.Clock } fails { Error } {
+    let started = std.sys.Clock.now()
+    let job = loop {
+        let job = get_job(c, path, id)?
+        if job.is_done() { break job }
+        pause(id, started, poll)?
+    }
+    while job.next is .Some(next) {
+        let Job { next: after, documents, .. } = read_job(api_get_next(c, next)?)?
+        job.documents.append_move(move documents)
+        job.next = after
+    }
+    let JobErrors { errors, robots_blocked } = read_body<JobErrors>(api_get(c, "$path/errors")?)?
+    job.errors = errors
+    job.robots_blocked = robots_blocked
+    job
+}
+
+/// Sleeps until the next poll or the end of `poll.timeout_ms`, whichever comes first, and fails once
+/// that much time has passed since `started`.
+priv fn pause(id: str, started: u64, poll: PollOptions) needs { std.sys.Clock } fails { Error } {
+    let waited_ms = (std.sys.Clock.now() - started) / 1_000_000
+    if waited_ms >= poll.timeout_ms { fail .JobTimeout { id: id.clone(), timeout_ms: poll.timeout_ms } }
+    let left_ms = poll.timeout_ms - waited_ms
+    let wait_ms = if poll.interval_ms < left_ms { poll.interval_ms } else { left_ms }
+    std.sys.Clock.sleep(std.time.millis(wait_ms.to_i64()))
+}

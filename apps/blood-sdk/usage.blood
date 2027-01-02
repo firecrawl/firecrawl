@@ -1,0 +1,28 @@
+namespace firecrawl
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct Concurrency {
+    /// How many scrapes the team is running now.
+    pub concurrency: u64,
+    /// How many it may run at once, or `.None` without a limit.
+    pub max_concurrency: Option<u64>,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct CreditUsage {
+    /// Below zero when the team has used more than it had.
+    pub remaining_credits: f64,
+    pub plan_credits: Option<f64>,
+    pub billing_period_start: Option<str>,
+    pub billing_period_end: Option<str>,
+}
+
+pub fn Client.get_concurrency(c: Client) -> Concurrency needs { http.Client, std.sys.Clock } fails { Error } {
+    read_body<Concurrency>(api_get(c, "/v2/concurrency-check")?)?
+}
+
+pub fn Client.get_credit_usage(c: Client) -> CreditUsage needs { http.Client, std.sys.Clock } fails { Error } {
+    read_data<CreditUsage>(api_get(c, "/v2/team/credit-usage")?)?
+}

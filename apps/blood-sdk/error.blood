@@ -1,0 +1,66 @@
+namespace firecrawl
+
+/// A step the API wants done elsewhere before the request can succeed, such as accepting a data
+/// provider's terms.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct RequiredAction {
+    /// The step, such as `accept_terms`.
+    @std.Json(rename: "type") pub kind: str,
+    /// The provider whose terms are meant.
+    pub terms: Option<str>,
+    pub version: Option<str>,
+    /// Where to complete the step.
+    pub url: Option<str>,
+}
+
+/// Why a call failed.
+@derive(std.Eq)
+pub enum Error {
+    /// The API refused the request or couldn't fulfil it. `status` is the HTTP status, which can be
+    /// 200 for a scrape that reached the API and then failed.
+    Api { status: u16, code: Option<str>, message: str, action: Option<RequiredAction> },
+    /// No answer arrived: a DNS, connection, TLS or timeout failure.
+    Transport { detail: str },
+    /// An answer arrived that isn't the JSON this SDK expects.
+    Decode { detail: str },
+    /// The arguments can't make a request, so nothing was sent.
+    Invalid { detail: str },
+    /// The job `id` was still running after `timeout_ms`. It keeps running, so you can poll it again.
+    JobTimeout { id: str, timeout_ms: u64 },
+    /// An Alexandria request failed. Pass `request_id` back in [[AlexandriaOptions]] to repeat the
+    /// same request without running it twice.
+    Alexandria { request_id: str, cause: Error },
+}
+
+/// The HTTP status of an [[Error.Api]].
+pub fn Error.status(e: Error) -> Option<u16> {
+    match e {
+        .Api { status, .. } => .Some(status),
+        .Alexandria { cause, .. } => cause.status(),
+        .Transport { .. } | .Decode { .. } | .Invalid { .. } | .JobTimeout { .. } => .None,
+    }
+}
+
+/// Whether the API key is missing or wrong (HTTP 401).
+pub fn Error.is_unauthorized(e: Error) -> bool { e.status() == .Some(401) }
+
+/// Whether the team is over its rate limit (HTTP 429).
+pub fn Error.is_rate_limited(e: Error) -> bool { e.status() == .Some(429) }
+
+impl std.Show for Error {
+    fn show(e: Self, mut s: str) {
+        match e {
+            .Api { status, code, message, .. } => {
+                s.push("firecrawl: HTTP $status")
+                if code is .Some(c) { s.push(" [$c]") }
+                s.push(": $message")
+            },
+            .Transport { detail } => s.push("firecrawl: $detail"),
+            .Decode { detail } => s.push("firecrawl: unexpected response: $detail"),
+            .Invalid { detail } => s.push("firecrawl: $detail"),
+            .JobTimeout { id, timeout_ms } => s.push("firecrawl: job $id was still running after $timeout_ms ms"),
+            .Alexandria { request_id, cause } => s.push("$cause (request ID: $request_id)"),
+        }
+    }
+}

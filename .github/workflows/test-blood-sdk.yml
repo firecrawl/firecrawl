@@ -1,0 +1,48 @@
+name: Blood SDK Check
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - apps/blood-sdk/**
+      - .github/workflows/test-blood-sdk.yml
+  push:
+    branches:
+      - main
+    paths:
+      - apps/blood-sdk/**
+      - .github/workflows/test-blood-sdk.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-and-test:
+    name: Check and Test
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    defaults:
+      run:
+        working-directory: ./apps/blood-sdk
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Blood
+        uses: anomalyco/blood/.github/actions/setup-blood@0d07ddcf89721ce27cff19f8a346029fc0f28937 # v0.0.22
+        with:
+          working-directory: apps/blood-sdk
+
+      - name: Fetch dependencies
+        run: blood pkg fetch
+
+      - name: Check
+        run: blood check
+
+      - name: Lint
+        run: blood lint
+
+      - name: Test
+        run: blood test
