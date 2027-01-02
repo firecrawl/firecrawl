@@ -156,6 +156,8 @@ export interface WebSearchResult {
   url: string;
   title: string;
   description: string;
+  /** Date the search provider gives for the page, unchanged: ISO 8601 or text such as "2 days ago". */
+  date?: string;
   position?: number;
   category?: string;
   // Scraped content fields
