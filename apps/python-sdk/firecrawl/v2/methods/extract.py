@@ -144,14 +144,18 @@ def wait_extract(
     poll_interval: int = 2,
     timeout: Optional[int] = None,
 ) -> ExtractResponse:
-    start_ts = time.time()
+    deadline = time.monotonic() + timeout if timeout is not None else None
+    interval = max(1, poll_interval)
     while True:
         status = get_extract_status(client, job_id)
         if status.status in ("completed", "failed", "cancelled"):
             return status
-        if timeout is not None and (time.time() - start_ts) > timeout:
+        delay = interval if deadline is None else min(interval, deadline - time.monotonic())
+        if delay <= 0:
             return status
-        time.sleep(max(1, poll_interval))
+        time.sleep(delay)
+        if deadline is not None and time.monotonic() >= deadline:
+            return status
 
 
 def extract(
