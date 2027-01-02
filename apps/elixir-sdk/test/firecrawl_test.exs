@@ -1288,6 +1288,8 @@ defmodule FirecrawlTest do
     adapter = monitor_check_adapter(self(), next)
     response = get_check.(adapter)
 
+    assert is_nil(response.body["next"])
+    assert is_nil(response.body["data"]["next"])
     assert response.body["data"]["pages"] == [
              %{"url" => "https://a.example"},
              %{"url" => "https://b.example"},
@@ -1345,6 +1347,36 @@ defmodule FirecrawlTest do
         unquote(expected)
       )
     end
+  end
+
+  test "get_monitor_check retains the unread cursor and all pages before a failed request" do
+    serve_page = monitor_check_adapter(self(), "/monitor/mon-1/checks/chk-1/pages?skip=10")
+
+    adapter = fn request ->
+      if request.url.path == "/v2/monitor/mon-1/checks/chk-1/last" do
+        response = Req.Response.new(
+          status: 503,
+          headers: %{"content-type" => ["application/json"]},
+          body: Jason.encode!(%{"success" => false, "error" => "Service unavailable"})
+        )
+
+        {request, response}
+      else
+        serve_page.(request)
+      end
+    end
+
+    assert {:ok, response} =
+             Firecrawl.get_monitor_check("mon-1", "chk-1", [], adapter: adapter, retry: false)
+
+    assert response.body["data"]["pages"] == [
+             %{"url" => "https://a.example"},
+             %{"url" => "https://b.example"}
+           ]
+
+    unread = "https://evil2.example/v2/monitor/mon-1/checks/chk-1/last?skip=20"
+    assert response.body["next"] == unread
+    assert response.body["data"]["next"] == unread
   end
 
   test "get_monitor_check pins next URLs to a self-hosted base_url origin" do
