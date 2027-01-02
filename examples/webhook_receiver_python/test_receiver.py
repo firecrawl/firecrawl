@@ -224,9 +224,15 @@ class TestStartCrawlValidation(unittest.TestCase):
             "https://192.168.1.5/webhook",
             "https://[::ffff:127.0.0.1]/webhook",
             "https://0.0.0.0/webhook",
+            "https://100.64.0.1/webhook",
         ):
             with self.assertRaises(ValueError, msg=bad):
                 validate_webhook_url(bad)
+
+        self.assertEqual(
+            validate_webhook_url("https://8.8.8.8/webhook"),
+            "https://8.8.8.8/webhook",
+        )
 
         self.assertEqual(
             validate_webhook_url("http://localhost:8000/webhook", allow_local=True),

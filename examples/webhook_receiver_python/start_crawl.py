@@ -76,16 +76,9 @@ def validate_webhook_url(url: str, *, allow_local: bool = False) -> str:
             ip = None
         if ip is not None:
             check_ip = ip.ipv4_mapped or ip if isinstance(ip, ipaddress.IPv6Address) else ip
-            if (
-                check_ip.is_private
-                or check_ip.is_loopback
-                or check_ip.is_link_local
-                or check_ip.is_reserved
-                or check_ip.is_unspecified
-                or check_ip.is_multicast
-            ):
+            if not check_ip.is_global:
                 raise ValueError(
-                    f"webhook IP {host!r} is private/loopback/non-public and blocked by hosted Firecrawl. "
+                    f"webhook IP {host!r} is not globally routable and is blocked by hosted Firecrawl. "
                     "Use a public HTTPS URL or pass --allow-local-webhook for self-hosted testing."
                 )
     return cleaned
