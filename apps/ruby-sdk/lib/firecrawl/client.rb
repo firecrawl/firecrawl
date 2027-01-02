@@ -455,11 +455,12 @@ module Firecrawl
       raise ArgumentError, "Check ID is required" if check_id.nil?
 
       params = query(limit: limit, skip: skip, status: status)
-      raw = @http.get("/v2/monitor/#{monitor_id}/checks/#{check_id}#{params}")
+      path = "/v2/monitor/#{monitor_id}/checks/#{check_id}#{params}"
+      raw = @http.get(path)
       data = raw["data"] || raw
       data["next"] = raw["next"] if raw["next"]
       check = Models::MonitorCheckDetail.new(data)
-      auto_paginate ? paginate_monitor_check(check) : check
+      auto_paginate ? paginate_monitor_check(check, path) : check
     end
 
     # ================================================================
@@ -663,14 +664,22 @@ module Firecrawl
       job
     end
 
-    def paginate_monitor_check(check)
+    def paginate_monitor_check(check, initial_path = nil)
       check.pages ||= []
       current = check
       seen_next_urls = {}
+      if initial_path && !initial_path.empty?
+        initial_uri = URI(initial_path)
+        initial_target = initial_uri.query ? "#{initial_uri.path}?#{initial_uri.query}" : initial_uri.path
+        seen_next_urls[initial_target] = true
+      end
       while current.next_url && !current.next_url.empty?
-        break if seen_next_urls[current.next_url]
+        next_uri = URI(current.next_url)
+        request_target = next_uri.absolute? ? (next_uri.query ? "#{next_uri.path}?#{next_uri.query}" : next_uri.path) : current.next_url
+        break if seen_next_urls[current.next_url] || seen_next_urls[request_target]
 
         seen_next_urls[current.next_url] = true
+        seen_next_urls[request_target] = true
         raw = @http.get_absolute(current.next_url)
         data = raw["data"] || raw
         data["next"] = raw["next"] if raw["next"]

@@ -1975,4 +1975,24 @@ class ClientTest < Minitest::Test
     assert_nil detail.next_url
     assert_requested second_page, times: 1
   end
+
+  def test_paginate_monitor_check_stops_when_next_points_to_initial_url
+    initial_url = "#{BASE_URL}/v2/monitor/mon_1/checks/chk_1"
+    first_page = stub_request(:get, initial_url)
+      .to_return(
+        status: 200,
+        body: JSON.generate(
+          success: true,
+          data: { id: "chk_1", monitorId: "mon_1", pages: [{ "id" => "p1" }] },
+          next: initial_url
+        ),
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    detail = @client.get_monitor_check("mon_1", "chk_1")
+
+    assert_equal [{ "id" => "p1" }], detail.pages
+    assert_nil detail.next_url
+    assert_requested first_page, times: 1
+  end
 end
