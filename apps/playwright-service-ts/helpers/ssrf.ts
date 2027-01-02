@@ -34,7 +34,13 @@ export const resolvePublicAddresses = async (
   }
   if (
     addresses.length === 0 ||
-    addresses.some((a) => IPAddr.parse(a.address).range() !== 'unicast')
+    addresses.some((a) => {
+      try {
+        return IPAddr.parse(a.address).range() !== 'unicast';
+      } catch {
+        return true;
+      }
+    })
   ) {
     return null;
   }

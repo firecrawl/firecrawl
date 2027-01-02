@@ -185,3 +185,9 @@ test('with an upstream proxy, no dnsLookup is pinned', async () => {
   const result = await prepare({ hostname: 'example.test' } as never);
   assert.deepEqual(result, { upstreamProxyUrl: 'http://proxy.internal:8080' });
 });
+
+test('resolvePublicAddresses rejects invalid DNS addresses', async () => {
+  const invalid = async () => [{ address: 'not-an-ip-address', family: 4 }];
+
+  assert.equal(await resolvePublicAddresses('invalid.test', invalid), null);
+});
