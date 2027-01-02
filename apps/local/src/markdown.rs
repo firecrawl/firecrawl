@@ -374,7 +374,7 @@ fn code_language(pre: &NodeRef) -> Option<String> {
   None
 }
 
-/// Text of a `<pre>`, keeping line breaks written as `<br>`.
+/// Text of a `<pre>`, keeping line breaks written as `<br>` or block elements.
 fn pre_text(node: &NodeRef, out: &mut String) {
   for child in node.children() {
     if let Some(text) = child.as_text() {
@@ -383,7 +383,14 @@ fn pre_text(node: &NodeRef, out: &mut String) {
       if name == "br" {
         out.push('\n');
       } else if !is_skipped(name) {
+        let block = is_block(name);
+        if block && !out.is_empty() && !out.ends_with('\n') {
+          out.push('\n');
+        }
         pre_text(&child, out);
+        if block && !out.is_empty() && !out.ends_with('\n') {
+          out.push('\n');
+        }
       }
     }
   }
@@ -844,6 +851,29 @@ mod tests {
       out,
       "```rust\nfn main() {\n\n\n    println!(\"hi\");\n}\n```"
     );
+  }
+
+  #[test]
+  fn pre_code_block_lines_stay_separated() {
+    let divs = md("<pre><code><div>div one</div><div>div two</div></code></pre>");
+    assert_eq!(divs, "```\ndiv one\ndiv two\n```");
+
+    let geist = md(
+      "<pre><code class=\"language-bash\"><div data-geist-code-block-line=\"true\"><span>#!/usr/bin/env bash</span></div><div data-geist-code-block-line=\"true\"><span>set</span><span> -euo pipefail</span></div></code></pre>",
+    );
+    assert_eq!(geist, "```bash\n#!/usr/bin/env bash\nset -euo pipefail\n```");
+
+    let mixed_and_nested = md(
+      "<pre><code>prefix<div><div>a</div><div>b</div></div><div><br></div><div>c\n</div><div></div><div>d</div>suffix</code></pre>",
+    );
+    assert_eq!(mixed_and_nested, "```\nprefix\na\nb\n\nc\nd\nsuffix\n```");
+
+    let spans_with_newlines =
+      md("<pre><code><span>nl one</span>\n<span>nl two</span></code></pre>");
+    assert_eq!(spans_with_newlines, "```\nnl one\nnl two\n```");
+
+    let paragraphs = md("<pre><p>first</p><p>second</p></pre>");
+    assert_eq!(paragraphs, "```\nfirst\nsecond\n```");
   }
 
   #[test]
