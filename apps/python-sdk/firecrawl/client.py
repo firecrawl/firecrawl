@@ -18,7 +18,9 @@ Usage:
 Check example.py for other usage examples.
 """
 
+import os
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Any, Dict, Optional, List, Union, BinaryIO, Literal
 import logging
 
@@ -242,6 +244,28 @@ class AsyncV2Proxy:
         raise AttributeError(f"Async v2 client not implemented yet: {name}")
 
 
+def _resolve_api_url(api_url: Optional[str]) -> str:
+    """Resolve and validate the API base URL before constructing the inner client."""
+    if api_url is None:
+        api_url = os.getenv("FIRECRAWL_API_URL") or "https://api.firecrawl.dev"
+    example = "e.g. 'http://localhost:3002' or 'https://api.firecrawl.dev'"
+    if not isinstance(api_url, str) or not api_url.strip() or any(ch.isspace() for ch in api_url):
+        raise ValueError(f"api_url must be a non-empty absolute http(s) URL, {example}")
+    try:
+        parsed = urlparse(api_url)
+        hostname = parsed.hostname
+        parsed.port
+    except ValueError:
+        raise ValueError(
+            f"api_url must be an absolute http(s) URL with a scheme and host, got {api_url!r}; {example}"
+        ) from None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc or not hostname:
+        raise ValueError(
+            f"api_url must be an absolute http(s) URL with a scheme and host, got {api_url!r}; {example}"
+        )
+    return api_url
+
+
 class Firecrawl:
     """
     Unified Firecrawl client (v2 by default, v1 under ``.v1``).
@@ -253,7 +277,7 @@ class Firecrawl:
     def __init__(
         self,
         api_key: str = None,
-        api_url: Optional[str] = "https://api.firecrawl.dev",
+        api_url: Optional[str] = None,
         timeout: float = None,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
@@ -263,7 +287,7 @@ class Firecrawl:
 
         Args:
             api_key: Firecrawl API key (or set ``FIRECRAWL_API_KEY``)
-            api_url: Base API URL (defaults to production, also when None)
+            api_url: Base API URL (defaults to ``FIRECRAWL_API_URL``, then production)
             timeout: Default request timeout in seconds for all HTTP requests
             max_retries: Maximum number of retries for failed requests (default: 3)
             backoff_factor: Exponential backoff factor for retries (default: 0.5)
@@ -273,8 +297,7 @@ class Firecrawl:
                 creates the client; set FIRECRAWL_DISABLE_CALLER_ORIGIN=1 to
                 keep the plain default)
         """
-        if api_url is None:
-            api_url = "https://api.firecrawl.dev"
+        api_url = _resolve_api_url(api_url)
         self.api_key = api_key
         self.api_url = api_url
 
@@ -432,14 +455,13 @@ class AsyncFirecrawl:
     def __init__(
         self,
         api_key: str = None,
-        api_url: Optional[str] = "https://api.firecrawl.dev",
+        api_url: Optional[str] = None,
         timeout: float = None,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
         origin: str = None,
     ):
-        if api_url is None:
-            api_url = "https://api.firecrawl.dev"
+        api_url = _resolve_api_url(api_url)
         self.api_key = api_key
         self.api_url = api_url
 
