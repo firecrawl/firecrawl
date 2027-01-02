@@ -232,7 +232,13 @@ impl Client {
 
         // Auto-paginate if completed
         if status.status == JobStatus::Completed {
+            let mut seen_next = std::collections::HashSet::new();
             while let Some(next) = status.next.take() {
+                // A self-referencing or cycling cursor would loop forever and
+                // append duplicate pages; stop instead.
+                if !seen_next.insert(next.clone()) {
+                    break;
+                }
                 let next_status = self.get_crawl_status_next(&next).await?;
                 status.data.extend(next_status.data);
                 status.next = next_status.next;
@@ -766,4 +772,63 @@ mod tests {
         }
         foreign.assert_async().await;
     }
+
+    #[tokio::test]
+    async fn test_get_crawl_status_stops_on_repeated_next_cursor() {
+        let mut server = mockito::Server::new_async().await;
+        let client = Client::new_selfhosted(server.url(), Some("test_key")).unwrap();
+        let path = "/v2/crawl/crawl-123?skip=1";
+        let next = format!("{}{}", server.url(), path);
+
+        let first = server
+            .mock("GET", "/v2/crawl/crawl-123")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "status": "completed",
+                    "total": 2,
+                    "completed": 2,
+                    "creditsUsed": 2,
+                    "next": next.clone(),
+                    "data": [{ "markdown": "# Page 1" }]
+                })
+                .to_string(),
+            )
+            .expect(1)
+            .create_async()
+            .await;
+        let page = server
+            .mock("GET", path)
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({
+                    "status": "completed",
+                    "total": 2,
+                    "completed": 2,
+                    "creditsUsed": 2,
+                    "next": next,
+                    "data": [{ "markdown": "# Page 2" }]
+                })
+                .to_string(),
+            )
+            .expect(1)
+            .create_async()
+            .await;
+
+        let status = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            client.get_crawl_status("crawl-123"),
+        )
+        .await
+        .expect("pagination must stop on a repeated next cursor")
+        .unwrap();
+
+        assert_eq!(status.data.len(), 2);
+        assert!(status.next.is_none());
+        first.assert_async().await;
+        page.assert_async().await;
+    }
+
 }
