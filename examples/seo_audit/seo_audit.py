@@ -34,7 +34,7 @@ import re
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlparse, urldefrag
+from urllib.parse import urljoin, urlparse
 
 DEFAULT_PAGE_LIMIT = 20
 DEFAULT_MAX_DESCRIPTION_LENGTH = 160
@@ -164,10 +164,13 @@ def flag_duplicate_titles(results: list[PageResult]) -> None:
 
 def normalize_url(url: str) -> str:
     """Match host and scheme case-insensitively and retain the query verbatim."""
-    parsed = urlparse(urldefrag(url).url)
-    return parsed._replace(
+    # urlparse().geturl() drops a trailing '?', which some servers distinguish.
+    address, separator, query = url.partition("#")[0].partition("?")
+    parsed = urlparse(address)
+    normalized = parsed._replace(
         scheme=parsed.scheme.lower(), netloc=parsed.netloc.lower(), path=parsed.path.rstrip("/")
-    ).geturl() or url
+    ).geturl()
+    return normalized + separator + query
 
 
 def extract_internal_links(markdown: str, base_url: str, site_url: str | None = None) -> set[str]:
@@ -182,6 +185,10 @@ def extract_internal_links(markdown: str, base_url: str, site_url: str | None = 
         if target.startswith(("#", "mailto:", "tel:", "javascript:")):
             continue
         absolute = urljoin(base_url, target)
+        _, separator, query = target.partition("#")[0].partition("?")
+        if separator and not query:
+            # urljoin may otherwise inherit a nonempty query from the base URL.
+            absolute = absolute.partition("#")[0].partition("?")[0] + "?"
         parsed = urlparse(absolute)
         if parsed.scheme not in ("http", "https"):
             continue

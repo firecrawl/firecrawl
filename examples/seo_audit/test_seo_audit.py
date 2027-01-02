@@ -231,6 +231,12 @@ class TestInternalLinks(unittest.TestCase):
         links = collect_internal_links([audit_page(page, AuditConfig())], {page["url"]: page}, self.BASE)
         self.assertEqual(links[page["url"]], [self.BASE + "docs/other"])
 
+    def test_empty_query_is_distinct_from_no_query(self):
+        links = extract_internal_links(
+            "[plain](/page) [empty](?#part) [query](/page?x=/)", self.BASE + "page?old=1"
+        )
+        self.assertEqual(links, {self.BASE + "page", self.BASE + "page?", self.BASE + "page?x=/"})
+
     def test_crawled_error_costs_no_additional_checks(self):
         gone = dict(GOOD_PAGE, url=self.BASE + "gone", status_code=404)
         pages = [dict(GOOD_PAGE, markdown="[bad](https://EXAMPLE.COM/gone)"), gone]
