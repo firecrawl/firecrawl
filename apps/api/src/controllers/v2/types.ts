@@ -920,7 +920,7 @@ const scrapeOptionFields = z.strictObject({
   fastMode: z.boolean().prefault(false),
   useMock: z.string().optional(),
   blockAds: z.boolean().prefault(true),
-  proxy: z.enum(["basic", "auto"]).prefault("auto"),
+  proxy: z.enum(["basic", "stealth", "enhanced", "auto"]).prefault("auto"),
   checkPromptInjection: z.boolean().prefault(false),
 });
 
@@ -1009,7 +1009,12 @@ const extractTransformRequired = <T extends ScrapeOptionsBase>(obj: T): T => {
     result = { ...result, timeout: 60_000 };
   }
 
-  if (result.proxy === "auto" && obj.timeout === 30_000) {
+  if (
+    (result.proxy === "stealth" ||
+      result.proxy === "enhanced" ||
+      result.proxy === "auto") &&
+    obj.timeout === 30_000
+  ) {
     result = { ...result, timeout: 120_000 };
   }
 
@@ -2406,7 +2411,12 @@ function applyExtractTransformAndRules<T extends ScrapeOptionsBase>(
 ): T | typeof z.NEVER {
   const originalTimeout = value.timeout;
   let base: T = liftCheckPromptInjection(applyScrapeOptionsDefaults(value));
-  if (base.proxy === "auto" && originalTimeout === 30_000) {
+  if (
+    (base.proxy === "stealth" ||
+      base.proxy === "enhanced" ||
+      base.proxy === "auto") &&
+    originalTimeout === 30_000
+  ) {
     base = { ...base, timeout: 120_000 };
   }
   const ruled =
