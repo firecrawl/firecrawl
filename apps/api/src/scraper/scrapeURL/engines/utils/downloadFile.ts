@@ -204,6 +204,13 @@ function createSizeLimiter(maxSize: number) {
 }
 
 function checkContentLength(response: UndiciResponse, maxSize: number) {
+  const encoding = response.headers
+    .get("content-encoding")
+    ?.trim()
+    .toLowerCase();
+  if (encoding && encoding !== "identity") {
+    return;
+  }
   const header = response.headers.get("content-length");
   if (header === null) {
     return;
@@ -254,21 +261,25 @@ export async function fetchFileToBuffer(
     let bytesRead = 0;
     const reader = response.body.getReader();
     bodyConsumed = true;
-    while (true) {
-      const next: StreamReadStep = await reader.read();
-      if (next.done) {
-        break;
+    try {
+      while (true) {
+        const next: StreamReadStep = await reader.read();
+        if (next.done) {
+          break;
+        }
+        const chunk = next.value;
+        if (!(chunk instanceof Uint8Array)) {
+          continue;
+        }
+        bytesRead += chunk.byteLength;
+        if (bytesRead > maxSize) {
+          await reader.cancel().catch(() => {});
+          throw new UnsupportedFileError(fileSizeLimitReason(maxSize));
+        }
+        chunks.push(chunk);
       }
-      const chunk = next.value;
-      if (!(chunk instanceof Uint8Array)) {
-        continue;
-      }
-      bytesRead += chunk.byteLength;
-      if (bytesRead > maxSize) {
-        await reader.cancel().catch(() => {});
-        throw new UnsupportedFileError(fileSizeLimitReason(maxSize));
-      }
-      chunks.push(chunk);
+    } finally {
+      reader.releaseLock();
     }
     return {
       response,

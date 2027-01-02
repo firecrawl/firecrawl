@@ -717,4 +717,64 @@ describe("specialtyScrapeCheck: the bytes decide when the header does not", () =
       specialtyScrapeCheck(logger, undefined, inline("一\u3000テスト")),
     ).resolves.toBeUndefined();
   });
+
+  it("decodes percent-encoded URL pathnames before matching archive and installer extensions", async () => {
+    await expectUnsupported(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": "application/octet-stream" },
+        download(DOC, {
+          url: "https://example.com/releases/Setup-x64%2emsi",
+        }),
+      ),
+    );
+    await expectUnsupported(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": "application/msword" },
+        download(DOC, {
+          url: "https://example.com/100%off/Setup-x64%2Emsi",
+        }),
+      ),
+    );
+    await expectUnsupported(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": "text/html; charset=utf-8" },
+        download(DOCX, {
+          url: "https://example.com/releases/App-1.0.0%2ezip",
+        }),
+      ),
+    );
+    await expectUnsupported(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": "application/octet-stream" },
+        {
+          url: "https://example.com/releases/installer%2eexe",
+          content: "text",
+          pageStatusCode: 200,
+        },
+      ),
+    );
+    const gzipHeader = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00]);
+    await expectUnsupported(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": "application/gzip" },
+        download(gzipHeader, {
+          url: "https://example.com/releases/source.tar%2egz",
+        }),
+      ),
+    );
+    await expect(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": "application/octet-stream" },
+        download(gzipHeader, {
+          url: "https://example.com/sitemap%2exml%2egz",
+        }),
+      ),
+    ).resolves.toBeUndefined();
+  });
 });

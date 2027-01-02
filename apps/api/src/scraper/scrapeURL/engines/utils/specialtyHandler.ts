@@ -230,6 +230,10 @@ async function feResToImagePrefetch(
 
 /**
  * Sniffs a browser handoff for a raster image the image engine can OCR.
+ * Intentionally inspects only captured browser downloads (`feRes.file.content`),
+ * not inline/streamed `fetch` prefixes: the image engine requires a captured
+ * prefetch when a prefetch engine is enabled, and `fetch` does not hand off
+ * images to OCR.
  * Returns the canonical content type from the magic bytes, or null when the
  * payload is missing, is not a supported format, or the request may not OCR
  * images (no image parser, or the switch is off) — in which case the
@@ -373,36 +377,50 @@ function isGzippedFileHandoff(
   return head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b;
 }
 
-function hasBinaryOrGzipArchiveUrlExtension(
-  urlString: string | undefined,
-): boolean {
+function decodedLowerUrlPathname(urlString: string | undefined): string | null {
   if (!urlString) {
-    return false;
+    return null;
+  }
+  let pathname: string;
+  try {
+    pathname = new URL(urlString).pathname;
+  } catch {
+    return null;
   }
   try {
-    const lowerPath = new URL(urlString).pathname.toLowerCase();
-    if (lowerPath.endsWith(".tgz")) {
-      return true;
-    }
-    if (lowerPath.endsWith(".gz")) {
-      const stem = lowerPath.slice(0, -3);
-      return BINARY_ATTACHMENT_EXTENSIONS.has(path.extname(stem));
-    }
-    return BINARY_ATTACHMENT_EXTENSIONS.has(path.extname(lowerPath));
+    return decodeURIComponent(pathname).toLowerCase();
   } catch {
-    return false;
+    // Fall back to decoding valid printable-ASCII percent-escapes when another
+    // segment contains a malformed '%' sequence.
+    return pathname
+      .replaceAll(/%([0-9a-fA-F]{2})/g, (match, hex: string) => {
+        const code = Number.parseInt(hex, 16);
+        return code >= 0x20 && code <= 0x7e ? String.fromCharCode(code) : match;
+      })
+      .toLowerCase();
   }
 }
 
+function hasBinaryOrGzipArchiveUrlExtension(
+  urlString: string | undefined,
+): boolean {
+  const lowerPath = decodedLowerUrlPathname(urlString);
+  if (lowerPath === null) {
+    return false;
+  }
+  if (lowerPath.endsWith(".tgz")) {
+    return true;
+  }
+  if (lowerPath.endsWith(".gz")) {
+    const stem = lowerPath.slice(0, -3);
+    return BINARY_ATTACHMENT_EXTENSIONS.has(path.extname(stem));
+  }
+  return BINARY_ATTACHMENT_EXTENSIONS.has(path.extname(lowerPath));
+}
+
 function hasXmlGzipUrlExtension(urlString: string | undefined): boolean {
-  if (!urlString) {
-    return false;
-  }
-  try {
-    return new URL(urlString).pathname.toLowerCase().endsWith(".xml.gz");
-  } catch {
-    return false;
-  }
+  const lowerPath = decodedLowerUrlPathname(urlString);
+  return lowerPath !== null && lowerPath.endsWith(".xml.gz");
 }
 
 function isAllowedGzipFileHandoff(
@@ -818,14 +836,8 @@ function isDisallowedContainerPayload(
     );
   }
   if (kind === "ole") {
-    let urlExt = "";
-    if (urlString) {
-      try {
-        urlExt = path.extname(new URL(urlString).pathname).toLowerCase();
-      } catch {
-        // Ignore non-URL strings.
-      }
-    }
+    const lowerPath = decodedLowerUrlPathname(urlString);
+    const urlExt = lowerPath !== null ? path.extname(lowerPath) : "";
     return (
       (mediaType !== undefined && OLE_INSTALLER_MEDIA_TYPES.has(mediaType)) ||
       attachmentBinaryExt !== null ||

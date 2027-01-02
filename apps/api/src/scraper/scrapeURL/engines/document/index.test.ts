@@ -284,4 +284,66 @@ describe("scrapeDocument size caps", () => {
     expect(mocks.readFile).not.toHaveBeenCalled();
     expect(mocks.unlink).toHaveBeenCalledWith("/tmp/tempFile-oversized.doc");
   });
+
+  it("skips fast Content-Length rejection for non-identity encodings in fetchFileToBuffer and enforces maxSize on decoded bytes", async () => {
+    const { fetchFileToBuffer: realFetchFileToBuffer } = await vi.importActual<{
+      fetchFileToBuffer: typeof fetchFileToBufferType;
+    }>("../utils/downloadFile");
+
+    // Compressed response whose wire Content-Length exceeds maxSize, but decoded body fits.
+    const smallDecoded = Buffer.from("decoded-doc-bytes");
+    const smallResponse = new UndiciResponse(smallDecoded, {
+      status: 200,
+      headers: new UndiciHeaders({
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "content-encoding": "gzip",
+        "content-length": String(DOCUMENT_MAX_FILE_BYTES + 100),
+      }),
+    });
+    mocks.undiciFetch.mockResolvedValueOnce(smallResponse);
+    const ok = await realFetchFileToBuffer(
+      "https://example.com/compressed.docx",
+      false,
+      undefined,
+      1024,
+    );
+    expect(ok.buffer).toEqual(smallDecoded);
+
+    // Compressed response whose decoded stream exceeds maxSize is still canceled and rejected.
+    let streamCancelled = false;
+    let pulls = 0;
+    const oversizedStream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls += 1;
+          controller.enqueue(new Uint8Array(600));
+        },
+        cancel() {
+          streamCancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const oversizedResponse = new UndiciResponse(oversizedStream, {
+      status: 200,
+      headers: new UndiciHeaders({
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "content-encoding": "br",
+        "content-length": "5000",
+      }),
+    });
+    mocks.undiciFetch.mockResolvedValueOnce(oversizedResponse);
+    await expect(
+      realFetchFileToBuffer(
+        "https://example.com/too-large.docx",
+        false,
+        undefined,
+        1024,
+      ),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
+    expect(pulls).toBe(2);
+    expect(streamCancelled).toBe(true);
+  });
 });

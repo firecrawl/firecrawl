@@ -65,7 +65,7 @@ async function readFetchResponseBounded(
   }
 
   if (x.body === null) {
-    if (!skipSpecialtyCheck) {
+    if (!skipSpecialtyCheck && x.status !== 204) {
       await specialtyScrapeCheck(
         meta.logger.child({
           method: "scrapeURLWithFetch/specialtyScrapeCheck",
@@ -78,8 +78,6 @@ async function readFetchResponseBounded(
           responseHeaders: headersRecord,
         },
         meta.abort.asSignal(),
-        undefined,
-        meta.imageOcrEnabled,
       );
     }
     return { buf: Buffer.alloc(0), headers };
@@ -111,29 +109,31 @@ async function readFetchResponseBounded(
         }
       }
 
-      const prefixLen = Math.min(bytesRead, FETCH_SNIFF_PREFIX_BYTES);
-      const prefixSlice =
-        prefixLen === 0
-          ? Buffer.alloc(0)
-          : chunks.length === 1
-            ? Buffer.from(chunks[0].buffer, chunks[0].byteOffset, prefixLen)
-            : Buffer.concat(chunks, prefixLen);
+      const isEmptyNoContent =
+        x.status === 204 && streamDone && bytesRead === 0;
+      if (!isEmptyNoContent) {
+        const prefixLen = Math.min(bytesRead, FETCH_SNIFF_PREFIX_BYTES);
+        const prefixSlice =
+          prefixLen === 0
+            ? Buffer.alloc(0)
+            : chunks.length === 1
+              ? Buffer.from(chunks[0].buffer, chunks[0].byteOffset, prefixLen)
+              : Buffer.concat(chunks, prefixLen);
 
-      await specialtyScrapeCheck(
-        meta.logger.child({
-          method: "scrapeURLWithFetch/specialtyScrapeCheck",
-        }),
-        headersRecord,
-        {
-          url: x.url,
-          content: prefixSlice.toString("latin1"),
-          pageStatusCode: x.status,
-          responseHeaders: headersRecord,
-        },
-        meta.abort.asSignal(),
-        undefined,
-        meta.imageOcrEnabled,
-      );
+        await specialtyScrapeCheck(
+          meta.logger.child({
+            method: "scrapeURLWithFetch/specialtyScrapeCheck",
+          }),
+          headersRecord,
+          {
+            url: x.url,
+            content: prefixSlice.toString("latin1"),
+            pageStatusCode: x.status,
+            responseHeaders: headersRecord,
+          },
+          meta.abort.asSignal(),
+        );
+      }
     }
 
     if (hasDeclaredOversizedIdentityBody(x.headers, maxBytes)) {
@@ -607,7 +607,11 @@ export async function scrapeURLWithFetch(
     }
   }
 
-  if (!checkedSpecialty) {
+  const isEmptyNoContent =
+    response.status === 204 &&
+    sniffContent.length === 0 &&
+    (rawBuffer === undefined || rawBuffer.byteLength === 0);
+  if (!checkedSpecialty && !isEmptyNoContent) {
     const headersRecord = Object.fromEntries(response.headers);
     await specialtyScrapeCheck(
       meta.logger.child({ method: "scrapeURLWithFetch/specialtyScrapeCheck" }),
@@ -619,8 +623,6 @@ export async function scrapeURLWithFetch(
         responseHeaders: headersRecord,
       },
       meta.abort.asSignal(),
-      undefined,
-      meta.imageOcrEnabled,
     );
   }
 

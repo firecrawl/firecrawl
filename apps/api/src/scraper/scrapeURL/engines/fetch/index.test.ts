@@ -793,6 +793,96 @@ describe("scrapeURLWithFetch binary and size guards", () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.html).toBe(s3Text);
   });
+
+  it("allows empty HTTP 204 responses with application/octet-stream while still rejecting bodyless HTTP 200 octet-stream responses", async () => {
+    const bodyless204 = new UndiciResponse(null, {
+      status: 204,
+      headers: { "content-type": "application/octet-stream" },
+    });
+    Object.defineProperty(bodyless204, "url", {
+      value: "https://example.com/empty-204",
+    });
+    mockedFetch.mockResolvedValueOnce(bodyless204);
+
+    const res204 = await scrapeURLWithFetch(
+      makeFetchMeta(
+        [{ type: "rawBase64" }, { type: "markdown" }],
+        undefined,
+        undefined,
+        "https://example.com/empty-204",
+      ),
+    );
+    expect(res204.statusCode).toBe(204);
+    expect(res204.rawBase64).toBe("");
+    expect(res204.html).toBe("");
+
+    const prefetch204Meta = makeFetchMeta(
+      [{ type: "rawBase64" }, { type: "markdown" }],
+      Buffer.alloc(0),
+      "application/octet-stream",
+      "https://example.com/prefetch-204",
+    );
+    prefetch204Meta.fetchPrefetch!.status = 204;
+
+    const resPrefetch204 = await scrapeURLWithFetch(prefetch204Meta);
+    expect(resPrefetch204.statusCode).toBe(204);
+    expect(resPrefetch204.rawBase64).toBe("");
+    expect(resPrefetch204.html).toBe("");
+
+    const bodyless200 = new UndiciResponse(null, {
+      status: 200,
+      headers: { "content-type": "application/octet-stream" },
+    });
+    Object.defineProperty(bodyless200, "url", {
+      value: "https://example.com/empty-200",
+    });
+    mockedFetch.mockResolvedValueOnce(bodyless200);
+
+    await expect(
+      scrapeURLWithFetch(
+        makeFetchMeta(
+          [{ type: "rawBase64" }, { type: "markdown" }],
+          undefined,
+          undefined,
+          "https://example.com/empty-200",
+        ),
+      ),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
+  });
+
+  it("cancels streamed binary/octet-stream image responses on the first chunk as unsupported", async () => {
+    let cancelled = false;
+    const pngHeader = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(1024, 0x00),
+    ]);
+    mockedFetch.mockResolvedValueOnce(
+      makeStreamingResponse({
+        url: "https://example.com/photo",
+        headers: { "content-type": "binary/octet-stream" },
+        firstChunk: pngHeader,
+        onNextPull: () => {
+          throw new Error("should cancel streamed image before pulling rest");
+        },
+        onCancel: () => {
+          cancelled = true;
+        },
+      }),
+    );
+
+    const meta = makeFetchMeta(
+      [{ type: "markdown" }],
+      undefined,
+      undefined,
+      "https://example.com/photo",
+    );
+    meta.imageOcrEnabled = async () => true;
+
+    await expect(scrapeURLWithFetch(meta)).rejects.toBeInstanceOf(
+      UnsupportedFileError,
+    );
+    expect(cancelled).toBe(true);
+  });
 });
 
 function makeFetchMockMeta(headers: Array<[string, string]>): Meta {
