@@ -1273,7 +1273,7 @@ export async function getMapResults({
               flags,
             );
             rules = originCrawler
-              .getRobotsTxt(false, signal)
+              .getRobotsTxt(true, signal)
               .then(content => {
                 originCrawler.importRobotsTxt(content);
                 return originCrawler;

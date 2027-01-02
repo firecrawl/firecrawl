@@ -1547,6 +1547,11 @@ describe("map lifecycle hooks", () => {
     ]);
     expect(redirected.discovery?.outcome).toBe("links_found");
     expect(mocks.crawler.getRobotsTxt).toHaveBeenCalledTimes(2);
+    expect(mocks.crawler.getRobotsTxt).toHaveBeenNthCalledWith(
+      2,
+      true,
+      expect.any(AbortSignal),
+    );
 
     vi.clearAllMocks();
     mocks.crawler.tryGetSitemap.mockResolvedValue(0);

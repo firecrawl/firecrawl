@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { z } from "zod";
 import {
   ALLOW_TEST_SUITE_WEBSITE,
   concurrentIf,
@@ -22,8 +23,14 @@ beforeAll(async () => {
 // TODO: is map meant for self-host?
 describe("Map tests", () => {
   const base = TEST_SUITE_WEBSITE;
+  const parsedAllowLocal = z
+    .stringbool()
+    .safeParse(process.env.ALLOW_LOCAL_WEBHOOKS);
+  const allowLocalWebhooks = parsedAllowLocal.success
+    ? parsedAllowLocal.data
+    : false;
 
-  it.skipIf(!TEST_SELF_HOST || process.env.ALLOW_LOCAL_WEBHOOKS !== "true")(
+  it.skipIf(!TEST_SELF_HOST || !allowLocalWebhooks)(
     "self-hosted map appends usable starting-page links and keeps sitemap-only results",
     async () => {
       let origin = "";
