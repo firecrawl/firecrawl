@@ -526,6 +526,14 @@ class NetworkResponse(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class DocumentAttribute(BaseModel):
+    """A value extracted by the ``attributes`` format."""
+
+    selector: str
+    attribute: str
+    values: List[str] = Field(default_factory=list)
+
+
 class Document(BaseModel):
     """A scraped document."""
 
@@ -550,6 +558,7 @@ class Document(BaseModel):
     screenshot: Optional[str] = None
     audio: Optional[str] = None
     video: Optional[str] = None
+    attributes: Optional[List[DocumentAttribute]] = None
     actions: Optional[Dict[str, Any]] = None
     network: Optional[List[NetworkResponse]] = None
     answer: Optional[str] = None
