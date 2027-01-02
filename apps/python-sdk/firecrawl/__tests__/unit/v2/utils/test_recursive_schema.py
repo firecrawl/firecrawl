@@ -1128,6 +1128,189 @@ class TestRecursionStressTests(unittest.TestCase):
             self.assertIn("person3", result["properties"])
 
 
+class TestResolveRefsAnnotations(unittest.TestCase):
+    """Regression tests for sibling annotations and nested JSON Pointers in $ref resolution."""
+
+    def test_resolve_refs_preserves_sibling_description(self):
+        schema = {
+            "$defs": {
+                "Product": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string"}},
+                    "required": ["name"],
+                    "title": "Product",
+                }
+            },
+            "type": "object",
+            "properties": {
+                "promoted": {
+                    "$ref": "#/$defs/Product",
+                    "description": "Only the sponsored product",
+                },
+                "organic": {
+                    "$ref": "#/$defs/Product",
+                    "description": "Only the first unpaid product",
+                },
+            },
+        }
+
+        result = resolve_refs(schema, schema["$defs"])
+
+        promoted = result["properties"]["promoted"]
+        organic = result["properties"]["organic"]
+        self.assertEqual(promoted["description"], "Only the sponsored product")
+        self.assertEqual(organic["description"], "Only the first unpaid product")
+        self.assertEqual(promoted["type"], "object")
+        self.assertEqual(promoted["properties"], {"name": {"type": "string"}})
+        self.assertEqual(organic["properties"], {"name": {"type": "string"}})
+
+    def test_validate_json_format_preserves_field_descriptions_for_shared_ref(self):
+        schema = {
+            "$defs": {
+                "Product": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string"}},
+                }
+            },
+            "type": "object",
+            "properties": {
+                "promoted": {
+                    "$ref": "#/$defs/Product",
+                    "description": "Only the sponsored product",
+                },
+                "organic": {
+                    "$ref": "#/$defs/Product",
+                    "description": "Only the first unpaid product",
+                },
+            },
+        }
+
+        result = _validate_json_format({"type": "json", "schema": schema})
+
+        properties = result["schema"]["properties"]
+        self.assertEqual(properties["promoted"]["description"], "Only the sponsored product")
+        self.assertEqual(properties["organic"]["description"], "Only the first unpaid product")
+        self.assertNotIn("$ref", properties["promoted"])
+
+    def test_resolve_refs_resolves_full_nested_json_pointer(self):
+        schema = {
+            "$defs": {
+                "Product": {
+                    "type": "object",
+                    "properties": {
+                        "price": {"type": "number", "description": "price in USD"}
+                    },
+                },
+                "price": {"type": "string", "description": "unrelated top-level def"},
+            },
+            "type": "object",
+            "properties": {
+                "price": {"$ref": "#/$defs/Product/properties/price"}
+            },
+        }
+
+        result = resolve_refs(schema, schema["$defs"])
+
+        self.assertEqual(
+            result["properties"]["price"],
+            {"type": "number", "description": "price in USD"},
+        )
+
+    def test_resolve_refs_unescapes_json_pointer_segments(self):
+        schema = {
+            "$defs": {
+                "a/b": {"type": "string", "title": "slash"},
+                "c~d": {"type": "integer", "title": "tilde"},
+            },
+            "properties": {
+                "slash": {"$ref": "#/$defs/a~1b"},
+                "tilde": {"$ref": "#/$defs/c~0d"},
+            },
+        }
+
+        result = resolve_refs(schema, schema["$defs"])
+
+        self.assertEqual(result["properties"]["slash"]["title"], "slash")
+        self.assertEqual(result["properties"]["tilde"]["title"], "tilde")
+
+    def test_resolve_refs_keeps_unresolvable_nested_pointer(self):
+        schema = {
+            "$defs": {
+                "Product": {"type": "object", "properties": {"name": {"type": "string"}}}
+            },
+            "properties": {
+                "missing": {"$ref": "#/$defs/Product/properties/price"}
+            },
+        }
+
+        result = resolve_refs(schema, schema["$defs"])
+
+        self.assertEqual(
+            result["properties"]["missing"],
+            {"$ref": "#/$defs/Product/properties/price"},
+        )
+
+
+    def test_resolve_refs_preserves_target_constraints_when_sibling_redefines_structural_keyword(self):
+        schema = {
+            "$defs": {
+                "Product": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string"}},
+                    "required": ["name"],
+                }
+            },
+            "properties": {
+                "product": {
+                    "$ref": "#/$defs/Product",
+                    "required": ["sku"],
+                    "properties": {"sku": {"type": "string"}},
+                }
+            },
+        }
+
+        result = resolve_refs(schema, schema["$defs"])
+
+        self.assertIn("allOf", result["properties"]["product"])
+        self.assertEqual(
+            result["properties"]["product"]["allOf"][0]["required"], ["name"]
+        )
+        self.assertEqual(
+            result["properties"]["product"]["allOf"][1]["required"], ["sku"]
+        )
+
+    def test_resolve_refs_rejects_non_rfc6901_array_indexes(self):
+        schema = {
+            "$defs": {
+                "Item": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string"}},
+                },
+                "list": {"anyOf": [{"$ref": "#/$defs/Item"}, {"type": "string"}]},
+            },
+            "properties": {
+                "leadingZero": {"$ref": "#/$defs/list/anyOf/01"},
+                "unicodeDigit": {"$ref": "#/$defs/list/anyOf/١"},
+                "valid": {"$ref": "#/$defs/list/anyOf/0"},
+            },
+        }
+
+        result = resolve_refs(schema, schema["$defs"])
+
+        self.assertEqual(result["properties"]["leadingZero"], {"$ref": "#/$defs/list/anyOf/01"})
+        self.assertEqual(result["properties"]["unicodeDigit"], {"$ref": "#/$defs/list/anyOf/١"})
+        self.assertEqual(result["properties"]["valid"]["properties"], {"name": {"type": "string"}})
+
+    def test_resolve_refs_percent_decodes_uri_fragment_pointer(self):
+        schema = {
+            "$defs": {"a/b": {"type": "string", "title": "slash"}},
+            "properties": {"slash": {"$ref": "#/%24defs/a~1b"}},
+        }
+
+        result = resolve_refs(schema, schema["$defs"])
+
+        self.assertEqual(result["properties"]["slash"], {"type": "string", "title": "slash"})
+
+
 if __name__ == '__main__':
     unittest.main()
-

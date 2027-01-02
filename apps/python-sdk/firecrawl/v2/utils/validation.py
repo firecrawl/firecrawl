@@ -248,6 +248,45 @@ def _check_for_circular_defs(defs: Dict[str, Any]) -> bool:
     return False
 
 
+_JSON_POINTER_MISSING = object()
+
+
+def _resolve_local_defs_pointer(defs: Dict[str, Any], ref: str) -> Any:
+    """
+    Resolve a local JSON Pointer into ``$defs`` (e.g. ``#/$defs/Product/properties/price``).
+
+    Returns the referenced value, or ``_JSON_POINTER_MISSING`` when the pointer
+    is not a ``$defs`` pointer or any segment cannot be resolved.
+    """
+    if not isinstance(ref, str):
+        return _JSON_POINTER_MISSING
+    from urllib.parse import unquote
+
+    ref = unquote(ref)
+    if not ref.startswith("#/$defs/"):
+        return _JSON_POINTER_MISSING
+
+    segments = ref[len("#/$defs/"):].split("/")
+    current: Any = defs
+    for segment in segments:
+        segment = segment.replace("~1", "/").replace("~0", "~")
+        if isinstance(current, dict):
+            if segment not in current:
+                return _JSON_POINTER_MISSING
+            current = current[segment]
+        elif isinstance(current, list):
+            # RFC 6901 array indexes are "0" or ASCII digits without a leading zero.
+            if segment != "0" and not (segment.isascii() and segment.isdigit() and not segment.startswith("0")):
+                return _JSON_POINTER_MISSING
+            index = int(segment)
+            if index >= len(current):
+                return _JSON_POINTER_MISSING
+            current = current[index]
+        else:
+            return _JSON_POINTER_MISSING
+    return current
+
+
 def resolve_refs(obj: Any, defs: Dict[str, Any], visited: Optional[set] = None, depth: int = 0) -> Any:
     """
     Resolve $ref references in a JSON schema object.
@@ -276,12 +315,39 @@ def resolve_refs(obj: Any, defs: Dict[str, Any], visited: Optional[set] = None, 
     try:
         if isinstance(obj, dict):
             if "$ref" in obj and isinstance(obj["$ref"], str):
-                ref_path = obj["$ref"].split("/")
-                if len(ref_path) >= 3 and ref_path[0] == "#" and ref_path[1] == "$defs":
-                    def_name = ref_path[-1]
-                    if def_name in defs:
-                        return resolve_refs(dict(defs[def_name]), defs, visited, depth + 1)
-                return obj
+                target = _resolve_local_defs_pointer(defs, obj["$ref"])
+                if target is _JSON_POINTER_MISSING:
+                    return obj
+                resolved_target = resolve_refs(target, defs, visited, depth + 1)
+                siblings = {
+                    key: resolve_refs(value, defs, visited, depth + 1)
+                    for key, value in obj.items()
+                    if key != "$ref"
+                }
+                if isinstance(resolved_target, dict):
+                    # Sibling keywords such as description/title apply alongside
+                    # the referenced schema and must not be dropped. If a sibling
+                    # redefines a structural keyword the target already uses
+                    # (e.g. required/properties), dictionary merging would delete
+                    # the target's constraints, so keep both schemas with allOf.
+                    annotation_keywords = {
+                        "title", "description", "default", "examples", "example",
+                        "deprecated", "readOnly", "writeOnly", "$comment", "$id",
+                        "$schema", "$anchor", "$dynamicAnchor", "contentEncoding",
+                        "contentMediaType",
+                    }
+                    conflicting = [
+                        key for key in siblings
+                        if key in resolved_target and key not in annotation_keywords
+                    ]
+                    if conflicting:
+                        return {"allOf": [resolved_target, siblings]}
+                    return {**resolved_target, **siblings}
+                if siblings:
+                    # Cannot merge annotations into a non-object target; keep the
+                    # reference intact so the server sees the original schema.
+                    return obj
+                return resolved_target
             
             resolved = {}
             for key, value in obj.items():
