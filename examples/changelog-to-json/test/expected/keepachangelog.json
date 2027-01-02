@@ -1,0 +1,25 @@
+{
+  "entries": [
+    {
+      "version": "2.1.0",
+      "date": "2025-03-12",
+      "title": "Added",
+      "summary": "Added Export a route as GeoJSON. See the export guide. Changed Keep waypoint names when importing GPX files.",
+      "link": "https://example.org/docs/export"
+    },
+    {
+      "version": "2.0.1",
+      "date": "2025-02-28",
+      "title": "Fixed",
+      "summary": "Fixed Preserve the timezone setting on restart (#42).",
+      "link": "/issues/42"
+    },
+    {
+      "version": "2.0.0",
+      "date": "2025-02-14",
+      "title": null,
+      "summary": "Projects now use a single SQLite database.",
+      "link": null
+    }
+  ]
+}
