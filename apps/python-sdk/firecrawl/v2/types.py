@@ -2367,7 +2367,7 @@ class AgentResponse(BaseModel):
 
     success: Optional[bool] = None
     id: Optional[str] = None
-    status: Optional[Literal["processing", "completed", "failed"]] = None
+    status: Optional[Literal["processing", "completed", "failed", "cancelled"]] = None
     data: Optional[Any] = None
     # Best-effort result on a failed run; never a completed `data` value.
     partial: Optional[Any] = None
@@ -2431,7 +2431,7 @@ class AgentListItem(BaseModel):
     origin: str = "api"
     integration: Optional[str] = None
     settings: AgentListItemSettings = Field(default_factory=AgentListItemSettings)
-    status: Optional[Literal["processing", "completed", "failed"]] = None
+    status: Optional[Literal["processing", "completed", "failed", "cancelled"]] = None
     options: Optional[AgentListItemOptions] = None
 
 

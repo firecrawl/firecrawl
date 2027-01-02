@@ -2015,7 +2015,7 @@ export interface AgentResponse {
 
 export interface AgentStatusResponse {
   success: boolean;
-  status: "processing" | "completed" | "failed";
+  status: "processing" | "completed" | "failed" | "cancelled";
   error?: string;
   data?: unknown;
   /** Best-effort result on a failed run; never a completed `data` value. */
@@ -2105,7 +2105,7 @@ export interface AgentListItem {
     starred: boolean;
     label?: string;
   };
-  status: "processing" | "completed" | "failed";
+  status: "processing" | "completed" | "failed" | "cancelled";
   options?: {
     urls?: string[];
     prompt: string;

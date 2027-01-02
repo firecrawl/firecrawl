@@ -315,6 +315,24 @@ class TestAgentMethods:
         assert mock_sleep.call_count == 1
 
     @patch('time.sleep')
+    def test_wait_agent_cancelled(self, mock_sleep):
+        """A cancelled run is terminal and returned without sleeping."""
+        mock_response = Mock()
+        mock_response.ok = True
+        mock_response.json.return_value = {
+            "success": True,
+            "id": self.job_id,
+            "status": "cancelled"
+        }
+        self.mock_client.get.return_value = mock_response
+
+        result = wait_agent(self.mock_client, self.job_id, poll_interval=1)
+
+        assert self.mock_client.get.call_count == 1
+        assert result.status == "cancelled"
+        mock_sleep.assert_not_called()
+
+    @patch('time.sleep')
     def test_wait_agent_timeout(self, mock_sleep):
         """Test waiting for agent with timeout."""
         mock_response = Mock()
