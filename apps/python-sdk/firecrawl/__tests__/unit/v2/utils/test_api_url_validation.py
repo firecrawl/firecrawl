@@ -27,6 +27,7 @@ INVALID_URLS = [
     "   ",
     "http://localhost:abc",
     "http://local host:3002",
+    "http://[::1",
 ]
 
 
@@ -57,18 +58,40 @@ def test_async_clients_reject_invalid_api_url_at_construction(api_url):
         AsyncFirecrawl(api_key="fc-test", api_url=api_url)
 
 
-def test_valid_api_url_is_kept_on_all_clients():
+def _close_async_transport(client):
+    asyncio.run(client.async_http_client.close())
+
+
+def test_valid_api_url_is_kept_on_sync_clients():
     url = "http://localhost:3002"
-    assert FirecrawlClient(api_key="fc-test", api_url=url).config.api_url == url
-    assert Firecrawl(api_key="fc-test", api_url=url).api_url == url
+    direct = FirecrawlClient(api_key="fc-test", api_url=url)
+    wrapper = Firecrawl(api_key="fc-test", api_url=url)
+
+    assert direct.config.api_url == url
+    assert direct.http_client.api_url == url
+    assert wrapper.api_url == url
+    assert wrapper._v2_client.http_client.api_url == url
 
 
-def test_async_firecrawl_client_keeps_valid_api_url():
+def test_async_firecrawl_client_keeps_valid_api_url_on_both_transports():
     url = "http://localhost:3002"
     client = AsyncFirecrawlClient(api_key="fc-test", api_url=url)
 
-    async def close():
-        await client.async_http_client.close()
+    try:
+        assert client.http_client.api_url == url
+        assert client.async_http_client.api_url == url
+    finally:
+        _close_async_transport(client)
 
-    asyncio.run(close())
-    assert client.http_client.api_url == url
+
+def test_async_firecrawl_wrapper_keeps_valid_api_url_on_both_transports():
+    url = "http://localhost:3002"
+    wrapper = AsyncFirecrawl(api_key="fc-test", api_url=url)
+    inner = wrapper._v2_client
+
+    try:
+        assert wrapper.api_url == url
+        assert inner.http_client.api_url == url
+        assert inner.async_http_client.api_url == url
+    finally:
+        _close_async_transport(inner)

@@ -14,16 +14,15 @@ def validate_api_url(api_url: Optional[str]) -> str:
         raise ValueError(f"api_url must be a non-empty absolute http(s) URL, {example}")
     if any(ch.isspace() for ch in api_url):
         raise ValueError(f"api_url must not contain whitespace, got {api_url!r}")
-    parsed = urlparse(api_url)
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-        raise ValueError(
-            f"api_url must be an absolute http(s) URL with a scheme and host, got {api_url!r}; {example}"
-        )
     try:
+        parsed = urlparse(api_url)
+        hostname = parsed.hostname
         parsed.port
     except ValueError:
-        raise ValueError(f"api_url has an invalid port, got {api_url!r}")
-    if not parsed.hostname:
+        raise ValueError(
+            f"api_url must be an absolute http(s) URL with a scheme and host, got {api_url!r}; {example}"
+        ) from None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc or not hostname:
         raise ValueError(
             f"api_url must be an absolute http(s) URL with a scheme and host, got {api_url!r}; {example}"
         )
