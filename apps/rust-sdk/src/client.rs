@@ -64,11 +64,12 @@ impl Client {
     /// # Arguments
     ///
     /// * `api_url` - The base URL of your Firecrawl instance.
-    /// * `api_key` - Optional API key (required for cloud, optional for self-hosted).
+    /// * `api_key` - Optional API key. When omitted, scrape, search and
+    ///   interact fall back to the keyless free tier.
     ///
     /// # Errors
     ///
-    /// Returns an error if using the cloud service without an API key.
+    /// Currently infallible; the `Result` is kept for API compatibility.
     ///
     /// # Example
     ///
