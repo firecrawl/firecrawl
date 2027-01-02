@@ -57,6 +57,9 @@ struct MapRequest {
 pub struct MapResponse {
     /// Whether the request was successful.
     pub success: bool,
+    /// Request ID for this map call, for correlation with logs and support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// Discovered links with metadata.
     pub links: Vec<SearchResultWeb>,
     /// Warning message if any.
@@ -192,6 +195,7 @@ mod tests {
             .with_body(
                 json!({
                     "success": true,
+                    "id": "map-123",
                     "links": [
                         {
                             "url": "https://example.com/",
@@ -215,10 +219,24 @@ mod tests {
         let response = client.map("https://example.com", None).await.unwrap();
 
         assert!(response.success);
+        assert_eq!(response.id.as_deref(), Some("map-123"));
         assert_eq!(response.links.len(), 3);
         assert_eq!(response.links[0].url, "https://example.com/");
         assert_eq!(response.links[0].title, Some("Example Domain".to_string()));
         mock.assert();
+    }
+
+    #[test]
+    fn test_map_response_without_id_deserializes() {
+        let response: MapResponse = serde_json::from_value(json!({
+            "success": true,
+            "links": [{ "url": "https://example.com/" }]
+        }))
+        .unwrap();
+
+        assert!(response.success);
+        assert_eq!(response.id, None);
+        assert_eq!(response.links.len(), 1);
     }
 
     #[tokio::test]
