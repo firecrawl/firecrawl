@@ -13,7 +13,7 @@ import {
   ensureNoUnreadWaitLimit,
   ensureValidScrapeOptions,
 } from "../utils/validation";
-import { fetchAllPages, followPages } from "../utils/pagination";
+import { followPages } from "../utils/pagination";
 import {
   normalizeAxiosError,
   throwForBadResponse,
@@ -108,7 +108,7 @@ export async function getBatchScrapeStatus(
       };
     }
 
-    const aggregated = await fetchAllPages(
+    const { docs, next } = await followPages(
       http,
       body.next,
       initialDocs,
@@ -121,8 +121,8 @@ export async function getBatchScrapeStatus(
       total: body.total ?? 0,
       creditsUsed: body.creditsUsed,
       expiresAt: body.expiresAt,
-      next: null,
-      data: aggregated,
+      next,
+      data: docs,
     };
   } catch (err: any) {
     if (err?.isAxiosError)
