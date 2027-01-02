@@ -526,11 +526,9 @@ class NetworkResponse(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-class DocumentAttribute(BaseModel):
+class DocumentAttribute(AttributeResult):
     """A value extracted by the ``attributes`` format."""
 
-    selector: str
-    attribute: str
     values: List[str] = Field(default_factory=list)
 
 
