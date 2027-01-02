@@ -112,6 +112,17 @@ _SCRAPE_OPTION_KEYS = frozenset({
 })
 
 
+def _build_crawl_request(**kwargs: Any) -> CrawlRequest:
+    # The API only applies prompt-generated options for keys absent from the request.
+    for key in ("ignore_query_parameters", "deduplicate_similar_urls"):
+        if kwargs[key] is None:
+            if kwargs["prompt"]:
+                del kwargs[key]
+            else:
+                kwargs[key] = CrawlRequest.model_fields[key].default
+    return CrawlRequest(**kwargs)
+
+
 class FirecrawlClient:
     """
     Main Firecrawl v2 API client.
@@ -714,7 +725,7 @@ class FirecrawlClient:
         max_discovery_depth: Optional[int] = None,
         sitemap: Optional[Literal["only", "include", "skip"]] = None,
         ignore_sitemap: Optional[bool] = None,
-        ignore_query_parameters: bool = False,
+        ignore_query_parameters: Optional[bool] = None,
         limit: Optional[int] = None,
         crawl_entire_domain: bool = False,
         allow_external_links: bool = False,
@@ -754,7 +765,7 @@ class FirecrawlClient:
         profile: Optional[Dict[str, Any]] = None,
         audit_metadata: Optional[AuditMetadata] = None,
         regex_on_full_url: bool = False,
-        deduplicate_similar_urls: bool = True,
+        deduplicate_similar_urls: Optional[bool] = None,
         zero_data_retention: bool = False,
         poll_interval: int = 2,
         timeout: Optional[int] = None,
@@ -772,7 +783,7 @@ class FirecrawlClient:
             max_discovery_depth: Maximum depth for finding new URLs
             sitemap: Sitemap usage mode ("only" | "include" | "skip")
             ignore_sitemap: Deprecated alias for sitemap ("skip" when true, "include" when false)
-            ignore_query_parameters: Ignore URL parameters
+            ignore_query_parameters: Ignore URL parameters (default False unless set by the prompt).
             limit: Maximum pages to crawl
             crawl_entire_domain: Follow parent directory links
             allow_external_links: Follow external domain links
@@ -811,7 +822,7 @@ class FirecrawlClient:
             profile: Browser profile (convenience kwarg)
             audit_metadata: Metadata to include in SIEM logging events
             regex_on_full_url: Apply includePaths/excludePaths regex to the full URL (including query parameters) instead of just the pathname
-            deduplicate_similar_urls: Whether to deduplicate similar URLs during crawl (default: True)
+            deduplicate_similar_urls: Deduplicate similar URLs (default True unless set by the prompt).
             zero_data_retention: Whether to delete data after 24 hours
             poll_interval: Seconds between status checks
             timeout: Maximum seconds to wait for the entire crawl job to complete (None for no timeout)
@@ -873,7 +884,7 @@ class FirecrawlClient:
         if resolved_sitemap is not None:
             request_kwargs["sitemap"] = resolved_sitemap
 
-        request = CrawlRequest(**request_kwargs)
+        request = _build_crawl_request(**request_kwargs)
 
         return crawl_module.crawl(
             self.http_client,
@@ -893,7 +904,7 @@ class FirecrawlClient:
         max_discovery_depth: Optional[int] = None,
         sitemap: Optional[Literal["only", "include", "skip"]] = None,
         ignore_sitemap: Optional[bool] = None,
-        ignore_query_parameters: bool = False,
+        ignore_query_parameters: Optional[bool] = None,
         limit: Optional[int] = None,
         crawl_entire_domain: bool = False,
         allow_external_links: bool = False,
@@ -934,7 +945,7 @@ class FirecrawlClient:
         profile: Optional[Dict[str, Any]] = None,
         audit_metadata: Optional[AuditMetadata] = None,
         regex_on_full_url: bool = False,
-        deduplicate_similar_urls: bool = True,
+        deduplicate_similar_urls: Optional[bool] = None,
         zero_data_retention: bool = False,
         integration: Optional[str] = None,
     ) -> CrawlResponse:
@@ -949,7 +960,7 @@ class FirecrawlClient:
             max_discovery_depth: Maximum depth for finding new URLs
             sitemap: Sitemap usage mode ("only" | "include" | "skip")
             ignore_sitemap: Deprecated alias for sitemap ("skip" when true, "include" when false)
-            ignore_query_parameters: Ignore URL parameters
+            ignore_query_parameters: Ignore URL parameters (default False unless set by the prompt).
             limit: Maximum pages to crawl
             crawl_entire_domain: Follow parent directory links
             allow_external_links: Follow external domain links
@@ -989,7 +1000,7 @@ class FirecrawlClient:
             profile: Browser profile (convenience kwarg)
             audit_metadata: Metadata to include in SIEM logging events
             regex_on_full_url: Apply includePaths/excludePaths regex to the full URL (including query parameters) instead of just the pathname
-            deduplicate_similar_urls: Whether to deduplicate similar URLs during crawl (default: True)
+            deduplicate_similar_urls: Deduplicate similar URLs (default True unless set by the prompt).
             zero_data_retention: Whether to delete data after 24 hours
 
         Returns:
@@ -1048,7 +1059,7 @@ class FirecrawlClient:
         if resolved_sitemap is not None:
             request_kwargs["sitemap"] = resolved_sitemap
 
-        request = CrawlRequest(**request_kwargs)
+        request = _build_crawl_request(**request_kwargs)
 
         return crawl_module.start_crawl(self.http_client, request)
 

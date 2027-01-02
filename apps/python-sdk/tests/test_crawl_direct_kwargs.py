@@ -259,3 +259,33 @@ class TestThreatProtectionDirectKwargs:
 
     def test_threat_protection_in_scrape_option_keys(self):
         assert "threat_protection" in _SCRAPE_OPTION_KEYS
+
+
+@pytest.mark.parametrize("method", ["crawl", "start_crawl"])
+def test_prompt_url_options_respect_explicit_values(client, monkeypatch, method):
+    def prepare(http, request, **kwargs):
+        return crawl_mod._prepare_crawl_request(request)
+
+    monkeypatch.setattr(crawl_mod, method, prepare)
+    crawl = getattr(client, method)
+    url = "https://example.com"
+    prompt = "Ignore query parameters and keep similar URLs"
+
+    generated = crawl(url, prompt=prompt)
+    assert generated["prompt"] == prompt
+    assert "ignoreQueryParameters" not in generated
+    assert "deduplicateSimilarURLs" not in generated
+
+    explicit = crawl(
+        url, prompt=prompt, ignore_query_parameters=False, deduplicate_similar_urls=True
+    )
+    assert explicit["ignoreQueryParameters"] is False
+    assert explicit["deduplicateSimilarURLs"] is True
+
+    partial = crawl(url, prompt=prompt, deduplicate_similar_urls=False)
+    assert "ignoreQueryParameters" not in partial
+    assert partial["deduplicateSimilarURLs"] is False
+
+    defaults = crawl(url)
+    assert defaults["ignoreQueryParameters"] is False
+    assert defaults["deduplicateSimilarURLs"] is True
