@@ -323,20 +323,27 @@ def wait_for_batch_completion(
         TimeoutError: If timeout is reached
     """
     start_time = time.monotonic()
-    
+    deadline = start_time + timeout if timeout else None
+
     while True:
         status_job = get_batch_scrape_status(client, job_id)
-        
+
         # Check if job is complete
         if status_job.status in ["completed", "failed", "cancelled"]:
             return status_job
-        
-        # Check timeout
-        if timeout and (time.monotonic() - start_time) > timeout:
-            raise TimeoutError(f"Batch scrape job {job_id} did not complete within {timeout} seconds")
-        
-        # Wait before next poll
-        time.sleep(poll_interval)
+
+        if deadline is not None:
+            # Never sleep (or poll again) past the deadline: wait at most the
+            # remaining time, then time out without another status request.
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"Batch scrape job {job_id} did not complete within {timeout} seconds")
+            time.sleep(min(poll_interval, remaining))
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Batch scrape job {job_id} did not complete within {timeout} seconds")
+        else:
+            # Wait before next poll
+            time.sleep(poll_interval)
 
 
 def batch_scrape(
