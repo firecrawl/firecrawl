@@ -570,7 +570,7 @@ func (l *LinkResult) UnmarshalJSON(data []byte) error {
 	// Try as a plain string first.
 	var s string
 	if err := json.Unmarshal(data, &s); err == nil {
-		l.URL = s
+		*l = LinkResult{URL: s}
 		return nil
 	}
 
