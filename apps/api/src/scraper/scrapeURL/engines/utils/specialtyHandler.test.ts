@@ -240,6 +240,21 @@ describe("specialtyScrapeCheck: the bytes decide when the header does not", () =
     expect(message).toContain("application/zip");
   });
 
+  it.each([
+    "application/x-zip-compressed",
+    "application/x-zip",
+    "Application/X-Zip-Compressed",
+  ])("rejects a ZIP archive declared as %s", async contentType => {
+    const message = await expectUnsupported(
+      specialtyScrapeCheck(
+        logger,
+        { "content-type": contentType },
+        download(DOCX),
+      ),
+    );
+    expect(message).toContain(contentType);
+  });
+
   it("keeps routing application/octet-stream by its bytes", async () => {
     const pdf = await expectHandoff(
       specialtyScrapeCheck(
