@@ -18,6 +18,7 @@ Usage:
 Check example.py for other usage examples.
 """
 
+import os
 from pathlib import Path
 from typing import Any, Dict, Optional, List, Union, BinaryIO, Literal
 import logging
@@ -253,7 +254,7 @@ class Firecrawl:
     def __init__(
         self,
         api_key: str = None,
-        api_url: Optional[str] = "https://api.firecrawl.dev",
+        api_url: Optional[str] = None,
         timeout: float = None,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
@@ -263,7 +264,7 @@ class Firecrawl:
 
         Args:
             api_key: Firecrawl API key (or set ``FIRECRAWL_API_KEY``)
-            api_url: Base API URL (defaults to production, also when None)
+            api_url: Base API URL (defaults to ``FIRECRAWL_API_URL``, then production)
             timeout: Default request timeout in seconds for all HTTP requests
             max_retries: Maximum number of retries for failed requests (default: 3)
             backoff_factor: Exponential backoff factor for retries (default: 0.5)
@@ -274,7 +275,7 @@ class Firecrawl:
                 keep the plain default)
         """
         if api_url is None:
-            api_url = "https://api.firecrawl.dev"
+            api_url = os.getenv("FIRECRAWL_API_URL") or "https://api.firecrawl.dev"
         self.api_key = api_key
         self.api_url = api_url
 
@@ -432,14 +433,14 @@ class AsyncFirecrawl:
     def __init__(
         self,
         api_key: str = None,
-        api_url: Optional[str] = "https://api.firecrawl.dev",
+        api_url: Optional[str] = None,
         timeout: float = None,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
         origin: str = None,
     ):
         if api_url is None:
-            api_url = "https://api.firecrawl.dev"
+            api_url = os.getenv("FIRECRAWL_API_URL") or "https://api.firecrawl.dev"
         self.api_key = api_key
         self.api_url = api_url
 

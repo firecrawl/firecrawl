@@ -154,9 +154,25 @@ def test_v2_methods_are_unchanged(client):
         doc["markdown"]
 
 
-def test_api_url_none_uses_default():
+def test_api_url_none_uses_default(monkeypatch):
+    monkeypatch.delenv("FIRECRAWL_API_URL", raising=False)
     assert Firecrawl(api_key="fc-test", api_url=None).api_url == "https://api.firecrawl.dev"
     assert AsyncFirecrawl(api_key="fc-test", api_url=None).api_url == "https://api.firecrawl.dev"
+    assert Firecrawl(api_key="fc-test").api_url == "https://api.firecrawl.dev"
+
+
+def test_api_url_reads_firecrawl_api_url_env(monkeypatch):
+    monkeypatch.setenv("FIRECRAWL_API_URL", "http://127.0.0.1:3002")
+    assert Firecrawl(api_key="fc-test").api_url == "http://127.0.0.1:3002"
+    assert AsyncFirecrawl(api_key="fc-test").api_url == "http://127.0.0.1:3002"
+    assert Firecrawl(api_key="fc-test", api_url=None).api_url == "http://127.0.0.1:3002"
+
+
+def test_explicit_api_url_overrides_env(monkeypatch):
+    monkeypatch.setenv("FIRECRAWL_API_URL", "http://127.0.0.1:3002")
+    explicit = "http://localhost:3003"
+    assert Firecrawl(api_key="fc-test", api_url=explicit).api_url == explicit
+    assert AsyncFirecrawl(api_key="fc-test", api_url=explicit).api_url == explicit
 
 
 def test_async_aliases_map_params():
