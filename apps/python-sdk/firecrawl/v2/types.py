@@ -514,6 +514,24 @@ class LinkWithText(BaseModel):
     text: str
 
 
+class DetailedImage(BaseModel):
+    """An image with the optional details the `images` format can add.
+
+    `width`, `height`, `classification` and `file_url` are present only for the
+    `enrich` options that were requested.
+    """
+
+    model_config = {"populate_by_name": True}
+
+    url: str
+    alt: Optional[str] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    # e.g. photography, illustration, logo, wordmark, icon, pattern, graphic, other
+    classification: Optional[str] = None
+    file_url: Optional[str] = Field(default=None, alias="fileUrl")
+
+
 class NetworkResponse(BaseModel):
     """A captured background network response from a scrape."""
 
@@ -544,6 +562,8 @@ class Document(BaseModel):
     links: Optional[List[str]] = None
     links_with_text: Optional[List[LinkWithText]] = Field(default=None, alias="linksWithText")
     images: Optional[List[str]] = None
+    # Present when the `images` format is requested with `detailed: true`.
+    image_details: Optional[List[DetailedImage]] = Field(default=None, alias="imageDetails")
     emails: Optional[List[str]] = None
     phone_numbers: Optional[List[str]] = Field(default=None, alias="phoneNumbers")
     parsed: Optional[Dict[str, Any]] = None

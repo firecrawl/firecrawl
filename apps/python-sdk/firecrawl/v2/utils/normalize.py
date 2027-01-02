@@ -87,6 +87,9 @@ def normalize_document_input(doc: Dict[str, Any]) -> Dict[str, Any]:
     if "linksWithText" in normalized and "links_with_text" not in normalized:
         normalized["links_with_text"] = normalized.pop("linksWithText")
 
+    if "imageDetails" in normalized and "image_details" not in normalized:
+        normalized["image_details"] = normalized.pop("imageDetails")
+
     if "phoneNumbers" in normalized and "phone_numbers" not in normalized:
         normalized["phone_numbers"] = normalized.pop("phoneNumbers")
 
