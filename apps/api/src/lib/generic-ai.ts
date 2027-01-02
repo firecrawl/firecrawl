@@ -88,10 +88,10 @@ export const coreLlmProviders: ReadonlyArray<LlmProvider> = Object.freeze([
         throw usOnlyUnavailable(options?.feature);
       }
       const client = getOpenAIClient();
+      const useChat =
+        config.OPENAI_USE_CHAT_COMPLETIONS || modelName.startsWith("o3-mini");
       return withVendorCheck(
-        modelName.startsWith("o3-mini")
-          ? client.chat(modelName)
-          : client(modelName),
+        useChat ? client.chat(modelName) : client(modelName),
         "openai",
         options,
       );

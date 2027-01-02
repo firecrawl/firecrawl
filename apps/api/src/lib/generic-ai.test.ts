@@ -20,6 +20,7 @@ function isExtensionProviderName(name: string): name is LlmProviderName {
 beforeEach(() => {
   vi.stubEnv("OPENAI_API_KEY", "");
   vi.stubEnv("OPENAI_BASE_URL", "");
+  vi.stubEnv("OPENAI_USE_CHAT_COMPLETIONS", "");
   vi.stubEnv("OLLAMA_BASE_URL", "");
   vi.stubEnv("MODEL_NAME", "");
 });
@@ -328,6 +329,32 @@ describe("coreLlmProviders and getModel", () => {
       const gpt = getModel("gpt-4o-mini", "openai");
       expect(o3.provider).toBe("openai.chat");
       expect(gpt.provider).toBe("openai.responses");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("uses chat completions for all openai models when OPENAI_USE_CHAT_COMPLETIONS is true", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.stubEnv("OPENAI_USE_CHAT_COMPLETIONS", "true");
+    const { getModel, cleanup } = await loadFresh();
+    try {
+      expect(getModel("gpt-4o-mini", "openai").provider).toBe("openai.chat");
+      expect(getModel("local-llama-3", "openai").provider).toBe("openai.chat");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("keeps responses API when OPENAI_USE_CHAT_COMPLETIONS is false", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.stubEnv("OPENAI_USE_CHAT_COMPLETIONS", "false");
+    const { getModel, cleanup } = await loadFresh();
+    try {
+      expect(getModel("gpt-4o-mini", "openai").provider).toBe(
+        "openai.responses",
+      );
+      expect(getModel("o3-mini", "openai").provider).toBe("openai.chat");
     } finally {
       cleanup();
     }
