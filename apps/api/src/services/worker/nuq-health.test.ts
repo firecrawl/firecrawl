@@ -16,6 +16,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function deferred() {
+  let resolve!: (ok: boolean) => void;
+  const promise = new Promise<boolean>(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 async function runProbe(probe: () => Promise<boolean>): Promise<boolean> {
   const result = probe();
   await vi.advanceTimersByTimeAsync(1000);
@@ -24,7 +32,7 @@ async function runProbe(probe: () => Promise<boolean>): Promise<boolean> {
 
 describe("createQueueHealthProbe", () => {
   it("stays healthy through a stall and sends one query for it", async () => {
-    const stall = Promise.withResolvers<boolean>();
+    const stall = deferred();
     const check = vi.fn(() => stall.promise);
     const probe = createQueueHealthProbe("nuq-test", check);
 
