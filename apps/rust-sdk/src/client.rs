@@ -64,8 +64,10 @@ impl Client {
     /// # Arguments
     ///
     /// * `api_url` - The base URL of your Firecrawl instance.
-    /// * `api_key` - Optional API key. When omitted, scrape, search and
-    ///   interact fall back to the keyless free tier.
+    /// * `api_key` - Optional API key. When omitted, no `Authorization` header
+    ///   is sent; whether keyless requests succeed depends on the server. The
+    ///   hosted cloud API accepts keyless scrape, search and interact on a
+    ///   rate-limited free tier, while a self-hosted instance may require a key.
     ///
     /// # Errors
     ///
@@ -90,9 +92,10 @@ impl Client {
         let url = api_url.as_ref().trim_end_matches('/').to_string();
         let api_key = api_key.map(|k| k.as_ref().to_string());
 
-        // An empty/missing API key is allowed: scrape, search, and interact fall
-        // back to the keyless free tier (rate-limited per IP). Other methods
-        // return 401 from the API until a key is provided.
+        // An empty/missing API key is allowed: no Authorization header is sent.
+        // The hosted cloud API accepts keyless scrape, search, and interact on a
+        // rate-limited free tier; self-hosted servers may require a key. Other
+        // methods return 401 from the API until a key is provided.
 
         Ok(Client {
             api_key,
