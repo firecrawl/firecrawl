@@ -195,7 +195,11 @@ class Store:
                 self._conn.execute("COMMIT")
                 return True, meta
             except Exception:
-                self._conn.execute("ROLLBACK")
+                if self._conn.in_transaction:
+                    try:
+                        self._conn.execute("ROLLBACK")
+                    except sqlite3.Error:
+                        pass
                 raise
 
     def _upsert_page_locked(self, job_id: str, page: Dict[str, Any], *, late: bool, now: str) -> None:
@@ -249,7 +253,11 @@ class Store:
                 )
                 self._conn.execute("COMMIT")
             except Exception:
-                self._conn.execute("ROLLBACK")
+                if self._conn.in_transaction:
+                    try:
+                        self._conn.execute("ROLLBACK")
+                    except sqlite3.Error:
+                        pass
                 raise
 
     def pages_for(self, job_id: str) -> List[Dict[str, Any]]:
@@ -324,7 +332,7 @@ def _normalize_document(
     if not isinstance(url, str) or not url.strip():
         return None
     title = inner.get("title") or metadata.get("title")
-    markdown = inner.get("markdown")
+    markdown = inner.get("markdown") if isinstance(inner.get("markdown"), str) else inner.get("content")
     doc_error = inner.get("error") or metadata.get("error")
     error = event_error or doc_error
     ok = bool(event_success) and not doc_error
@@ -442,7 +450,7 @@ def verify_terminal_status(job_id: str, kind: str, client: Any) -> Dict[str, Any
 def _default_client() -> Any:
     from firecrawl import Firecrawl
 
-    return Firecrawl()
+    return Firecrawl(timeout=10)
 
 
 def default_verifier(job_id: str, kind: str) -> Dict[str, Any]:
@@ -567,6 +575,8 @@ class WebhookServer(ThreadingHTTPServer):
 
 class WebhookHandler(BaseHTTPRequestHandler):
     server_version = "FirecrawlWebhookReceiver/1.0"
+    # Bound socket reads (including oversized 413 drains) so slow clients cannot pin threads.
+    timeout = 10
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
@@ -616,6 +626,10 @@ class WebhookHandler(BaseHTTPRequestHandler):
             return
 
         raw = self.rfile.read(length)
+        if len(raw) != length:
+            self.close_connection = True
+            self._send_json(400, {"error": "incomplete request body"}, close=True)
+            return
         server: WebhookServer = self.server  # type: ignore[assignment]
 
         # Verify HMAC-SHA256 against the exact raw bytes BEFORE parsing JSON or touching SQLite.

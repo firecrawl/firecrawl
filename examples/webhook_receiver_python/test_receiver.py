@@ -12,6 +12,7 @@ from receiver import (
     MAX_BODY_BYTES,
     SIGNATURE_HEADER,
     Store,
+    WebhookHandler,
     WebhookServer,
     compute_signature,
     handle_event,
@@ -19,7 +20,7 @@ from receiver import (
     verify_signature,
     verify_terminal_status,
 )
-from start_crawl import validate_job_args, validate_webhook_url
+from start_crawl import _positive_int, validate_job_args, validate_webhook_url
 
 TEST_SECRET = "whsec_test_secret_123"
 
@@ -78,6 +79,19 @@ class TestParseEvent(unittest.TestCase):
         self.assertIsNone(err)
         self.assertEqual(event["job_id"], "job-v0")
 
+    def test_legacy_string_content_populates_markdown(self) -> None:
+        event, err = parse_event(
+            {
+                "type": "crawl.page",
+                "id": "job-legacy",
+                "webhookId": "w-legacy",
+                "success": True,
+                "data": [{"url": "https://example.com/old", "content": "# Legacy MD"}],
+            }
+        )
+        self.assertIsNone(err)
+        self.assertEqual(event["pages"][0]["markdown"], "# Legacy MD")
+
 
 class TestAtomicProcessingAndOutOfOrder(unittest.TestCase):
     def test_rollback_leaves_delivery_retryable_on_crash(self) -> None:
@@ -112,6 +126,37 @@ class TestAtomicProcessingAndOutOfOrder(unittest.TestCase):
         self.assertEqual(status2, 200)
         self.assertEqual(body2["status"], "duplicate")
         self.assertEqual(store.delivery_count(), 1)
+        store.close()
+
+    def test_failed_page_delivery_is_stored_with_ok_false_and_error(self) -> None:
+        store = Store(":memory:")
+        failed_event = {
+            "type": "crawl.page",
+            "id": "job-fail",
+            "webhookId": "wh-fail-1",
+            "success": False,
+            "error": "scrape timed out",
+            "data": [
+                {
+                    "metadata": {
+                        "sourceURL": "https://slow.example.com/page",
+                        "error": "Request timed out",
+                    }
+                }
+            ],
+        }
+        status, body = handle_event(failed_event, store)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["status"], "accepted")
+        self.assertEqual(body["pagesStored"], 0)
+        self.assertEqual(body["pagesFailed"], 1)
+
+        pages = store.pages_for("job-fail")
+        self.assertEqual(len(pages), 1)
+        self.assertEqual(pages[0]["url"], "https://slow.example.com/page")
+        self.assertFalse(pages[0]["ok"])
+        self.assertEqual(pages[0]["error"], "scrape timed out")
+        self.assertEqual(store.page_counts("job-fail"), (0, 1, 0))
         store.close()
 
     def test_late_page_after_terminal_is_stored_and_flagged(self) -> None:
@@ -167,15 +212,22 @@ class TestAtomicProcessingAndOutOfOrder(unittest.TestCase):
 
 
 class TestStartCrawlValidation(unittest.TestCase):
-    def test_rejects_missing_and_private_webhook_urls(self) -> None:
-        with self.assertRaises(ValueError):
-            validate_webhook_url("")
-        with self.assertRaises(ValueError):
-            validate_webhook_url("http://localhost:8000/webhook")
-        with self.assertRaises(ValueError):
-            validate_webhook_url("http://127.0.0.1:8000/webhook")
-        with self.assertRaises(ValueError):
-            validate_webhook_url("http://192.168.1.5:8000/webhook")
+    def test_rejects_missing_http_and_private_webhook_urls(self) -> None:
+        for bad in (
+            "",
+            "http://example.com/webhook",
+            "http://localhost:8000/webhook",
+            "https://localhost./webhook",
+            "https://foo.localhost/webhook",
+            "https://printer.local/webhook",
+            "https://127.0.0.1/webhook",
+            "https://192.168.1.5/webhook",
+            "https://[::ffff:127.0.0.1]/webhook",
+            "https://0.0.0.0/webhook",
+        ):
+            with self.assertRaises(ValueError, msg=bad):
+                validate_webhook_url(bad)
+
         self.assertEqual(
             validate_webhook_url("http://localhost:8000/webhook", allow_local=True),
             "http://localhost:8000/webhook",
@@ -184,6 +236,15 @@ class TestStartCrawlValidation(unittest.TestCase):
             validate_webhook_url("https://demo.trycloudflare.com/webhook"),
             "https://demo.trycloudflare.com/webhook",
         )
+
+    def test_rejects_non_positive_limit(self) -> None:
+        import argparse
+
+        self.assertEqual(_positive_int("1"), 1)
+        self.assertEqual(_positive_int("25"), 25)
+        for bad in ("0", "-1"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                _positive_int(bad)
 
     def test_rejects_multiple_urls_in_crawl_mode(self) -> None:
         with self.assertRaises(ValueError):
@@ -241,6 +302,8 @@ class TestWebhookHTTPServer(unittest.TestCase):
         self.assertIn("data", body["error"])
 
     def test_rejects_payload_over_1_mib_with_413(self) -> None:
+        self.assertIsNotNone(WebhookHandler.timeout)
+        self.assertGreater(WebhookHandler.timeout, 0)
         oversized = b"x" * (MAX_BODY_BYTES + 1)
         headers = {SIGNATURE_HEADER: compute_signature(oversized, TEST_SECRET)}
         status, body = _post(self.port, oversized, headers=headers)

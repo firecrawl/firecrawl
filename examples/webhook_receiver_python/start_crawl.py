@@ -38,8 +38,15 @@ def parse_metadata(pairs: List[str]) -> Dict[str, str]:
     return metadata
 
 
+def _positive_int(raw: str) -> int:
+    value = int(raw)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, got {value}")
+    return value
+
+
 def validate_webhook_url(url: str, *, allow_local: bool = False) -> str:
-    """Validate that the webhook URL is HTTP(S) and reachable from hosted Firecrawl."""
+    """Validate that the webhook URL is reachable (and HTTPS) for hosted Firecrawl."""
     cleaned = (url or "").strip()
     if not cleaned:
         raise ValueError(
@@ -47,27 +54,40 @@ def validate_webhook_url(url: str, *, allow_local: bool = False) -> str:
             "Use a public HTTPS tunnel (e.g. ngrok/cloudflared) for local runs."
         )
     parts = urlsplit(cleaned)
-    if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
+    scheme = parts.scheme.lower()
+    if scheme not in {"http", "https"} or not parts.hostname:
         raise ValueError(f"invalid webhook URL: {url!r}")
+    if not allow_local and scheme != "https":
+        raise ValueError(
+            f"webhook URL must use https:// for hosted Firecrawl, got {scheme!r}. "
+            "Pass --allow-local-webhook only for local self-hosted testing."
+        )
 
-    host = parts.hostname.lower()
+    host = parts.hostname.lower().rstrip(".")
     if not allow_local:
-        if host == "localhost" or host.endswith(".local"):
+        if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
             raise ValueError(
                 f"webhook host {host!r} is not reachable from hosted Firecrawl. "
-                "Use a public URL or pass --allow-local-webhook for self-hosted testing."
+                "Use a public HTTPS URL or pass --allow-local-webhook for self-hosted testing."
             )
         try:
             ip = ipaddress.ip_address(host)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+        except ValueError:
+            ip = None
+        if ip is not None:
+            check_ip = ip.ipv4_mapped or ip if isinstance(ip, ipaddress.IPv6Address) else ip
+            if (
+                check_ip.is_private
+                or check_ip.is_loopback
+                or check_ip.is_link_local
+                or check_ip.is_reserved
+                or check_ip.is_unspecified
+                or check_ip.is_multicast
+            ):
                 raise ValueError(
-                    f"webhook IP {host!r} is private/loopback and blocked by hosted Firecrawl. "
-                    "Use a public URL or pass --allow-local-webhook for self-hosted testing."
+                    f"webhook IP {host!r} is private/loopback/non-public and blocked by hosted Firecrawl. "
+                    "Use a public HTTPS URL or pass --allow-local-webhook for self-hosted testing."
                 )
-        except ValueError as exc:
-            # ip_address() raises ValueError for non-IP DNS hostnames — re-raise our own error only.
-            if "private/loopback" in str(exc):
-                raise
     return cleaned
 
 
@@ -102,7 +122,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Allow localhost/private webhook URLs (self-hosted ALLOW_LOCAL_WEBHOOKS=true only)",
     )
-    parser.add_argument("--limit", type=int, default=5, help="Crawl page limit")
+    parser.add_argument("--limit", type=_positive_int, default=5, help="Crawl page limit (positive integer)")
     parser.add_argument(
         "--metadata",
         action="append",
