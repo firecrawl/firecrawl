@@ -283,14 +283,19 @@ def cancel_batch_scrape(
         job_id: ID of the batch scrape job to cancel
         
     Returns:
-        BatchScrapeStatusResponse with updated status
-        
+        True if the batch scrape was cancelled. False if it was not cancelled,
+        for example because it already completed (HTTP 409).
+
     Raises:
-        FirecrawlError: If the cancellation fails
+        FirecrawlError: If the cancellation fails with any other error status
     """
     # Make the API request
     response = client.delete(f"/v2/batch/scrape/{job_id}")
-    
+
+    if response.status_code == 409:
+        # The batch scrape already completed, so there is nothing to cancel.
+        return False
+
     # Handle errors
     if not response.ok:
         handle_response_error(response, "cancel batch scrape")
