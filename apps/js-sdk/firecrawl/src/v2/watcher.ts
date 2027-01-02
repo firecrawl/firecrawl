@@ -135,6 +135,9 @@ const ensureUtf8String = (data: unknown): string | undefined => {
 
 type JobKind = "crawl" | "batch";
 
+// setTimeout clamps or overflows delays above this limit (2^31 - 1 ms).
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
 export interface WatcherOptions {
   kind?: JobKind;
   pollInterval?: number; // seconds
@@ -150,6 +153,7 @@ export class Watcher extends Emitter {
   private readonly pollInterval: number;
   private readonly timeout?: number;
   private ws?: WebSocket;
+  private timeoutTimer?: ReturnType<typeof setTimeout>;
   private closed = false;
   private readonly emittedDocumentKeys = new Set<string>();
 
@@ -207,6 +211,11 @@ export class Watcher extends Emitter {
   private attachWsHandlers(ws: WebSocket) {
     let startTs = Date.now();
     const timeoutMs = this.timeout ? this.timeout * 1000 : undefined;
+    if (timeoutMs !== undefined) {
+      // The server sends nothing while a crawl keeps scraping, so waiting for
+      // onmessage to check the clock would never enforce the timeout then.
+      this.scheduleTimeoutTimer(startTs + timeoutMs);
+    }
     ws.onmessage = (ev: MessageEvent) => {
       try {
         const raw = ensureUtf8String(ev.data);
@@ -214,6 +223,7 @@ export class Watcher extends Emitter {
         const body = JSON.parse(raw);
         const type = body.type as string | undefined;
         if (type === "error") {
+          this.clearTimeoutTimer();
           this.emit("error", { status: "failed", data: [], error: body.error, id: this.jobId });
           return;
         }
@@ -241,18 +251,42 @@ export class Watcher extends Emitter {
       } catch {
         // ignore
       }
-      if (timeoutMs && Date.now() - startTs > timeoutMs) {
+      if (!this.closed && timeoutMs && Date.now() - startTs > timeoutMs) {
         this.emit("error", { status: "failed", data: [], error: "Watcher timeout", id: this.jobId });
         this.close();
       }
     };
     ws.onerror = () => {
+      if (this.closed) return;
+      this.clearTimeoutTimer();
       this.emit("error", { status: "failed", data: [], error: "WebSocket error", id: this.jobId });
       this.close();
     };
     ws.onclose = () => {
-      if (!this.closed) this.pollLoop();
+      if (!this.closed) {
+        this.clearTimeoutTimer();
+        this.pollLoop();
+      }
     };
+  }
+
+  private scheduleTimeoutTimer(deadline: number) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      this.timeoutTimer = undefined;
+      if (this.closed) return;
+      try {
+        this.emit("error", { status: "failed", data: [], error: "Watcher timeout", id: this.jobId });
+      } finally {
+        this.close();
+      }
+      return;
+    }
+    this.timeoutTimer = setTimeout(() => {
+      this.timeoutTimer = undefined;
+      if (this.closed) return;
+      this.scheduleTimeoutTimer(deadline);
+    }, Math.min(remaining, MAX_TIMER_DELAY_MS));
   }
 
   private documentKey(doc: Document): string {
@@ -337,8 +371,16 @@ export class Watcher extends Emitter {
     }
   }
 
+  private clearTimeoutTimer() {
+    if (this.timeoutTimer !== undefined) {
+      clearTimeout(this.timeoutTimer);
+      this.timeoutTimer = undefined;
+    }
+  }
+
   close() {
     this.closed = true;
+    this.clearTimeoutTimer();
     if (this.ws && (this.ws as any).close) (this.ws as any).close();
   }
 }
